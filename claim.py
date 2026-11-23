@@ -22,6 +22,10 @@ ENABLE_DAILY_CLAIM = os.getenv("ENABLE_DAILY_CLAIM", os.getenv("CLAIM_ENABLED", 
 CLAIM_BUTTON_SELECTOR = os.getenv("CLAIM_BUTTON_SELECTOR", "").strip()
 BOT_MODE = os.getenv("BOT_MODE", "diagnostic").strip().lower()
 
+# Forensically verified DOM selectors for Xiaomi India Points Center
+VERIFIED_DAILY_FIRE_SELECTOR = ".points-center__signin .points-center__signin-btn"
+POINTS_BALANCE_SELECTOR = ".points-center__coin"
+
 # Match the single daily fire/check-in action only. Do not add selectors for streak
 # bonuses: Xiaomi automatically grants the seventh-day bonus on this same toggle.
 DAILY_ACTION_TEXT = re.compile(
@@ -41,11 +45,6 @@ ANDROID_RESTRICTION_TEXT = re.compile(
     r"open\s*in\s*(?:mi\s*)?(?:store\s*)?app|please\s*use\s*android)",
     re.IGNORECASE,
 )
-
-POINTS_PATTERNS = [
-    re.compile(r"(?:total|my)?\s*(?:mi\s*)?points?\s*[:：]?\s*([\d,]+)", re.I),
-    re.compile(r"([\d,]+)\s*(?:mi\s*)?points?\b", re.I),
-]
 
 
 def sanitize_url(url: str) -> str:
@@ -81,20 +80,21 @@ def load_storage_state():
         raise RuntimeError(f"MI_STORAGE_STATE_B64 is not valid Playwright storage state: {exc}") from exc
 
 
-def get_points(text):
-    if not text:
-        return None
-    # Prioritize the top portion of page text where total points balance is displayed
-    top_text = text[:2500]
-    for pattern in POINTS_PATTERNS:
-        matches = pattern.findall(top_text)
-        if matches:
-            return matches[0].replace(",", "")
-    # Fallback to full page text
-    for pattern in POINTS_PATTERNS:
-        matches = pattern.findall(text)
-        if matches:
-            return matches[0].replace(",", "")
+async def get_points_balance(page):
+    """
+    Extract the user's primary Mi Points balance from the dedicated wallet DOM locator (.points-center__coin).
+    Avoids matching promotional task text (e.g., '1 Mi Points' on shopping cards)
+    or streak progress counters (e.g., '0/7').
+    """
+    try:
+        coin_locator = page.locator(POINTS_BALANCE_SELECTOR)
+        if await coin_locator.count() == 1:
+            raw_text = (await coin_locator.inner_text()).strip()
+            match = re.search(r"(\d[\d,]*)", raw_text)
+            if match:
+                return match.group(1).replace(",", "")
+    except Exception:
+        pass
     return None
 
 
@@ -164,76 +164,57 @@ async def find_daily_control(page):
     """
     Return (label, candidate, error_message, status_code).
     Enforces strict uniqueness: zero or >1 matches will refuse to click.
+    Requires configured selector to match verified daily fire selector exactly.
     """
-    if CLAIM_BUTTON_SELECTOR:
-        locator = page.locator(CLAIM_BUTTON_SELECTOR)
-        count = await locator.count()
-        if count == 1:
-            candidate = locator.first
-            try:
-                if await candidate.is_visible() and await candidate.is_enabled():
-                    return ("configured selector", candidate, None, None)
-                return (
-                    None,
-                    None,
-                    f"Configured daily-fire selector '{CLAIM_BUTTON_SELECTOR}' is not visible or enabled.",
-                    "DAILY_FIRE_CONTROL_NOT_CONFIRMED",
-                )
-            except Exception as exc:
-                return (
-                    None,
-                    None,
-                    f"Error checking configured selector visibility: {exc}",
-                    "ERROR",
-                )
-        if count > 1:
+    if CLAIM_BUTTON_SELECTOR and CLAIM_BUTTON_SELECTOR != VERIFIED_DAILY_FIRE_SELECTOR:
+        return (
+            None,
+            None,
+            f"Configured selector '{CLAIM_BUTTON_SELECTOR}' does not match verified daily fire selector "
+            f"'{VERIFIED_DAILY_FIRE_SELECTOR}'; refusing to interact with unverified elements.",
+            "UNVERIFIED_SELECTOR_REJECTED",
+        )
+
+    target_selector = CLAIM_BUTTON_SELECTOR or VERIFIED_DAILY_FIRE_SELECTOR
+    selector_label = "configured selector" if CLAIM_BUTTON_SELECTOR else "verified forensic selector"
+
+    locator = page.locator(target_selector)
+    count = await locator.count()
+    if count == 1:
+        candidate = locator.first
+        try:
+            if await candidate.is_visible() and await candidate.is_enabled():
+                return (f"{selector_label} ({target_selector})", candidate, None, None)
             return (
                 None,
                 None,
-                f"Configured selector '{CLAIM_BUTTON_SELECTOR}' matched {count} elements; refusing to click to prevent unintended actions.",
-                "AMBIGUOUS_SELECTOR",
+                f"Target daily-fire selector '{target_selector}' ({selector_label}) is not visible or enabled.",
+                "DAILY_FIRE_CONTROL_NOT_CONFIRMED",
             )
+        except Exception as exc:
+            return (
+                None,
+                None,
+                f"Error checking selector visibility: {exc}",
+                "ERROR",
+            )
+    if count > 1:
         return (
             None,
             None,
-            f"Configured daily-fire selector '{CLAIM_BUTTON_SELECTOR}' matched no elements.",
-            "DAILY_FIRE_CONTROL_NOT_CONFIRMED",
-        )
-
-    # Fallback inspection via standard accessible roles
-    candidates = []
-    for role in ("button", "link"):
-        locator = page.get_by_role(role, name=DAILY_ACTION_TEXT)
-        count = await locator.count()
-        for index in range(count):
-            item = locator.nth(index)
-            try:
-                if await item.is_visible() and await item.is_enabled():
-                    candidates.append((f"accessible {role}", item))
-            except Exception:
-                continue
-
-    if len(candidates) == 1:
-        return (candidates[0][0], candidates[0][1], None, None)
-    if len(candidates) > 1:
-        return (
-            None,
-            None,
-            f"Accessible search matched {len(candidates)} daily controls; refusing to click ambiguous elements.",
+            f"Target selector '{target_selector}' ({selector_label}) matched {count} elements; refusing to click to prevent unintended actions.",
             "AMBIGUOUS_SELECTOR",
         )
+
     return (
         None,
         None,
-        "No accessible daily fire/check-in control matched. Run diagnostic mode and configure CLAIM_BUTTON_SELECTOR.",
+        f"Daily fire control selector '{target_selector}' matched no elements. Run diagnostic mode to inspect live DOM.",
         "DAILY_FIRE_CONTROL_NOT_CONFIRMED",
     )
 
 
 async def main():
-    if BOT_MODE not in {"diagnostic", "claim"}:
-        raise RuntimeError("BOT_MODE must be 'diagnostic' or 'claim'.")
-
     state = load_storage_state()
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     screenshot_path = ARTIFACTS / f"points-center-{timestamp}.png"
@@ -273,9 +254,15 @@ async def main():
 
             page_location = sanitize_url(page.url)
             page_text = await page.locator("body").inner_text(timeout=15000)
-            before_points = get_points(page_text)
 
-            # Collect client environment and mobile emulation diagnostics
+            # 1. Primary points balance detection from dedicated wallet DOM element
+            before_points = await get_points_balance(page)
+            details.append(
+                f"Mi Points balance ({POINTS_BALANCE_SELECTOR}): "
+                f"{'yes (' + before_points + ')' if before_points is not None else 'not detected'}"
+            )
+
+            # 2. Collect client environment and mobile emulation diagnostics
             client_ua = await page.evaluate("() => navigator.userAgent")
             client_viewport = await page.evaluate(
                 "() => ({ width: window.innerWidth, height: window.innerHeight, dpr: window.devicePixelRatio })"
@@ -286,6 +273,23 @@ async def main():
             touch_points = await page.evaluate("() => navigator.maxTouchPoints || 0")
             android_restriction_detected = bool(ANDROID_RESTRICTION_TEXT.search(page_text))
 
+            # 3. Diagnostic inspection of verified daily fire selector
+            verified_loc = page.locator(VERIFIED_DAILY_FIRE_SELECTOR)
+            v_count = await verified_loc.count()
+            if v_count == 1:
+                v_el = verified_loc.first
+                v_vis = await v_el.is_visible()
+                v_box = await v_el.bounding_box()
+                box_desc = (
+                    f"{round(v_box['width'])}x{round(v_box['height'])} at x={round(v_box['x'])}, y={round(v_box['y'])}"
+                    if v_box else "no-box"
+                )
+                details.append(
+                    f"Verified daily fire target '{VERIFIED_DAILY_FIRE_SELECTOR}': count=1, visible={v_vis}, box=({box_desc})"
+                )
+            else:
+                details.append(f"Verified daily fire target '{VERIFIED_DAILY_FIRE_SELECTOR}': count={v_count}")
+
             details.append("Emulated device: Pixel 7")
             details.append(f"Client User-Agent: {client_ua}")
             details.append(
@@ -294,24 +298,23 @@ async def main():
             details.append(f"Touchscreen enabled: {'yes' if has_touch else 'no'} (touchPoints: {touch_points})")
             details.append(f"Actual landed URL: {page_location}")
             details.append(f"Android restriction message detected: {'yes' if android_restriction_detected else 'no'}")
-            details.append(f"Points balance text detected: {'yes (' + before_points + ')' if before_points else 'no'}")
 
-            # 1. Check for expired session / login redirect
+            # 4. Check for expired session / login redirect
             if "/login" in urlsplit(page.url).path.lower() or LOGIN_TEXT.search(page_text[:3000]):
                 result = "LOGIN_REQUIRED"
                 details.append("Xiaomi redirected to or displayed a login-required page.")
 
-            # 2. Check if today's daily check-in is already complete
+            # 5. Check if today's daily check-in is already complete
             elif ALREADY_CLAIMED_TEXT.search(page_text):
                 result = "ALREADY_CLAIMED_NO_ACTION"
                 details.append("The page indicates today's check-in is already complete; no click dispatched.")
 
-            # 3. Check for lingering Android visitor restriction message
+            # 6. Check for lingering Android visitor restriction message
             elif android_restriction_detected:
                 result = "ANDROID_RESTRICTION_DETECTED"
                 details.append("Xiaomi page continues to display an Android visitor restriction message.")
 
-            # 4. Locate the single daily fire toggle
+            # 7. Locate the single daily fire toggle
             else:
                 label, control, error_msg, status_code = await find_daily_control(page)
                 if error_msg:
@@ -332,26 +335,31 @@ async def main():
                         pass
 
                     if result != "ALREADY_CLAIMED_NO_ACTION":
-                        # Safety check: enforce diagnostic mode and safety switch
-                        if BOT_MODE == "diagnostic" or not ENABLE_DAILY_CLAIM:
+                        if BOT_MODE != "claim":
                             result = "DIAGNOSTIC_ONLY"
-                            details.append("Diagnostic mode active or ENABLE_DAILY_CLAIM is not true; no click dispatched.")
+                            details.append("BOT_MODE is not exactly 'claim'; no click dispatched.")
+                        elif not ENABLE_DAILY_CLAIM:
+                            result = "DIAGNOSTIC_ONLY"
+                            details.append("ENABLE_DAILY_CLAIM is false; no click dispatched.")
                         elif not CLAIM_BUTTON_SELECTOR:
-                            # Strict safety rule: require verified selector before unattended claiming
                             result = "DAILY_FIRE_CONTROL_NOT_CONFIRMED"
+                            details.append("Explicit claim selector is missing; refusing to click.")
+                        elif CLAIM_BUTTON_SELECTOR != VERIFIED_DAILY_FIRE_SELECTOR:
+                            result = "UNVERIFIED_SELECTOR_REJECTED"
                             details.append(
-                                "Unattended claiming requires an explicit, verified CLAIM_BUTTON_SELECTOR repository variable. "
-                                "Refusing to click on heuristic matches."
+                                f"Configured selector '{CLAIM_BUTTON_SELECTOR}' does not match verified selector "
+                                f"'{VERIFIED_DAILY_FIRE_SELECTOR}'; refusing click to prevent unintended actions."
                             )
                         else:
                             # Dispatched click on verified single control
+                            # Gated by: BOT_MODE == "claim", ENABLE_DAILY_CLAIM == True, and CLAIM_BUTTON_SELECTOR configured
                             await control.click(timeout=10000)
                             await page.wait_for_timeout(5000)
 
+                            after_points = await get_points_balance(page)
                             updated_text = await page.locator("body").inner_text(timeout=15000)
-                            after_points = get_points(updated_text)
 
-                            if before_points and after_points and int(after_points) > int(before_points):
+                            if before_points is not None and after_points is not None and int(after_points) > int(before_points):
                                 result = "DAILY_CLAIM_VERIFIED_POINTS_INCREASED"
                                 details.append(f"Points balance increased from {before_points} to {after_points}.")
                             elif ALREADY_CLAIMED_TEXT.search(updated_text):
@@ -361,8 +369,8 @@ async def main():
                                 result = "CLICK_NOT_VERIFIED"
                                 details.append("Click was sent, but no confirmed points increase or completion state was detected.")
 
-            # In diagnostic mode, collect candidate elements to aid selector configuration
-            if BOT_MODE == "diagnostic" or result in {"DAILY_FIRE_CONTROL_NOT_CONFIRMED", "AMBIGUOUS_SELECTOR"}:
+            # In non-claim/diagnostic mode, collect candidate elements to aid selector configuration
+            if BOT_MODE != "claim" or result in {"DAILY_FIRE_CONTROL_NOT_CONFIRMED", "AMBIGUOUS_SELECTOR"}:
                 candidate_elements = await inspect_candidate_elements(page)
 
             await page.screenshot(path=str(screenshot_path), full_page=True)
@@ -384,6 +392,9 @@ async def main():
                 f"mode={BOT_MODE}",
                 f"enable_daily_claim={ENABLE_DAILY_CLAIM}",
                 f"selector_configured={'yes' if CLAIM_BUTTON_SELECTOR else 'no'}",
+                f"points_balance_selector={POINTS_BALANCE_SELECTOR}",
+                f"verified_fire_selector={VERIFIED_DAILY_FIRE_SELECTOR}",
+                f"verified_fire_count={v_count if 'v_count' in locals() else 'untested'}",
                 "emulated_device=Pixel 7",
                 f"client_user_agent={client_ua}",
                 f"client_viewport={client_viewport.get('width', 'unknown')}x{client_viewport.get('height', 'unknown')}",
@@ -406,8 +417,8 @@ async def main():
     summary = (
         f"Xiaomi Daily Fire Check-in: {result}\n"
         f"Mode: {BOT_MODE} | Daily Claim Enabled: {ENABLE_DAILY_CLAIM}\n"
-        f"Points before: {before_points or 'not detected'}\n"
-        f"Points after: {after_points or 'not detected'}\n"
+        f"Points before: {before_points if before_points is not None else 'not detected'}\n"
+        f"Points after: {after_points if after_points is not None else 'not detected'}\n"
         "7th-day streak bonus: Xiaomi-managed; no separate action\n"
         + "\n".join(details[:5])
     )
@@ -415,7 +426,7 @@ async def main():
     await send_telegram(summary)
 
     # Fail the workflow on errors or unresolved selector ambiguities
-    if result in {"ERROR", "LOGIN_REQUIRED", "DAILY_FIRE_CONTROL_NOT_CONFIRMED", "AMBIGUOUS_SELECTOR", "CLICK_NOT_VERIFIED", "ANDROID_RESTRICTION_DETECTED"}:
+    if result in {"ERROR", "LOGIN_REQUIRED", "DAILY_FIRE_CONTROL_NOT_CONFIRMED", "AMBIGUOUS_SELECTOR", "CLICK_NOT_VERIFIED", "ANDROID_RESTRICTION_DETECTED", "UNVERIFIED_SELECTOR_REJECTED"}:
         sys.exit(1)
 
 
