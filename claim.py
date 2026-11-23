@@ -67,10 +67,22 @@ def sanitize_url(url: str) -> str:
 
 
 def sanitize_message(message: str, secret: str = "") -> str:
-    """Strips query strings from URLs in messages and redacts specified secrets."""
+    """Strips query strings from URLs in messages and redacts specified secrets and credentials."""
+    if not message:
+        return ""
     cleaned = re.sub(r"(\?[^ \t\r\n\"'<>]*)", "?[REDACTED]", message)
     if secret and len(secret) > 4:
         cleaned = cleaned.replace(secret, "[REDACTED]")
+
+    # Explicitly redact sensitive environment secrets
+    for env_var in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID", "MI_STORAGE_STATE_B64"):
+        val = os.getenv(env_var, "").strip()
+        if val and len(val) > 4:
+            cleaned = cleaned.replace(val, "[REDACTED]")
+
+    # Redact common cookie/session patterns if serialized into error string
+    cleaned = re.sub(r"('name':\s*'[^']+',\s*'value':\s*)'[^']+'", r"\1'[REDACTED]'", cleaned)
+    cleaned = re.sub(r"(\"name\":\s*\"[^\"]+\",\s*\"value\":\s*)\"[^\"]+\"", r"\1\"[REDACTED]\"", cleaned)
     return cleaned
 
 
@@ -119,7 +131,7 @@ async def send_telegram(message):
     chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
     if not token or not chat_id:
         print("Telegram not configured; skipping notification.")
-        return
+        return False
 
     url = f"https://api.telegram.org/bot{token}/sendMessage"
     data = urllib.parse.urlencode({"chat_id": chat_id, "text": message}).encode()
@@ -128,12 +140,16 @@ async def send_telegram(message):
         with urllib.request.urlopen(request, timeout=15) as response:
             if response.status != 200:
                 print(f"Telegram notification returned HTTP {response.status}")
+                return False
+            return True
     except urllib.error.HTTPError as exc:
         # Never log raw exc or exc.url because it exposes the bot token
         print(f"Telegram notification HTTP error: {exc.code} {exc.reason}")
+        return False
     except Exception as exc:
         safe_err = sanitize_message(str(exc), secret=token)
         print(f"Telegram notification failed: {type(exc).__name__}: {safe_err}")
+        return False
 
 
 async def inspect_candidate_elements(page):
@@ -509,8 +525,41 @@ async def dispatch_claim_gate(page, claim_state, target_control, bot_mode=None, 
         return ("CLAIM_STATE_UNCERTAIN", gate_details, 0)
 
 
-async def main():
-    state = load_storage_state()
+async def handle_startup_failure(error_msg: str, details: list = None):
+    """Backwards-compatible helper for recording startup errors and dispatching notification."""
+    if details is None:
+        details = []
+
+    report = [
+        "result=ERROR",
+        f"target={TARGET_URL}",
+        f"landed_location={TARGET_URL}",
+        f"mode={BOT_MODE}",
+        f"enable_daily_claim={ENABLE_DAILY_CLAIM}",
+        f"selector_configured={'yes' if CLAIM_BUTTON_SELECTOR else 'no'}",
+        f"points_balance_selector={POINTS_BALANCE_SELECTOR}",
+        f"verified_fire_selector={VERIFIED_DAILY_FIRE_SELECTOR}",
+        f"Startup initialization failed: {error_msg}",
+        *details,
+    ]
+    try:
+        (ARTIFACTS / "diagnostic.txt").write_text("\n".join(report), encoding="utf-8")
+    except Exception:
+        pass
+
+    summary = (
+        "Xiaomi Daily Fire Check-in: ERROR\n"
+        f"Mode: {BOT_MODE} | Daily Claim Enabled: {ENABLE_DAILY_CLAIM}\n"
+        "Points before: not detected\n"
+        "Points after: not detected\n"
+        "7th-day streak bonus: Xiaomi-managed; no separate action\n"
+        f"Startup failure: {error_msg}"
+    )
+    print(summary)
+    await send_telegram(summary)
+
+
+async def main(exit_on_finish=True):
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     screenshot_path = ARTIFACTS / f"points-center-{timestamp}.png"
     result = "UNKNOWN"
@@ -529,7 +578,17 @@ async def main():
     touch_points = 0
     android_restriction_detected = False
 
-    async with async_playwright() as playwright:
+    playwright = None
+    browser = None
+    context = None
+    page = None
+
+    try:
+        # 1. Startup initialization & storage state loading
+        state = load_storage_state()
+
+        # 2. Browser & Context initialization
+        playwright = await async_playwright().start()
         browser = await playwright.chromium.launch(headless=True)
         device = playwright.devices["Pixel 7"]
         context = await browser.new_context(
@@ -539,156 +598,186 @@ async def main():
             timezone_id="Asia/Kolkata",
         )
         page = await context.new_page()
+
+        # 3. Page navigation and interaction
+        response = await page.goto(TARGET_URL, wait_until="domcontentloaded", timeout=60000)
+        if response:
+            details.append(f"HTTP status: {response.status}")
         try:
-            response = await page.goto(TARGET_URL, wait_until="domcontentloaded", timeout=60000)
-            if response:
-                details.append(f"HTTP status: {response.status}")
-            try:
-                await page.wait_for_load_state("networkidle", timeout=15000)
-            except PlaywrightTimeoutError:
-                details.append("Network-idle wait timed out; proceeding with loaded DOM.")
-            await page.wait_for_timeout(2500)
+            await page.wait_for_load_state("networkidle", timeout=15000)
+        except PlaywrightTimeoutError:
+            details.append("Network-idle wait timed out; proceeding with loaded DOM.")
+        await page.wait_for_timeout(2500)
 
-            page_location = sanitize_url(page.url)
-            page_text = await page.locator("body").inner_text(timeout=15000)
+        page_location = sanitize_url(page.url)
+        page_text = await page.locator("body").inner_text(timeout=15000)
 
-            # 1. Primary points balance detection from dedicated wallet DOM element
-            before_points = await get_points_balance(page)
+        # 3.1 Points balance detection from dedicated wallet DOM element
+        before_points = await get_points_balance(page)
+        details.append(
+            f"Mi Points balance ({POINTS_BALANCE_SELECTOR}): "
+            f"{'yes (' + before_points + ')' if before_points is not None else 'not detected'}"
+        )
+
+        # 3.2 Collect client environment and mobile emulation diagnostics
+        client_ua = await page.evaluate("() => navigator.userAgent")
+        client_viewport = await page.evaluate(
+            "() => ({ width: window.innerWidth, height: window.innerHeight, dpr: window.devicePixelRatio })"
+        )
+        has_touch = await page.evaluate(
+            "() => ('ontouchstart' in window) || (navigator.maxTouchPoints > 0)"
+        )
+        touch_points = await page.evaluate("() => navigator.maxTouchPoints || 0")
+        android_restriction_detected = bool(ANDROID_RESTRICTION_TEXT.search(page_text))
+
+        # 3.3 Diagnostic inspection of verified daily fire selector
+        verified_loc = page.locator(VERIFIED_DAILY_FIRE_SELECTOR)
+        v_count = await verified_loc.count()
+        if v_count == 1:
+            v_el = verified_loc.first
+            v_vis = await v_el.is_visible()
+            v_box = await v_el.bounding_box()
+            box_desc = (
+                f"{round(v_box['width'])}x{round(v_box['height'])} at x={round(v_box['x'])}, y={round(v_box['y'])}"
+                if v_box else "no-box"
+            )
             details.append(
-                f"Mi Points balance ({POINTS_BALANCE_SELECTOR}): "
-                f"{'yes (' + before_points + ')' if before_points is not None else 'not detected'}"
+                f"Verified daily fire target '{VERIFIED_DAILY_FIRE_SELECTOR}': count=1, visible={v_vis}, box=({box_desc})"
             )
+        else:
+            details.append(f"Verified daily fire target '{VERIFIED_DAILY_FIRE_SELECTOR}': count={v_count}")
 
-            # 2. Collect client environment and mobile emulation diagnostics
-            client_ua = await page.evaluate("() => navigator.userAgent")
-            client_viewport = await page.evaluate(
-                "() => ({ width: window.innerWidth, height: window.innerHeight, dpr: window.devicePixelRatio })"
+        details.append("Emulated device: Pixel 7")
+        details.append(f"Client User-Agent: {client_ua}")
+        details.append(
+            f"Client Viewport: {client_viewport.get('width', 'unknown')}x{client_viewport.get('height', 'unknown')} (DPR: {client_viewport.get('dpr', 'unknown')})"
+        )
+        details.append(f"Touchscreen enabled: {'yes' if has_touch else 'no'} (touchPoints: {touch_points})")
+        details.append(f"Actual landed URL: {page_location}")
+        details.append(f"Android restriction message detected: {'yes' if android_restriction_detected else 'no'}")
+
+        # 3.4 Check for expired session / login redirect
+        if "/login" in urlsplit(page.url).path.lower() or LOGIN_TEXT.search(page_text[:3000]):
+            result = "LOGIN_REQUIRED"
+            details.append("Xiaomi redirected to or displayed a login-required page.")
+
+        # 3.5 Check for lingering Android visitor restriction message
+        elif android_restriction_detected:
+            result = "ANDROID_RESTRICTION_DETECTED"
+            details.append("Xiaomi page continues to display an Android visitor restriction message.")
+
+        # 3.6 Strict three-state Daily Fire inspection & fail-closed execution
+        else:
+            claim_state, target_control, state_reason = await inspect_daily_fire_state(page)
+            control = target_control
+            details.append(state_reason)
+
+            gate_result, gate_details, clicks = await dispatch_claim_gate(
+                page=page,
+                claim_state=claim_state,
+                target_control=target_control,
+                bot_mode=BOT_MODE,
+                enable_claim=ENABLE_DAILY_CLAIM,
+                selector=CLAIM_BUTTON_SELECTOR,
             )
-            has_touch = await page.evaluate(
-                "() => ('ontouchstart' in window) || (navigator.maxTouchPoints > 0)"
-            )
-            touch_points = await page.evaluate("() => navigator.maxTouchPoints || 0")
-            android_restriction_detected = bool(ANDROID_RESTRICTION_TEXT.search(page_text))
+            details.extend(gate_details)
 
-            # 3. Diagnostic inspection of verified daily fire selector
-            verified_loc = page.locator(VERIFIED_DAILY_FIRE_SELECTOR)
-            v_count = await verified_loc.count()
-            if v_count == 1:
-                v_el = verified_loc.first
-                v_vis = await v_el.is_visible()
-                v_box = await v_el.bounding_box()
-                box_desc = (
-                    f"{round(v_box['width'])}x{round(v_box['height'])} at x={round(v_box['x'])}, y={round(v_box['y'])}"
-                    if v_box else "no-box"
-                )
-                details.append(
-                    f"Verified daily fire target '{VERIFIED_DAILY_FIRE_SELECTOR}': count=1, visible={v_vis}, box=({box_desc})"
-                )
-            else:
-                details.append(f"Verified daily fire target '{VERIFIED_DAILY_FIRE_SELECTOR}': count={v_count}")
+            if gate_result == "CLICK_DISPATCHED":
+                await page.wait_for_timeout(5000)
+                after_points = await get_points_balance(page)
+                updated_text = await page.locator("body").inner_text(timeout=15000)
 
-            details.append("Emulated device: Pixel 7")
-            details.append(f"Client User-Agent: {client_ua}")
-            details.append(
-                f"Client Viewport: {client_viewport.get('width', 'unknown')}x{client_viewport.get('height', 'unknown')} (DPR: {client_viewport.get('dpr', 'unknown')})"
-            )
-            details.append(f"Touchscreen enabled: {'yes' if has_touch else 'no'} (touchPoints: {touch_points})")
-            details.append(f"Actual landed URL: {page_location}")
-            details.append(f"Android restriction message detected: {'yes' if android_restriction_detected else 'no'}")
+                post_state, _, post_reason = await inspect_daily_fire_state(page)
 
-            # 4. Check for expired session / login redirect
-            if "/login" in urlsplit(page.url).path.lower() or LOGIN_TEXT.search(page_text[:3000]):
-                result = "LOGIN_REQUIRED"
-                details.append("Xiaomi redirected to or displayed a login-required page.")
-
-            # 5. Check for lingering Android visitor restriction message
-            elif android_restriction_detected:
-                result = "ANDROID_RESTRICTION_DETECTED"
-                details.append("Xiaomi page continues to display an Android visitor restriction message.")
-
-            # 6. Strict three-state Daily Fire inspection & fail-closed execution
-            else:
-                claim_state, target_control, state_reason = await inspect_daily_fire_state(page)
-                control = target_control
-                details.append(state_reason)
-
-                gate_result, gate_details, clicks = await dispatch_claim_gate(
-                    page=page,
-                    claim_state=claim_state,
-                    target_control=target_control,
-                    bot_mode=BOT_MODE,
-                    enable_claim=ENABLE_DAILY_CLAIM,
-                    selector=CLAIM_BUTTON_SELECTOR,
-                )
-                details.extend(gate_details)
-
-                if gate_result == "CLICK_DISPATCHED":
-                    await page.wait_for_timeout(5000)
-                    after_points = await get_points_balance(page)
-                    updated_text = await page.locator("body").inner_text(timeout=15000)
-
-                    post_state, _, post_reason = await inspect_daily_fire_state(page)
-
-                    if before_points is not None and after_points is not None and int(after_points) > int(before_points):
-                        result = "DAILY_CLAIM_VERIFIED_POINTS_INCREASED"
-                        details.append(f"Points balance increased from {before_points} to {after_points}.")
-                    elif post_state == "CLAIMED":
-                        result = "DAILY_CLAIM_UI_CONFIRMED"
-                        details.append(f"Xiaomi confirmed completed check-in: {post_reason}")
-                    elif ALREADY_CLAIMED_TEXT.search(updated_text):
-                        result = "DAILY_CLAIM_UI_CONFIRMED"
-                        details.append("Xiaomi displayed a daily check-in completion state after the click.")
-                    else:
-                        result = "CLICK_NOT_VERIFIED"
-                        details.append("Click was sent, but no confirmed points increase or completion state was detected.")
+                if before_points is not None and after_points is not None and int(after_points) > int(before_points):
+                    result = "DAILY_CLAIM_VERIFIED_POINTS_INCREASED"
+                    details.append(f"Points balance increased from {before_points} to {after_points}.")
+                elif post_state == "CLAIMED":
+                    result = "DAILY_CLAIM_UI_CONFIRMED"
+                    details.append(f"Xiaomi confirmed completed check-in: {post_reason}")
+                elif ALREADY_CLAIMED_TEXT.search(updated_text):
+                    result = "DAILY_CLAIM_UI_CONFIRMED"
+                    details.append("Xiaomi displayed a daily check-in completion state after the click.")
                 else:
-                    result = gate_result
+                    result = "CLICK_NOT_VERIFIED"
+                    details.append("Click was sent, but no confirmed points increase or completion state was detected.")
+            else:
+                result = gate_result
 
-            # In non-claim/diagnostic mode or on failure/uncertainty, collect candidate elements to aid selector configuration
-            if BOT_MODE != "claim" or result in {"DAILY_FIRE_CONTROL_NOT_CONFIRMED", "AMBIGUOUS_SELECTOR", "CLAIM_STATE_UNCERTAIN"}:
-                candidate_elements = await inspect_candidate_elements(page)
+        # In non-claim/diagnostic mode or on failure/uncertainty, collect candidate elements to aid selector configuration
+        if BOT_MODE != "claim" or result in {"DAILY_FIRE_CONTROL_NOT_CONFIRMED", "AMBIGUOUS_SELECTOR", "CLAIM_STATE_UNCERTAIN"}:
+            candidate_elements = await inspect_candidate_elements(page)
 
-            await page.screenshot(path=str(screenshot_path), full_page=True)
-
-        except Exception as exc:
-            result = "ERROR"
-            safe_err = sanitize_message(str(exc))
-            details.append(f"{type(exc).__name__}: {safe_err}")
+        if page:
             try:
                 await page.screenshot(path=str(screenshot_path), full_page=True)
             except Exception:
                 pass
-        finally:
-            # Diagnostics exclude cookies, tokens and credentials
-            report = [
-                f"result={result}",
-                f"target={TARGET_URL}",
-                f"landed_location={page_location}",
-                f"mode={BOT_MODE}",
-                f"enable_daily_claim={ENABLE_DAILY_CLAIM}",
-                f"selector_configured={'yes' if CLAIM_BUTTON_SELECTOR else 'no'}",
-                f"points_balance_selector={POINTS_BALANCE_SELECTOR}",
-                f"verified_fire_selector={VERIFIED_DAILY_FIRE_SELECTOR}",
-                f"verified_fire_count={v_count if 'v_count' in locals() else 'untested'}",
-                "emulated_device=Pixel 7",
-                f"client_user_agent={client_ua}",
-                f"client_viewport={client_viewport.get('width', 'unknown')}x{client_viewport.get('height', 'unknown')}",
-                f"touchscreen_enabled={'yes' if has_touch else 'no'} (points={touch_points})",
-                f"android_restriction_detected={'yes' if android_restriction_detected else 'no'}",
-                f"daily_fire_control_present={'yes' if (control is not None) else 'no'}",
-                f"daily_fire_state={claim_state}",
-                f"before_points={before_points}",
-                f"after_points={after_points}",
-                "streak_bonus=handled_by_xiaomi_site_no_extra_bot_action",
-                *details,
-            ]
-            if candidate_elements:
-                report.append("\n--- Candidate Interactive Elements (Diagnostic) ---")
-                report.append(json.dumps(candidate_elements, indent=2))
 
+    except Exception as exc:
+        result = "ERROR"
+        safe_err = sanitize_message(str(exc))
+        details.append(f"{type(exc).__name__}: {safe_err}")
+        if page:
+            try:
+                await page.screenshot(path=str(screenshot_path), full_page=True)
+            except Exception:
+                pass
+
+    finally:
+        # Diagnostics exclude cookies, tokens and credentials
+        report = [
+            f"result={result}",
+            f"target={TARGET_URL}",
+            f"landed_location={page_location}",
+            f"mode={BOT_MODE}",
+            f"enable_daily_claim={ENABLE_DAILY_CLAIM}",
+            f"selector_configured={'yes' if CLAIM_BUTTON_SELECTOR else 'no'}",
+            f"points_balance_selector={POINTS_BALANCE_SELECTOR}",
+            f"verified_fire_selector={VERIFIED_DAILY_FIRE_SELECTOR}",
+            f"verified_fire_count={v_count if 'v_count' in locals() else 'untested'}",
+            "emulated_device=Pixel 7",
+            f"client_user_agent={client_ua}",
+            f"client_viewport={client_viewport.get('width', 'unknown')}x{client_viewport.get('height', 'unknown')}",
+            f"touchscreen_enabled={'yes' if has_touch else 'no'} (points={touch_points})",
+            f"android_restriction_detected={'yes' if android_restriction_detected else 'no'}",
+            f"daily_fire_control_present={'yes' if (control is not None) else 'no'}",
+            f"daily_fire_state={claim_state}",
+            f"before_points={before_points}",
+            f"after_points={after_points}",
+            "streak_bonus=handled_by_xiaomi_site_no_extra_bot_action",
+            *details,
+        ]
+        if candidate_elements:
+            report.append("\n--- Candidate Interactive Elements (Diagnostic) ---")
+            report.append(json.dumps(candidate_elements, indent=2))
+
+        try:
             (ARTIFACTS / "diagnostic.txt").write_text("\n".join(report), encoding="utf-8")
-            await context.close()
-            await browser.close()
+        except Exception:
+            pass
+
+        # Safe independent teardown in reverse dependency order
+        if context:
+            try:
+                await context.close()
+            except Exception as close_exc:
+                safe_close_err = sanitize_message(str(close_exc))
+                print(f"Safe teardown: context.close() warning: {type(close_exc).__name__}: {safe_close_err}")
+
+        if browser:
+            try:
+                await browser.close()
+            except Exception as close_exc:
+                safe_close_err = sanitize_message(str(close_exc))
+                print(f"Safe teardown: browser.close() warning: {type(close_exc).__name__}: {safe_close_err}")
+
+        if playwright:
+            try:
+                await playwright.stop()
+            except Exception as close_exc:
+                safe_close_err = sanitize_message(str(close_exc))
+                print(f"Safe teardown: playwright.stop() warning: {type(close_exc).__name__}: {safe_close_err}")
 
     summary = (
         f"Xiaomi Daily Fire Check-in: {result}\n"
@@ -702,6 +791,7 @@ async def main():
     await send_telegram(summary)
 
     # Fail the workflow on errors, uncertain state, or unresolved selector issues
+    exit_code = 0
     if result in {
         "ERROR",
         "LOGIN_REQUIRED",
@@ -712,7 +802,11 @@ async def main():
         "CLAIM_STATE_UNCERTAIN",
         "UNVERIFIED_SELECTOR_REJECTED",
     }:
-        sys.exit(1)
+        exit_code = 1
+
+    if exit_on_finish and exit_code != 0:
+        sys.exit(exit_code)
+    return exit_code
 
 
 if __name__ == "__main__":

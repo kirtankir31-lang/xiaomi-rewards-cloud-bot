@@ -43,6 +43,7 @@ jobs:
           python -m playwright install --with-deps chromium
 
       - name: Run daily fire-toggle check
+        id: run_bot
         env:
           ENABLE_DAILY_CLAIM: ${{ vars.ENABLE_DAILY_CLAIM }}
           CLAIM_BUTTON_SELECTOR: ${{ vars.CLAIM_BUTTON_SELECTOR }}
@@ -51,6 +52,40 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           BOT_MODE: ${{ github.event_name == 'schedule' && 'diagnostic' || inputs.mode }}
         run: python claim.py
+
+      - name: Fallback Telegram notification on setup failure
+        if: failure() && steps.run_bot.outcome == 'skipped'
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          python3 -c '
+          import os, urllib.request, urllib.parse
+
+          token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+          chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+          if not token or not chat_id:
+              print("Telegram not configured; skipping fallback notification.")
+              exit(0)
+
+          message = (
+              "Xiaomi Daily Fire Check-in: RUNNER_SETUP_FAILURE\n"
+              "A failure occurred in the runner environment before the claim script could execute.\n"
+              "Workflow: ${{ github.workflow }}\n"
+              "Run URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          )
+          url = f"https://api.telegram.org/bot{token}/sendMessage"
+          data = urllib.parse.urlencode({"chat_id": chat_id, "text": message}).encode()
+          req = urllib.request.Request(url, data=data, method="POST")
+          try:
+              with urllib.request.urlopen(req, timeout=15) as resp:
+                  if resp.status == 200:
+                      print("Fallback Telegram notification sent.")
+                  else:
+                      print(f"Fallback Telegram returned HTTP {resp.status}")
+          except Exception as exc:
+              print(f"Fallback Telegram notification failed: {type(exc).__name__}")
+          ' || true
 
       - name: Upload diagnostics (no cookies or storage state)
         if: always()

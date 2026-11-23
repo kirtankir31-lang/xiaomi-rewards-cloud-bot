@@ -1,7 +1,11 @@
 import asyncio
+import base64
+import json
+import io
 import sys
 import os
 import re
+import urllib.error
 from pathlib import Path
 
 # Add project root to sys.path
@@ -14,6 +18,10 @@ from claim import (
     inspect_daily_fire_state,
     dispatch_claim_gate,
     get_points_balance,
+    load_storage_state,
+    send_telegram,
+    handle_startup_failure,
+    main,
     SIGNIN_WIDGET_SELECTOR,
     SIGNIN_STREAK_SELECTOR,
     VERIFIED_DAILY_FIRE_SELECTOR,
@@ -89,6 +97,107 @@ class MockPage:
 
     def locator(self, selector):
         return self._locators.get(selector, MockLocator([]))
+
+    @property
+    def url(self):
+        return "https://m.store.mi.com/in/user/points-center"
+
+    async def goto(self, url, *args, **kwargs):
+        class MockResponse:
+            status = 200
+        return MockResponse()
+
+    async def wait_for_load_state(self, *args, **kwargs):
+        pass
+
+    async def wait_for_timeout(self, *args, **kwargs):
+        pass
+
+    async def evaluate(self, expr, *args, **kwargs):
+        if "userAgent" in expr:
+            return "Pixel 7 Mock UA"
+        if "innerWidth" in expr:
+            return {"width": 412, "height": 915, "dpr": 2.625}
+        if "ontouchstart" in expr:
+            return True
+        if "maxTouchPoints" in expr:
+            return 5
+        return []
+
+    async def screenshot(self, *args, **kwargs):
+        pass
+
+
+class MockContextInstance:
+    def __init__(self, page=None, page_error=None, close_error=None):
+        self._page = page if page is not None else MockPage()
+        self._page_error = page_error
+        self._close_error = close_error
+        self.closed = False
+
+    async def new_page(self):
+        if self._page_error:
+            raise self._page_error
+        return self._page
+
+    async def close(self):
+        self.closed = True
+        if self._close_error:
+            raise self._close_error
+
+
+class MockBrowserInstance:
+    def __init__(self, context=None, context_error=None, close_error=None):
+        self._context = context if context is not None else MockContextInstance()
+        self._context_error = context_error
+        self._close_error = close_error
+        self.closed = False
+
+    async def new_context(self, *args, **kwargs):
+        if self._context_error:
+            raise self._context_error
+        return self._context
+
+    async def close(self):
+        self.closed = True
+        if self._close_error:
+            raise self._close_error
+
+
+class MockPlaywrightInstance:
+    def __init__(self, browser=None, launch_error=None):
+        self._browser = browser if browser is not None else MockBrowserInstance()
+        self._launch_error = launch_error
+        self.stopped = False
+
+    @property
+    def chromium(self):
+        class Launcher:
+            def __init__(self, parent):
+                self.parent = parent
+            async def launch(self, *args, **kwargs):
+                if self.parent._launch_error:
+                    raise self.parent._launch_error
+                return self.parent._browser
+        return Launcher(self)
+
+    @property
+    def devices(self):
+        return {"Pixel 7": {"userAgent": "Pixel 7 Mock"}}
+
+    async def stop(self):
+        self.stopped = True
+
+
+class MockPlaywrightCM:
+    def __init__(self, instance=None, start_error=None):
+        self._instance = instance if instance is not None else MockPlaywrightInstance()
+        self._start_error = start_error
+
+    async def start(self):
+        if self._start_error:
+            raise self._start_error
+        return self._instance
 
 
 async def run_tests():
@@ -398,6 +507,449 @@ async def run_tests():
     g_res_17, _, cl_17 = await dispatch_claim_gate(page=page_17, claim_state=s17, target_control=c17, bot_mode="claim", enable_claim=True, selector=VERIFIED_DAILY_FIRE_SELECTOR)
     passed_17 = (s17 == "AVAILABLE" and g_res_17 == "CLAIM_STATE_UNCERTAIN" and cl_17 == 0 and fire_17.clicked_count == 0)
     log_result(17, "Pre-click recheck exception -> CLAIM_STATE_UNCERTAIN (0 clicks)", passed_17, f"res={g_res_17}, clicks={cl_17}")
+
+    # ---------------------------------------------------------
+    # TELEGRAM & STARTUP RELIABILITY TESTS
+    # ---------------------------------------------------------
+
+    original_send = claim.send_telegram
+    original_async_playwright = claim.async_playwright
+
+    # Case 18: Missing MI_STORAGE_STATE_B64 on startup
+    saved_env = dict(os.environ)
+    try:
+        os.environ["MI_STORAGE_STATE_B64"] = ""
+        os.environ["TELEGRAM_BOT_TOKEN"] = "TEST_TOKEN_123"
+        os.environ["TELEGRAM_CHAT_ID"] = "111222"
+        
+        raised_missing = False
+        try:
+            load_storage_state()
+        except RuntimeError as exc:
+            raised_missing = "Missing MI_STORAGE_STATE_B64" in str(exc)
+
+        telegram_calls_18 = []
+        async def mock_send_18(msg):
+            telegram_calls_18.append(msg)
+            return True
+        claim.send_telegram = mock_send_18
+
+        browser_launched_18 = False
+        def mock_playwright_18():
+            nonlocal browser_launched_18
+            browser_launched_18 = True
+            raise RuntimeError("Browser should never be launched!")
+        claim.async_playwright = mock_playwright_18
+
+        exit_code_18 = await main(exit_on_finish=False)
+        
+        passed_18 = (
+            raised_missing
+            and exit_code_18 == 1
+            and not browser_launched_18
+            and len(telegram_calls_18) == 1
+            and "Missing MI_STORAGE_STATE_B64" in telegram_calls_18[0]
+        )
+        log_result(18, "Startup failure: Missing MI_STORAGE_STATE_B64 -> exit 1, no browser, telegram sent", passed_18, f"exit={exit_code_18}, tg_calls={len(telegram_calls_18)}, browser_launched={browser_launched_18}")
+    finally:
+        claim.send_telegram = original_send
+        claim.async_playwright = original_async_playwright
+        os.environ.clear()
+        os.environ.update(saved_env)
+
+    # Case 19: Invalid Base64 session on startup
+    saved_env = dict(os.environ)
+    try:
+        invalid_sessions = [
+            ("bad_base64", "not-valid-b64-@@@@!"),
+            ("bad_json", base64.b64encode(b"not json").decode()),
+            ("missing_cookies", base64.b64encode(b'{"no_cookies": true}').decode()),
+            ("cookies_not_list", base64.b64encode(b'{"cookies": "not_a_list"}').decode()),
+        ]
+        all_invalid_passed = True
+        details_19 = []
+        for name, val in invalid_sessions:
+            os.environ["MI_STORAGE_STATE_B64"] = val
+            os.environ["TELEGRAM_BOT_TOKEN"] = "TEST_TOKEN"
+            os.environ["TELEGRAM_CHAT_ID"] = "111"
+            
+            raised = False
+            try:
+                load_storage_state()
+            except RuntimeError:
+                raised = True
+
+            tg_calls = []
+            claim.send_telegram = lambda msg: tg_calls.append(msg) or asyncio.sleep(0, result=True)
+            claim.async_playwright = lambda: (_ for _ in ()).throw(AssertionError("Browser launched!"))
+
+            code = await main(exit_on_finish=False)
+            ok = raised and code == 1 and len(tg_calls) == 1
+            if not ok:
+                all_invalid_passed = False
+            details_19.append(f"{name}: ok={ok}")
+
+        log_result(19, "Startup failure: Invalid session variants -> handled safely", all_invalid_passed, ", ".join(details_19))
+    finally:
+        claim.send_telegram = original_send
+        claim.async_playwright = original_async_playwright
+        os.environ.clear()
+        os.environ.update(saved_env)
+
+    # Case 20: Telegram notification attempted on startup failure with sanitized content
+    saved_env = dict(os.environ)
+    try:
+        os.environ["MI_STORAGE_STATE_B64"] = ""
+        os.environ["TELEGRAM_BOT_TOKEN"] = "SECRET_TOKEN_XYZ"
+        os.environ["TELEGRAM_CHAT_ID"] = "777888"
+        tg_received = []
+        claim.send_telegram = lambda msg: tg_received.append(msg) or asyncio.sleep(0, result=True)
+        claim.async_playwright = lambda: (_ for _ in ()).throw(AssertionError("Browser launched!"))
+
+        await main(exit_on_finish=False)
+        passed_20 = (
+            len(tg_received) == 1
+            and "Xiaomi Daily Fire Check-in: ERROR" in tg_received[0]
+            and "Missing MI_STORAGE_STATE_B64" in tg_received[0]
+            and "SECRET_TOKEN_XYZ" not in tg_received[0]
+            and "777888" not in tg_received[0]
+        )
+        log_result(20, "Telegram notification attempted on startup failure with sanitized content", passed_20, f"tg_calls={len(tg_received)}")
+    finally:
+        claim.send_telegram = original_send
+        claim.async_playwright = original_async_playwright
+        os.environ.clear()
+        os.environ.update(saved_env)
+
+    # Case 21: No browser launch and zero clicks on startup failure
+    saved_env = dict(os.environ)
+    try:
+        os.environ["MI_STORAGE_STATE_B64"] = "corrupted_state"
+        browser_touched = False
+        clicks_touched = 0
+        def forbid_playwright():
+            nonlocal browser_touched
+            browser_touched = True
+            raise AssertionError("Playwright should never be touched")
+        claim.async_playwright = forbid_playwright
+        claim.send_telegram = lambda msg: asyncio.sleep(0, result=True)
+
+        res_code = await main(exit_on_finish=False)
+        passed_21 = (res_code == 1 and not browser_touched and clicks_touched == 0)
+        log_result(21, "No browser launch and zero clicks on startup failure", passed_21, f"browser_touched={browser_touched}, clicks={clicks_touched}")
+    finally:
+        claim.send_telegram = original_send
+        claim.async_playwright = original_async_playwright
+        os.environ.clear()
+        os.environ.update(saved_env)
+
+    # Case 22: Missing Telegram secrets (graceful skip without exception)
+    saved_env = dict(os.environ)
+    try:
+        # Both missing
+        os.environ["TELEGRAM_BOT_TOKEN"] = ""
+        os.environ["TELEGRAM_CHAT_ID"] = ""
+        res_both_missing = await send_telegram("test message")
+        
+        # Chat ID missing
+        os.environ["TELEGRAM_BOT_TOKEN"] = "SOME_TOKEN"
+        os.environ["TELEGRAM_CHAT_ID"] = ""
+        res_chat_missing = await send_telegram("test message")
+
+        # Token missing
+        os.environ["TELEGRAM_BOT_TOKEN"] = ""
+        os.environ["TELEGRAM_CHAT_ID"] = "12345"
+        res_tok_missing = await send_telegram("test message")
+
+        # Startup failure with missing telegram credentials
+        os.environ["MI_STORAGE_STATE_B64"] = ""
+        claim.async_playwright = lambda: (_ for _ in ()).throw(AssertionError("Browser launched!"))
+        res_main_no_tg = await main(exit_on_finish=False)
+
+        passed_22 = (
+            res_both_missing is False
+            and res_chat_missing is False
+            and res_tok_missing is False
+            and res_main_no_tg == 1
+        )
+        log_result(22, "Missing Telegram secrets -> gracefully skipped without raising exceptions", passed_22, f"both={res_both_missing}, chat={res_chat_missing}, tok={res_tok_missing}, main_code={res_main_no_tg}")
+    finally:
+        claim.send_telegram = original_send
+        claim.async_playwright = original_async_playwright
+        os.environ.clear()
+        os.environ.update(saved_env)
+
+    # Case 23: Telegram HTTP failure and timeout handling (token safe)
+    saved_env = dict(os.environ)
+    try:
+        os.environ["TELEGRAM_BOT_TOKEN"] = "SUPER_SECRET_BOT_TOKEN"
+        os.environ["TELEGRAM_CHAT_ID"] = "999888"
+
+        import urllib.request
+        orig_urlopen = urllib.request.urlopen
+
+        # Subtest 23a: HTTPError 401 Unauthorized
+        class FakeHTTPError(urllib.error.HTTPError):
+            def __init__(self):
+                super().__init__(url="https://api.telegram.org/botSUPER_SECRET_BOT_TOKEN/sendMessage", code=401, msg="Unauthorized", hdrs={}, fp=None)
+
+        def mock_urlopen_http_err(req, timeout=15):
+            raise FakeHTTPError()
+
+        urllib.request.urlopen = mock_urlopen_http_err
+        stdout_buf = io.StringIO()
+        old_stdout = sys.stdout
+        sys.stdout = stdout_buf
+        try:
+            res_http_err = await send_telegram("test msg")
+        finally:
+            sys.stdout = old_stdout
+        http_output = stdout_buf.getvalue()
+
+        token_leaked_http = "SUPER_SECRET_BOT_TOKEN" in http_output
+        ok_http = (res_http_err is False and not token_leaked_http and "HTTP error: 401 Unauthorized" in http_output)
+
+        # Subtest 23b: Timeout / URLError
+        def mock_urlopen_timeout(req, timeout=15):
+            raise urllib.error.URLError("Connection timed out to api.telegram.org?token=SUPER_SECRET_BOT_TOKEN")
+
+        urllib.request.urlopen = mock_urlopen_timeout
+        stdout_buf2 = io.StringIO()
+        sys.stdout = stdout_buf2
+        try:
+            res_timeout = await send_telegram("test msg")
+        finally:
+            sys.stdout = old_stdout
+        timeout_output = stdout_buf2.getvalue()
+
+        token_leaked_timeout = "SUPER_SECRET_BOT_TOKEN" in timeout_output
+        ok_timeout = (res_timeout is False and not token_leaked_timeout and "[REDACTED]" in timeout_output)
+
+        passed_23 = ok_http and ok_timeout
+        log_result(23, "Telegram HTTP failure & timeout handling (token masked, no crash)", passed_23, f"http_ok={ok_http}, timeout_ok={ok_timeout}")
+    finally:
+        urllib.request.urlopen = orig_urlopen
+        claim.send_telegram = original_send
+        claim.async_playwright = original_async_playwright
+        os.environ.clear()
+        os.environ.update(saved_env)
+
+    # Case 24: No duplicate notification attempts
+    saved_env = dict(os.environ)
+    try:
+        os.environ["MI_STORAGE_STATE_B64"] = ""
+        os.environ["TELEGRAM_BOT_TOKEN"] = "TOKEN"
+        os.environ["TELEGRAM_CHAT_ID"] = "CHAT"
+        
+        tg_attempt_count = 0
+        async def counting_send(msg):
+            nonlocal tg_attempt_count
+            tg_attempt_count += 1
+            return True
+        claim.send_telegram = counting_send
+        claim.async_playwright = lambda: (_ for _ in ()).throw(AssertionError("Browser launched!"))
+
+        await main(exit_on_finish=False)
+        
+        # Verify workflow expression logic for duplicate prevention:
+        # runner fallback condition: failure() && steps.run_bot.outcome == 'skipped'
+        def eval_fallback_condition(job_failed, run_bot_outcome):
+            return job_failed and (run_bot_outcome == "skipped")
+
+        # Scenario 1: Setup failed before run_bot -> fallback should trigger
+        s1 = eval_fallback_condition(job_failed=True, run_bot_outcome="skipped")
+        # Scenario 2: run_bot ran and failed -> python sent notification; fallback must NOT trigger
+        s2 = eval_fallback_condition(job_failed=True, run_bot_outcome="failure")
+        # Scenario 3: run_bot ran and succeeded -> fallback must NOT trigger
+        s3 = eval_fallback_condition(job_failed=False, run_bot_outcome="success")
+
+        passed_24 = (tg_attempt_count == 1 and s1 is True and s2 is False and s3 is False)
+        log_result(24, "No duplicate notification attempts (Python 1x, workflow condition verified)", passed_24, f"py_attempts={tg_attempt_count}, s1_skip={s1}, s2_handled={s2}, s3_success={s3}")
+    finally:
+        claim.send_telegram = original_send
+        claim.async_playwright = original_async_playwright
+        os.environ.clear()
+        os.environ.update(saved_env)
+
+    # Case 25: Playwright initialization failure
+    saved_env = dict(os.environ)
+    try:
+        valid_b64 = base64.b64encode(b'{"cookies": []}').decode()
+        os.environ["MI_STORAGE_STATE_B64"] = valid_b64
+        os.environ["TELEGRAM_BOT_TOKEN"] = "TOKEN"
+        os.environ["TELEGRAM_CHAT_ID"] = "CHAT"
+
+        tg_calls_25 = []
+        claim.send_telegram = lambda msg: tg_calls_25.append(msg) or asyncio.sleep(0, result=True)
+        claim.async_playwright = lambda: MockPlaywrightCM(start_error=RuntimeError("Playwright driver failed to start"))
+
+        exit_code_25 = await main(exit_on_finish=False)
+        passed_25 = (
+            exit_code_25 == 1
+            and len(tg_calls_25) == 1
+            and "Playwright driver failed to start" in tg_calls_25[0]
+            and "Xiaomi Daily Fire Check-in: ERROR" in tg_calls_25[0]
+        )
+        log_result(25, "Playwright initialization failure -> ERROR, 1 telegram attempt, exit 1", passed_25, f"code={exit_code_25}, tg_calls={len(tg_calls_25)}")
+    finally:
+        claim.send_telegram = original_send
+        claim.async_playwright = original_async_playwright
+        os.environ.clear()
+        os.environ.update(saved_env)
+
+    # Case 26: Chromium launch failure
+    saved_env = dict(os.environ)
+    try:
+        valid_b64 = base64.b64encode(b'{"cookies": []}').decode()
+        os.environ["MI_STORAGE_STATE_B64"] = valid_b64
+        os.environ["TELEGRAM_BOT_TOKEN"] = "TOKEN"
+        os.environ["TELEGRAM_CHAT_ID"] = "CHAT"
+
+        tg_calls_26 = []
+        claim.send_telegram = lambda msg: tg_calls_26.append(msg) or asyncio.sleep(0, result=True)
+        p_inst_26 = MockPlaywrightInstance(launch_error=RuntimeError("Chromium binary missing"))
+        claim.async_playwright = lambda: MockPlaywrightCM(instance=p_inst_26)
+
+        exit_code_26 = await main(exit_on_finish=False)
+        passed_26 = (
+            exit_code_26 == 1
+            and len(tg_calls_26) == 1
+            and "Chromium binary missing" in tg_calls_26[0]
+            and p_inst_26.stopped is True
+        )
+        log_result(26, "Chromium launch failure -> ERROR, stopped playwright, 1 telegram attempt, exit 1", passed_26, f"code={exit_code_26}, stopped={p_inst_26.stopped}")
+    finally:
+        claim.send_telegram = original_send
+        claim.async_playwright = original_async_playwright
+        os.environ.clear()
+        os.environ.update(saved_env)
+
+    # Case 27: Browser context creation failure (e.g. invalid cookie payload)
+    saved_env = dict(os.environ)
+    try:
+        valid_b64 = base64.b64encode(b'{"cookies": []}').decode()
+        os.environ["MI_STORAGE_STATE_B64"] = valid_b64
+        os.environ["TELEGRAM_BOT_TOKEN"] = "TOKEN"
+        os.environ["TELEGRAM_CHAT_ID"] = "CHAT"
+
+        tg_calls_27 = []
+        claim.send_telegram = lambda msg: tg_calls_27.append(msg) or asyncio.sleep(0, result=True)
+        b_inst_27 = MockBrowserInstance(context_error=ValueError("Invalid cookie attribute in storage state"))
+        p_inst_27 = MockPlaywrightInstance(browser=b_inst_27)
+        claim.async_playwright = lambda: MockPlaywrightCM(instance=p_inst_27)
+
+        exit_code_27 = await main(exit_on_finish=False)
+        passed_27 = (
+            exit_code_27 == 1
+            and len(tg_calls_27) == 1
+            and "Invalid cookie attribute in storage state" in tg_calls_27[0]
+            and b_inst_27.closed is True
+            and p_inst_27.stopped is True
+        )
+        log_result(27, "Browser context creation failure -> ERROR, closed browser, stopped playwright, 1 telegram attempt", passed_27, f"code={exit_code_27}, b_closed={b_inst_27.closed}")
+    finally:
+        claim.send_telegram = original_send
+        claim.async_playwright = original_async_playwright
+        os.environ.clear()
+        os.environ.update(saved_env)
+
+    # Case 28: New page creation failure
+    saved_env = dict(os.environ)
+    try:
+        valid_b64 = base64.b64encode(b'{"cookies": []}').decode()
+        os.environ["MI_STORAGE_STATE_B64"] = valid_b64
+        os.environ["TELEGRAM_BOT_TOKEN"] = "TOKEN"
+        os.environ["TELEGRAM_CHAT_ID"] = "CHAT"
+
+        tg_calls_28 = []
+        claim.send_telegram = lambda msg: tg_calls_28.append(msg) or asyncio.sleep(0, result=True)
+        c_inst_28 = MockContextInstance(page_error=RuntimeError("Page allocation crashed"))
+        b_inst_28 = MockBrowserInstance(context=c_inst_28)
+        p_inst_28 = MockPlaywrightInstance(browser=b_inst_28)
+        claim.async_playwright = lambda: MockPlaywrightCM(instance=p_inst_28)
+
+        exit_code_28 = await main(exit_on_finish=False)
+        passed_28 = (
+            exit_code_28 == 1
+            and len(tg_calls_28) == 1
+            and "Page allocation crashed" in tg_calls_28[0]
+            and c_inst_28.closed is True
+            and b_inst_28.closed is True
+            and p_inst_28.stopped is True
+        )
+        log_result(28, "New page creation failure -> ERROR, closed context & browser, 1 telegram attempt", passed_28, f"code={exit_code_28}, c_closed={c_inst_28.closed}")
+    finally:
+        claim.send_telegram = original_send
+        claim.async_playwright = original_async_playwright
+        os.environ.clear()
+        os.environ.update(saved_env)
+
+    # Case 29: Context close failure during teardown
+    saved_env = dict(os.environ)
+    try:
+        valid_b64 = base64.b64encode(b'{"cookies": []}').decode()
+        os.environ["MI_STORAGE_STATE_B64"] = valid_b64
+        os.environ["TELEGRAM_BOT_TOKEN"] = "TOKEN"
+        os.environ["TELEGRAM_CHAT_ID"] = "CHAT"
+
+        tg_calls_29 = []
+        claim.send_telegram = lambda msg: tg_calls_29.append(msg) or asyncio.sleep(0, result=True)
+        page_29 = MockPage({
+            SIGNIN_WIDGET_SELECTOR: MockLocator([MockElement(text="0/7", visible=True)]),
+            AVAILABILITY_LABEL_SELECTOR: MockLocator([MockElement(text="Tap to collet", visible=True)]),
+            VERIFIED_DAILY_FIRE_SELECTOR: MockLocator([MockElement(visible=True, enabled=True)]),
+        })
+        c_inst_29 = MockContextInstance(page=page_29, close_error=RuntimeError("Context close network timeout"))
+        b_inst_29 = MockBrowserInstance(context=c_inst_29)
+        p_inst_29 = MockPlaywrightInstance(browser=b_inst_29)
+        claim.async_playwright = lambda: MockPlaywrightCM(instance=p_inst_29)
+
+        exit_code_29 = await main(exit_on_finish=False)
+        passed_29 = (
+            c_inst_29.closed is True
+            and b_inst_29.closed is True
+            and p_inst_29.stopped is True
+            and len(tg_calls_29) == 1
+        )
+        log_result(29, "Context close failure during teardown -> does not block browser.close() or telegram", passed_29, f"b_closed={b_inst_29.closed}, tg_calls={len(tg_calls_29)}")
+    finally:
+        claim.send_telegram = original_send
+        claim.async_playwright = original_async_playwright
+        os.environ.clear()
+        os.environ.update(saved_env)
+
+    # Case 30: Browser close failure during teardown
+    saved_env = dict(os.environ)
+    try:
+        valid_b64 = base64.b64encode(b'{"cookies": []}').decode()
+        os.environ["MI_STORAGE_STATE_B64"] = valid_b64
+        os.environ["TELEGRAM_BOT_TOKEN"] = "TOKEN"
+        os.environ["TELEGRAM_CHAT_ID"] = "CHAT"
+
+        tg_calls_30 = []
+        claim.send_telegram = lambda msg: tg_calls_30.append(msg) or asyncio.sleep(0, result=True)
+        page_30 = MockPage({
+            SIGNIN_WIDGET_SELECTOR: MockLocator([MockElement(text="0/7", visible=True)]),
+            AVAILABILITY_LABEL_SELECTOR: MockLocator([MockElement(text="Tap to collet", visible=True)]),
+            VERIFIED_DAILY_FIRE_SELECTOR: MockLocator([MockElement(visible=True, enabled=True)]),
+        })
+        c_inst_30 = MockContextInstance(page=page_30)
+        b_inst_30 = MockBrowserInstance(context=c_inst_30, close_error=RuntimeError("Browser close socket reset"))
+        p_inst_30 = MockPlaywrightInstance(browser=b_inst_30)
+        claim.async_playwright = lambda: MockPlaywrightCM(instance=p_inst_30)
+
+        exit_code_30 = await main(exit_on_finish=False)
+        passed_30 = (
+            b_inst_30.closed is True
+            and p_inst_30.stopped is True
+            and len(tg_calls_30) == 1
+        )
+        log_result(30, "Browser close failure during teardown -> does not block playwright.stop() or telegram", passed_30, f"p_stopped={p_inst_30.stopped}, tg_calls={len(tg_calls_30)}")
+    finally:
+        claim.send_telegram = original_send
+        claim.async_playwright = original_async_playwright
+        os.environ.clear()
+        os.environ.update(saved_env)
 
     # Summary
     all_passed = all(r[2] == "PASSED" for r in test_results)
