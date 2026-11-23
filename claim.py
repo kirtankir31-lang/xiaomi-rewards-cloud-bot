@@ -24,12 +24,21 @@ BOT_MODE = os.getenv("BOT_MODE", "diagnostic").strip().lower()
 
 # Forensically verified DOM selectors for Xiaomi India Points Center
 SIGNIN_WIDGET_SELECTOR = ".points-center__signin"
+SIGNIN_STREAK_SELECTOR = ".points-center__signin-num-value"
 VERIFIED_DAILY_FIRE_SELECTOR = ".points-center__signin .points-center__signin-btn"
 AVAILABILITY_LABEL_SELECTOR = ".points-center__signin-hand-text"
 POINTS_BALANCE_SELECTOR = ".points-center__coin"
+POINTS_CURRENT_SELECTOR = ".points-center__coin-current"
+POINTS_ACTIVE_SELECTOR = ".points-center__coin-active"
 
 # Match the single daily fire/check-in action availability label.
 AVAILABLE_ACTION_TEXT = re.compile(r"^tap\s*to\s*col(?:lect|let)$", re.IGNORECASE)
+
+# Match verified streak progress values for completed state (1/7 through 7/7)
+COMPLETED_STREAK_PATTERN = re.compile(r"^[1-7]\s*/\s*7$")
+
+# Match valid streak progress values for available state (0/7 through 7/7)
+VALID_STREAK_PATTERN = re.compile(r"^[0-7]\s*/\s*7$")
 
 # Positive completion evidence inside the sign-in widget or page
 ALREADY_CLAIMED_TEXT = re.compile(
@@ -81,14 +90,22 @@ def load_storage_state():
 
 async def get_points_balance(page):
     """
-    Extract the user's primary Mi Points balance from the dedicated wallet DOM locator (.points-center__coin).
+    Extract the user's primary Mi Points balance from the dedicated wallet DOM locator
+    (.points-center__coin-current or .points-center__coin).
     Avoids matching promotional task text (e.g., '1 Mi Points' on shopping cards)
     or streak progress counters (e.g., '0/7').
     """
     try:
+        current_locator = page.locator(POINTS_CURRENT_SELECTOR)
+        if await current_locator.count() == 1:
+            raw_text = (await current_locator.first.inner_text()).strip()
+            match = re.search(r"(\d[\d,]*)", raw_text)
+            if match:
+                return match.group(1).replace(",", "")
+
         coin_locator = page.locator(POINTS_BALANCE_SELECTOR)
         if await coin_locator.count() == 1:
-            raw_text = (await coin_locator.inner_text()).strip()
+            raw_text = (await coin_locator.first.inner_text()).strip()
             match = re.search(r"(\d[\d,]*)", raw_text)
             if match:
                 return match.group(1).replace(",", "")
@@ -165,16 +182,23 @@ async def inspect_daily_fire_state(page):
 
     States:
     - AVAILABLE:
-        1. Sign-in widget exists uniquely and is visible.
-        2. Availability label exists uniquely, is visible, and normalized text positively
+        1. Points Center wallet evidence (.points-center__coin or .points-center__coin-current)
+           exists uniquely and is visible.
+        2. Sign-in widget (.points-center__signin) exists uniquely and is visible.
+        3. Availability label exists uniquely, is visible, and normalized text positively
            matches 'Tap to collet' or 'Tap to collect'.
-        3. Fire target exists uniquely, is visible, and is enabled.
+        4. Fire target exists uniquely, is visible, and is enabled.
+        5. No contradictory completed streak (e.g. not 1/7 through 7/7).
     - CLAIMED:
-        Positive completion evidence is detected inside the sign-in widget.
-        (Completion is NEVER inferred merely because the availability label is missing).
+        1. Points Center wallet evidence exists uniquely and is visible.
+        2. Sign-in widget exists uniquely and is visible.
+        3. Streak progress element (.points-center__signin-num-value) exists uniquely,
+           is visible, and normalized text matches '1/7' through '7/7'.
+        4. Fire target (.points-center__signin .points-center__signin-btn) is absent (count == 0).
+        5. Availability label (.points-center__signin-hand-text) is absent (count == 0).
     - UNKNOWN:
-        Missing, empty, or unexpected label text; missing/ambiguous widget or fire target;
-        hidden/disabled target; timeout or any exception during DOM inspection.
+        Any incomplete, contradictory, ambiguous, or unexpected DOM state.
+        Timeout or any exception during DOM inspection.
         Never permits a click.
 
     Returns:
@@ -182,7 +206,7 @@ async def inspect_daily_fire_state(page):
         state is strictly: 'AVAILABLE', 'CLAIMED', or 'UNKNOWN'
     """
     try:
-        # 1. Widget verification
+        # 1. Sign-in widget verification
         widget_locator = page.locator(SIGNIN_WIDGET_SELECTOR)
         widget_count = await widget_locator.count()
         if widget_count != 1:
@@ -199,82 +223,118 @@ async def inspect_daily_fire_state(page):
                 f"Sign-in widget '{SIGNIN_WIDGET_SELECTOR}' is not visible.",
             )
 
-        # 2. Check for positive completion evidence within the widget
-        widget_text = await widget.inner_text()
-        if ALREADY_CLAIMED_TEXT.search(widget_text):
+        # 2. Points Center wallet evidence verification
+        current_locator = page.locator(POINTS_CURRENT_SELECTOR)
+        coin_locator = page.locator(POINTS_BALANCE_SELECTOR)
+        has_current = (await current_locator.count() == 1) and (await current_locator.first.is_visible())
+        has_coin = (await coin_locator.count() == 1) and (await coin_locator.first.is_visible())
+        if not (has_current or has_coin):
             return (
-                "CLAIMED",
+                "UNKNOWN",
                 None,
-                f"Positive completion evidence detected inside sign-in widget: '{widget_text.strip()}'.",
+                "Points Center wallet evidence (.points-center__coin / .points-center__coin-current) is missing or not visible.",
             )
 
-        # 3. Availability label inspection
+        # 3. Inspect streak progress counter
+        streak_locator = page.locator(SIGNIN_STREAK_SELECTOR)
+        streak_count = await streak_locator.count()
+        if streak_count != 1:
+            return (
+                "UNKNOWN",
+                None,
+                f"Streak progress counter '{SIGNIN_STREAK_SELECTOR}' count is {streak_count} (expected exactly 1).",
+            )
+        streak_el = streak_locator.first
+        if not await streak_el.is_visible():
+            return (
+                "UNKNOWN",
+                None,
+                f"Streak progress counter '{SIGNIN_STREAK_SELECTOR}' is not visible.",
+            )
+        raw_streak = await streak_el.inner_text()
+        streak_val = re.sub(r"\s+", "", raw_streak).strip()
+
+        # 4. Inspect interactive fire controls
         label_locator = page.locator(AVAILABILITY_LABEL_SELECTOR)
         label_count = await label_locator.count()
-        if label_count != 1:
-            return (
-                "UNKNOWN",
-                None,
-                f"Availability label '{AVAILABILITY_LABEL_SELECTOR}' count is {label_count} (expected exactly 1).",
-            )
-        label_el = label_locator.first
-        if not await label_el.is_visible():
-            return (
-                "UNKNOWN",
-                None,
-                f"Availability label '{AVAILABILITY_LABEL_SELECTOR}' is not visible.",
-            )
 
-        raw_label = await label_el.inner_text()
-        normalized_label = re.sub(r"\s+", " ", raw_label).strip()
-        if not normalized_label:
-            return (
-                "UNKNOWN",
-                None,
-                f"Availability label '{AVAILABILITY_LABEL_SELECTOR}' is empty.",
-            )
+        fire_locator = page.locator(VERIFIED_DAILY_FIRE_SELECTOR)
+        fire_count = await fire_locator.count()
 
-        if not AVAILABLE_ACTION_TEXT.match(normalized_label):
-            # Check if completion text is present on the label itself
-            if ALREADY_CLAIMED_TEXT.search(normalized_label):
+        # 1. State: Both controls ABSENT -> Check for CLAIMED completed state
+        if fire_count == 0 and label_count == 0:
+            if streak_val and COMPLETED_STREAK_PATTERN.match(streak_val):
                 return (
                     "CLAIMED",
                     None,
-                    f"Positive completion evidence detected on label: '{normalized_label}'.",
+                    f"Confirmed completed daily check-in (streak progress: '{streak_val}', fire target count=0, label count=0).",
                 )
             return (
                 "UNKNOWN",
                 None,
-                f"Availability label text '{normalized_label}' did not match expected available pattern ('Tap to collet' / 'Tap to collect').",
+                f"Daily fire button and label are absent, but streak progress '{streak_val}' is not a valid completed streak (1/7 through 7/7).",
             )
 
-        # 4. Fire target verification
-        fire_locator = page.locator(VERIFIED_DAILY_FIRE_SELECTOR)
-        fire_count = await fire_locator.count()
-        if fire_count != 1:
+        # 2. State: Both controls PRESENT -> Check for AVAILABLE state
+        # (Streak progress may carry over from yesterday, e.g. 1/7 through 7/7)
+        if fire_count == 1 and label_count == 1:
+            if not streak_val or not VALID_STREAK_PATTERN.match(streak_val):
+                return (
+                    "UNKNOWN",
+                    None,
+                    f"Streak counter text '{streak_val}' is invalid (expected 0/7 through 7/7).",
+                )
+
+            label_el = label_locator.first
+            if not await label_el.is_visible():
+                return (
+                    "UNKNOWN",
+                    None,
+                    f"Availability label '{AVAILABILITY_LABEL_SELECTOR}' is not visible.",
+                )
+
+            raw_label = await label_el.inner_text()
+            normalized_label = re.sub(r"\s+", " ", raw_label).strip()
+            if not normalized_label:
+                return (
+                    "UNKNOWN",
+                    None,
+                    f"Availability label '{AVAILABILITY_LABEL_SELECTOR}' is empty.",
+                )
+
+            if not AVAILABLE_ACTION_TEXT.match(normalized_label):
+                return (
+                    "UNKNOWN",
+                    None,
+                    f"Availability label text '{normalized_label}' did not match expected available pattern ('Tap to collet' / 'Tap to collect').",
+                )
+
+            fire_el = fire_locator.first
+            if not await fire_el.is_visible():
+                return (
+                    "UNKNOWN",
+                    None,
+                    f"Daily fire target '{VERIFIED_DAILY_FIRE_SELECTOR}' is not visible.",
+                )
+
+            if hasattr(fire_el, "is_enabled") and not await fire_el.is_enabled():
+                return (
+                    "UNKNOWN",
+                    None,
+                    f"Daily fire target '{VERIFIED_DAILY_FIRE_SELECTOR}' is not enabled.",
+                )
+
             return (
-                "UNKNOWN",
-                None,
-                f"Daily fire target '{VERIFIED_DAILY_FIRE_SELECTOR}' count is {fire_count} (expected exactly 1).",
-            )
-        fire_el = fire_locator.first
-        if not await fire_el.is_visible():
-            return (
-                "UNKNOWN",
-                None,
-                f"Daily fire target '{VERIFIED_DAILY_FIRE_SELECTOR}' is not visible.",
-            )
-        if hasattr(fire_el, "is_enabled") and not await fire_el.is_enabled():
-            return (
-                "UNKNOWN",
-                None,
-                f"Daily fire target '{VERIFIED_DAILY_FIRE_SELECTOR}' is not enabled.",
+                "AVAILABLE",
+                fire_el,
+                f"Daily fire control is confirmed AVAILABLE (streak: '{streak_val}', label: '{normalized_label}', fire target count=1, visible=True).",
             )
 
+        # 3. Partial, ambiguous, or contradictory DOM (e.g. fire_count != label_count, or count > 1)
         return (
-            "AVAILABLE",
-            fire_el,
-            f"Daily fire control is confirmed AVAILABLE (label: '{normalized_label}').",
+            "UNKNOWN",
+            None,
+            f"Partial or contradictory DOM: fire target count={fire_count}, label count={label_count}, streak='{streak_val}'.",
         )
 
     except Exception as exc:
@@ -359,7 +419,32 @@ async def dispatch_claim_gate(page, claim_state, target_control, bot_mode=None, 
 
     # Immediate pre-click safety rechecks (fail-closed)
     try:
-        # 1. Recheck availability label count
+        # 1. Recheck streak counter count, visibility, and validity (0/7 through 7/7)
+        streak_locator = page.locator(SIGNIN_STREAK_SELECTOR)
+        if await streak_locator.count() != 1:
+            stk_count = await streak_locator.count()
+            gate_details.append(
+                f"Pre-click recheck failed: streak counter '{SIGNIN_STREAK_SELECTOR}' "
+                f"count is {stk_count} (expected exactly 1); refusing to click."
+            )
+            return ("CLAIM_STATE_UNCERTAIN", gate_details, 0)
+
+        streak_el = streak_locator.first
+        if not await streak_el.is_visible():
+            gate_details.append(
+                f"Pre-click recheck failed: streak counter '{SIGNIN_STREAK_SELECTOR}' is not visible; refusing to click."
+            )
+            return ("CLAIM_STATE_UNCERTAIN", gate_details, 0)
+
+        raw_streak = await streak_el.inner_text()
+        normalized_streak = re.sub(r"\s+", "", raw_streak).strip()
+        if not VALID_STREAK_PATTERN.match(normalized_streak):
+            gate_details.append(
+                f"Pre-click recheck failed: streak counter text '{normalized_streak}' is invalid (expected 0/7 through 7/7); refusing to click."
+            )
+            return ("CLAIM_STATE_UNCERTAIN", gate_details, 0)
+
+        # 2. Recheck availability label count
         label_locator = page.locator(AVAILABILITY_LABEL_SELECTOR)
         if await label_locator.count() != 1:
             lbl_count = await label_locator.count()
@@ -542,9 +627,14 @@ async def main():
                     after_points = await get_points_balance(page)
                     updated_text = await page.locator("body").inner_text(timeout=15000)
 
+                    post_state, _, post_reason = await inspect_daily_fire_state(page)
+
                     if before_points is not None and after_points is not None and int(after_points) > int(before_points):
                         result = "DAILY_CLAIM_VERIFIED_POINTS_INCREASED"
                         details.append(f"Points balance increased from {before_points} to {after_points}.")
+                    elif post_state == "CLAIMED":
+                        result = "DAILY_CLAIM_UI_CONFIRMED"
+                        details.append(f"Xiaomi confirmed completed check-in: {post_reason}")
                     elif ALREADY_CLAIMED_TEXT.search(updated_text):
                         result = "DAILY_CLAIM_UI_CONFIRMED"
                         details.append("Xiaomi displayed a daily check-in completion state after the click.")
