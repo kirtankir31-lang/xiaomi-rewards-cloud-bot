@@ -23,16 +23,15 @@ CLAIM_BUTTON_SELECTOR = os.getenv("CLAIM_BUTTON_SELECTOR", "").strip()
 BOT_MODE = os.getenv("BOT_MODE", "diagnostic").strip().lower()
 
 # Forensically verified DOM selectors for Xiaomi India Points Center
+SIGNIN_WIDGET_SELECTOR = ".points-center__signin"
 VERIFIED_DAILY_FIRE_SELECTOR = ".points-center__signin .points-center__signin-btn"
+AVAILABILITY_LABEL_SELECTOR = ".points-center__signin-hand-text"
 POINTS_BALANCE_SELECTOR = ".points-center__coin"
 
-# Match the single daily fire/check-in action only. Do not add selectors for streak
-# bonuses: Xiaomi automatically grants the seventh-day bonus on this same toggle.
-DAILY_ACTION_TEXT = re.compile(
-    r"(?:tap\s*to\s*col(?:lect|let)|daily\s*(?:fire|check[\s-]*in|claim|reward)|"
-    r"check[\s-]*in\s*now|collect\s*points|fire\s*(?:claim|collect|check[\s-]*in))",
-    re.IGNORECASE,
-)
+# Match the single daily fire/check-in action availability label.
+AVAILABLE_ACTION_TEXT = re.compile(r"^tap\s*to\s*col(?:lect|let)$", re.IGNORECASE)
+
+# Positive completion evidence inside the sign-in widget or page
 ALREADY_CLAIMED_TEXT = re.compile(
     r"(?:already\s*checked\s*in|checked\s*in\s*today|come\s*back\s*tomorrow|"
     r"collected\s*today|claimed\s*today|daily\s*check[\s-]*in\s*complete|"
@@ -160,58 +159,269 @@ async def inspect_candidate_elements(page):
         return [{"error": f"Candidate inspection failed: {exc}"}]
 
 
+async def inspect_daily_fire_state(page):
+    """
+    Perform strict fail-closed three-state inspection of Xiaomi's Daily Fire control.
+
+    States:
+    - AVAILABLE:
+        1. Sign-in widget exists uniquely and is visible.
+        2. Availability label exists uniquely, is visible, and normalized text positively
+           matches 'Tap to collet' or 'Tap to collect'.
+        3. Fire target exists uniquely, is visible, and is enabled.
+    - CLAIMED:
+        Positive completion evidence is detected inside the sign-in widget.
+        (Completion is NEVER inferred merely because the availability label is missing).
+    - UNKNOWN:
+        Missing, empty, or unexpected label text; missing/ambiguous widget or fire target;
+        hidden/disabled target; timeout or any exception during DOM inspection.
+        Never permits a click.
+
+    Returns:
+        (state, target_control, details_reason)
+        state is strictly: 'AVAILABLE', 'CLAIMED', or 'UNKNOWN'
+    """
+    try:
+        # 1. Widget verification
+        widget_locator = page.locator(SIGNIN_WIDGET_SELECTOR)
+        widget_count = await widget_locator.count()
+        if widget_count != 1:
+            return (
+                "UNKNOWN",
+                None,
+                f"Sign-in widget '{SIGNIN_WIDGET_SELECTOR}' count is {widget_count} (expected exactly 1).",
+            )
+        widget = widget_locator.first
+        if not await widget.is_visible():
+            return (
+                "UNKNOWN",
+                None,
+                f"Sign-in widget '{SIGNIN_WIDGET_SELECTOR}' is not visible.",
+            )
+
+        # 2. Check for positive completion evidence within the widget
+        widget_text = await widget.inner_text()
+        if ALREADY_CLAIMED_TEXT.search(widget_text):
+            return (
+                "CLAIMED",
+                None,
+                f"Positive completion evidence detected inside sign-in widget: '{widget_text.strip()}'.",
+            )
+
+        # 3. Availability label inspection
+        label_locator = page.locator(AVAILABILITY_LABEL_SELECTOR)
+        label_count = await label_locator.count()
+        if label_count != 1:
+            return (
+                "UNKNOWN",
+                None,
+                f"Availability label '{AVAILABILITY_LABEL_SELECTOR}' count is {label_count} (expected exactly 1).",
+            )
+        label_el = label_locator.first
+        if not await label_el.is_visible():
+            return (
+                "UNKNOWN",
+                None,
+                f"Availability label '{AVAILABILITY_LABEL_SELECTOR}' is not visible.",
+            )
+
+        raw_label = await label_el.inner_text()
+        normalized_label = re.sub(r"\s+", " ", raw_label).strip()
+        if not normalized_label:
+            return (
+                "UNKNOWN",
+                None,
+                f"Availability label '{AVAILABILITY_LABEL_SELECTOR}' is empty.",
+            )
+
+        if not AVAILABLE_ACTION_TEXT.match(normalized_label):
+            # Check if completion text is present on the label itself
+            if ALREADY_CLAIMED_TEXT.search(normalized_label):
+                return (
+                    "CLAIMED",
+                    None,
+                    f"Positive completion evidence detected on label: '{normalized_label}'.",
+                )
+            return (
+                "UNKNOWN",
+                None,
+                f"Availability label text '{normalized_label}' did not match expected available pattern ('Tap to collet' / 'Tap to collect').",
+            )
+
+        # 4. Fire target verification
+        fire_locator = page.locator(VERIFIED_DAILY_FIRE_SELECTOR)
+        fire_count = await fire_locator.count()
+        if fire_count != 1:
+            return (
+                "UNKNOWN",
+                None,
+                f"Daily fire target '{VERIFIED_DAILY_FIRE_SELECTOR}' count is {fire_count} (expected exactly 1).",
+            )
+        fire_el = fire_locator.first
+        if not await fire_el.is_visible():
+            return (
+                "UNKNOWN",
+                None,
+                f"Daily fire target '{VERIFIED_DAILY_FIRE_SELECTOR}' is not visible.",
+            )
+        if hasattr(fire_el, "is_enabled") and not await fire_el.is_enabled():
+            return (
+                "UNKNOWN",
+                None,
+                f"Daily fire target '{VERIFIED_DAILY_FIRE_SELECTOR}' is not enabled.",
+            )
+
+        return (
+            "AVAILABLE",
+            fire_el,
+            f"Daily fire control is confirmed AVAILABLE (label: '{normalized_label}').",
+        )
+
+    except Exception as exc:
+        return (
+            "UNKNOWN",
+            None,
+            f"Exception during Daily Fire state inspection: {type(exc).__name__}: {sanitize_message(str(exc))}",
+        )
+
+
 async def find_daily_control(page):
-    """
-    Return (label, candidate, error_message, status_code).
-    Enforces strict uniqueness: zero or >1 matches will refuse to click.
-    Requires configured selector to match verified daily fire selector exactly.
-    """
-    if CLAIM_BUTTON_SELECTOR and CLAIM_BUTTON_SELECTOR != VERIFIED_DAILY_FIRE_SELECTOR:
-        return (
-            None,
-            None,
-            f"Configured selector '{CLAIM_BUTTON_SELECTOR}' does not match verified daily fire selector "
-            f"'{VERIFIED_DAILY_FIRE_SELECTOR}'; refusing to interact with unverified elements.",
-            "UNVERIFIED_SELECTOR_REJECTED",
-        )
-
-    target_selector = CLAIM_BUTTON_SELECTOR or VERIFIED_DAILY_FIRE_SELECTOR
-    selector_label = "configured selector" if CLAIM_BUTTON_SELECTOR else "verified forensic selector"
-
-    locator = page.locator(target_selector)
-    count = await locator.count()
-    if count == 1:
-        candidate = locator.first
-        try:
-            if await candidate.is_visible() and await candidate.is_enabled():
-                return (f"{selector_label} ({target_selector})", candidate, None, None)
-            return (
-                None,
-                None,
-                f"Target daily-fire selector '{target_selector}' ({selector_label}) is not visible or enabled.",
-                "DAILY_FIRE_CONTROL_NOT_CONFIRMED",
-            )
-        except Exception as exc:
-            return (
-                None,
-                None,
-                f"Error checking selector visibility: {exc}",
-                "ERROR",
-            )
-    if count > 1:
-        return (
-            None,
-            None,
-            f"Target selector '{target_selector}' ({selector_label}) matched {count} elements; refusing to click to prevent unintended actions.",
-            "AMBIGUOUS_SELECTOR",
-        )
-
+    """Backwards-compatible helper wrapping inspect_daily_fire_state."""
+    state, control, reason = await inspect_daily_fire_state(page)
+    if state == "AVAILABLE":
+        return ("verified forensic selector", control, None, None)
     return (
         None,
         None,
-        f"Daily fire control selector '{target_selector}' matched no elements. Run diagnostic mode to inspect live DOM.",
-        "DAILY_FIRE_CONTROL_NOT_CONFIRMED",
+        reason,
+        "DAILY_FIRE_CONTROL_NOT_CONFIRMED" if state == "UNKNOWN" else "ALREADY_CLAIMED_NO_ACTION",
     )
+
+
+async def dispatch_claim_gate(page, claim_state, target_control, bot_mode=None, enable_claim=None, selector=None):
+    """
+    Enforces the fail-closed claim click gate.
+    All 5 conditions must be strictly satisfied before any click:
+    1. State is strictly AVAILABLE.
+    2. bot_mode == "claim".
+    3. enable_claim is True.
+    4. selector matches VERIFIED_DAILY_FIRE_SELECTOR exactly.
+    5. Target count is exactly 1 and it is visible immediately prior to interaction.
+
+    Returns:
+        (gate_result, details_list, clicks_dispatched)
+    """
+    if bot_mode is None:
+        bot_mode = BOT_MODE
+    if enable_claim is None:
+        enable_claim = ENABLE_DAILY_CLAIM
+    if selector is None:
+        selector = CLAIM_BUTTON_SELECTOR
+
+    gate_details = []
+
+    if claim_state == "CLAIMED":
+        gate_details.append("Sign-in widget indicates daily check-in is already complete; no click dispatched.")
+        return ("ALREADY_CLAIMED_NO_ACTION", gate_details, 0)
+
+    if claim_state == "UNKNOWN":
+        gate_details.append("Daily Fire state could not be verified confidently; refusing to click (fail-closed).")
+        return ("CLAIM_STATE_UNCERTAIN", gate_details, 0)
+
+    if claim_state != "AVAILABLE":
+        gate_details.append(f"Unexpected state '{claim_state}'; refusing click.")
+        return ("CLAIM_STATE_UNCERTAIN", gate_details, 0)
+
+    gate_details.append("Daily fire control presence: confirmed")
+
+    if bot_mode != "claim":
+        gate_details.append("BOT_MODE is not exactly 'claim'; no click dispatched.")
+        return ("DIAGNOSTIC_ONLY", gate_details, 0)
+
+    if not enable_claim:
+        gate_details.append("ENABLE_DAILY_CLAIM is false; no click dispatched.")
+        return ("DIAGNOSTIC_ONLY", gate_details, 0)
+
+    if not selector:
+        gate_details.append("Explicit claim selector is missing; refusing to click.")
+        return ("DAILY_FIRE_CONTROL_NOT_CONFIRMED", gate_details, 0)
+
+    if selector != VERIFIED_DAILY_FIRE_SELECTOR:
+        gate_details.append(
+            f"Configured selector '{selector}' does not match verified selector "
+            f"'{VERIFIED_DAILY_FIRE_SELECTOR}'; refusing click."
+        )
+        return ("DAILY_FIRE_CONTROL_NOT_CONFIRMED", gate_details, 0)
+
+    if target_control is None:
+        gate_details.append("Target control element is None; refusing to click.")
+        return ("DAILY_FIRE_CONTROL_NOT_CONFIRMED", gate_details, 0)
+
+    # Immediate pre-click safety rechecks (fail-closed)
+    try:
+        # 1. Recheck availability label count
+        label_locator = page.locator(AVAILABILITY_LABEL_SELECTOR)
+        if await label_locator.count() != 1:
+            lbl_count = await label_locator.count()
+            gate_details.append(
+                f"Pre-click recheck failed: availability label '{AVAILABILITY_LABEL_SELECTOR}' "
+                f"count is {lbl_count} (expected exactly 1); refusing to click."
+            )
+            return ("CLAIM_STATE_UNCERTAIN", gate_details, 0)
+
+        # 2. Recheck availability label visibility
+        label_el = label_locator.first
+        if not await label_el.is_visible():
+            gate_details.append(
+                f"Pre-click recheck failed: availability label '{AVAILABILITY_LABEL_SELECTOR}' "
+                f"is not visible; refusing to click."
+            )
+            return ("CLAIM_STATE_UNCERTAIN", gate_details, 0)
+
+        # 3. Read current text and normalize whitespace
+        raw_label = await label_el.inner_text()
+        normalized_label = re.sub(r"\s+", " ", raw_label).strip()
+
+        # 4. Require it still to match the positive AVAILABLE_ACTION_TEXT pattern
+        if not AVAILABLE_ACTION_TEXT.match(normalized_label):
+            gate_details.append(
+                f"Pre-click recheck failed: availability label text '{normalized_label}' "
+                f"no longer matches expected pattern ('Tap to collet' / 'Tap to collect'); refusing to click."
+            )
+            return ("CLAIM_STATE_UNCERTAIN", gate_details, 0)
+
+        # 5. Recheck fire target count, visibility, and enabled state
+        target_locator = page.locator(VERIFIED_DAILY_FIRE_SELECTOR)
+        if await target_locator.count() != 1:
+            fire_count = await target_locator.count()
+            gate_details.append(
+                f"Pre-click recheck failed: target fire control count is {fire_count} (expected 1); refusing to click."
+            )
+            return ("DAILY_FIRE_CONTROL_NOT_CONFIRMED", gate_details, 0)
+
+        fresh_target = target_locator.first
+        if not await fresh_target.is_visible():
+            gate_details.append(
+                "Pre-click recheck failed: target fire control is not visible; refusing to click."
+            )
+            return ("DAILY_FIRE_CONTROL_NOT_CONFIRMED", gate_details, 0)
+
+        if hasattr(fresh_target, "is_enabled") and not await fresh_target.is_enabled():
+            gate_details.append(
+                "Pre-click recheck failed: target fire control is disabled; refusing to click."
+            )
+            return ("DAILY_FIRE_CONTROL_NOT_CONFIRMED", gate_details, 0)
+
+        # 7. Dispatch exactly one click only after all checks pass using the fresh verified locator
+        await fresh_target.click(timeout=10000)
+        return ("CLICK_DISPATCHED", gate_details, 1)
+
+    except Exception as exc:
+        safe_err = sanitize_message(str(exc))
+        gate_details.append(
+            f"Pre-click recheck raised exception: {type(exc).__name__}: {safe_err}; refusing to click."
+        )
+        return ("CLAIM_STATE_UNCERTAIN", gate_details, 0)
 
 
 async def main():
@@ -224,7 +434,9 @@ async def main():
     after_points = None
     page_location = TARGET_URL
     candidate_elements = []
+    claim_state = "UNKNOWN"
     control = None
+    target_control = None
     label = None
     client_ua = "unknown"
     client_viewport = {}
@@ -304,73 +516,46 @@ async def main():
                 result = "LOGIN_REQUIRED"
                 details.append("Xiaomi redirected to or displayed a login-required page.")
 
-            # 5. Check if today's daily check-in is already complete
-            elif ALREADY_CLAIMED_TEXT.search(page_text):
-                result = "ALREADY_CLAIMED_NO_ACTION"
-                details.append("The page indicates today's check-in is already complete; no click dispatched.")
-
-            # 6. Check for lingering Android visitor restriction message
+            # 5. Check for lingering Android visitor restriction message
             elif android_restriction_detected:
                 result = "ANDROID_RESTRICTION_DETECTED"
                 details.append("Xiaomi page continues to display an Android visitor restriction message.")
 
-            # 7. Locate the single daily fire toggle
+            # 6. Strict three-state Daily Fire inspection & fail-closed execution
             else:
-                label, control, error_msg, status_code = await find_daily_control(page)
-                if error_msg:
-                    result = status_code or "DAILY_FIRE_CONTROL_NOT_CONFIRMED"
-                    details.append(error_msg)
-                    details.append("Daily fire control presence: not confirmed")
+                claim_state, target_control, state_reason = await inspect_daily_fire_state(page)
+                control = target_control
+                details.append(state_reason)
+
+                gate_result, gate_details, clicks = await dispatch_claim_gate(
+                    page=page,
+                    claim_state=claim_state,
+                    target_control=target_control,
+                    bot_mode=BOT_MODE,
+                    enable_claim=ENABLE_DAILY_CLAIM,
+                    selector=CLAIM_BUTTON_SELECTOR,
+                )
+                details.extend(gate_details)
+
+                if gate_result == "CLICK_DISPATCHED":
+                    await page.wait_for_timeout(5000)
+                    after_points = await get_points_balance(page)
+                    updated_text = await page.locator("body").inner_text(timeout=15000)
+
+                    if before_points is not None and after_points is not None and int(after_points) > int(before_points):
+                        result = "DAILY_CLAIM_VERIFIED_POINTS_INCREASED"
+                        details.append(f"Points balance increased from {before_points} to {after_points}.")
+                    elif ALREADY_CLAIMED_TEXT.search(updated_text):
+                        result = "DAILY_CLAIM_UI_CONFIRMED"
+                        details.append("Xiaomi displayed a daily check-in completion state after the click.")
+                    else:
+                        result = "CLICK_NOT_VERIFIED"
+                        details.append("Click was sent, but no confirmed points increase or completion state was detected.")
                 else:
-                    details.append(f"Single daily fire control identified via {label}.")
-                    details.append("Daily fire control presence: confirmed")
+                    result = gate_result
 
-                    # Pre-click check: see if control itself indicates completion
-                    try:
-                        control_text = await control.inner_text()
-                        if ALREADY_CLAIMED_TEXT.search(control_text):
-                            result = "ALREADY_CLAIMED_NO_ACTION"
-                            details.append(f"Target control text '{control_text.strip()}' indicates check-in already complete.")
-                    except Exception:
-                        pass
-
-                    if result != "ALREADY_CLAIMED_NO_ACTION":
-                        if BOT_MODE != "claim":
-                            result = "DIAGNOSTIC_ONLY"
-                            details.append("BOT_MODE is not exactly 'claim'; no click dispatched.")
-                        elif not ENABLE_DAILY_CLAIM:
-                            result = "DIAGNOSTIC_ONLY"
-                            details.append("ENABLE_DAILY_CLAIM is false; no click dispatched.")
-                        elif not CLAIM_BUTTON_SELECTOR:
-                            result = "DAILY_FIRE_CONTROL_NOT_CONFIRMED"
-                            details.append("Explicit claim selector is missing; refusing to click.")
-                        elif CLAIM_BUTTON_SELECTOR != VERIFIED_DAILY_FIRE_SELECTOR:
-                            result = "UNVERIFIED_SELECTOR_REJECTED"
-                            details.append(
-                                f"Configured selector '{CLAIM_BUTTON_SELECTOR}' does not match verified selector "
-                                f"'{VERIFIED_DAILY_FIRE_SELECTOR}'; refusing click to prevent unintended actions."
-                            )
-                        else:
-                            # Dispatched click on verified single control
-                            # Gated by: BOT_MODE == "claim", ENABLE_DAILY_CLAIM == True, and CLAIM_BUTTON_SELECTOR configured
-                            await control.click(timeout=10000)
-                            await page.wait_for_timeout(5000)
-
-                            after_points = await get_points_balance(page)
-                            updated_text = await page.locator("body").inner_text(timeout=15000)
-
-                            if before_points is not None and after_points is not None and int(after_points) > int(before_points):
-                                result = "DAILY_CLAIM_VERIFIED_POINTS_INCREASED"
-                                details.append(f"Points balance increased from {before_points} to {after_points}.")
-                            elif ALREADY_CLAIMED_TEXT.search(updated_text):
-                                result = "DAILY_CLAIM_UI_CONFIRMED"
-                                details.append("Xiaomi displayed a daily check-in completion state after the click.")
-                            else:
-                                result = "CLICK_NOT_VERIFIED"
-                                details.append("Click was sent, but no confirmed points increase or completion state was detected.")
-
-            # In non-claim/diagnostic mode, collect candidate elements to aid selector configuration
-            if BOT_MODE != "claim" or result in {"DAILY_FIRE_CONTROL_NOT_CONFIRMED", "AMBIGUOUS_SELECTOR"}:
+            # In non-claim/diagnostic mode or on failure/uncertainty, collect candidate elements to aid selector configuration
+            if BOT_MODE != "claim" or result in {"DAILY_FIRE_CONTROL_NOT_CONFIRMED", "AMBIGUOUS_SELECTOR", "CLAIM_STATE_UNCERTAIN"}:
                 candidate_elements = await inspect_candidate_elements(page)
 
             await page.screenshot(path=str(screenshot_path), full_page=True)
@@ -401,6 +586,7 @@ async def main():
                 f"touchscreen_enabled={'yes' if has_touch else 'no'} (points={touch_points})",
                 f"android_restriction_detected={'yes' if android_restriction_detected else 'no'}",
                 f"daily_fire_control_present={'yes' if (control is not None) else 'no'}",
+                f"daily_fire_state={claim_state}",
                 f"before_points={before_points}",
                 f"after_points={after_points}",
                 "streak_bonus=handled_by_xiaomi_site_no_extra_bot_action",
@@ -425,8 +611,17 @@ async def main():
     print(summary)
     await send_telegram(summary)
 
-    # Fail the workflow on errors or unresolved selector ambiguities
-    if result in {"ERROR", "LOGIN_REQUIRED", "DAILY_FIRE_CONTROL_NOT_CONFIRMED", "AMBIGUOUS_SELECTOR", "CLICK_NOT_VERIFIED", "ANDROID_RESTRICTION_DETECTED", "UNVERIFIED_SELECTOR_REJECTED"}:
+    # Fail the workflow on errors, uncertain state, or unresolved selector issues
+    if result in {
+        "ERROR",
+        "LOGIN_REQUIRED",
+        "DAILY_FIRE_CONTROL_NOT_CONFIRMED",
+        "AMBIGUOUS_SELECTOR",
+        "CLICK_NOT_VERIFIED",
+        "ANDROID_RESTRICTION_DETECTED",
+        "CLAIM_STATE_UNCERTAIN",
+        "UNVERIFIED_SELECTOR_REJECTED",
+    }:
         sys.exit(1)
 
 
