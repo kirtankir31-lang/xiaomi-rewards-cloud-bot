@@ -1,0 +1,62 @@
+name: Xiaomi India Daily Fire Check-in
+
+on:
+  schedule:
+    # 00:15 India Standard Time (UTC+05:30) = 18:45 UTC on the previous day
+    - cron: "45 18 * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "diagnostic = inspect only; claim = click the one daily fire toggle"
+        required: true
+        type: choice
+        options:
+          - diagnostic
+          - claim
+        default: diagnostic
+
+permissions:
+  contents: read
+
+concurrency:
+  group: xiaomi-daily-fire-checkin
+  cancel-in-progress: false
+
+jobs:
+  daily-fire:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Check out private repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          python -m playwright install --with-deps chromium
+
+      - name: Run daily fire-toggle check
+        env:
+          ENABLE_DAILY_CLAIM: ${{ vars.ENABLE_DAILY_CLAIM }}
+          CLAIM_BUTTON_SELECTOR: ${{ vars.CLAIM_BUTTON_SELECTOR }}
+          MI_STORAGE_STATE_B64: ${{ secrets.MI_STORAGE_STATE_B64 }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          BOT_MODE: ${{ github.event_name == 'schedule' && 'diagnostic' || inputs.mode }}
+        run: python claim.py
+
+      - name: Upload diagnostics (no cookies or storage state)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xiaomi-daily-fire-diagnostics-${{ github.run_id }}
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 3
