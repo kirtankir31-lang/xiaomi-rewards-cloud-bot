@@ -36,6 +36,11 @@ ALREADY_CLAIMED_TEXT = re.compile(
     re.IGNORECASE,
 )
 LOGIN_TEXT = re.compile(r"(?:please\s*log\s*in|sign\s*in\s*to\s*continue|account\s*login)", re.I)
+ANDROID_RESTRICTION_TEXT = re.compile(
+    r"(?:supports?\s*visitors?\s*using\s*android|only\s*supports?\s*android|"
+    r"open\s*in\s*(?:mi\s*)?(?:store\s*)?app|please\s*use\s*android)",
+    re.IGNORECASE,
+)
 
 POINTS_PATTERNS = [
     re.compile(r"(?:total|my)?\s*(?:mi\s*)?points?\s*[:：]?\s*([\d,]+)", re.I),
@@ -238,12 +243,20 @@ async def main():
     after_points = None
     page_location = TARGET_URL
     candidate_elements = []
+    control = None
+    label = None
+    client_ua = "unknown"
+    client_viewport = {}
+    has_touch = False
+    touch_points = 0
+    android_restriction_detected = False
 
     async with async_playwright() as playwright:
         browser = await playwright.chromium.launch(headless=True)
+        device = playwright.devices["Pixel 7"]
         context = await browser.new_context(
+            **device,
             storage_state=state,
-            viewport={"width": 1440, "height": 1100},
             locale="en-IN",
             timezone_id="Asia/Kolkata",
         )
@@ -261,6 +274,26 @@ async def main():
             page_location = sanitize_url(page.url)
             page_text = await page.locator("body").inner_text(timeout=15000)
             before_points = get_points(page_text)
+
+            # Collect client environment and mobile emulation diagnostics
+            client_ua = await page.evaluate("() => navigator.userAgent")
+            client_viewport = await page.evaluate(
+                "() => ({ width: window.innerWidth, height: window.innerHeight, dpr: window.devicePixelRatio })"
+            )
+            has_touch = await page.evaluate(
+                "() => ('ontouchstart' in window) || (navigator.maxTouchPoints > 0)"
+            )
+            touch_points = await page.evaluate("() => navigator.maxTouchPoints || 0")
+            android_restriction_detected = bool(ANDROID_RESTRICTION_TEXT.search(page_text))
+
+            details.append("Emulated device: Pixel 7")
+            details.append(f"Client User-Agent: {client_ua}")
+            details.append(
+                f"Client Viewport: {client_viewport.get('width', 'unknown')}x{client_viewport.get('height', 'unknown')} (DPR: {client_viewport.get('dpr', 'unknown')})"
+            )
+            details.append(f"Touchscreen enabled: {'yes' if has_touch else 'no'} (touchPoints: {touch_points})")
+            details.append(f"Actual landed URL: {page_location}")
+            details.append(f"Android restriction message detected: {'yes' if android_restriction_detected else 'no'}")
             details.append(f"Points balance text detected: {'yes (' + before_points + ')' if before_points else 'no'}")
 
             # 1. Check for expired session / login redirect
@@ -273,14 +306,21 @@ async def main():
                 result = "ALREADY_CLAIMED_NO_ACTION"
                 details.append("The page indicates today's check-in is already complete; no click dispatched.")
 
-            # 3. Locate the single daily fire toggle
+            # 3. Check for lingering Android visitor restriction message
+            elif android_restriction_detected:
+                result = "ANDROID_RESTRICTION_DETECTED"
+                details.append("Xiaomi page continues to display an Android visitor restriction message.")
+
+            # 4. Locate the single daily fire toggle
             else:
                 label, control, error_msg, status_code = await find_daily_control(page)
                 if error_msg:
                     result = status_code or "DAILY_FIRE_CONTROL_NOT_CONFIRMED"
                     details.append(error_msg)
+                    details.append("Daily fire control presence: not confirmed")
                 else:
                     details.append(f"Single daily fire control identified via {label}.")
+                    details.append("Daily fire control presence: confirmed")
 
                     # Pre-click check: see if control itself indicates completion
                     try:
@@ -344,6 +384,12 @@ async def main():
                 f"mode={BOT_MODE}",
                 f"enable_daily_claim={ENABLE_DAILY_CLAIM}",
                 f"selector_configured={'yes' if CLAIM_BUTTON_SELECTOR else 'no'}",
+                "emulated_device=Pixel 7",
+                f"client_user_agent={client_ua}",
+                f"client_viewport={client_viewport.get('width', 'unknown')}x{client_viewport.get('height', 'unknown')}",
+                f"touchscreen_enabled={'yes' if has_touch else 'no'} (points={touch_points})",
+                f"android_restriction_detected={'yes' if android_restriction_detected else 'no'}",
+                f"daily_fire_control_present={'yes' if (control is not None) else 'no'}",
                 f"before_points={before_points}",
                 f"after_points={after_points}",
                 "streak_bonus=handled_by_xiaomi_site_no_extra_bot_action",
@@ -369,7 +415,7 @@ async def main():
     await send_telegram(summary)
 
     # Fail the workflow on errors or unresolved selector ambiguities
-    if result in {"ERROR", "LOGIN_REQUIRED", "DAILY_FIRE_CONTROL_NOT_CONFIRMED", "AMBIGUOUS_SELECTOR", "CLICK_NOT_VERIFIED"}:
+    if result in {"ERROR", "LOGIN_REQUIRED", "DAILY_FIRE_CONTROL_NOT_CONFIRMED", "AMBIGUOUS_SELECTOR", "CLICK_NOT_VERIFIED", "ANDROID_RESTRICTION_DETECTED"}:
         sys.exit(1)
 
 
