@@ -50,6 +50,17 @@ class MockElement:
     async def is_enabled(self):
         return self._enabled
 
+    async def evaluate(self, expression, *args, **kwargs):
+        # The mock represents the fire-button animation after the test
+        # code has paused it with the injected CSS.
+        if "getComputedStyle" in expression:
+            return "paused"
+        return None
+
+    async def bounding_box(self):
+        # Stable geometry for deterministic mocked pre-click checks.
+        return {"x": 100.0, "y": 200.0, "width": 56.0, "height": 56.0}
+
     async def click(self, timeout=None):
         self.clicked_count += 1
 
@@ -123,6 +134,10 @@ class MockPage:
         if "maxTouchPoints" in expr:
             return 5
         return []
+
+    async def add_style_tag(self, *args, **kwargs):
+        # Accept the animation-pausing stylesheet in mocked tests.
+        return None
 
     async def screenshot(self, *args, **kwargs):
         pass

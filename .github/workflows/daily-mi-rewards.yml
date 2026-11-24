@@ -95,3 +95,70 @@ jobs:
           path: artifacts/
           if-no-files-found: warn
           retention-days: 3
+
+  daily-fire-account2:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out private repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          python -m playwright install --with-deps chromium
+
+      - name: Run Account 2 diagnostic only
+        id: run_bot
+        env:
+          ENABLE_DAILY_CLAIM: "false"
+          CLAIM_BUTTON_SELECTOR: ${{ vars.CLAIM_BUTTON_SELECTOR }}
+          MI_STORAGE_STATE_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT2_B64 }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          BOT_MODE: diagnostic
+        run: python claim.py
+
+      - name: Fallback Telegram notification on setup failure
+        if: failure() && steps.run_bot.outcome == 'skipped'
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          python3 -c '
+          import os, urllib.request, urllib.parse
+          token = os.environ.get("TELEGRAM_BOT_TOKEN", "").strip()
+          chat_id = os.environ.get("TELEGRAM_CHAT_ID", "").strip()
+          if not token or not chat_id:
+              print("Telegram not configured; skipping fallback notification.")
+              exit(0)
+          message = (
+              "Xiaomi Account 2: RUNNER_SETUP_FAILURE\n"
+              "The runner failed before the diagnostic script could execute.\n"
+              "Run URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          )
+          url = f"https://api.telegram.org/bot{token}/sendMessage"
+          data = urllib.parse.urlencode({"chat_id": chat_id, "text": message}).encode()
+          req = urllib.request.Request(url, data=data, method="POST")
+          try:
+              with urllib.request.urlopen(req, timeout=15) as resp:
+                  print("Fallback Telegram notification sent." if resp.status == 200 else f"HTTP {resp.status}")
+          except Exception as exc:
+              print(f"Fallback notification failed: {type(exc).__name__}")
+          ' || true
+
+      - name: Upload Account 2 diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xiaomi-account2-diagnostics-${{ github.run_id }}
+          path: artifacts/
+          if-no-files-found: warn
+          retention-days: 3
