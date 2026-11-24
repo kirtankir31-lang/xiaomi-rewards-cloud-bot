@@ -118,12 +118,12 @@ jobs:
       - name: Run Account 2 diagnostic only
         id: run_bot
         env:
-          ENABLE_DAILY_CLAIM: "false"
+          ENABLE_DAILY_CLAIM: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT2 }}
           CLAIM_BUTTON_SELECTOR: ${{ vars.CLAIM_BUTTON_SELECTOR }}
           MI_STORAGE_STATE_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT2_B64 }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
-          BOT_MODE: diagnostic
+          BOT_MODE: ${{ github.event_name == 'schedule' && 'claim' || 'diagnostic' }}
         run: python claim.py
 
       - name: Fallback Telegram notification on setup failure
