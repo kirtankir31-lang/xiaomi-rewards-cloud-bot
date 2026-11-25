@@ -46,6 +46,7 @@ jobs:
         id: run_bot
         env:
           ENABLE_DAILY_CLAIM: ${{ vars.ENABLE_DAILY_CLAIM }}
+          ACCOUNT_LABEL: Account 1
           CLAIM_BUTTON_SELECTOR: ${{ vars.CLAIM_BUTTON_SELECTOR }}
           MI_STORAGE_STATE_B64: ${{ secrets.MI_STORAGE_STATE_B64 }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
@@ -119,6 +120,7 @@ jobs:
         id: run_bot
         env:
           ENABLE_DAILY_CLAIM: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT2 }}
+          ACCOUNT_LABEL: Account 2
           CLAIM_BUTTON_SELECTOR: ${{ vars.CLAIM_BUTTON_SELECTOR }}
           MI_STORAGE_STATE_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT2_B64 }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}

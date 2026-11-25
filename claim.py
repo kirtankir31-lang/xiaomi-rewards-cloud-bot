@@ -4,7 +4,7 @@ import json
 import os
 import re
 import sys
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 import urllib.error
@@ -21,6 +21,7 @@ ARTIFACTS.mkdir(exist_ok=True)
 ENABLE_DAILY_CLAIM = os.getenv("ENABLE_DAILY_CLAIM", os.getenv("CLAIM_ENABLED", "false")).strip().lower() == "true"
 CLAIM_BUTTON_SELECTOR = os.getenv("CLAIM_BUTTON_SELECTOR", "").strip()
 BOT_MODE = os.getenv("BOT_MODE", "diagnostic").strip().lower()
+ACCOUNT_LABEL = os.getenv("ACCOUNT_LABEL", "Xiaomi Account").strip() or "Xiaomi Account"
 
 # Forensically verified DOM selectors for Xiaomi India Points Center
 SIGNIN_WIDGET_SELECTOR = ".points-center__signin"
@@ -151,6 +152,111 @@ async def send_telegram(message):
         safe_err = sanitize_message(str(exc), secret=token)
         print(f"Telegram notification failed: {type(exc).__name__}: {safe_err}")
         return False
+
+
+def _telegram_points_number(value):
+    if value is None:
+        return None
+    try:
+        return int(str(value).replace(",", "").strip())
+    except (TypeError, ValueError):
+        return None
+
+
+def format_telegram_notification(
+    result, before_points=None, after_points=None, startup_failure=False
+):
+    india_timezone = timezone(timedelta(hours=5, minutes=30))
+    timestamp = datetime.now(timezone.utc).astimezone(india_timezone).strftime(
+        "%d %B %Y | %I:%M %p IST"
+    )
+
+    status = str(result or "UNKNOWN")
+    failure_states = {
+        "ERROR",
+        "LOGIN_REQUIRED",
+        "ANDROID_RESTRICTION_DETECTED",
+        "DAILY_FIRE_CONTROL_NOT_CONFIRMED",
+        "AMBIGUOUS_SELECTOR",
+        "CLICK_NOT_VERIFIED",
+        "CLAIM_STATE_UNCERTAIN",
+        "UNVERIFIED_SELECTOR_REJECTED",
+    }
+
+    if startup_failure or status in failure_states:
+        heading = "\u26A0\uFE0F ACTION REQUIRED"
+    elif status == "DAILY_CLAIM_VERIFIED_POINTS_INCREASED":
+        heading = "\u2705 CHECK-IN SUCCESSFUL"
+    elif status == "DAILY_CLAIM_UI_CONFIRMED":
+        heading = "\u2705 CHECK-IN CONFIRMED"
+    elif BOT_MODE != "claim":
+        heading = "\U0001F9EA DIAGNOSTIC COMPLETED"
+    else:
+        heading = "\u26A0\uFE0F CHECK-IN NEEDS ATTENTION"
+
+    lines = [
+        "\U0001F525 XIAOMI DAILY CHECK-IN",
+        f"\U0001F464 {ACCOUNT_LABEL}",
+        timestamp,
+        "",
+        heading,
+    ]
+
+    if startup_failure:
+        lines.extend([
+            "",
+            "The bot could not start.",
+            "Please check the GitHub Actions run for details.",
+        ])
+    else:
+        before_number = _telegram_points_number(before_points)
+        after_number = _telegram_points_number(after_points)
+
+        if before_number is not None and after_number is not None:
+            lines.append(
+                f"Points balance: {before_number:,} \u2192 {after_number:,}"
+            )
+            earned = after_number - before_number
+            if earned > 0:
+                lines.append(
+                    f"\U0001F381 Today's reward: +{earned:,} Mi Points"
+                )
+        else:
+            lines.append("Points balance: not available")
+
+        if status == "DAILY_CLAIM_VERIFIED_POINTS_INCREASED":
+            if before_number is None or after_number is None:
+                lines.append("Points increase verified by the check-in script.")
+        elif status == "DAILY_CLAIM_UI_CONFIRMED":
+            lines.extend([
+                "Xiaomi's page confirmed the check-in.",
+                "The points increase has not yet been independently confirmed.",
+            ])
+        elif status in failure_states or heading == "\u26A0\uFE0F CHECK-IN NEEDS ATTENTION":
+            readable_status = status.replace("_", " ").title()
+            lines.extend([
+                f"Status: {readable_status}",
+                "Please check the GitHub Actions run for details.",
+            ])
+        elif BOT_MODE != "claim":
+            lines.append("Diagnostic run completed.")
+
+    run_server = os.getenv("GITHUB_SERVER_URL", "").rstrip("/")
+    run_repo = os.getenv("GITHUB_REPOSITORY", "").strip("/")
+    run_id = os.getenv("GITHUB_RUN_ID", "").strip()
+
+    if run_server and run_repo and run_id and (
+        startup_failure
+        or status in failure_states
+        or heading == "\u26A0\uFE0F CHECK-IN NEEDS ATTENTION"
+    ):
+        lines.extend([
+            "",
+            f"GitHub details: {run_server}/{run_repo}/actions/runs/{run_id}",
+        ])
+
+    return "\n".join(lines)
+
 
 
 async def inspect_candidate_elements(page):
@@ -782,7 +888,9 @@ async def handle_startup_failure(error_msg: str, details: list = None):
         f"Startup failure: {error_msg}"
     )
     print(summary)
-    await send_telegram(summary)
+    await send_telegram(format_telegram_notification(
+        result="ERROR", startup_failure=True
+    ))
 
 
 async def main(exit_on_finish=True):
@@ -1015,7 +1123,9 @@ async def main(exit_on_finish=True):
         + "\n".join(details[:5])
     )
     print(summary)
-    await send_telegram(summary)
+    await send_telegram(format_telegram_notification(
+        result, before_points, after_points
+    ))
 
     # Fail the workflow on errors, uncertain state, or unresolved selector issues
     exit_code = 0
