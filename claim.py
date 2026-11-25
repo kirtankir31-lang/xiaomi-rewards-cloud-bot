@@ -163,6 +163,46 @@ def _telegram_points_number(value):
         return None
 
 
+
+def should_send_telegram_notification(result=None, startup_failure=False):
+    def enabled(name):
+        value = os.getenv(name)
+        if value is None:
+            return True
+        return value.strip().lower() in {"1", "true", "yes", "on"}
+
+    if startup_failure:
+        return enabled("TELEGRAM_NOTIFY_FAILURES")
+
+    status = str(result or "UNKNOWN")
+
+    if status == "ALREADY_CLAIMED_NO_ACTION":
+        return enabled("TELEGRAM_NOTIFY_ALREADY_CLAIMED")
+
+    failure_states = {
+        "ERROR",
+        "LOGIN_REQUIRED",
+        "ANDROID_RESTRICTION_DETECTED",
+        "DAILY_FIRE_CONTROL_NOT_CONFIRMED",
+        "AMBIGUOUS_SELECTOR",
+        "CLICK_NOT_VERIFIED",
+        "CLAIM_STATE_UNCERTAIN",
+        "UNVERIFIED_SELECTOR_REJECTED",
+    }
+
+    if status in failure_states:
+        return enabled("TELEGRAM_NOTIFY_FAILURES")
+
+    success_states = {
+        "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+        "DAILY_CLAIM_UI_CONFIRMED",
+    }
+
+    if BOT_MODE == "claim" and status not in success_states:
+        return enabled("TELEGRAM_NOTIFY_FAILURES")
+
+    return True
+
 def format_telegram_notification(
     result, before_points=None, after_points=None, startup_failure=False
 ):
@@ -185,6 +225,8 @@ def format_telegram_notification(
 
     if startup_failure or status in failure_states:
         heading = "\u26A0\uFE0F ACTION REQUIRED"
+    elif status == "ALREADY_CLAIMED_NO_ACTION":
+        heading = "\u2705 ALREADY COLLECTED TODAY"
     elif status == "DAILY_CLAIM_VERIFIED_POINTS_INCREASED":
         heading = "\u2705 CHECK-IN SUCCESSFUL"
     elif status == "DAILY_CLAIM_UI_CONFIRMED":
@@ -224,7 +266,10 @@ def format_telegram_notification(
         else:
             lines.append("Points balance: not available")
 
-        if status == "DAILY_CLAIM_VERIFIED_POINTS_INCREASED":
+        if status == "ALREADY_CLAIMED_NO_ACTION":
+            lines.append("Today's check-in was already complete.")
+            lines.append("No additional click was made.")
+        elif status == "DAILY_CLAIM_VERIFIED_POINTS_INCREASED":
             if before_number is None or after_number is None:
                 lines.append("Points increase verified by the check-in script.")
         elif status == "DAILY_CLAIM_UI_CONFIRMED":
@@ -888,9 +933,14 @@ async def handle_startup_failure(error_msg: str, details: list = None):
         f"Startup failure: {error_msg}"
     )
     print(summary)
-    await send_telegram(format_telegram_notification(
+    if should_send_telegram_notification(
         result="ERROR", startup_failure=True
-    ))
+    ):
+        await send_telegram(format_telegram_notification(
+            result="ERROR", startup_failure=True
+        ))
+    else:
+        print("Startup-failure Telegram notification suppressed by retry policy.")
 
 
 async def main(exit_on_finish=True):
@@ -1123,9 +1173,12 @@ async def main(exit_on_finish=True):
         + "\n".join(details[:5])
     )
     print(summary)
-    await send_telegram(format_telegram_notification(
-        result, before_points, after_points
-    ))
+    if should_send_telegram_notification(result):
+        await send_telegram(format_telegram_notification(
+            result, before_points, after_points
+        ))
+    else:
+        print(f"Telegram notification suppressed by retry policy: {result}")
 
     # Fail the workflow on errors, uncertain state, or unresolved selector issues
     exit_code = 0
