@@ -103,7 +103,7 @@ From your diagnostic run or your local browser DevTools:
 1. Keep PANAK and KIRTAN's current session secrets and enable variables unchanged; the unified manager maps their preferred and legacy names automatically.
 2. After diagnostics, leave each additional account disabled until its own session is verified and authorized.
 3. Test manually with `mode: claim` only for an account that is ready and explicitly enabled.
-4. The single scheduled manager runs daily at 00:15 IST and processes accounts in the fixed order. Account 9 also requires Xiaomi authorization and `XIAOMI_ACCOUNT9_AUTHORIZED=true`.
+4. The unified manager is the only scheduled workflow. It runs the same fixed account order at 00:15, 01:15, and 02:15 IST. Account-level already-claimed notifications are suppressed on retry slots; final-slot failure alerts remain enabled. Account 9 also requires Xiaomi authorization and `XIAOMI_ACCOUNT9_AUTHORIZED=true`.
 
 ---
 
