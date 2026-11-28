@@ -40,7 +40,7 @@ CORE_ACCOUNT_IDS = (2, 1, 3, 4, 5, 6, 7, 8)
 BACKUP_ACCOUNT_ID = 9
 ACCOUNT_IDS = CORE_ACCOUNT_IDS + (BACKUP_ACCOUNT_ID,)
 ROTATION_ACCOUNT_IDS = CORE_ACCOUNT_IDS
-ACCOUNT_DISPLAY_NAMES = {2: "KIRTAN", 1: "PANAK", 3: "MAYUR"}
+ACCOUNT_DISPLAY_NAMES = {2: "KIRTAN", 1: "PANAK", 3: "MAYUR", 4: "DEV"}
 
 
 def account_display_name(account_id: int, prefix: str = "Account") -> str:
@@ -1236,7 +1236,11 @@ def format_manager_telegram_summary(
                 pass
 
     if missing_core:
-        missing_text = ", ".join(f"A{account_id}" for account_id in missing_core)
+        missing_text = ", ".join(
+            f"{account_display_name(account_id)} (A{account_id})"
+            if account_id in ACCOUNT_DISPLAY_NAMES else f"A{account_id}"
+            for account_id in missing_core
+        )
         lines.extend(["", f"Setup pending: {missing_text} ({len(missing_core)} accounts)"])
 
     lines.extend(["", "BACKUP"])
@@ -1354,7 +1358,7 @@ def main() -> int:
             f"-> aim {plan['target_ready_date']} "
             f"(window {plan['target_window_start']} to {plan['target_window_end']})"
         )
-    print("Monthly rotation: KIRTAN -> PANAK -> MAYUR -> Accounts 4-8 (eight slots).")
+    print("Monthly rotation: KIRTAN -> PANAK -> MAYUR -> DEV -> Accounts 5-8 (eight slots).")
     print("Account 9 is standby failover only and stays read-only unless Xiaomi permission is confirmed and a core slot fails.")
     print("Claims are delayed before each account's calculated start; once started, daily attempts continue.")
     print("Reaching 5,000 does not stop future daily attempts.")
