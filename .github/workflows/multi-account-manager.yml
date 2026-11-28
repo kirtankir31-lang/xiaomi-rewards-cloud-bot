@@ -2,7 +2,7 @@ name: Xiaomi Multi-Account Manager (Accounts 3-12)
 
 on:
   schedule:
-    # 03:15 IST daily; the existing Account 1 and KIRTAN workflow has slots at 00:15, 01:15 and 02:15 IST.
+    # 03:15 IST daily; the existing PANAK and KIRTAN workflow has slots at 00:15, 01:15 and 02:15 IST.
     - cron: "45 21 * * *"
   workflow_dispatch:
     inputs:
