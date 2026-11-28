@@ -46,7 +46,10 @@ def main():
 
     if AUTH_FILE.exists():
         print(f"\n[OK] Storage state saved to {AUTH_FILE.name}")
-        print("\nNext step: Encode auth.json to Base64 for the MI_STORAGE_STATE_B64 GitHub Secret:")
+        print("\nNext step: Encode auth.json to Base64, then save it as the matching account secret:")
+        print("  PANAK: MI_STORAGE_STATE_PANAK_B64")
+        print("  KIRTAN: MI_STORAGE_STATE_KIRTAN_B64")
+        print("  (Legacy fallback names remain supported during migration.)")
         print("  Windows (PowerShell):")
         print('    [Convert]::ToBase64String([IO.File]::ReadAllBytes("auth.json"))')
         print("  macOS / Linux:")
