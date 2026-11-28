@@ -7,6 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import multi_account_manager as manager
+import claim as claim_module
 
 
 class MultiAccountManagerTests(unittest.TestCase):
@@ -155,11 +156,11 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertIsNotNone(reminder)
         account_id, message = reminder
         self.assertEqual(account_id, 4)
-        self.assertIn("by 2027-02-06", message)
-        self.assertIn("calculated claim start: 2027-02-13", message)
-        self.assertIn("September 2027 days 1-14", message)
-        self.assertIn("diagnostic mode", message)
-        self.assertIn("unset/false", message)
+        self.assertIn("by 06 Feb 2027", message)
+        self.assertIn("Planned claim start: 13 Feb 2027", message)
+        self.assertIn("September 1–14 readiness window", message)
+        self.assertIn("diagnostic check", message)
+        self.assertIn("enable daily claims", message)
 
     def test_reminder_moves_to_next_scheduled_account_when_secret_exists(self):
         self.set_empty_account_env()
@@ -528,6 +529,110 @@ class MultiAccountManagerTests(unittest.TestCase):
         manager.refresh_pacing_schedule(state, schedule, date(2027, 1, 16), 5000, 170)
         self.assertEqual(schedule["3"]["capacity_status"], "BELOW_BREAK_EVEN")
         self.assertEqual(schedule["3"]["measured_weekly_rate_points"], 50.0)
+
+    def test_clean_manager_summary_is_short_and_human_readable(self):
+        self.set_empty_account_env()
+        for account_id in (2, 1):
+            os.environ[f"MI_STORAGE_STATE_ACCOUNT{account_id}_B64"] = f"SESSION_{account_id}"
+            os.environ[f"ENABLE_DAILY_CLAIM_ACCOUNT{account_id}"] = "true"
+        state = {
+            "accounts": {
+                "2": {"last_known_points": 520},
+                "1": {"last_known_points": 100},
+                "3": {"last_known_points": 100},
+            },
+            "backup_active": False,
+        }
+        records = [
+            {"account_id": 2, "configured": True, "enabled": True, "result": "ALREADY_CLAIMED_NO_ACTION"},
+            {"account_id": 1, "configured": True, "enabled": True, "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED"},
+            {"account_id": 3, "configured": True, "enabled": False, "result": "DIAGNOSTIC_ONLY"},
+            {"account_id": 4, "configured": False, "enabled": False, "result": "SKIPPED_MISSING_SESSION_SECRET"},
+            {"account_id": 9, "configured": False, "enabled": False, "result": "SKIPPED_XIAOMI_AUTHORIZATION_NOT_CONFIRMED"},
+        ]
+        plan = {
+            "month": "2027-07",
+            "account_id": 1,
+            "label": "PANAK",
+            "measured_weekly_rate_points": 152.0,
+            "required_weekly_rate_points": 144.2,
+        }
+        summary = manager.format_manager_summary(
+            records, state, {}, plan, date(2026, 11, 28),
+            manager.datetime(2026, 11, 28, 17, 55, tzinfo=manager.IST),
+            "claim", 5000, 170,
+        )
+        self.assertIn("Xiaomi Daily Fire | Daily summary", summary)
+        self.assertIn("KIRTAN (A2) · 520 pts · Already claimed", summary)
+        self.assertIn("PANAK (A1) · 100 pts · Check-in successful", summary)
+        self.assertIn("MAYUR (A3) · 100 pts · Claims off · balance monitoring only", summary)
+        self.assertIn("Account 4 (A4) · balance unavailable · Not configured", summary)
+        self.assertIn("Account 9 (A9) · balance unavailable · Backup locked", summary)
+        self.assertIn("Core accounts ready: 2/8", summary)
+        self.assertIn("Earning pace: 152 pts/week · meets 144 minimum", summary)
+        self.assertIn("Next slot: Jul 2027 · PANAK (A1)", summary)
+        self.assertNotIn("DAILY_CLAIM_VERIFIED_POINTS_INCREASED", summary)
+        self.assertNotIn("NEXT MONTH SELECTION", summary)
+
+    def test_balance_alert_templates_are_compact_and_factual(self):
+        ready = manager.format_balance_event_notification(
+            2,
+            {"balance": 5010, "detected_at": "28 Nov 2026, 5:15 PM IST", "cycle": 2},
+            "ready",
+        )
+        self.assertEqual(
+            ready,
+            "5,000-point target reached\n"
+            "Account: KIRTAN (A2)\n"
+            "Balance: 5,010 points\n"
+            "Detected: 28 Nov 2026, 5:15 PM IST\n"
+            "Ready cycle: #2\n\n"
+            "Daily checks will continue. No action is needed until you are ready to redeem.",
+        )
+        decrease = manager.format_balance_event_notification(
+            1,
+            {"from_points": 7010, "to_points": 4010, "decrease_points": 3000, "detected_at": "28 Nov 2026"},
+            "decrease",
+        )
+        self.assertIn("Points balance changed", decrease)
+        self.assertIn("Previous balance: 7,010", decrease)
+        self.assertIn("Current balance: 4,010", decrease)
+        self.assertIn("Change: -3,000 points", decrease)
+        self.assertIn("reason is not confirmed", decrease)
+        self.assertNotIn("🎉", ready + decrease)
+
+    def test_claim_telegram_message_uses_clean_status_and_action_lines(self):
+        with patch.object(claim_module, "ACCOUNT_LABEL", "KIRTAN"), patch.object(
+            claim_module, "BOT_MODE", "claim"
+        ), patch.dict(os.environ, {}, clear=True):
+            already = claim_module.format_telegram_notification(
+                "ALREADY_CLAIMED_NO_ACTION", 520, 520
+            )
+            self.assertIn("Xiaomi Daily Fire", already)
+            self.assertIn("Account: KIRTAN", already)
+            self.assertIn("Status: Already claimed today", already)
+            self.assertIn("Balance: 520 points", already)
+            self.assertIn("No further action was taken.", already)
+            self.assertNotIn("🔥", already)
+
+            login = claim_module.format_telegram_notification(
+                "LOGIN_REQUIRED", 520, None
+            )
+            self.assertIn("Status: Login required", login)
+            self.assertIn("Sign in to Xiaomi again", login)
+            self.assertNotIn("ACTION REQUIRED", login)
+
+        with patch.object(claim_module, "ACCOUNT_LABEL", "KIRTAN"), patch.object(
+            claim_module, "BOT_MODE", "claim"
+        ), patch.dict(os.environ, {
+            "GITHUB_SERVER_URL": "https://github.com",
+            "GITHUB_REPOSITORY": "owner/repo",
+            "GITHUB_RUN_ID": "12345",
+        }, clear=True):
+            link_message = claim_module.format_telegram_notification(
+                "LOGIN_REQUIRED", None, None
+            )
+            self.assertIn("Run: https://github.com/owner/repo/actions/runs/12345", link_message)
 
     def test_child_environment_disables_telegram_for_read_only_monitor_checks(self):
         os.environ["TELEGRAM_BOT_TOKEN"] = "TEST_TOKEN"
