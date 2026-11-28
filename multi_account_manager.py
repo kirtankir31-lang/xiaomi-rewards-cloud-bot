@@ -314,7 +314,7 @@ def copy_run_artifacts(
             shutil.copy2(source_diag, copied_diag)
         except OSError as exc:
             # A diagnostic artifact failure must never stop later account runs.
-            print(f"[{account_display_name(account_id)}] Diagnostic copy warning: {type(exc).__name__}.")
+            print(f"[{account_display_name(account_id)}] Diagnostic copy warning: {type(exc).__name__}")
             copied_diag = None
 
     for screenshot in sorted(ARTIFACTS_DIR.glob("points-center-*.png")):
