@@ -433,14 +433,17 @@ def run_one_account(account_id: int, state: dict[str, Any], mode: str, timeout_s
         previous["points_updated_utc"] = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
     record["known_points"] = previous.get("last_known_points")
     if mode == "claim" and is_success_record(record):
-        previous.setdefault("claim_started_on", record["started_utc"][:10])
+        # The readiness calendar is India-local, so store dates in IST rather
+        # than slicing the UTC audit timestamp (which falls on the prior date).
+        observed_on_ist = datetime.now(IST).date().isoformat()
+        previous.setdefault("claim_started_on", observed_on_ist)
         # Only add a fresh balance read from this run. Do not turn an older
         # last-known balance into a false zero-change observation.
         observed_points = record.get("after_points")
         if observed_points is None:
             observed_points = record.get("before_points")
         if observed_points is not None:
-            record_points_observation(previous, record["started_utc"][:10], observed_points)
+            record_points_observation(previous, observed_on_ist, observed_points)
     return record
 
 
