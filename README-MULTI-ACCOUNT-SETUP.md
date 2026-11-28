@@ -2,8 +2,8 @@
 
 ## Scope and protection
 
-This manager handles Accounts 3 through 12 only. It does not import or launch Account 1 or KIRTAN, and does not modify
-`claim.py` or the existing Account 1/KIRTAN workflow.
+This manager handles Accounts 3 through 12 only. It does not import or launch PANAK or KIRTAN, and does not modify
+`claim.py` or the existing PANAK/KIRTAN workflow.
 
 Each managed account runs in its own `claim.py` subprocess. Its session is
 passed through the existing `MI_STORAGE_STATE_B64` environment variable.

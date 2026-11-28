@@ -1,4 +1,4 @@
-name: Xiaomi India Daily Fire Check-in (Account 1 + KIRTAN)
+name: Xiaomi India Daily Fire Check-in (PANAK + KIRTAN)
 
 on:
   schedule:
@@ -28,7 +28,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  daily-fire:
+  daily-fire-panak:
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     steps:
@@ -47,13 +47,14 @@ jobs:
           pip install -r requirements.txt
           python -m playwright install --with-deps chromium
 
-      - name: Run daily fire-toggle check
+      - name: Run PANAK daily fire check-in
         id: run_bot
         env:
-          ENABLE_DAILY_CLAIM: ${{ vars.ENABLE_DAILY_CLAIM }}
-          ACCOUNT_LABEL: Account 1
+          # Prefer PANAK-specific keys; retain legacy keys as safe fallbacks.
+          ENABLE_DAILY_CLAIM: ${{ vars.ENABLE_DAILY_CLAIM_PANAK || vars.ENABLE_DAILY_CLAIM }}
+          ACCOUNT_LABEL: PANAK
           CLAIM_BUTTON_SELECTOR: ${{ vars.CLAIM_BUTTON_SELECTOR }}
-          MI_STORAGE_STATE_B64: ${{ secrets.MI_STORAGE_STATE_B64 }}
+          MI_STORAGE_STATE_B64: ${{ secrets.MI_STORAGE_STATE_PANAK_B64 || secrets.MI_STORAGE_STATE_B64 }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TELEGRAM_NOTIFY_FAILURES: ${{ github.event_name != 'schedule' || github.event.schedule == '45 20 * * *' }}
@@ -77,7 +78,7 @@ jobs:
               exit(0)
 
           message = (
-              "Xiaomi Daily Fire Check-in: RUNNER_SETUP_FAILURE\n"
+              "Xiaomi PANAK: RUNNER_SETUP_FAILURE\n"
               "A failure occurred in the runner environment before the claim script could execute.\n"
               "Workflow: ${{ github.workflow }}\n"
               "Run URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
@@ -95,11 +96,11 @@ jobs:
               print(f"Fallback Telegram notification failed: {type(exc).__name__}")
           ' || true
 
-      - name: Upload diagnostics (no cookies or storage state)
+      - name: Upload PANAK diagnostics (no cookies or storage state)
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: xiaomi-daily-fire-diagnostics-${{ github.run_id }}
+          name: xiaomi-panak-diagnostics-${{ github.run_id }}
           path: artifacts/
           if-no-files-found: warn
           retention-days: 3

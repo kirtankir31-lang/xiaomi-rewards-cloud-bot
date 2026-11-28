@@ -25,8 +25,8 @@ The workflow operates under two layers of safety switches:
 1. **`BOT_MODE` (`diagnostic` vs `claim`)**:
    - `diagnostic` (Default): Loads the authenticated page, checks for login status, inspects the DOM, records candidate interactive elements, captures a diagnostic screenshot, and writes `artifacts/diagnostic.txt`. **Never clicks.**
    - `claim`: Attempts to click the single validated daily fire toggle.
-2. **`ENABLE_DAILY_CLAIM` (Repository Variable)**:
-   - Even when scheduled or run in `claim` mode, the bot will refuse to click unless this repository variable is explicitly set to `true`.
+2. **`ENABLE_DAILY_CLAIM_PANAK` (Repository Variable)**:
+   - PANAK's scheduled job will refuse to click unless this variable is explicitly set to `true`. The legacy `ENABLE_DAILY_CLAIM` variable remains a fallback while you migrate.
 3. **`CLAIM_BUTTON_SELECTOR` (Repository Variable)**:
    - Unattended claim mode strictly requires this variable to be configured and to match **exactly one** visible, enabled element. If empty or matching multiple elements, the bot aborts with `DAILY_FIRE_CONTROL_NOT_CONFIRMED` or `AMBIGUOUS_SELECTOR` and refuses to click.
 
@@ -72,15 +72,16 @@ In your private GitHub repository, navigate to **Settings → Secrets and variab
 
 | Secret Name | Description |
 | :--- | :--- |
-| `MI_STORAGE_STATE_B64` | The single-line Base64 string from `auth.json`. |
+| `MI_STORAGE_STATE_PANAK_B64` | PANAK's single-line Base64 string from `auth.json` (preferred). |
+| `MI_STORAGE_STATE_B64` | Legacy fallback for PANAK while migrating existing configuration. |
 | `TELEGRAM_BOT_TOKEN` | Your Telegram bot API token from `@BotFather`. |
 | `TELEGRAM_CHAT_ID` | Your numeric Telegram chat ID. |
 
 ### 4. Run Initial Diagnostic Inspection
 
-1. Navigate to **Actions → Xiaomi India Daily Fire Check-in**.
+1. Navigate to **Actions → Xiaomi India Daily Fire Check-in (PANAK + KIRTAN)**.
 2. Click **Run workflow**, selecting `mode: diagnostic`.
-3. Check the Telegram notification, workflow summary, and downloadable artifact `xiaomi-daily-fire-diagnostics-<run_id>`.
+3. Check the PANAK Telegram notification, workflow summary, and artifact `xiaomi-panak-diagnostics-<run_id>`. KIRTAN's separate artifact is named `xiaomi-kirtan-diagnostics-<run_id>`. 
 4. Open `diagnostic.txt` inside the artifact. In diagnostic mode, it safely dumps candidate interactive elements (tags, classes, IDs, text, and relative positions) found near the check-in area.
 
 ### 5. Configure the Exact Unique Selector
@@ -99,10 +100,10 @@ From your diagnostic run or your local browser DevTools:
 
 ### 6. Enable Automatic Daily Claiming
 
-1. In GitHub Variables, set `ENABLE_DAILY_CLAIM` to `true`.
+1. In GitHub Variables, set `ENABLE_DAILY_CLAIM_PANAK` to `true` (or keep the legacy `ENABLE_DAILY_CLAIM` fallback until migrated).
 2. Test manually by running the workflow with `mode: claim`.
 3. Verify that Telegram reports either `DAILY_CLAIM_VERIFIED_POINTS_INCREASED` or `DAILY_CLAIM_UI_CONFIRMED`.
-4. The GitHub Actions daily schedule (`45 18 * * *` UTC / 00:15 IST) executes in diagnostic-only mode by default to ensure safe unattended inspection without inadvertent clicking.
+4. Scheduled workflow runs use `claim` mode, but each account can claim only when its corresponding enable variable is `true`; the PANAK and KIRTAN jobs retain their separate session and enable settings.
 
 ---
 
