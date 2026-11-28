@@ -60,34 +60,51 @@ A `diagnostic` run inspects configured sessions but does not enable claims.
 A scheduled run uses `claim` mode and only attempts accounts whose matching
 enable variable is `true` and whose session secret is present.
 
-## Scheduling and readiness plan
+## Calendar-synchronised readiness plan
 
-The manager is scheduled for 03:15 IST. It processes eligible accounts in
-sequence, with a random 5-, 10-, or 15-minute pause between them.
+The manager assigns one account to each monthly readiness slot. The goal is
+5,000 points by the 7th of that month, with the required readiness window
+running from day 1 through day 14. A balance reached earlier remains ready;
+the manager does not spend points or reset the balance.
 
-On the first run, the manager creates a fixed account calendar: one account
-per month, in account-number order. It starts the first activation month far
-enough ahead to allow a reminder on days 20-26 before activation. Each
-account's planned readiness month is seven calendar months after its planned
-activation month, with a target window of days 1-15. For example, if Account 3
-is scheduled to activate in January 2027, its planned readiness window is
-August 1-15, 2027.
+The manager does **not** assume that every account earns exactly 170 points
+per week. The 170/week setting is only a temporary fallback for an account
+until at least 14 days of successful claim-mode balance history exist. It then
+calculates that account's own rolling 35-day net pace. For accounts not yet
+started, it uses the median observed pace from the already measured managed
+accounts. The manager recalculates each future account's start date from:
 
-The seven-month plan is based on the 170-points-per-week planning assumption.
-It is an estimate, not a guarantee. Actual Xiaomi credits, account eligibility,
-missed claims, and delayed setup can move the actual readiness date. The
-manager reports both the planned window and a balance-based projection.
+`days required = ceil((5,000 - current balance) × 7 ÷ observed points per week)`
 
-Between the 20th and 26th, the manager reminds about the next missing session
-whose planned activation is approaching. Add that account's session by the
-date in the reminder. Keep its enable variable unset or false, run diagnostic
-mode, inspect the account-specific diagnostics, and only then set the variable
-to true when you are ready for its planned activation. The manager never
+`calculated start date = target date (month day 7) - days required`
+
+For example, with a zero balance and a measured 250 points/week, the estimated
+time is 140 days, not 206 days. For an August 7, 2027 target, the calculated
+start would be March 20, 2027. At the fallback 170/week, it would be January
+13, 2027. This allows later accounts to start later when actual earning speed
+is faster, while preserving one target account per month.
+
+Before its calculated start date, a configured and enabled account is held
+in a **pacing wait** and no claim is attempted. After the first successful
+claim, its start date is fixed and the manager does not pause daily attempts
+to manipulate its pace. This protects the daily/streak sequence from
+unnecessary interruptions. If the balance reaches 5,000 early, it remains
+ready for its assigned month and daily claim attempts continue; reaching
+5,000 never disables future attempts.
+
+The target date is a mathematical estimate, not a guarantee. Actual Xiaomi
+credits, account eligibility, streak rules, missed claims, manual balance
+changes, and delayed session setup can affect the result. The manager reports
+the measured pace, calculated start date, projection, and target window in
+its logs and Telegram summary. The first managed account starts from the
+170/week fallback until its own 14-day history is available; later accounts
+can use the observed median from earlier accounts.
+
+Monthly reminders are sent on days 20-26 for the next missing account whose
+calculated start is approaching. Add its session before the calculated start,
+keep its enable variable false until diagnostic mode verifies the session,
+then set it true so the manager can start it on schedule. The manager never
 automatically enables claims.
-
-The manager does not stop or disable daily claim attempts when an account
-reaches 5,000 points. The 5,000-point figure is a planning target only;
-Xiaomi's own reward rules determine whether additional points are credited.
 
 The state file `data/multi_account_state.json` stores the activation calendar,
 detected balances, timestamps, and reminder metadata. It must not contain
