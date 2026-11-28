@@ -1,6 +1,15 @@
 name: Multi-Account Manager Tests
 
 on:
+  push:
+    branches:
+      - multi-account-manager
+    paths:
+      - "multi_account_manager.py"
+      - "test_multi_account_manager.py"
+      - "data/multi_account_state.json"
+      - ".github/workflows/multi-account-manager-tests.yml"
+      - ".github/workflows/multi-account-manager.yml"
   pull_request:
     branches:
       - main
