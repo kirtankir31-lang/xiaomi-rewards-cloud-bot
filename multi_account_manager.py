@@ -434,8 +434,13 @@ def run_one_account(account_id: int, state: dict[str, Any], mode: str, timeout_s
     record["known_points"] = previous.get("last_known_points")
     if mode == "claim" and is_success_record(record):
         previous.setdefault("claim_started_on", record["started_utc"][:10])
-        if known_points is not None:
-            record_points_observation(previous, record["started_utc"][:10], known_points)
+        # Only add a fresh balance read from this run. Do not turn an older
+        # last-known balance into a false zero-change observation.
+        observed_points = record.get("after_points")
+        if observed_points is None:
+            observed_points = record.get("before_points")
+        if observed_points is not None:
+            record_points_observation(previous, record["started_utc"][:10], observed_points)
     return record
 
 
