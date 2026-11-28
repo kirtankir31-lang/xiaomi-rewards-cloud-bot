@@ -206,10 +206,10 @@ def should_send_telegram_notification(result=None, startup_failure=False):
 def format_telegram_notification(
     result, before_points=None, after_points=None, startup_failure=False
 ):
-    india_timezone = timezone(timedelta(hours=5, minutes=30))
-    timestamp = datetime.now(timezone.utc).astimezone(india_timezone).strftime(
-        "%d %B %Y | %I:%M %p IST"
-    )
+    """Return a short, consistent Telegram message for one account check."""
+    timestamp = datetime.now(timezone.utc).astimezone(
+        timezone(timedelta(hours=5, minutes=30))
+    ).strftime("%d %b %Y, %I:%M %p IST")
 
     status = str(result or "UNKNOWN")
     failure_states = {
@@ -222,86 +222,83 @@ def format_telegram_notification(
         "CLAIM_STATE_UNCERTAIN",
         "UNVERIFIED_SELECTOR_REJECTED",
     }
-
-    if startup_failure or status in failure_states:
-        heading = "\u26A0\uFE0F ACTION REQUIRED"
-    elif status == "ALREADY_CLAIMED_NO_ACTION":
-        heading = "\u2705 ALREADY COLLECTED TODAY"
-    elif status == "DAILY_CLAIM_VERIFIED_POINTS_INCREASED":
-        heading = "\u2705 CHECK-IN SUCCESSFUL"
-    elif status == "DAILY_CLAIM_UI_CONFIRMED":
-        heading = "\u2705 CHECK-IN CONFIRMED"
-    elif BOT_MODE != "claim":
-        heading = "\U0001F9EA DIAGNOSTIC COMPLETED"
-    else:
-        heading = "\u26A0\uFE0F CHECK-IN NEEDS ATTENTION"
-
-    lines = [
-        "\U0001F525 XIAOMI DAILY CHECK-IN",
-        f"\U0001F464 {ACCOUNT_LABEL}",
-        timestamp,
-        "",
-        heading,
-    ]
+    status_labels = {
+        "DAILY_CLAIM_VERIFIED_POINTS_INCREASED": "Check-in successful",
+        "DAILY_CLAIM_UI_CONFIRMED": "Check-in confirmed",
+        "ALREADY_CLAIMED_NO_ACTION": "Already claimed today",
+        "ALREADY_CLAIMED": "Already claimed today",
+        "CLAIM_ALREADY_DONE": "Already claimed today",
+        "LOGIN_REQUIRED": "Login required",
+        "ANDROID_RESTRICTION_DETECTED": "Device restriction",
+        "DAILY_FIRE_CONTROL_NOT_CONFIRMED": "Check-in control not verified",
+        "AMBIGUOUS_SELECTOR": "Check-in control is ambiguous",
+        "CLICK_NOT_VERIFIED": "Check-in not verified",
+        "CLAIM_STATE_UNCERTAIN": "Check-in state uncertain",
+        "UNVERIFIED_SELECTOR_REJECTED": "Check-in control rejected",
+        "ERROR": "Check-in failed",
+    }
 
     if startup_failure:
-        lines.extend([
-            "",
-            "The bot could not start.",
-            "Please check the GitHub Actions run for details.",
-        ])
+        heading = "Could not start"
+    elif status in status_labels:
+        heading = status_labels[status]
+    elif BOT_MODE != "claim":
+        heading = "Read-only check completed"
     else:
-        before_number = _telegram_points_number(before_points)
-        after_number = _telegram_points_number(after_points)
+        heading = "Needs attention" if status in failure_states else status.replace("_", " ").title()
 
-        if before_number is not None and after_number is not None:
+    lines = [
+        "Xiaomi Daily Fire",
+        f"Account: {ACCOUNT_LABEL}",
+        f"Time: {timestamp}",
+        "",
+        f"Status: {heading}",
+    ]
+
+    before_number = _telegram_points_number(before_points)
+    after_number = _telegram_points_number(after_points)
+    if after_number is not None:
+        if before_number is not None and after_number != before_number:
+            difference = after_number - before_number
+            sign = "+" if difference > 0 else ""
             lines.append(
-                f"Points balance: {before_number:,} \u2192 {after_number:,}"
+                f"Balance: {before_number:,} → {after_number:,} points ({sign}{difference:,})"
             )
-            earned = after_number - before_number
-            if earned > 0:
-                lines.append(
-                    f"\U0001F381 Today's reward: +{earned:,} Mi Points"
-                )
         else:
-            lines.append("Points balance: not available")
+            lines.append(f"Balance: {after_number:,} points")
+    elif before_number is not None:
+        lines.append(f"Balance: {before_number:,} points")
 
-        if status == "ALREADY_CLAIMED_NO_ACTION":
-            lines.append("Today's check-in was already complete.")
-            lines.append("No additional click was made.")
-        elif status == "DAILY_CLAIM_VERIFIED_POINTS_INCREASED":
-            if before_number is None or after_number is None:
-                lines.append("Points increase verified by the check-in script.")
-        elif status == "DAILY_CLAIM_UI_CONFIRMED":
-            lines.extend([
-                "Xiaomi's page confirmed the check-in.",
-                "The points increase has not yet been independently confirmed.",
-            ])
-        elif status in failure_states or heading == "\u26A0\uFE0F CHECK-IN NEEDS ATTENTION":
-            readable_status = status.replace("_", " ").title()
-            lines.extend([
-                f"Status: {readable_status}",
-                "Please check the GitHub Actions run for details.",
-            ])
-        elif BOT_MODE != "claim":
-            lines.append("Diagnostic run completed.")
+    if startup_failure:
+        lines.append("Action: Review the GitHub Actions run logs.")
+    elif status == "ALREADY_CLAIMED_NO_ACTION":
+        lines.append("No further action was taken.")
+    elif status == "DAILY_CLAIM_UI_CONFIRMED":
+        lines.append("Xiaomi confirmed the check-in; the points increase was not independently verified.")
+    elif status == "LOGIN_REQUIRED":
+        lines.append("Action: Sign in to Xiaomi again and refresh this account's saved session.")
+    elif status == "ANDROID_RESTRICTION_DETECTED":
+        lines.append("Action: Check Xiaomi's supported device or app requirements.")
+    elif status == "DAILY_FIRE_CONTROL_NOT_CONFIRMED":
+        lines.append("Action: Review the claim-button selector in the diagnostic report.")
+    elif status == "AMBIGUOUS_SELECTOR":
+        lines.append("Action: Update the selector so it matches one visible claim button.")
+    elif status == "CLICK_NOT_VERIFIED":
+        lines.append("Action: Check the account's check-in status before retrying.")
+    elif status in failure_states:
+        lines.append("Action: Review the GitHub Actions run logs.")
+    elif BOT_MODE != "claim":
+        lines.append("No claim action was performed.")
 
     run_server = os.getenv("GITHUB_SERVER_URL", "").rstrip("/")
     run_repo = os.getenv("GITHUB_REPOSITORY", "").strip("/")
     run_id = os.getenv("GITHUB_RUN_ID", "").strip()
-
     if run_server and run_repo and run_id and (
-        startup_failure
-        or status in failure_states
-        or heading == "\u26A0\uFE0F CHECK-IN NEEDS ATTENTION"
+        startup_failure or status in failure_states
     ):
-        lines.extend([
-            "",
-            f"GitHub details: {run_server}/{run_repo}/actions/runs/{run_id}",
-        ])
+        lines.append(f"Run: {run_server}/{run_repo}/actions/runs/{run_id}")
 
     return "\n".join(lines)
-
 
 
 async def inspect_candidate_elements(page):
