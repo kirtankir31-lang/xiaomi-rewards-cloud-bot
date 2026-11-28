@@ -1128,6 +1128,166 @@ def is_success_record(record: dict[str, Any]) -> bool:
     return str(record.get("result", "UNKNOWN")) in SUCCESS_RESULTS
 
 
+def format_short_date(value: str | date | None) -> str:
+    if not value:
+        return "not available"
+    try:
+        parsed = value if isinstance(value, date) else date.fromisoformat(str(value)[:10])
+        return parsed.strftime("%-d %b %Y")
+    except (TypeError, ValueError):
+        return "not available"
+
+
+def friendly_account_status(record: dict[str, Any], account_state: dict[str, Any]) -> str:
+    result_name = str(record.get("result", "UNKNOWN"))
+    if account_requires_manual_reauth({"accounts": {"x": account_state}}, "x"):
+        return "Login required · refresh this account's session"
+    if result_name == "ALREADY_CLAIMED_NO_ACTION":
+        return "Already collected today"
+    if result_name == "DAILY_CLAIM_VERIFIED_POINTS_INCREASED":
+        return "Today's check-in successful"
+    if result_name in {"DAILY_CLAIM_UI_CONFIRMED", "ALREADY_CLAIMED", "CLAIM_ALREADY_DONE"}:
+        return "Check-in confirmed"
+    if result_name == "DIAGNOSTIC_ONLY":
+        return (
+            "Balance checked only · claims are OFF"
+            if not record.get("enabled")
+            else "Read-only check · no claim attempted"
+        )
+    if result_name == "SKIPPED_PACING_WAIT":
+        return "Monitoring only · waiting for calculated start"
+    if result_name == "SKIPPED_CLAIMS_DISABLED":
+        return "Claims are OFF"
+    if result_name == "ERROR_ACCOUNT_TIMEOUT":
+        return "Timed out · will retry"
+    if result_name.startswith("ERROR") or result_name in FAILURE_RESULTS:
+        return "Needs attention · check GitHub Actions"
+    return "Status: " + result_name.replace("_", " ").capitalize()
+
+
+def format_manager_telegram_summary(
+    results: list[dict[str, Any]],
+    state: dict[str, Any],
+    schedule: dict[str, Any],
+    today: date,
+    mode: str,
+    target_points: int,
+    next_month_plan: dict[str, Any],
+    failures: int,
+) -> str:
+    """Build a compact, plain-language Telegram summary; keep technical detail in Actions."""
+    result_by_id = {int(item["account_id"]): item for item in results}
+    accounts = state.get("accounts", {})
+    lines = [
+        "🔥 XIAOMI DAILY FIRE",
+        f"{today.strftime('%d %b %Y')}  ·  {'Read-only check' if mode == 'diagnostic' else 'Daily run'}",
+        "",
+        "ACCOUNT STATUS",
+    ]
+
+    missing_core: list[int] = []
+    claims_off: list[int] = []
+    for account_id in ROTATION_ACCOUNT_IDS:
+        record = result_by_id.get(account_id, {})
+        account_state = accounts.get(str(account_id), {})
+        if not record.get("configured"):
+            missing_core.append(account_id)
+            continue
+
+        label = account_display_name(account_id)
+        points = account_state.get("last_known_points")
+        points_text = f"{int(points):,} points" if points is not None else "balance unavailable"
+        status = friendly_account_status(record, account_state)
+        if record.get("enabled"):
+            lines.append(f"✅ {label} (A{account_id})  ·  {points_text}")
+        else:
+            lines.append(f"🟡 {label} (A{account_id})  ·  {points_text}")
+            claims_off.append(account_id)
+        lines.append(f"   {status}")
+
+        if account_state.get("ready_cycle_open") and points is not None:
+            lines.append("   🎉 5,000-point target reached")
+        elif record.get("enabled") and points is not None:
+            plan = schedule.get(str(account_id), {})
+            pace = float(plan.get("planning_rate_points_per_week", 0) or 0)
+            remaining = max(0, target_points - int(points))
+            if pace > 0 and remaining:
+                days_needed = int((remaining * 7 + pace - 1) // pace)
+                estimate = today + timedelta(days=days_needed)
+                measured = plan.get("measured_weekly_rate_points")
+                qualifier = "measured pace" if measured is not None else "planning estimate"
+                lines.append(f"   🎯 5,000 target: {format_short_date(estimate)} ({qualifier})")
+            elif remaining == 0:
+                lines.append("   🎉 5,000-point target reached")
+
+        measured_rate = schedule.get(str(account_id), {}).get("measured_weekly_rate_points")
+        if measured_rate is not None:
+            lines.append(f"   📈 Measured earning rate: {measured_rate:g} points/week")
+
+    if missing_core:
+        names = ", ".join(f"A{account_id}" for account_id in missing_core)
+        lines.extend(["", f"⚪ Sessions not set up: {names}"])
+    if claims_off:
+        names = ", ".join(account_display_name(account_id) for account_id in claims_off)
+        lines.append(f"🟡 Claims currently OFF: {names}")
+
+    lines.append("")
+    lines.append("BACKUP")
+    backup_state = accounts.get(str(BACKUP_ACCOUNT_ID), {})
+    backup_record = result_by_id.get(BACKUP_ACCOUNT_ID, {})
+    if not account_is_authorized(BACKUP_ACCOUNT_ID):
+        lines.append("🔒 Account 9: locked · Xiaomi approval for a ninth ID is not confirmed")
+    elif state.get("backup_active"):
+        reason = state.get("backup_reason") or "covering an unavailable core account"
+        lines.append(f"🟠 Account 9: ACTIVE · {reason}")
+    elif account_is_rotation_eligible(BACKUP_ACCOUNT_ID, state, allow_backup=True):
+        lines.append("🟢 Account 9: ready as standby · not in the normal rotation")
+    elif backup_record.get("configured"):
+        lines.append("🟡 Account 9: session present but not ready for standby")
+    else:
+        lines.append("⚪ Account 9: standby session not set up")
+
+    lines.append("")
+    lines.append("MONTHLY PLAN")
+    if next_month_plan.get("selected_from_enabled_account"):
+        month_value = str(next_month_plan.get("month", ""))
+        try:
+            month_label = date.fromisoformat(month_value + "-01").strftime("%B %Y")
+        except ValueError:
+            month_label = month_value or "not assigned"
+        selected_id = int(next_month_plan["account_id"])
+        selected_name = account_display_name(selected_id)
+        lines.append(f"📅 Next month: {selected_name} (A{selected_id}) · {month_label}")
+        ready_date = format_short_date(next_month_plan.get("estimated_ready_date"))
+        qualifier = (
+            "based on measured pace"
+            if next_month_plan.get("measured_weekly_rate_points") is not None
+            else "planning estimate only"
+        )
+        lines.append(f"   Estimated ready: {ready_date} · {qualifier}")
+    else:
+        lines.append("⏳ Next month: waiting for an enabled, healthy account")
+
+    ready_count = int(next_month_plan.get("healthy_assigned_accounts", 0))
+    required_count = int(next_month_plan.get("required_accounts", len(ROTATION_ACCOUNT_IDS)))
+    lines.append(f"Core setup: {ready_count}/{required_count} accounts ready")
+    lines.append(
+        f"Target pace: about {math.ceil(minimum_weekly_rate_for_rotation(target_points, len(ROTATION_ACCOUNT_IDS)))} "
+        "net points/week per account"
+    )
+    lines.append("")
+    checked_count = sum(
+        1 for item in results
+        if item.get("configured") and int(item.get("account_id", 0)) in ROTATION_ACCOUNT_IDS
+    )
+    lines.append(
+        f"{'⚠️' if failures else '✅'} {checked_count} core accounts checked · {failures} issues"
+    )
+    if mode != "diagnostic":
+        lines.append("Daily check-ins continue after reaching 5,000 points.")
+    return "\n".join(lines)
+
+
 def main() -> int:
     mode = os.getenv("MANAGER_MODE", "claim").strip().lower()
     if mode not in {"claim", "diagnostic"}:
@@ -1268,66 +1428,8 @@ def main() -> int:
                 gap = random.choice(gaps)
                 print(f"Waiting {gap} minutes before the next due account.")
 
-    summaries: list[str] = []
-    summaries.append(f"Xiaomi Multi-Account Manager — {today.isoformat()} ({mode})")
-    successes = 0
-    failures = 0
-    for record in results:
-        account_id = record["account_id"]
-        account_state = state.get("accounts", {}).get(str(account_id), {})
-        points = account_state.get("last_known_points")
-        result_name = str(record.get("result", "UNKNOWN"))
-        if is_success_record(record):
-            successes += 1
-        if is_failure_record(record):
-            failures += 1
-        summary_label = (
-            f"{record.get('label', account_display_name(account_id))} (A{account_id})"
-            if account_id in ACCOUNT_DISPLAY_NAMES else f"A{account_id}"
-        )
-        if result_name == "SKIPPED_XIAOMI_AUTHORIZATION_NOT_CONFIRMED":
-            summaries.append(f"{summary_label}: not activated; Xiaomi permission for a ninth ID has not been confirmed.")
-        elif account_id == BACKUP_ACCOUNT_ID and not state.get("backup_active", False):
-            summaries.append(
-                f"{summary_label}: BACKUP STANDBY | session configured; read-only health check; "
-                "not part of the eight-account earning rotation."
-            )
-        elif record.get("configured"):
-            plan = schedule.get(str(account_id), {})
-            pace = float(plan.get("planning_rate_points_per_week", fallback_points_per_week))
-            projection = projected_readiness(points, target_points, pace, today)
-            points_text = str(points) if points is not None else "not detected"
-            target_date = plan.get("target_ready_date", "unassigned")
-            target_window = (
-                f"{plan.get('target_window_start', '')} to {plan.get('target_window_end', '')}"
-            )
-            start_date = plan.get("planned_activation_date", "unassigned")
-            capacity_status = plan.get("capacity_status", "UNVERIFIED")
-            required_rate = plan.get(
-                "minimum_required_weekly_rate_points",
-                minimum_weekly_rate_for_rotation(target_points, max(1, len(schedule))),
-            )
-            balance_status = "below target"
-            if account_state.get("ready_cycle_open"):
-                if account_state.get("spend_seen_since_ready"):
-                    balance_status = "5,000+ remains after a detected balance decrease"
-                else:
-                    opened = account_state.get("ready_cycle_opened_at", "unknown time")
-                    balance_status = f"5,000+ READY; holding for owner redemption since {opened}"
-            last_drop = account_state.get("last_balance_decrease")
-            if isinstance(last_drop, dict):
-                balance_status += (
-                    f"; last decrease -{int(last_drop.get('decrease_points', 0)):,}"
-                    f" ({last_drop.get('from_points')}→{last_drop.get('to_points')})"
-                )
-            summaries.append(
-                f"{summary_label}: {result_name} | points={points_text} | pace≈{pace}/week | "
-                f"capacity={capacity_status} (measured threshold {required_rate}/week) | "
-                f"projected 5,000: {projection} | balance status: {balance_status} | "
-                f"start={start_date} | target={target_date} (window {target_window})"
-            )
-        else:
-            summaries.append(f"{summary_label}: {result_name} | session secret missing")
+    successes = sum(1 for record in results if is_success_record(record))
+    failures = sum(1 for record in results if is_failure_record(record))
 
     next_month_plan = update_dynamic_monthly_calendar(
         state, today, target_points, fallback_points_per_week
@@ -1335,28 +1437,21 @@ def main() -> int:
     refresh_pacing_schedule(
         state, schedule, today, target_points, fallback_points_per_week
     )
-    summaries.append(
-        "NEXT MONTH SELECTION: "
-        f"{next_month_plan['label']} (A{next_month_plan['account_id']}) for "
-        f"{next_month_plan['month']}; estimated ready {next_month_plan['estimated_ready_date']} "
-        f"at ≈{next_month_plan['planning_rate_points_per_week']}/week. "
-        f"Capacity: {next_month_plan['capacity_status']} (requires ≈{next_month_plan['required_weekly_rate_points']}/week). "
-        f"Selected from enabled healthy sessions: {next_month_plan['selected_from_enabled_account']}. "
-        f"Rotation configuration: {next_month_plan['configuration_status']}. "
-        f"Backup active: {next_month_plan['backup_active']}."
-    )
 
     reminder = monthly_setup_reminder(state, today)
+    summary_message = format_manager_telegram_summary(
+        results=results,
+        state=state,
+        schedule=schedule,
+        today=today,
+        mode=mode,
+        target_points=target_points,
+        next_month_plan=next_month_plan,
+        failures=failures,
+    )
     if reminder:
         _, reminder_text = reminder
-        summaries.append(reminder_text)
-
-    summaries.append(
-        f"Due account runs: {eligible_count}; waiting for calculated start: {pacing_wait_count}; "
-        f"verified claim results: {successes}; errors: {failures}."
-    )
-    summaries.append("Core rotation: KIRTAN -> PANAK -> MAYUR -> Accounts 4-8; Account 9 is standby-only. Claims continue after 5,000 points.")
-    summary_message = "\n".join(summaries)
+        summary_message += "\\n\\n" + reminder_text
     print(summary_message)
 
     state["last_manager_run_ist"] = now_ist.isoformat()
