@@ -8,7 +8,7 @@ Eight core accounts form the monthly rotation. Account 9 is a standby failover, 
 2. **PANAK** — Account 1
 3. **MAYUR** — Account 3
 4. **DEV** — Account 4
-5. Account 5
+5. **MAHENDRA** — Account 5
 6. Account 6
 7. Account 7
 8. Account 8
@@ -28,7 +28,7 @@ Open **Settings > Secrets and variables > Actions** in the private repository.
 | KIRTAN (2) | `MI_STORAGE_STATE_KIRTAN_B64` (falls back to legacy `MI_STORAGE_STATE_ACCOUNT2_B64`) | `ENABLE_DAILY_CLAIM_KIRTAN` (falls back to `ENABLE_DAILY_CLAIM_ACCOUNT2`) |
 | MAYUR (3) | `MI_STORAGE_STATE_ACCOUNT3_B64` | `ENABLE_DAILY_CLAIM_ACCOUNT3` |
 | DEV (4) | `MI_STORAGE_STATE_ACCOUNT4_B64` | `ENABLE_DAILY_CLAIM_ACCOUNT4` |
-| Account 5 | `MI_STORAGE_STATE_ACCOUNT5_B64` | `ENABLE_DAILY_CLAIM_ACCOUNT5` |
+| MAHENDRA (5) | `MI_STORAGE_STATE_ACCOUNT5_B64` | `ENABLE_DAILY_CLAIM_ACCOUNT5` |
 | Account 6 | `MI_STORAGE_STATE_ACCOUNT6_B64` | `ENABLE_DAILY_CLAIM_ACCOUNT6` |
 | Account 7 | `MI_STORAGE_STATE_ACCOUNT7_B64` | `ENABLE_DAILY_CLAIM_ACCOUNT7` |
 | Account 8 | `MI_STORAGE_STATE_ACCOUNT8_B64` | `ENABLE_DAILY_CLAIM_ACCOUNT8` |
@@ -52,7 +52,7 @@ The eight-core base calendar is anchored as follows; later assignments can be dy
 | July 2027 | PANAK (1) | 7 July | 1-14 July |
 | August 2027 | MAYUR (3) | 7 August | 1-14 August |
 | September 2027 | DEV (4) | 7 September | 1-14 September |
-| October 2027 | Account 5 | 7 October | 1-14 October |
+| October 2027 | MAHENDRA (5) | 7 October | 1-14 October |
 | November 2027 | Account 6 | 7 November | 1-14 November |
 | December 2027 | Account 7 | 7 December | 1-14 December |
 | January 2028 | Account 8 | 7 January | 1-14 January |
@@ -90,7 +90,7 @@ A `LOGIN_REQUIRED` result sets `manual_reauth_required`, records the login-requi
 ## Safe setup and rollout
 
 1. Keep PANAK and KIRTAN's current session secrets and enable variables unchanged. Do not rotate either session during the migration.
-2. Run the unified manager manually in diagnostic mode first. Verify that KIRTAN appears before PANAK, followed by MAYUR, DEV and Accounts 5-8, with Account 9 shown separately as the locked standby.
+2. Run the unified manager manually in diagnostic mode first. Verify that KIRTAN appears before PANAK, followed by MAYUR, DEV, MAHENDRA and Accounts 6-8, with Account 9 shown separately as the locked standby.
 3. Confirm each additional account's own session using diagnostic mode. Keep its enable switch false until the session is verified.
 4. Set each account's enable variable to true only when that account is authorized and its session is ready.
 5. Account 9 additionally requires Xiaomi authorization and `XIAOMI_ACCOUNT9_AUTHORIZED=true`.
