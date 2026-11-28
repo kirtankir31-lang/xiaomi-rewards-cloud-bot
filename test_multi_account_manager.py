@@ -38,8 +38,11 @@ class MultiAccountManagerTests(unittest.TestCase):
         for account_id in manager.ACCOUNT_IDS:
             os.environ[f"MI_STORAGE_STATE_ACCOUNT{account_id}_B64"] = ""
             os.environ[f"ENABLE_DAILY_CLAIM_ACCOUNT{account_id}"] = "false"
+        os.environ["XIAOMI_ACCOUNT9_AUTHORIZED"] = "false"
 
-    def test_account_3_visible_name_is_mayur_and_other_ids_stay_numeric(self):
+    def test_named_accounts_and_other_ids_keep_stable_labels(self):
+        self.assertEqual(manager.account_display_name(2), "KIRTAN")
+        self.assertEqual(manager.account_display_name(1), "PANAK")
         self.assertEqual(manager.account_display_name(3), "MAYUR")
         self.assertEqual(manager.account_display_name(3, prefix="Xiaomi Account"), "MAYUR")
         self.assertEqual(manager.account_display_name(4), "Account 4")
@@ -53,10 +56,12 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertEqual(state["accounts"]["3"]["label"], "MAYUR")
         self.assertEqual(state["accounts"]["4"]["label"], "Account 4")
 
-    def test_manager_only_targets_accounts_3_to_12(self):
-        self.assertEqual(manager.ACCOUNT_IDS, tuple(range(3, 13)))
-        self.assertNotIn(1, manager.ACCOUNT_IDS)
-        self.assertNotIn(2, manager.ACCOUNT_IDS)
+    def test_manager_targets_exact_nine_accounts_in_requested_rotation_order(self):
+        self.assertEqual(manager.ACCOUNT_IDS, (2, 1, 3, 4, 5, 6, 7, 8, 9))
+        self.assertEqual(len(manager.ACCOUNT_IDS), 9)
+        self.assertNotIn(10, manager.ACCOUNT_IDS)
+        self.assertNotIn(11, manager.ACCOUNT_IDS)
+        self.assertNotIn(12, manager.ACCOUNT_IDS)
 
     def test_child_environment_contains_only_selected_account_session(self):
         os.environ.update({
@@ -87,16 +92,42 @@ class MultiAccountManagerTests(unittest.TestCase):
         os.environ.pop("ENABLE_DAILY_CLAIM_ACCOUNT3", None)
         self.assertEqual(manager.account_configuration(3), ("SESSION_3", False))
 
-    def test_monthly_schedule_starts_two_months_ahead_after_day_26(self):
-        state = {}
+    def test_account9_requires_explicit_ninth_id_authorization(self):
+        os.environ["MI_STORAGE_STATE_ACCOUNT9_B64"] = "SESSION_9"
+        os.environ["ENABLE_DAILY_CLAIM_ACCOUNT9"] = "true"
+        os.environ.pop("XIAOMI_ACCOUNT9_AUTHORIZED", None)
+        self.assertFalse(manager.account_is_authorized(9))
+        os.environ["XIAOMI_ACCOUNT9_AUTHORIZED"] = "true"
+        self.assertTrue(manager.account_is_authorized(9))
+
+    def test_monthly_schedule_uses_the_nine_account_calendar_from_june_2027(self):
+        state = {
+            "accounts": {
+                "1": {"last_known_points": 100, "claim_started_on": "2026-11-28"},
+                "2": {"last_known_points": 520, "claim_started_on": "2026-11-28"},
+            }
+        }
         schedule = manager.initialize_account_schedule(state, date(2026, 11, 28))
+        expected = {
+            "2": ("2027-06", "2027-06-07", "2027-06-01", "2027-06-14"),
+            "1": ("2027-07", "2027-07-07", "2027-07-01", "2027-07-14"),
+            "3": ("2027-08", "2027-08-07", "2027-08-01", "2027-08-14"),
+            "4": ("2027-09", "2027-09-07", "2027-09-01", "2027-09-14"),
+            "5": ("2027-10", "2027-10-07", "2027-10-01", "2027-10-14"),
+            "6": ("2027-11", "2027-11-07", "2027-11-01", "2027-11-14"),
+            "7": ("2027-12", "2027-12-07", "2027-12-01", "2027-12-14"),
+            "8": ("2028-01", "2028-01-07", "2028-01-01", "2028-01-14"),
+            "9": ("2028-02", "2028-02-07", "2028-02-01", "2028-02-14"),
+        }
+        for account_id, values in expected.items():
+            entry = schedule[account_id]
+            self.assertEqual(
+                (entry["target_ready_month"], entry["target_ready_date"], entry["target_window_start"], entry["target_window_end"]),
+                values,
+            )
+        self.assertEqual(schedule["2"]["planned_activation_date"], "2026-11-28")
+        self.assertEqual(schedule["1"]["planned_activation_date"], "2026-11-28")
         self.assertEqual(schedule["3"]["planned_activation_date"], "2027-01-13")
-        self.assertEqual(schedule["3"]["target_ready_month"], "2027-08")
-        self.assertEqual(schedule["3"]["target_ready_date"], "2027-08-07")
-        self.assertEqual(schedule["3"]["target_window_start"], "2027-08-01")
-        self.assertEqual(schedule["3"]["target_window_end"], "2027-08-14")
-        self.assertEqual(schedule["4"]["planned_activation_date"], "2027-02-13")
-        self.assertEqual(schedule["4"]["target_ready_month"], "2027-09")
 
     def test_schedule_is_persistent_and_not_rebased_each_run(self):
         state = {}
@@ -105,31 +136,37 @@ class MultiAccountManagerTests(unittest.TestCase):
         second = manager.initialize_account_schedule(state, date(2027, 3, 21))
         self.assertEqual(second, original)
 
-    def test_schedule_started_before_reminder_cutoff_uses_next_month(self):
+    def test_rotation_targets_repeat_every_nine_months_and_keep_window_through_day_14(self):
         schedule = manager.initialize_account_schedule({}, date(2026, 11, 20))
-        self.assertEqual(schedule["3"]["planned_activation_month"], "2026-12")
-        self.assertEqual(schedule["3"]["target_ready_month"], "2027-07")
+        self.assertEqual(schedule["2"]["target_ready_month"], "2027-06")
+        self.assertEqual(schedule["1"]["target_ready_month"], "2027-07")
+        self.assertEqual(manager.next_rotation_target_month(2, date(2028, 3, 14)), date(2028, 3, 1))
+        self.assertEqual(manager.next_rotation_target_month(2, date(2028, 3, 15)), date(2028, 12, 1))
 
     def test_monthly_reminder_only_runs_between_20th_and_26th(self):
         self.set_empty_account_env()
+        for account_id in (2, 1, 3):
+            os.environ[f"MI_STORAGE_STATE_ACCOUNT{account_id}_B64"] = f"SESSION_{account_id}"
         state = {}
         manager.initialize_account_schedule(state, date(2026, 11, 28))
-        self.assertIsNone(manager.monthly_setup_reminder(state, date(2026, 12, 19)))
-        reminder = manager.monthly_setup_reminder(state, date(2026, 12, 20))
+        self.assertIsNone(manager.monthly_setup_reminder(state, date(2027, 1, 19)))
+        reminder = manager.monthly_setup_reminder(state, date(2027, 1, 20))
         self.assertIsNotNone(reminder)
         account_id, message = reminder
-        self.assertEqual(account_id, 3)
-        self.assertIn("by 2027-01-06", message)
-        self.assertIn("calculated claim start: 2027-01-13", message)
-        self.assertIn("August 2027 days 1-14", message)
+        self.assertEqual(account_id, 4)
+        self.assertIn("by 2027-02-06", message)
+        self.assertIn("calculated claim start: 2027-02-13", message)
+        self.assertIn("September 2027 days 1-14", message)
         self.assertIn("diagnostic mode", message)
         self.assertIn("unset/false", message)
 
     def test_reminder_moves_to_next_scheduled_account_when_secret_exists(self):
         self.set_empty_account_env()
+        os.environ["MI_STORAGE_STATE_ACCOUNT2_B64"] = "SESSION_2"
+        os.environ["MI_STORAGE_STATE_ACCOUNT1_B64"] = "SESSION_1"
+        os.environ["MI_STORAGE_STATE_ACCOUNT3_B64"] = "SESSION_3"
         state = {}
         manager.initialize_account_schedule(state, date(2026, 11, 28))
-        os.environ["MI_STORAGE_STATE_ACCOUNT3_B64"] = "SESSION_3"
         self.assertIsNone(manager.monthly_setup_reminder(state, date(2026, 12, 20)))
         reminder = manager.monthly_setup_reminder(state, date(2027, 1, 20))
         self.assertIsNotNone(reminder)
