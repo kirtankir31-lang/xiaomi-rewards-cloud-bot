@@ -1,4 +1,4 @@
-name: Xiaomi Unified Nine-Account Manager
+name: Xiaomi Eight-Core + One-Backup Manager
 
 on:
   schedule:
@@ -30,7 +30,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  manage-nine-accounts-in-order:
+  manage-eight-core-plus-backup:
     runs-on: ubuntu-22.04
     timeout-minutes: 300
     steps:
@@ -49,7 +49,7 @@ jobs:
           pip install -r requirements.txt
           python -m playwright install --with-deps chromium
 
-      - name: Run KIRTAN, PANAK, MAYUR, then Accounts 4-9 sequentially
+      - name: Run eight core accounts, then check the gated standby account
         env:
           MANAGER_MODE: ${{ inputs.mode || 'claim' }}
           # Send the daily account/hold summary once, but send milestone and balance-change alerts on any retry.
