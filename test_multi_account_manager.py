@@ -155,6 +155,14 @@ class MultiAccountManagerTests(unittest.TestCase):
             result = manager.copy_run_artifacts(3, "20261128T000000Z", set(), None)
         self.assertIsNone(result)
 
+    def test_artifact_directory_creation_failure_does_not_raise(self):
+        manager.ARTIFACTS_DIR.mkdir(parents=True)
+        source = manager.ARTIFACTS_DIR / "diagnostic.txt"
+        source.write_text("result=DAILY_CLAIM_UI_CONFIRMED\\n", encoding="utf-8")
+        with patch.object(Path, "mkdir", side_effect=OSError("simulated directory error")):
+            result = manager.copy_run_artifacts(3, "20261128T000000Z", set(), None)
+        self.assertIsNone(result)
+
     def test_run_one_account_isolates_session_and_updates_balance(self):
         manager.CLAIM_SCRIPT.write_text("# mocked claim entrypoint\n", encoding="utf-8")
         manager.ARTIFACTS_DIR.mkdir(parents=True)
