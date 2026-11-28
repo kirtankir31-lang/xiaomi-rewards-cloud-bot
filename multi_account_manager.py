@@ -413,7 +413,28 @@ def account_is_calendar_ready(
         balance = max(0, int(account.get("last_known_points") or 0))
     except (TypeError, ValueError):
         balance = 0
-    return balance >= target_points or estimate_account_weekly_rate(account, today) is not None
+    if balance >= target_points:
+        return True
+    measured_rate = estimate_account_weekly_rate(account, today)
+    rotation_size = len(state.get("account_schedule", {})) or len(ROTATION_ACCOUNT_IDS)
+    required_rate = minimum_weekly_rate_for_rotation(target_points, rotation_size)
+    return measured_rate is not None and measured_rate >= required_rate
+
+
+def account_can_fill_monthly_slot(
+    account_id: int, state: dict[str, Any], today: date, target_month: date,
+    target_points: int, allow_backup: bool = False
+) -> bool:
+    if not account_is_calendar_ready(
+        account_id, state, today, target_points, allow_backup=allow_backup
+    ):
+        return False
+    estimated_date, _, _, _ = _estimated_ready_date(
+        state, account_id, today, target_points,
+        positive_int_env("POINTS_PER_WEEK", 170),
+    )
+    window_end = target_month + timedelta(days=TARGET_WINDOW_DAYS - 1)
+    return estimated_date <= window_end
 
 
 def update_account_session_health(
@@ -1000,8 +1021,8 @@ def update_dynamic_monthly_calendar(
         current_id = ROTATION_ACCOUNT_IDS[months_from_anchor % len(ROTATION_ACCOUNT_IDS)]
 
     original_current_id = current_id
-    current_available = account_is_calendar_ready(
-        current_id, state, today, target_points,
+    current_available = account_can_fill_monthly_slot(
+        current_id, state, today, first_slot_month, target_points,
         allow_backup=(current_id == BACKUP_ACCOUNT_ID),
     )
     backup_used = current_id == BACKUP_ACCOUNT_ID and current_available
@@ -1011,8 +1032,8 @@ def update_dynamic_monthly_calendar(
     if not current_available:
         # Only a session that passed its active-claim trial and has a measured
         # earning rate can cover a firm monthly slot.
-        if account_is_calendar_ready(
-            BACKUP_ACCOUNT_ID, state, today, target_points, allow_backup=True
+        if account_can_fill_monthly_slot(
+            BACKUP_ACCOUNT_ID, state, today, first_slot_month, target_points, allow_backup=True
         ):
             current_id = BACKUP_ACCOUNT_ID
             backup_used = True
@@ -1023,7 +1044,9 @@ def update_dynamic_monthly_calendar(
             for order_index, account_id in enumerate(ROTATION_ACCOUNT_IDS):
                 if account_id == original_current_id:
                     continue
-                if not account_is_calendar_ready(account_id, state, today, target_points):
+                if not account_can_fill_monthly_slot(
+                    account_id, state, today, first_slot_month, target_points
+                ):
                     continue
                 ready, pace, source, measured = _estimated_ready_date(
                     state, account_id, today, target_points, fallback_points_per_week
@@ -1060,11 +1083,14 @@ def update_dynamic_monthly_calendar(
     state["backup_reason"] = replacement_details if backup_used else None
     state["backup_activated_on"] = today.isoformat() if backup_used else None
 
+    next_slot_month = add_months(first_slot_month, 1)
     candidates: list[tuple[date, int, int, float, float | None]] = []
     for order_index, account_id in enumerate(ROTATION_ACCOUNT_IDS):
         if account_id == current_id:
             continue
-        if not account_is_calendar_ready(account_id, state, today, target_points):
+        if not account_can_fill_monthly_slot(
+            account_id, state, today, next_slot_month, target_points
+        ):
             continue
         ready, pace, source, measured = _estimated_ready_date(
             state, account_id, today, target_points, fallback_points_per_week
@@ -1072,7 +1098,6 @@ def update_dynamic_monthly_calendar(
         candidates.append((ready, order_index, account_id, pace, measured))
 
     candidates.sort(key=lambda item: (item[0], item[1]))
-    next_slot_month = add_months(first_slot_month, 1)
     if candidates:
         estimated_ready, _, next_id, next_pace, next_measured_rate = candidates[0]
         selected_from_enabled_account = True
