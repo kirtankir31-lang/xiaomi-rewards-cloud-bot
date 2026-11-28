@@ -34,6 +34,12 @@ except ZoneInfoNotFoundError:
     # Windows fallback when the optional IANA timezone database is unavailable.
     IST = timezone(timedelta(hours=5, minutes=30), name="IST")
 ACCOUNT_IDS = tuple(range(3, 13))
+ACCOUNT_DISPLAY_NAMES = {3: "MAYUR"}
+
+
+def account_display_name(account_id: int, prefix: str = "Account") -> str:
+    """Return the visible name while keeping numeric account IDs stable."""
+    return ACCOUNT_DISPLAY_NAMES.get(account_id, f"{prefix} {account_id}")
 
 
 def env_bool(name: str, default: bool = False) -> bool:
@@ -224,7 +230,8 @@ def refresh_pacing_schedule(
     accounts = state.setdefault("accounts", {})
     for account_id in ACCOUNT_IDS:
         key = str(account_id)
-        account_state = accounts.setdefault(key, {"label": f"Account {account_id}"})
+        account_state = accounts.setdefault(key, {})
+        account_state["label"] = account_display_name(account_id)
         plan = schedule[key]
         target_date = date.fromisoformat(plan["target_ready_date"])
         pace, pace_source = account_planning_rate(
@@ -271,7 +278,7 @@ def pacing_wait_record(
     plan = schedule[str(account_id)]
     return {
         "account_id": account_id,
-        "label": f"Account {account_id}",
+        "label": account_display_name(account_id),
         "configured": True,
         "enabled": True,
         "mode": "claim",
@@ -295,7 +302,7 @@ def copy_run_artifacts(
         MANAGER_ARTIFACTS_DIR.mkdir(parents=True, exist_ok=True)
     except OSError as exc:
         # Missing artifact storage must not abort the remaining account sequence.
-        print(f"[Account {account_id}] Artifact directory warning: {type(exc).__name__}")
+        print(f"[{account_display_name(account_id)}] Artifact directory warning: {type(exc).__name__}")
         return None
 
     source_diag = ARTIFACTS_DIR / "diagnostic.txt"
@@ -307,7 +314,7 @@ def copy_run_artifacts(
             shutil.copy2(source_diag, copied_diag)
         except OSError as exc:
             # A diagnostic artifact failure must never stop later account runs.
-            print(f"[Account {account_id}] Diagnostic copy warning: {type(exc).__name__}")
+            print(f"[{account_display_name(account_id)}] Diagnostic copy warning: {type(exc).__name__}")
             copied_diag = None
 
     for screenshot in sorted(ARTIFACTS_DIR.glob("points-center-*.png")):
@@ -316,7 +323,7 @@ def copy_run_artifacts(
             try:
                 shutil.copy2(screenshot, destination)
             except OSError as exc:
-                print(f"[Account {account_id}] Screenshot copy warning: {type(exc).__name__}")
+                print(f"[{account_display_name(account_id)}] Screenshot copy warning: {type(exc).__name__}")
     return copied_diag
 
 
@@ -330,7 +337,7 @@ def child_environment(account_id: int, storage_state_b64: str, enabled: bool, mo
     child_env["MI_STORAGE_STATE_B64"] = storage_state_b64
     child_env["ENABLE_DAILY_CLAIM"] = "true" if enabled else "false"
     child_env["BOT_MODE"] = mode
-    child_env["ACCOUNT_LABEL"] = f"Xiaomi Account {account_id}"
+    child_env["ACCOUNT_LABEL"] = account_display_name(account_id, prefix="Xiaomi Account")
     # Preserve the existing shared selector and Telegram settings from workflow env.
     child_env.pop("CLAIM_ENABLED", None)
     return child_env
@@ -338,7 +345,7 @@ def child_environment(account_id: int, storage_state_b64: str, enabled: bool, mo
 
 def run_one_account(account_id: int, state: dict[str, Any], mode: str, timeout_seconds: int) -> dict[str, Any]:
     storage_state_b64, enabled = account_configuration(account_id)
-    label = f"Account {account_id}"
+    label = account_display_name(account_id)
     record: dict[str, Any] = {
         "account_id": account_id,
         "label": label,
@@ -558,7 +565,7 @@ def monthly_setup_reminder(state: dict[str, Any], today: date) -> tuple[int, str
     target_month = date.fromisoformat(f"{plan['target_ready_month']}-01")
     setup_deadline = activation - timedelta(days=7)
     message = (
-        f"Xiaomi monthly account setup reminder ({today.strftime('%B %Y')}): prepare Account {next_id}. "
+        f"Xiaomi monthly account setup reminder ({today.strftime('%B %Y')}): prepare {account_display_name(next_id)} (A{next_id}). "
         f"Add its session as GitHub secret MI_STORAGE_STATE_ACCOUNT{next_id}_B64 by "
         f"{setup_deadline.isoformat()} (calculated claim start: {activation.isoformat()}). "
         f"Target: 5,000 points by {target_date.isoformat()}, with the readiness window "
@@ -644,7 +651,7 @@ def main() -> int:
     for account_id in ACCOUNT_IDS:
         plan = schedule[str(account_id)]
         print(
-            f"  Account {account_id}: start {plan['planned_activation_date']} "
+            f"  {account_display_name(account_id)}: start {plan['planned_activation_date']} "
             f"(pace {plan['planning_rate_points_per_week']}/week; {plan['pacing_source']}) "
             f"-> aim {plan['target_ready_date']} "
             f"(window {plan['target_window_start']} to {plan['target_window_end']})"
@@ -670,7 +677,7 @@ def main() -> int:
             result = pacing_wait_record(account_id, state, schedule, today)
             pacing_wait_count += 1
             print(
-                f"[Account {account_id}] Pacing wait: no claim today; planned start "
+                f"[{account_display_name(account_id)}] Pacing wait: no claim today; planned start "
                 f"{result['planned_activation_date']} to target 5,000 by "
                 f"{result['target_ready_date']}."
             )
@@ -709,6 +716,10 @@ def main() -> int:
             successes += 1
         if is_failure_record(record):
             failures += 1
+        summary_label = (
+            f"{record.get('label', account_display_name(account_id))} (A{account_id})"
+            if account_id in ACCOUNT_DISPLAY_NAMES else f"A{account_id}"
+        )
         if record.get("configured"):
             plan = schedule.get(str(account_id), {})
             pace = float(plan.get("planning_rate_points_per_week", fallback_points_per_week))
@@ -720,12 +731,12 @@ def main() -> int:
             )
             start_date = plan.get("planned_activation_date", "unplanned")
             summaries.append(
-                f"A{account_id}: {result_name} | points={points_text} | pace≈{pace}/week | "
+                f"{summary_label}: {result_name} | points={points_text} | pace≈{pace}/week | "
                 f"projected 5,000: {projection} | start={start_date} | "
                 f"target={target_date} (window {target_window})"
             )
         else:
-            summaries.append(f"A{account_id}: {result_name} | session secret missing")
+            summaries.append(f"{summary_label}: {result_name} | session secret missing")
 
     reminder = monthly_setup_reminder(state, today)
     if reminder:

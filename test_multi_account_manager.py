@@ -39,6 +39,20 @@ class MultiAccountManagerTests(unittest.TestCase):
             os.environ[f"MI_STORAGE_STATE_ACCOUNT{account_id}_B64"] = ""
             os.environ[f"ENABLE_DAILY_CLAIM_ACCOUNT{account_id}"] = "false"
 
+    def test_account_3_visible_name_is_mayur_and_other_ids_stay_numeric(self):
+        self.assertEqual(manager.account_display_name(3), "MAYUR")
+        self.assertEqual(manager.account_display_name(3, prefix="Xiaomi Account"), "MAYUR")
+        self.assertEqual(manager.account_display_name(4), "Account 4")
+        self.assertEqual(manager.account_display_name(4, prefix="Xiaomi Account"), "Xiaomi Account 4")
+
+    def test_refresh_pacing_schedule_updates_saved_account3_label(self):
+        today = date(2026, 11, 28)
+        state = {"accounts": {"3": {"label": "Account 3", "last_known_points": 100}}}
+        schedule = manager.initialize_account_schedule(state, today)
+        manager.refresh_pacing_schedule(state, schedule, today, 5000, 170)
+        self.assertEqual(state["accounts"]["3"]["label"], "MAYUR")
+        self.assertEqual(state["accounts"]["4"]["label"], "Account 4")
+
     def test_manager_only_targets_accounts_3_to_12(self):
         self.assertEqual(manager.ACCOUNT_IDS, tuple(range(3, 13)))
         self.assertNotIn(1, manager.ACCOUNT_IDS)
@@ -59,7 +73,7 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertEqual(child["MI_STORAGE_STATE_B64"], "ONLY_SESSION_3")
         self.assertEqual(child["ENABLE_DAILY_CLAIM"], "true")
         self.assertEqual(child["BOT_MODE"], "claim")
-        self.assertEqual(child["ACCOUNT_LABEL"], "Xiaomi Account 3")
+        self.assertEqual(child["ACCOUNT_LABEL"], "MAYUR")
         self.assertNotIn("MI_STORAGE_STATE_ACCOUNT3_B64", child)
         self.assertNotIn("MI_STORAGE_STATE_ACCOUNT4_B64", child)
         self.assertFalse(any(k.startswith("ENABLE_DAILY_CLAIM_ACCOUNT") for k in child))
@@ -244,6 +258,8 @@ class MultiAccountManagerTests(unittest.TestCase):
         with patch.object(manager.subprocess, "run", side_effect=fake_run):
             record = manager.run_one_account(3, state, "claim", 540)
 
+        self.assertEqual(record["label"], "MAYUR")
+        self.assertEqual(state["accounts"]["3"]["label"], "MAYUR")
         self.assertEqual(record["result"], "DAILY_CLAIM_VERIFIED_POINTS_INCREASED")
         self.assertEqual(record["before_points"], 500)
         self.assertEqual(record["after_points"], 520)
