@@ -944,6 +944,17 @@ def update_dynamic_monthly_calendar(
 
     rotation_size = max(1, len(order))
     required_rate = minimum_weekly_rate_for_rotation(target_points, rotation_size)
+    healthy_assigned_count = sum(
+        1 for account_id in order
+        if account_is_rotation_eligible(
+            account_id, state, allow_backup=(account_id == BACKUP_ACCOUNT_ID)
+        )
+    )
+    configuration_status = (
+        f"READY_{healthy_assigned_count}_OF_{len(CORE_ACCOUNT_IDS)}"
+        if healthy_assigned_count == len(CORE_ACCOUNT_IDS)
+        else f"INCOMPLETE_{healthy_assigned_count}_OF_{len(CORE_ACCOUNT_IDS)}"
+    )
     next_plan = {
         "month": next_slot_month.strftime("%Y-%m"),
         "account_id": next_id,
@@ -965,6 +976,9 @@ def update_dynamic_monthly_calendar(
         "backup_reason": replacement_details if backup_used else None,
         "rotation_size": rotation_size,
         "required_weekly_rate_points": required_rate,
+        "healthy_assigned_accounts": healthy_assigned_count,
+        "required_accounts": len(CORE_ACCOUNT_IDS),
+        "configuration_status": configuration_status,
     }
     state["next_month_candidate"] = next_plan
     state["calendar_last_recalculated_on"] = today.isoformat()
@@ -1328,6 +1342,7 @@ def main() -> int:
         f"at ≈{next_month_plan['planning_rate_points_per_week']}/week. "
         f"Capacity: {next_month_plan['capacity_status']} (requires ≈{next_month_plan['required_weekly_rate_points']}/week). "
         f"Selected from enabled healthy sessions: {next_month_plan['selected_from_enabled_account']}. "
+        f"Rotation configuration: {next_month_plan['configuration_status']}. "
         f"Backup active: {next_month_plan['backup_active']}."
     )
 
