@@ -345,9 +345,88 @@ def child_environment(account_id: int, storage_state_b64: str, enabled: bool, mo
     child_env["ENABLE_DAILY_CLAIM"] = "true" if enabled else "false"
     child_env["BOT_MODE"] = mode
     child_env["ACCOUNT_LABEL"] = account_display_name(account_id, prefix="Xiaomi Account")
-    # Preserve the existing shared selector and Telegram settings from workflow env.
+    # Diagnostic balance checks are monitor-only; do not emit a diagnostic Telegram
+    # message for every account and retry slot. Claim-mode notifications stay unchanged.
+    if mode != "claim":
+        child_env["TELEGRAM_BOT_TOKEN"] = ""
+        child_env["TELEGRAM_CHAT_ID"] = ""
     child_env.pop("CLAIM_ENABLED", None)
     return child_env
+
+
+def observe_balance_change(
+    account_state: dict[str, Any],
+    observed_points: int,
+    target_points: int,
+    observed_at: str,
+) -> dict[str, Any]:
+    """Track threshold entry and balance decreases independently of claim status."""
+    try:
+        current = max(0, int(observed_points))
+    except (TypeError, ValueError):
+        return {}
+
+    previous_raw = account_state.get("last_known_points")
+    try:
+        previous_points = int(previous_raw) if previous_raw is not None else None
+    except (TypeError, ValueError):
+        previous_points = None
+
+    events: dict[str, Any] = {}
+    if previous_points is not None and current < previous_points:
+        decrease = previous_points - current
+        event = {
+            "from_points": previous_points,
+            "to_points": current,
+            "decrease_points": decrease,
+            "detected_at": observed_at,
+        }
+        account_state["balance_decrease_pending"] = event
+        account_state["last_balance_decrease"] = event
+        if account_state.get("ready_cycle_open"):
+            account_state["spend_seen_since_ready"] = True
+        events["balance_decrease"] = event
+
+    if current >= target_points and not account_state.get("ready_cycle_open", False):
+        cycle = int(account_state.get("ready_cycle_number", 0)) + 1
+        event = {
+            "cycle": cycle,
+            "balance": current,
+            "detected_at": observed_at,
+        }
+        account_state["ready_cycle_number"] = cycle
+        account_state["ready_cycle_open"] = True
+        account_state["ready_cycle_opened_at"] = observed_at
+        account_state["spend_seen_since_ready"] = False
+        account_state["ready_notification_pending"] = event
+        events["ready_milestone"] = event
+    elif current < target_points and account_state.get("ready_cycle_open", False):
+        account_state["ready_cycle_open"] = False
+        account_state["ready_cycle_closed_at"] = observed_at
+        account_state["spend_seen_since_ready"] = True
+
+    if current >= target_points and account_state.get("ready_cycle_open", False):
+        account_state["ready_balance_last_seen"] = current
+        account_state["ready_balance_last_checked_at"] = observed_at
+
+    history = account_state.setdefault("balance_history", [])
+    if not isinstance(history, list):
+        history = []
+        account_state["balance_history"] = history
+    observation_date = observed_at[:10]
+    history[:] = [
+        item for item in history
+        if not isinstance(item, dict) or item.get("date") != observation_date
+    ]
+    history.append({"date": observation_date, "points": current})
+    history.sort(key=lambda item: str(item.get("date", "")))
+    account_state["balance_history"] = history[-PACE_HISTORY_DAYS:]
+
+    account_state["last_known_points"] = current
+    account_state["points_updated_utc"] = datetime.now(timezone.utc).replace(
+        microsecond=0
+    ).isoformat().replace("+00:00", "Z")
+    return events
 
 
 def run_one_account(account_id: int, state: dict[str, Any], mode: str, timeout_seconds: int) -> dict[str, Any]:
@@ -443,8 +522,14 @@ def run_one_account(account_id: int, state: dict[str, Any], mode: str, timeout_s
     previous["last_exit_code"] = record["exit_code"]
     previous["claims_enabled"] = enabled
     if known_points is not None:
-        previous["last_known_points"] = known_points
-        previous["points_updated_utc"] = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+        observed_at = datetime.now(IST).isoformat(timespec="seconds")
+        balance_events = observe_balance_change(
+            previous,
+            known_points,
+            positive_int_env("TARGET_POINTS", 5000),
+            observed_at,
+        )
+        record.update(balance_events)
     record["known_points"] = previous.get("last_known_points")
     if mode == "claim" and is_success_record(record):
         # The readiness calendar is India-local, so store dates in IST rather
@@ -551,6 +636,120 @@ def initialize_account_schedule(
 
     return schedule
 
+def update_dynamic_monthly_calendar(
+    state: dict[str, Any],
+    today: date,
+    target_points: int,
+    fallback_points_per_week: int,
+) -> dict[str, Any]:
+    """Lock the current readiness slot, then choose next month by real balance and pace."""
+    schedule = state.setdefault("account_schedule", {})
+    today_month = date(today.year, today.month, 1)
+    if today < ROTATION_ANCHOR_MONTH:
+        first_slot_month = ROTATION_ANCHOR_MONTH
+    elif today.day <= TARGET_WINDOW_DAYS:
+        first_slot_month = today_month
+    else:
+        first_slot_month = add_months(today_month, 1)
+
+    first_slot_key = first_slot_month.strftime("%Y-%m")
+    current_id = next(
+        (
+            account_id for account_id in ACCOUNT_IDS
+            if schedule.get(str(account_id), {}).get("target_ready_month") == first_slot_key
+        ),
+        None,
+    )
+    if current_id is None:
+        months_from_anchor = (
+            (first_slot_month.year - ROTATION_ANCHOR_MONTH.year) * 12
+            + first_slot_month.month - ROTATION_ANCHOR_MONTH.month
+        )
+        current_id = ACCOUNT_IDS[months_from_anchor % len(ACCOUNT_IDS)]
+
+    candidates: list[tuple[date, int, int, float]] = []
+    for order_index, account_id in enumerate(ACCOUNT_IDS):
+        if account_id == current_id or not account_is_authorized(account_id):
+            continue
+        storage, enabled = account_configuration(account_id)
+        if not storage or not enabled:
+            continue
+        account_state = state.get("accounts", {}).get(str(account_id), {})
+        try:
+            balance = max(0, int(account_state.get("last_known_points") or 0))
+        except (TypeError, ValueError):
+            balance = 0
+        pace, _ = account_planning_rate(
+            state, account_id, today, fallback_points_per_week
+        )
+        remaining = max(0, target_points - balance)
+        days = int(
+            (remaining * 7 + max(pace, 1.0) - 1) // max(pace, 1.0)
+        )
+        estimated_ready = today + timedelta(days=days)
+        candidates.append((estimated_ready, order_index, account_id, pace))
+
+    candidates.sort(key=lambda item: (item[0], item[1]))
+    if candidates:
+        estimated_ready, _, next_id, next_pace = candidates[0]
+        selected_from_enabled_account = True
+    else:
+        current_index = ACCOUNT_IDS.index(current_id)
+        next_id = ACCOUNT_IDS[(current_index + 1) % len(ACCOUNT_IDS)]
+        account_state = state.get("accounts", {}).get(str(next_id), {})
+        try:
+            balance = max(0, int(account_state.get("last_known_points") or 0))
+        except (TypeError, ValueError):
+            balance = 0
+        next_pace, _ = account_planning_rate(
+            state, next_id, today, fallback_points_per_week
+        )
+        days = int(
+            (max(0, target_points - balance) * 7 + max(next_pace, 1.0) - 1)
+            // max(next_pace, 1.0)
+        )
+        estimated_ready = today + timedelta(days=days)
+        selected_from_enabled_account = False
+
+    next_slot_month = add_months(first_slot_month, 1)
+    base_index = ACCOUNT_IDS.index(next_id)
+    rotated_after_next = [
+        ACCOUNT_IDS[(base_index + offset) % len(ACCOUNT_IDS)]
+        for offset in range(1, len(ACCOUNT_IDS))
+    ]
+    remaining_order = [
+        account_id for account_id in rotated_after_next if account_id != current_id
+    ]
+    order = [current_id, next_id] + remaining_order
+
+    for offset, account_id in enumerate(order):
+        month = add_months(first_slot_month, offset)
+        month_key = str(account_id)
+        entry = schedule.setdefault(month_key, {})
+        entry["target_ready_month"] = month.strftime("%Y-%m")
+        entry["target_ready_date"] = date(
+            month.year, month.month, TARGET_AIM_DAY
+        ).isoformat()
+        entry["target_window_start"] = month.isoformat()
+        entry["target_window_end"] = (
+            month + timedelta(days=TARGET_WINDOW_DAYS - 1)
+        ).isoformat()
+
+    next_plan = {
+        "month": next_slot_month.strftime("%Y-%m"),
+        "account_id": next_id,
+        "label": account_display_name(next_id),
+        "estimated_ready_date": estimated_ready.isoformat(),
+        "planning_rate_points_per_week": next_pace,
+        "selected_from_enabled_account": selected_from_enabled_account,
+        "recalculated_on": today.isoformat(),
+        "current_slot_account_id": current_id,
+    }
+    state["next_month_candidate"] = next_plan
+    state["calendar_last_recalculated_on"] = today.isoformat()
+    return next_plan
+
+
 def monthly_setup_reminder(state: dict[str, Any], today: date) -> tuple[int, str] | None:
     """Remind on days 20-26 about the next account approaching its calculated start."""
     if not 20 <= today.day <= 26:
@@ -600,6 +799,66 @@ def monthly_setup_reminder(state: dict[str, Any], today: date) -> tuple[int, str
         "Never send session JSON or cookies in Telegram or chat."
     )
     return next_id, message
+
+def send_pending_balance_notifications(
+    state: dict[str, Any],
+    schedule: dict[str, Any],
+    target_points: int,
+) -> int:
+    """Send separate one-time Telegram alerts for each new ready/spend event."""
+    sent_count = 0
+    accounts = state.get("accounts", {})
+    for account_id in ACCOUNT_IDS:
+        account_state = accounts.get(str(account_id), {})
+        label = account_display_name(account_id)
+        plan = schedule.get(str(account_id), {})
+
+        ready_event = account_state.get("ready_notification_pending")
+        if isinstance(ready_event, dict):
+            month = plan.get("target_ready_month", "not assigned")
+            window_start = plan.get("target_window_start", "")
+            window_end = plan.get("target_window_end", "")
+            message = (
+                "🎉🎉🎉 XIAOMI 5,000 MI POINTS READY 🎉🎉🎉\n\n"
+                f"👤 Account: {label} (Account {account_id})\n"
+                f"💰 Verified balance: {int(ready_event.get('balance', 0)):,} Mi Points\n"
+                f"📅 Detected: {ready_event.get('detected_at', 'time unavailable')}\n"
+                f"🔔 Ready cycle: #{ready_event.get('cycle', 1)}\n\n"
+                "✅ THIS ACCOUNT HAS REACHED YOUR 5,000-POINT TARGET.\n\n"
+                f"🗓️ Current calendar assignment: {month}\n"
+                f"🎯 Readiness window: {window_start} to {window_end}\n\n"
+                "The manager will keep checking this account and continue its enabled "
+                "daily check-ins. It will watch for a balance decrease after you redeem "
+                "points, record the amount that disappeared, and recalculate which "
+                "account should prepare the next month.\n\n"
+                "This is a separate milestone alert, sent once for this ready cycle."
+            )
+            if send_telegram(message):
+                account_state["ready_notification_pending"] = None
+                account_state["ready_notification_sent_at"] = datetime.now(IST).isoformat(timespec="seconds")
+                sent_count += 1
+
+        decrease_event = account_state.get("balance_decrease_pending")
+        if isinstance(decrease_event, dict):
+            message = (
+                "🧾 XIAOMI MI POINTS BALANCE CHANGE DETECTED\n\n"
+                f"👤 Account: {label} (Account {account_id})\n"
+                f"⬇️ Previous balance: {int(decrease_event.get('from_points', 0)):,}\n"
+                f"💰 Latest balance: {int(decrease_event.get('to_points', 0)):,}\n"
+                f"📉 Difference: -{int(decrease_event.get('decrease_points', 0)):,} Mi Points\n"
+                f"🕒 Detected: {decrease_event.get('detected_at', 'time unavailable')}\n\n"
+                "The manager detected a downward balance change. This may be your "
+                "redemption or another Xiaomi balance adjustment; the bot cannot "
+                "identify the reason from the balance alone.\n\n"
+                "The latest balance has been saved and the future monthly account "
+                "selection has been recalculated."
+            )
+            if send_telegram(message):
+                account_state["balance_decrease_pending"] = None
+                account_state["last_balance_decrease_notified_at"] = datetime.now(IST).isoformat(timespec="seconds")
+                sent_count += 1
+    return sent_count
+
 
 SUCCESS_RESULTS = {
     "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
@@ -704,7 +963,6 @@ def main() -> int:
             continue
 
         storage, enabled = account_configuration(account_id)
-        will_run = bool(storage) and (enabled or mode == "diagnostic")
         waiting_for_pacing = (
             mode == "claim"
             and bool(storage)
@@ -712,31 +970,37 @@ def main() -> int:
             and account_waiting_for_pacing(account_id, state, schedule, today, target_points)
         )
 
-        if waiting_for_pacing:
-            result = pacing_wait_record(account_id, state, schedule, today)
+        if mode == "diagnostic":
+            account_mode = "diagnostic"
+        elif not enabled:
+            account_mode = "diagnostic"
+            if storage:
+                print(f"[{account_display_name(account_id)}] Monitor-only: claims are disabled; balance will still be checked.")
+        elif waiting_for_pacing:
+            account_mode = "diagnostic"
             pacing_wait_count += 1
             print(
-                f"[{account_display_name(account_id)}] Pacing wait: no claim today; planned start "
-                f"{result['planned_activation_date']} to target 5,000 by "
-                f"{result['target_ready_date']}."
+                f"[{account_display_name(account_id)}] Pacing wait: no claim click; running a read-only balance check. "
+                f"Calculated claim start {schedule[str(account_id)]['planned_activation_date']}."
             )
         else:
-            result = run_one_account(account_id, state, mode, timeout_seconds)
+            account_mode = "claim"
+
+        if storage:
+            result = run_one_account(account_id, state, account_mode, timeout_seconds)
+        else:
+            result = run_one_account(account_id, state, account_mode, timeout_seconds)
         results.append(result)
 
-        launched = will_run and not waiting_for_pacing
+        launched = bool(storage)
         if launched:
             eligible_count += 1
             remaining_due = False
             for next_id in ACCOUNT_IDS[index + 1:]:
                 if not account_is_authorized(next_id):
                     continue
-                next_storage, next_enabled = account_configuration(next_id)
-                if not next_storage or (mode == "claim" and not next_enabled):
-                    continue
-                if mode == "claim" and account_waiting_for_pacing(
-                    next_id, state, schedule, today, target_points
-                ):
+                next_storage, _ = account_configuration(next_id)
+                if not next_storage:
                     continue
                 remaining_due = True
                 break
@@ -773,13 +1037,40 @@ def main() -> int:
                 f"{plan.get('target_window_start', '')} to {plan.get('target_window_end', '')}"
             )
             start_date = plan.get("planned_activation_date", "unplanned")
+            balance_status = "below target"
+            if account_state.get("ready_cycle_open"):
+                if account_state.get("spend_seen_since_ready"):
+                    balance_status = "5,000+ remains after a detected balance decrease"
+                else:
+                    opened = account_state.get("ready_cycle_opened_at", "unknown time")
+                    balance_status = f"5,000+ READY; holding for owner redemption since {opened}"
+            last_drop = account_state.get("last_balance_decrease")
+            if isinstance(last_drop, dict):
+                balance_status += (
+                    f"; last decrease -{int(last_drop.get('decrease_points', 0)):,}"
+                    f" ({last_drop.get('from_points')}→{last_drop.get('to_points')})"
+                )
             summaries.append(
                 f"{summary_label}: {result_name} | points={points_text} | pace≈{pace}/week | "
-                f"projected 5,000: {projection} | start={start_date} | "
-                f"target={target_date} (window {target_window})"
+                f"projected 5,000: {projection} | balance status: {balance_status} | "
+                f"start={start_date} | target={target_date} (window {target_window})"
             )
         else:
             summaries.append(f"{summary_label}: {result_name} | session secret missing")
+
+    next_month_plan = update_dynamic_monthly_calendar(
+        state, today, target_points, fallback_points_per_week
+    )
+    refresh_pacing_schedule(
+        state, schedule, today, target_points, fallback_points_per_week
+    )
+    summaries.append(
+        "NEXT MONTH SELECTION: "
+        f"{next_month_plan['label']} (A{next_month_plan['account_id']}) for "
+        f"{next_month_plan['month']}; estimated ready {next_month_plan['estimated_ready_date']} "
+        f"at ≈{next_month_plan['planning_rate_points_per_week']}/week. "
+        f"Selected from enabled sessions: {next_month_plan['selected_from_enabled_account']}."
+    )
 
     reminder = monthly_setup_reminder(state, today)
     if reminder:
@@ -811,7 +1102,20 @@ def main() -> int:
         print(f"ERROR saving manager state: {type(exc).__name__}: {exc}")
         return 1
 
-    telegram_sent = send_telegram(summary_message[:3900])
+    pending_notifications_sent = send_pending_balance_notifications(
+        state, schedule, target_points
+    )
+    try:
+        save_state(state)
+    except Exception as exc:
+        print(f"ERROR saving notification state: {type(exc).__name__}: {exc}")
+        return 1
+
+    telegram_sent = False
+    if env_bool("MANAGER_NOTIFY_SUMMARY", True):
+        telegram_sent = send_telegram(summary_message[:3900])
+    else:
+        print("Daily manager summary suppressed on this retry slot; event alerts remain enabled.")
     if reminder and telegram_sent:
         reminder_account_id, _ = reminder
         month_key = today.strftime("%Y-%m")
