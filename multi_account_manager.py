@@ -12,6 +12,7 @@ import os
 import random
 import re
 import shutil
+import statistics
 import subprocess
 import sys
 import time
@@ -121,6 +122,169 @@ def file_signature(path: Path) -> tuple[int, int] | None:
         return (stat.st_mtime_ns, stat.st_size)
     except OSError:
         return None
+
+
+
+PACE_HISTORY_DAYS = 35
+MIN_PACE_OBSERVATION_DAYS = 14
+TARGET_AIM_DAY = 7
+TARGET_WINDOW_DAYS = 14
+
+
+def record_points_observation(account_state: dict[str, Any], observed_on: str, points: int) -> None:
+    """Store one successful claim-mode balance observation per calendar day."""
+    history = account_state.setdefault("points_history", [])
+    if not isinstance(history, list):
+        history = []
+        account_state["points_history"] = history
+    observation = {"date": observed_on[:10], "points": int(points)}
+    history[:] = [
+        item for item in history
+        if not isinstance(item, dict) or item.get("date") != observation["date"]
+    ]
+    history.append(observation)
+    history.sort(key=lambda item: str(item.get("date", "")))
+    account_state["points_history"] = history[-PACE_HISTORY_DAYS:]
+
+
+def estimate_account_weekly_rate(account_state: dict[str, Any], today: date) -> float | None:
+    """Estimate net points/week from a 14+ day rolling history, not a fixed guess."""
+    history = account_state.get("points_history", [])
+    if not isinstance(history, list):
+        return None
+    cutoff = today - timedelta(days=PACE_HISTORY_DAYS)
+    valid: list[tuple[date, int]] = []
+    for item in history:
+        if not isinstance(item, dict):
+            continue
+        try:
+            observed_on = date.fromisoformat(str(item.get("date", ""))[:10])
+            points = int(item.get("points"))
+        except (TypeError, ValueError):
+            continue
+        if cutoff <= observed_on <= today:
+            valid.append((observed_on, points))
+    if len(valid) < 2:
+        return None
+    valid.sort(key=lambda item: item[0])
+    first_date, first_points = valid[0]
+    last_date, last_points = valid[-1]
+    elapsed_days = (last_date - first_date).days
+    net_gain = last_points - first_points
+    if elapsed_days < MIN_PACE_OBSERVATION_DAYS or net_gain <= 0:
+        return None
+    return round(net_gain * 7 / elapsed_days, 1)
+
+
+def account_planning_rate(
+    state: dict[str, Any], account_id: int, today: date, fallback_points_per_week: int
+) -> tuple[float, str]:
+    """Prefer this account's observed pace, then the managed-account median, then fallback."""
+    accounts = state.get("accounts", {})
+    own_state = accounts.get(str(account_id), {}) if isinstance(accounts, dict) else {}
+    own_rate = estimate_account_weekly_rate(own_state, today)
+    if own_rate is not None:
+        return own_rate, "this account's 35-day history"
+
+    observed_rates: list[float] = []
+    if isinstance(accounts, dict):
+        for other_id in ACCOUNT_IDS:
+            if other_id == account_id:
+                continue
+            other_state = accounts.get(str(other_id), {})
+            rate = estimate_account_weekly_rate(other_state, today)
+            if rate is not None:
+                observed_rates.append(rate)
+    if observed_rates:
+        return round(float(statistics.median(observed_rates)), 1), "median of managed-account histories"
+    return float(fallback_points_per_week), f"fallback until 14 days of data ({fallback_points_per_week}/week)"
+
+
+def calculate_activation_date(
+    target_date: date, current_points: int | None, target_points: int, points_per_week: float
+) -> date:
+    """Start only as early as the measured pace requires, aiming for target_date."""
+    balance = max(0, int(current_points or 0))
+    remaining = max(0, target_points - balance)
+    if remaining == 0:
+        return target_date
+    safe_rate = max(float(points_per_week), 1.0)
+    required_days = int((remaining * 7 + safe_rate - 1) // safe_rate)
+    return target_date - timedelta(days=required_days)
+
+
+def refresh_pacing_schedule(
+    state: dict[str, Any],
+    schedule: dict[str, Any],
+    today: date,
+    target_points: int,
+    fallback_points_per_week: int,
+) -> None:
+    """Recalculate future start dates from actual pace without interrupting started accounts."""
+    accounts = state.setdefault("accounts", {})
+    for account_id in ACCOUNT_IDS:
+        key = str(account_id)
+        account_state = accounts.setdefault(key, {"label": f"Account {account_id}"})
+        plan = schedule[key]
+        target_date = date.fromisoformat(plan["target_ready_date"])
+        pace, pace_source = account_planning_rate(
+            state, account_id, today, fallback_points_per_week
+        )
+        started_on = account_state.get("claim_started_on")
+        if started_on:
+            activation_date = date.fromisoformat(str(started_on)[:10])
+            pace_source = "actual first successful claim date; never paused after start"
+        else:
+            activation_date = calculate_activation_date(
+                target_date,
+                account_state.get("last_known_points"),
+                target_points,
+                pace,
+            )
+        plan["planned_activation_date"] = activation_date.isoformat()
+        plan["planned_activation_month"] = activation_date.strftime("%Y-%m")
+        plan["planning_rate_points_per_week"] = pace
+        plan["pacing_source"] = pace_source
+
+
+def account_waiting_for_pacing(
+    account_id: int, state: dict[str, Any], schedule: dict[str, Any], today: date, target_points: int
+) -> bool:
+    account_state = state.get("accounts", {}).get(str(account_id), {})
+    current_points = int(account_state.get("last_known_points") or 0)
+    if current_points >= target_points:
+        return False
+    planned = schedule.get(str(account_id), {}).get("planned_activation_date")
+    if not planned:
+        return False
+    try:
+        return today < date.fromisoformat(str(planned)[:10])
+    except ValueError:
+        return False
+
+
+def pacing_wait_record(
+    account_id: int, state: dict[str, Any], schedule: dict[str, Any], today: date
+) -> dict[str, Any]:
+    account_state = state.get("accounts", {}).get(str(account_id), {})
+    points = account_state.get("last_known_points")
+    plan = schedule[str(account_id)]
+    return {
+        "account_id": account_id,
+        "label": f"Account {account_id}",
+        "configured": True,
+        "enabled": True,
+        "mode": "claim",
+        "started_utc": datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
+        "exit_code": None,
+        "result": "SKIPPED_PACING_WAIT",
+        "before_points": points,
+        "after_points": points,
+        "known_points": points,
+        "planned_activation_date": plan["planned_activation_date"],
+        "target_ready_date": plan["target_ready_date"],
+        "planning_rate_points_per_week": plan["planning_rate_points_per_week"],
+    }
 
 
 def copy_run_artifacts(
@@ -268,16 +432,20 @@ def run_one_account(account_id: int, state: dict[str, Any], mode: str, timeout_s
         previous["last_known_points"] = known_points
         previous["points_updated_utc"] = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
     record["known_points"] = previous.get("last_known_points")
+    if mode == "claim" and is_success_record(record):
+        previous.setdefault("claim_started_on", record["started_utc"][:10])
+        if known_points is not None:
+            record_points_observation(previous, record["started_utc"][:10], known_points)
     return record
 
 
-def projected_readiness(points: int | None, target: int, points_per_week: int, today: date) -> str:
+def projected_readiness(points: int | None, target: int, points_per_week: float, today: date) -> str:
     if points is None:
         return "unknown (balance not yet detected)"
     remaining = max(0, target - points)
     if remaining == 0:
         return "target reached; daily checks will continue"
-    days = (remaining * 7 + points_per_week - 1) // points_per_week
+    days = int((remaining * 7 + max(points_per_week, 1) - 1) // max(points_per_week, 1))
     return f"about {days} days ({(today + timedelta(days=days)).isoformat()})"
 
 
@@ -305,13 +473,10 @@ def add_months(first_day: date, months: int) -> date:
     return date(month_index // 12, month_index % 12 + 1, 1)
 
 
-def initialize_account_schedule(state: dict[str, Any], today: date) -> dict[str, Any]:
-    """Assign one managed account per month, with seven months to accumulate points.
-
-    A reminder can be sent on days 20-26. If the first run is after day 26,
-    begin the plan two months ahead so the user still gets the next reminder
-    window before the first account's planned activation month.
-    """
+def initialize_account_schedule(
+    state: dict[str, Any], today: date, fallback_points_per_week: int = 170
+) -> dict[str, Any]:
+    """Assign one target month per account; actual start dates are pace-calculated."""
     schedule = state.get("account_schedule")
     if not isinstance(schedule, dict):
         schedule = {}
@@ -325,18 +490,32 @@ def initialize_account_schedule(state: dict[str, Any], today: date) -> dict[str,
         if not isinstance(entry, dict):
             entry = {}
             schedule[key] = entry
-        activation_month = add_months(anchor_month, offset)
-        target_month = add_months(activation_month, 7)
-        entry.setdefault("planned_activation_month", activation_month.strftime("%Y-%m"))
-        entry.setdefault("target_ready_month", target_month.strftime("%Y-%m"))
-        entry.setdefault("target_window_start", target_month.isoformat())
-        entry.setdefault("target_window_end", (target_month + timedelta(days=14)).isoformat())
+        initial_activation_month = add_months(anchor_month, offset)
+        default_target_month = add_months(initial_activation_month, 7)
+        entry.setdefault("target_ready_month", default_target_month.strftime("%Y-%m"))
+        target_month = date.fromisoformat(f"{entry['target_ready_month']}-01")
+        target_date = date(target_month.year, target_month.month, TARGET_AIM_DAY)
+        entry["target_ready_date"] = target_date.isoformat()
+        entry["target_window_start"] = target_month.isoformat()
+        entry["target_window_end"] = (target_month + timedelta(days=TARGET_WINDOW_DAYS - 1)).isoformat()
+
+        # A first estimate is stored for reminders; main() refreshes it using
+        # each account's observed pace on every manager run.
+        account_state = state.setdefault("accounts", {}).setdefault(key, {})
+        rate, _ = account_planning_rate(state, account_id, today, fallback_points_per_week)
+        if account_state.get("claim_started_on"):
+            activation_date = date.fromisoformat(str(account_state["claim_started_on"])[:10])
+        else:
+            activation_date = calculate_activation_date(
+                target_date, account_state.get("last_known_points"), 5000, rate
+            )
+        entry["planned_activation_date"] = activation_date.isoformat()
+        entry["planned_activation_month"] = activation_date.strftime("%Y-%m")
 
     return schedule
 
-
 def monthly_setup_reminder(state: dict[str, Any], today: date) -> tuple[int, str] | None:
-    """Remind during days 20-26 to prepare the next account scheduled to activate."""
+    """Remind on days 20-26 about the next account approaching its calculated start."""
     if not 20 <= today.day <= 26:
         return None
 
@@ -346,18 +525,19 @@ def monthly_setup_reminder(state: dict[str, Any], today: date) -> tuple[int, str
         return None
 
     schedule = state.get("account_schedule", {})
-    upcoming_activation_month = add_months(date(today.year, today.month, 1), 1)
+    upcoming_month_end = add_months(date(today.year, today.month, 1), 2) - timedelta(days=1)
     eligible_missing: list[int] = []
     for account_id in ACCOUNT_IDS:
         secret, _ = account_configuration(account_id)
-        planned = schedule.get(str(account_id), {}).get("planned_activation_month")
+        plan = schedule.get(str(account_id), {})
+        planned = plan.get("planned_activation_date")
         if secret or not planned:
             continue
         try:
-            planned_month = date.fromisoformat(f"{planned}-01")
+            planned_date = date.fromisoformat(str(planned)[:10])
         except ValueError:
             continue
-        if planned_month <= upcoming_activation_month:
+        if planned_date <= upcoming_month_end:
             eligible_missing.append(account_id)
 
     if not eligible_missing:
@@ -365,21 +545,22 @@ def monthly_setup_reminder(state: dict[str, Any], today: date) -> tuple[int, str
 
     next_id = eligible_missing[0]
     plan = schedule.get(str(next_id), {})
-    activation = date.fromisoformat(f"{plan['planned_activation_month']}-01")
+    activation = date.fromisoformat(plan["planned_activation_date"])
+    target_date = date.fromisoformat(plan["target_ready_date"])
     target_month = date.fromisoformat(f"{plan['target_ready_month']}-01")
-    setup_deadline = activation - timedelta(days=1)
+    setup_deadline = activation - timedelta(days=7)
     message = (
         f"Xiaomi monthly account setup reminder ({today.strftime('%B %Y')}): prepare Account {next_id}. "
         f"Add its session as GitHub secret MI_STORAGE_STATE_ACCOUNT{next_id}_B64 by "
-        f"{setup_deadline.isoformat()} (planned activation: {activation.strftime('%B %Y')}). "
-        f"Target readiness window: {target_month.strftime('%B %Y')} days 1-15. "
-        f"Keep ENABLE_DAILY_CLAIM_ACCOUNT{next_id} unset/false, run diagnostic mode first, "
-        "and enable claims only after the session has been verified. "
+        f"{setup_deadline.isoformat()} (calculated claim start: {activation.isoformat()}). "
+        f"Target: 5,000 points by {target_date.isoformat()}, with the readiness window "
+        f"{target_month.strftime('%B %Y')} days 1-14. "
+        f"Keep ENABLE_DAILY_CLAIM_ACCOUNT{next_id} unset/false until the session passes diagnostic mode; "
+        "then set it true so the manager can begin on the calculated date. "
+        "Once daily claiming starts, the manager does not pause it for pacing or stop at 5,000. "
         "Never send session JSON or cookies in Telegram or chat."
     )
-    # The caller records this reminder only after Telegram confirms delivery.
     return next_id, message
-
 
 SUCCESS_RESULTS = {
     "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
@@ -421,7 +602,7 @@ def main() -> int:
         return 2
 
     target_points = positive_int_env("TARGET_POINTS", 5000)
-    points_per_week = positive_int_env("POINTS_PER_WEEK", 170)
+    fallback_points_per_week = positive_int_env("POINTS_PER_WEEK", 170)
     timeout_seconds = positive_int_env("ACCOUNT_RUN_TIMEOUT_SECONDS", 540)
     try:
         gaps = [int(part.strip()) for part in os.getenv("MANAGER_GAP_MINUTES", "5,10,15").split(",") if part.strip()]
@@ -441,37 +622,71 @@ def main() -> int:
     MANAGER_ARTIFACTS_DIR.mkdir(parents=True, exist_ok=True)
     now_ist = datetime.now(IST)
     today = now_ist.date()
-    schedule = initialize_account_schedule(state, today)
+    schedule = initialize_account_schedule(state, today, fallback_points_per_week)
+    refresh_pacing_schedule(
+        state, schedule, today, target_points, fallback_points_per_week
+    )
+
     print(f"Xiaomi multi-account manager | {now_ist.isoformat()} | mode={mode}")
-    print("Monthly readiness plan (170 points/week reference; actual dates depend on credited points):")
+    print(
+        f"Monthly goal: {target_points} points by the 7th, with a valid readiness window "
+        f"on days 1-14. {fallback_points_per_week}/week is only the fallback until "
+        f"14 days of successful claim history are available."
+    )
     for account_id in ACCOUNT_IDS:
         plan = schedule[str(account_id)]
         print(
-            f"  Account {account_id}: activate {plan['planned_activation_month']} "
-            f"-> target ready {plan['target_ready_month']} (days 1-15)"
+            f"  Account {account_id}: start {plan['planned_activation_date']} "
+            f"(pace {plan['planning_rate_points_per_week']}/week; {plan['pacing_source']}) "
+            f"-> aim {plan['target_ready_date']} "
+            f"(window {plan['target_window_start']} to {plan['target_window_end']})"
         )
     print("Managed accounts: 3-12 only. Accounts 1 and 2 are not read, changed, or launched here.")
-    print(f"Target reference: {target_points} points; planning rate: {points_per_week} points/week.")
-    print("The manager does not stop or disable claims when an account reaches the target balance.")
+    print("Claims are delayed before each account's calculated start; once started, daily attempts continue.")
+    print("Reaching 5,000 does not stop future daily attempts.")
 
     results: list[dict[str, Any]] = []
     eligible_count = 0
+    pacing_wait_count = 0
     for index, account_id in enumerate(ACCOUNT_IDS):
         storage, enabled = account_configuration(account_id)
         will_run = bool(storage) and (enabled or mode == "diagnostic")
-        result = run_one_account(account_id, state, mode, timeout_seconds)
-        results.append(result)
-        if will_run:
-            eligible_count += 1
-            remaining_configured = any(
-                account_configuration(next_id)[0]
-                and (account_configuration(next_id)[1] or mode == "diagnostic")
-                for next_id in ACCOUNT_IDS[account_id - ACCOUNT_IDS[0] + 1:]
+        waiting_for_pacing = (
+            mode == "claim"
+            and bool(storage)
+            and enabled
+            and account_waiting_for_pacing(account_id, state, schedule, today, target_points)
+        )
+
+        if waiting_for_pacing:
+            result = pacing_wait_record(account_id, state, schedule, today)
+            pacing_wait_count += 1
+            print(
+                f"[Account {account_id}] Pacing wait: no claim today; planned start "
+                f"{result['planned_activation_date']} to target 5,000 by "
+                f"{result['target_ready_date']}."
             )
-            if remaining_configured:
+        else:
+            result = run_one_account(account_id, state, mode, timeout_seconds)
+        results.append(result)
+
+        launched = will_run and not waiting_for_pacing
+        if launched:
+            eligible_count += 1
+            remaining_due = False
+            for next_id in ACCOUNT_IDS[index + 1:]:
+                next_storage, next_enabled = account_configuration(next_id)
+                if not next_storage or (mode == "claim" and not next_enabled):
+                    continue
+                if mode == "claim" and account_waiting_for_pacing(
+                    next_id, state, schedule, today, target_points
+                ):
+                    continue
+                remaining_due = True
+                break
+            if remaining_due:
                 gap = random.choice(gaps)
-                print(f"Waiting {gap} minutes before the next configured account.")
-                time.sleep(gap * 60)
+                print(f"Waiting {gap} minutes before the next due account.")
 
     summaries: list[str] = []
     summaries.append(f"Xiaomi Multi-Account Manager — {today.isoformat()} ({mode})")
@@ -487,12 +702,19 @@ def main() -> int:
         if is_failure_record(record):
             failures += 1
         if record.get("configured"):
-            projection = projected_readiness(points, target_points, points_per_week, today)
+            plan = schedule.get(str(account_id), {})
+            pace = float(plan.get("planning_rate_points_per_week", fallback_points_per_week))
+            projection = projected_readiness(points, target_points, pace, today)
             points_text = str(points) if points is not None else "not detected"
-            target_month = schedule.get(str(account_id), {}).get("target_ready_month", "unplanned")
+            target_date = plan.get("target_ready_date", "unplanned")
+            target_window = (
+                f"{plan.get('target_window_start', '')} to {plan.get('target_window_end', '')}"
+            )
+            start_date = plan.get("planned_activation_date", "unplanned")
             summaries.append(
-                f"A{account_id}: {result_name} | points={points_text} | "
-                f"projected 5,000: {projection} | planned-ready window: {target_month} days 1-15"
+                f"A{account_id}: {result_name} | points={points_text} | pace≈{pace}/week | "
+                f"projected 5,000: {projection} | start={start_date} | "
+                f"target={target_date} (window {target_window})"
             )
         else:
             summaries.append(f"A{account_id}: {result_name} | session secret missing")
@@ -502,18 +724,22 @@ def main() -> int:
         _, reminder_text = reminder
         summaries.append(reminder_text)
 
-    summaries.append(f"Configured runs: {eligible_count}; claim results: {successes}; errors: {failures}.")
-    summaries.append("Accounts 1-2 were left untouched. Reaching 5,000 does not stop future daily attempts.")
+    summaries.append(
+        f"Due account runs: {eligible_count}; waiting for calculated start: {pacing_wait_count}; "
+        f"verified claim results: {successes}; errors: {failures}."
+    )
+    summaries.append("Accounts 1-2 were left untouched. Claims continue after 5,000 points.")
     summary_message = "\n".join(summaries)
     print(summary_message)
 
     state["last_manager_run_ist"] = now_ist.isoformat()
     state["target_points"] = target_points
-    state["planning_points_per_week"] = points_per_week
+    state["planning_points_per_week"] = fallback_points_per_week
     state["last_mode"] = mode
     state["last_run_summary"] = {
         "date_ist": today.isoformat(),
         "configured_accounts_attempted": eligible_count,
+        "pacing_wait_count": pacing_wait_count,
         "claim_result_count": successes,
         "error_count": failures,
     }
@@ -538,7 +764,6 @@ def main() -> int:
             return 1
 
     return 1 if failures else 0
-
 
 if __name__ == "__main__":
     raise SystemExit(main())
