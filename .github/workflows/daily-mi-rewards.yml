@@ -1,4 +1,4 @@
-name: Xiaomi India Daily Fire Check-in
+name: Xiaomi India Daily Fire Check-in (Account 1 + KIRTAN)
 
 on:
   schedule:
@@ -104,7 +104,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 3
 
-  daily-fire-account2:
+  daily-fire-kirtan:
     runs-on: ubuntu-22.04
     timeout-minutes: 10
     steps:
@@ -123,13 +123,14 @@ jobs:
           pip install -r requirements.txt
           python -m playwright install --with-deps chromium
 
-      - name: Run Account 2 daily fire check-in
+      - name: Run KIRTAN daily fire check-in
         id: run_bot
         env:
-          ENABLE_DAILY_CLAIM: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT2 }}
-          ACCOUNT_LABEL: Account 2
+          # Prefer the new KIRTAN keys; retain old keys as a zero-interruption fallback.
+          ENABLE_DAILY_CLAIM: ${{ vars.ENABLE_DAILY_CLAIM_KIRTAN || vars.ENABLE_DAILY_CLAIM_ACCOUNT2 }}
+          ACCOUNT_LABEL: KIRTAN
           CLAIM_BUTTON_SELECTOR: ${{ vars.CLAIM_BUTTON_SELECTOR }}
-          MI_STORAGE_STATE_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT2_B64 }}
+          MI_STORAGE_STATE_B64: ${{ secrets.MI_STORAGE_STATE_KIRTAN_B64 || secrets.MI_STORAGE_STATE_ACCOUNT2_B64 }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
           TELEGRAM_NOTIFY_FAILURES: ${{ github.event_name != 'schedule' || github.event.schedule == '45 20 * * *' }}
@@ -151,7 +152,7 @@ jobs:
               print("Telegram not configured; skipping fallback notification.")
               exit(0)
           message = (
-              "Xiaomi Account 2: RUNNER_SETUP_FAILURE\n"
+              "Xiaomi KIRTAN: RUNNER_SETUP_FAILURE\n"
               "The runner failed before the diagnostic script could execute.\n"
               "Run URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
           )
@@ -165,11 +166,11 @@ jobs:
               print(f"Fallback notification failed: {type(exc).__name__}")
           ' || true
 
-      - name: Upload Account 2 diagnostics
+      - name: Upload KIRTAN diagnostics
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: xiaomi-account2-diagnostics-${{ github.run_id }}
+          name: xiaomi-kirtan-diagnostics-${{ github.run_id }}
           path: artifacts/
           if-no-files-found: warn
           retention-days: 3
