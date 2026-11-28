@@ -6,17 +6,17 @@
     "1": {
       "label": "PANAK",
       "last_known_points": 100,
-      "last_attempt_utc": "2026-11-28T12:23:28Z",
+      "last_attempt_utc": "2026-11-28T12:33:34Z",
       "last_result": "ALREADY_CLAIMED_NO_ACTION",
       "last_exit_code": 0,
       "claims_enabled": true,
       "claim_started_on": "2026-11-28",
-      "points_updated_utc": "2026-11-28T12:23:39Z",
+      "points_updated_utc": "2026-11-28T12:33:42Z",
       "session_health": "healthy",
       "manual_reauth_required": false,
       "login_required_since": null,
       "consecutive_failures": 0,
-      "last_session_verified_at": "2026-11-28T17:53:39+05:30",
+      "last_session_verified_at": "2026-11-28T18:03:42+05:30",
       "balance_history": [
         {
           "date": "2026-11-28",
@@ -27,17 +27,17 @@
     "2": {
       "label": "KIRTAN",
       "last_known_points": 520,
-      "last_attempt_utc": "2026-11-28T12:23:12Z",
+      "last_attempt_utc": "2026-11-28T12:33:19Z",
       "last_result": "ALREADY_CLAIMED_NO_ACTION",
       "last_exit_code": 0,
       "claims_enabled": true,
       "claim_started_on": "2026-11-28",
-      "points_updated_utc": "2026-11-28T12:23:28Z",
+      "points_updated_utc": "2026-11-28T12:33:34Z",
       "session_health": "healthy",
       "manual_reauth_required": false,
       "login_required_since": null,
       "consecutive_failures": 0,
-      "last_session_verified_at": "2026-11-28T17:53:28+05:30",
+      "last_session_verified_at": "2026-11-28T18:03:34+05:30",
       "balance_history": [
         {
           "date": "2026-11-28",
@@ -48,16 +48,16 @@
     "3": {
       "label": "MAYUR",
       "last_known_points": 100,
-      "last_attempt_utc": "2026-11-28T12:23:39Z",
+      "last_attempt_utc": "2026-11-28T12:33:42Z",
       "last_result": "DIAGNOSTIC_ONLY",
       "last_exit_code": 0,
       "claims_enabled": false,
-      "points_updated_utc": "2026-11-28T12:23:49Z",
+      "points_updated_utc": "2026-11-28T12:33:51Z",
       "session_health": "healthy",
       "manual_reauth_required": false,
       "login_required_since": null,
       "consecutive_failures": 0,
-      "last_session_verified_at": "2026-11-28T17:53:49+05:30",
+      "last_session_verified_at": "2026-11-28T18:03:51+05:30",
       "balance_history": [
         {
           "date": "2026-11-28",
@@ -197,7 +197,7 @@
       "capacity_status": "UNVERIFIED"
     }
   },
-  "last_manager_run_ist": "2026-11-28T17:53:12.427312+05:30",
+  "last_manager_run_ist": "2026-11-28T18:03:19.327535+05:30",
   "last_mode": "diagnostic",
   "last_run_summary": {
     "date_ist": "2026-11-28",
