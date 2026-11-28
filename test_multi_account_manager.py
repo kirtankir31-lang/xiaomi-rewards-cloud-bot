@@ -590,6 +590,66 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertNotIn("planned_activation_date", message)
         self.assertNotIn("NEXT MONTH SELECTION:", message)
 
+    def test_telegram_manager_summary_is_clean_and_hides_internal_codes(self):
+        self.set_empty_account_env()
+        today = date(2026, 11, 28)
+        state = {
+            "accounts": {
+                "2": {"label": "KIRTAN", "last_known_points": 520},
+                "1": {"label": "PANAK", "last_known_points": 100},
+                "3": {"label": "MAYUR", "last_known_points": 100},
+            },
+            "backup_active": False,
+        }
+        schedule = {
+            "2": {"target_ready_month": "2027-06"},
+            "1": {"target_ready_month": "2027-07"},
+            "3": {"target_ready_month": "2027-08"},
+        }
+        results = [
+            {"account_id": 2, "configured": True, "enabled": True, "result": "ALREADY_CLAIMED_NO_ACTION"},
+            {"account_id": 1, "configured": True, "enabled": True, "result": "ALREADY_CLAIMED_NO_ACTION"},
+            {"account_id": 3, "configured": True, "enabled": False, "result": "DIAGNOSTIC_ONLY"},
+        ] + [
+            {"account_id": account_id, "configured": False, "enabled": False,
+             "result": "SKIPPED_MISSING_SESSION_SECRET"}
+            for account_id in (4, 5, 6, 7, 8)
+        ] + [
+            {"account_id": 9, "configured": False, "enabled": False,
+             "result": "SKIPPED_XIAOMI_AUTHORIZATION_NOT_CONFIRMED"}
+        ]
+        next_plan = {
+            "account_id": 1,
+            "label": "PANAK",
+            "month": "2027-07",
+            "estimated_ready_date": "2027-06-18",
+            "measured_weekly_rate_points": None,
+            "selected_from_enabled_account": True,
+            "healthy_assigned_accounts": 2,
+            "required_accounts": 8,
+            "backup_active": False,
+        }
+
+        message = manager.format_manager_telegram_summary(
+            results, state, schedule, today, "diagnostic", 5000, next_plan, 0
+        )
+
+        self.assertIn("🔥 XIAOMI DAILY REPORT", message)
+        self.assertIn("KIRTAN (A2) — 520 points", message)
+        self.assertIn("Today's check-in is already complete", message)
+        self.assertIn("MAYUR (A3) — 100 points", message)
+        self.assertIn("Balance monitoring only — claims are disabled", message)
+        self.assertIn("Setup pending: A4, A5, A6, A7, A8 (5 accounts)", message)
+        self.assertIn("Account 9: Locked", message)
+        self.assertIn("Next account: PANAK (A1) — July 2027", message)
+        self.assertIn("Core accounts ready: 2 of 8", message)
+        self.assertIn("Required earning pace: about 144 points per week per account", message)
+        self.assertIn("3 core accounts checked  ·  0 errors", message)
+        for internal_code in ("ALREADY_CLAIMED_NO_ACTION", "DIAGNOSTIC_ONLY", "UNVERIFIED", "143.7", "INCOMPLETE_"):
+            self.assertNotIn(internal_code, message)
+        self.assertNotIn("|", message)
+
+
     def test_child_environment_disables_telegram_for_read_only_monitor_checks(self):
         os.environ["TELEGRAM_BOT_TOKEN"] = "TEST_TOKEN"
         os.environ["TELEGRAM_CHAT_ID"] = "TEST_CHAT"
