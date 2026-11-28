@@ -802,8 +802,10 @@ async def run_tests():
         passed_25 = (
             exit_code_25 == 1
             and len(tg_calls_25) == 1
-            and "Playwright driver failed to start" in tg_calls_25[0]
-            and "Xiaomi Daily Fire Check-in: ERROR" in tg_calls_25[0]
+            and "Xiaomi Daily Fire" in tg_calls_25[0]
+            and "Status: Could not start" in tg_calls_25[0]
+            and "Action: Review the GitHub Actions run logs." in tg_calls_25[0]
+            and "Playwright driver failed to start" not in tg_calls_25[0]
         )
         log_result(25, "Playwright initialization failure -> ERROR, 1 telegram attempt, exit 1", passed_25, f"code={exit_code_25}, tg_calls={len(tg_calls_25)}")
     finally:
@@ -829,7 +831,8 @@ async def run_tests():
         passed_26 = (
             exit_code_26 == 1
             and len(tg_calls_26) == 1
-            and "Chromium binary missing" in tg_calls_26[0]
+            and "Status: Could not start" in tg_calls_26[0]
+            and "Chromium binary missing" not in tg_calls_26[0]
             and p_inst_26.stopped is True
         )
         log_result(26, "Chromium launch failure -> ERROR, stopped playwright, 1 telegram attempt, exit 1", passed_26, f"code={exit_code_26}, stopped={p_inst_26.stopped}")
@@ -857,7 +860,8 @@ async def run_tests():
         passed_27 = (
             exit_code_27 == 1
             and len(tg_calls_27) == 1
-            and "Invalid cookie attribute in storage state" in tg_calls_27[0]
+            and "Status: Could not start" in tg_calls_27[0]
+            and "Invalid cookie attribute in storage state" not in tg_calls_27[0]
             and b_inst_27.closed is True
             and p_inst_27.stopped is True
         )
@@ -887,7 +891,8 @@ async def run_tests():
         passed_28 = (
             exit_code_28 == 1
             and len(tg_calls_28) == 1
-            and "Page allocation crashed" in tg_calls_28[0]
+            and "Status: Could not start" in tg_calls_28[0]
+            and "Page allocation crashed" not in tg_calls_28[0]
             and c_inst_28.closed is True
             and b_inst_28.closed is True
             and p_inst_28.stopped is True
