@@ -190,8 +190,8 @@ class MultiAccountManagerTests(unittest.TestCase):
         account_id, message = reminder
         self.assertEqual(account_id, 4)
         self.assertIn("by 2027-02-06", message)
-        self.assertIn("calculated claim start: 2027-02-13", message)
         self.assertIn("September 2027 days 1-14", message)
+        self.assertNotIn("calculated claim start", message)
         self.assertIn("daily claim probation", message)
         self.assertIn("seven successful", message)
         self.assertIn("explicitly false", message)
