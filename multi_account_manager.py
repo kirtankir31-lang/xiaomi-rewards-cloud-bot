@@ -790,6 +790,7 @@ def update_dynamic_monthly_calendar(
         current_id, state, allow_backup=(current_id == BACKUP_ACCOUNT_ID)
     )
     backup_used = current_id == BACKUP_ACCOUNT_ID and current_available
+    slot_available = current_available
     replacement_details = None
 
     if not current_available:
@@ -799,6 +800,7 @@ def update_dynamic_monthly_calendar(
         if account_is_rotation_eligible(BACKUP_ACCOUNT_ID, state, allow_backup=True):
             current_id = BACKUP_ACCOUNT_ID
             backup_used = True
+            slot_available = True
             replacement_details = f"Account {original_current_id} unavailable; Account 9 standby activated."
         else:
             replacements = []
@@ -814,13 +816,29 @@ def update_dynamic_monthly_calendar(
             if replacements:
                 replacements.sort(key=lambda item: (item[0], item[1]))
                 _, _, current_id, _, _ = replacements[0]
+                slot_available = True
                 replacement_details = (
                     f"Account {original_current_id} unavailable; Account {current_id} temporarily covers its slot."
                 )
             else:
+                slot_available = False
                 replacement_details = (
                     f"Account {original_current_id} is unavailable and no authorised, healthy replacement is configured."
                 )
+
+    # Remember the core account displaced for this monthly slot. If A9 is
+    # active, the displaced account stays out of the eight assignments until
+    # the next slot month, even if a diagnostic later clears its logout flag.
+    displaced_id = None
+    if current_id != original_current_id:
+        displaced_id = original_current_id
+        state["displaced_account_id"] = displaced_id
+        state["displaced_slot_month"] = first_slot_key
+    elif state.get("displaced_slot_month") == first_slot_key:
+        displaced_id = state.get("displaced_account_id")
+    else:
+        state["displaced_account_id"] = None
+        state["displaced_slot_month"] = None
 
     state["backup_active"] = bool(backup_used)
     state["backup_reason"] = replacement_details if backup_used else None
@@ -864,6 +882,8 @@ def update_dynamic_monthly_calendar(
         account_id for account_id in ROTATION_ACCOUNT_IDS
         if account_requires_manual_reauth(state, account_id)
     }
+    if displaced_id in ROTATION_ACCOUNT_IDS:
+        excluded_ids.add(int(displaced_id))
     tail = [account_id for account_id in ROTATION_ACCOUNT_IDS if account_id not in excluded_ids]
     if current_id in ROTATION_ACCOUNT_IDS:
         current_index = ROTATION_ACCOUNT_IDS.index(current_id)
@@ -914,7 +934,7 @@ def update_dynamic_monthly_calendar(
         "selected_from_enabled_account": selected_from_enabled_account,
         "recalculated_on": today.isoformat(),
         "current_slot_account_id": current_id,
-        "current_slot_available": current_available or bool(replacement_details),
+        "current_slot_available": slot_available,
         "backup_active": bool(backup_used),
         "backup_reason": replacement_details if backup_used else None,
         "rotation_size": rotation_size,
