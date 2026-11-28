@@ -45,6 +45,14 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertEqual(manager.account_display_name(4), "Account 4")
         self.assertEqual(manager.account_display_name(4, prefix="Xiaomi Account"), "Xiaomi Account 4")
 
+    def test_refresh_pacing_schedule_updates_saved_account3_label(self):
+        today = date(2026, 11, 28)
+        state = {"accounts": {"3": {"label": "Account 3", "last_known_points": 100}}}
+        schedule = manager.initialize_account_schedule(state, today)
+        manager.refresh_pacing_schedule(state, schedule, today, 5000, 170)
+        self.assertEqual(state["accounts"]["3"]["label"], "MAYUR")
+        self.assertEqual(state["accounts"]["4"]["label"], "Account 4")
+
     def test_manager_only_targets_accounts_3_to_12(self):
         self.assertEqual(manager.ACCOUNT_IDS, tuple(range(3, 13)))
         self.assertNotIn(1, manager.ACCOUNT_IDS)
