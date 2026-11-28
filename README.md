@@ -25,8 +25,8 @@ The workflow operates under two layers of safety switches:
 1. **`BOT_MODE` (`diagnostic` vs `claim`)**:
    - `diagnostic` (Default): Loads the authenticated page, checks for login status, inspects the DOM, records candidate interactive elements, captures a diagnostic screenshot, and writes `artifacts/diagnostic.txt`. **Never clicks.**
    - `claim`: Attempts to click the single validated daily fire toggle.
-2. **`ENABLE_DAILY_CLAIM_PANAK` (Repository Variable)**:
-   - PANAK's scheduled job will refuse to click unless this variable is explicitly set to `true`. The legacy `ENABLE_DAILY_CLAIM` variable remains a fallback while you migrate.
+2. **Per-account `ENABLE_DAILY_CLAIM_...` variables**:
+   - The unified manager processes KIRTAN, PANAK, MAYUR, then Accounts 4-9 in order. Each account refuses to click unless its own matching enable variable is explicitly set to `true`. PANAK and KIRTAN retain their legacy fallback variable names.
 3. **`CLAIM_BUTTON_SELECTOR` (Repository Variable)**:
    - Unattended claim mode strictly requires this variable to be configured and to match **exactly one** visible, enabled element. If empty or matching multiple elements, the bot aborts with `DAILY_FIRE_CONTROL_NOT_CONFIRMED` or `AMBIGUOUS_SELECTOR` and refuses to click.
 
@@ -79,10 +79,10 @@ In your private GitHub repository, navigate to **Settings → Secrets and variab
 
 ### 4. Run Initial Diagnostic Inspection
 
-1. Navigate to **Actions → Xiaomi India Daily Fire Check-in (PANAK + KIRTAN)**.
+1. Navigate to **Actions → Xiaomi Unified Nine-Account Manager**.
 2. Click **Run workflow**, selecting `mode: diagnostic`.
-3. Check the PANAK Telegram notification, workflow summary, and artifact `xiaomi-panak-diagnostics-<run_id>`. KIRTAN's separate artifact is named `xiaomi-kirtan-diagnostics-<run_id>`. 
-4. Open `diagnostic.txt` inside the artifact. In diagnostic mode, it safely dumps candidate interactive elements (tags, classes, IDs, text, and relative positions) found near the check-in area.
+3. Check the Telegram manager summary and artifact `xiaomi-multi-account-diagnostics-<run_id>`.
+4. Verify the strict order: KIRTAN, PANAK, MAYUR, then Accounts 4-9. Open the per-account diagnostic files. Diagnostic mode never clicks.
 
 ### 5. Configure the Exact Unique Selector
 
@@ -100,10 +100,10 @@ From your diagnostic run or your local browser DevTools:
 
 ### 6. Enable Automatic Daily Claiming
 
-1. In GitHub Variables, set `ENABLE_DAILY_CLAIM_PANAK` to `true` (or keep the legacy `ENABLE_DAILY_CLAIM` fallback until migrated).
-2. Test manually by running the workflow with `mode: claim`.
-3. Verify that Telegram reports either `DAILY_CLAIM_VERIFIED_POINTS_INCREASED` or `DAILY_CLAIM_UI_CONFIRMED`.
-4. Scheduled workflow runs use `claim` mode, but each account can claim only when its corresponding enable variable is `true`; the PANAK and KIRTAN jobs retain their separate session and enable settings.
+1. Keep PANAK and KIRTAN's current session secrets and enable variables unchanged; the unified manager maps their preferred and legacy names automatically.
+2. After diagnostics, leave each additional account disabled until its own session is verified and authorized.
+3. Test manually with `mode: claim` only for an account that is ready and explicitly enabled.
+4. The single scheduled manager runs daily at 00:15 IST and processes accounts in the fixed order. Account 9 also requires Xiaomi authorization and `XIAOMI_ACCOUNT9_AUTHORIZED=true`.
 
 ---
 
