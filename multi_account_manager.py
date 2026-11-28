@@ -731,6 +731,32 @@ def initialize_account_schedule(
     for account_id in ACCOUNT_IDS:
         account_state = accounts.setdefault(str(account_id), {})
         account_state["label"] = account_display_name(account_id)
+
+    # Populate pacing dates for both freshly migrated and persisted dynamic
+    # assignments. This keeps setup reminders useful without rebasing the
+    # selected monthly account order.
+    for account_key, plan in schedule.items():
+        account_id = int(account_key)
+        account_state = accounts.setdefault(account_key, {})
+        target_date = date.fromisoformat(plan["target_ready_date"])
+        pace, pace_source = account_planning_rate(
+            state, account_id, today, fallback_points_per_week
+        )
+        started_on = account_state.get("claim_started_on")
+        if started_on:
+            activation_date = date.fromisoformat(str(started_on)[:10])
+            pace_source = "actual first successful claim date; never paused after start"
+        else:
+            activation_date = calculate_activation_date(
+                target_date,
+                account_state.get("last_known_points"),
+                5000,
+                pace,
+            )
+        plan["planned_activation_date"] = activation_date.isoformat()
+        plan["planned_activation_month"] = activation_date.strftime("%Y-%m")
+        plan["planning_rate_points_per_week"] = pace
+        plan["pacing_source"] = pace_source
     return schedule
 
 
