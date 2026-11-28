@@ -77,6 +77,7 @@ jobs:
           # DEV is Account 4; retain the existing Account 4 secret and variable names.
           MI_STORAGE_STATE_ACCOUNT4_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT4_B64 }}
           ENABLE_DAILY_CLAIM_ACCOUNT4: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT4 }}
+          # MAHENDRA is Account 5; keep the existing numbered secret and variable names stable.
           MI_STORAGE_STATE_ACCOUNT5_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT5_B64 }}
           ENABLE_DAILY_CLAIM_ACCOUNT5: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT5 }}
           MI_STORAGE_STATE_ACCOUNT6_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT6_B64 }}
