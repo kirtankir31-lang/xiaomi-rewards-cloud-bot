@@ -49,6 +49,8 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertEqual(manager.account_display_name(4, prefix="Xiaomi Account"), "DEV")
         self.assertEqual(manager.account_display_name(5), "MAHENDRA")
         self.assertEqual(manager.account_display_name(5, prefix="Xiaomi Account"), "MAHENDRA")
+        self.assertEqual(manager.account_display_name(6), "HIRAL")
+        self.assertEqual(manager.account_display_name(6, prefix="Xiaomi Account"), "HIRAL")
 
     def test_refresh_pacing_schedule_updates_saved_account3_label(self):
         today = date(2026, 11, 28)
@@ -58,6 +60,7 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertEqual(state["accounts"]["3"]["label"], "MAYUR")
         self.assertEqual(state["accounts"]["4"]["label"], "DEV")
         self.assertEqual(state["accounts"]["5"]["label"], "MAHENDRA")
+        self.assertEqual(state["accounts"]["6"]["label"], "HIRAL")
 
     def test_eight_core_accounts_and_one_standby_backup_are_separate(self):
         self.assertEqual(manager.ROTATION_ACCOUNT_IDS, (2, 1, 3, 4, 5, 6, 7, 8))
@@ -98,6 +101,9 @@ class MultiAccountManagerTests(unittest.TestCase):
         os.environ["MI_STORAGE_STATE_ACCOUNT5_B64"] = "SESSION_5"
         os.environ.pop("ENABLE_DAILY_CLAIM_ACCOUNT5", None)
         self.assertEqual(manager.account_configuration(5), ("SESSION_5", False))
+        os.environ["MI_STORAGE_STATE_ACCOUNT6_B64"] = "SESSION_6"
+        os.environ.pop("ENABLE_DAILY_CLAIM_ACCOUNT6", None)
+        self.assertEqual(manager.account_configuration(6), ("SESSION_6", False))
 
     def test_account9_requires_explicit_ninth_id_authorization(self):
         os.environ["MI_STORAGE_STATE_ACCOUNT9_B64"] = "SESSION_9"
@@ -585,7 +591,7 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertIn("Today's check-in is already complete", message)
         self.assertIn("MAYUR (A3)", message)
         self.assertIn("claims are disabled", message)
-        self.assertIn("Setup pending: DEV (A4), MAHENDRA (A5), A6, A7, A8 (5 accounts)", message)
+        self.assertIn("Setup pending: DEV (A4), MAHENDRA (A5), HIRAL (A6), A7, A8 (5 accounts)", message)
         self.assertIn("Account 9: Locked", message)
         self.assertIn("Next account: PANAK (A1) — July 2027", message)
         self.assertIn("Core accounts ready: 2 of 8", message)
@@ -645,7 +651,7 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertIn("Today's check-in is already complete", message)
         self.assertIn("MAYUR (A3) — 100 points", message)
         self.assertIn("Balance monitoring only — claims are disabled", message)
-        self.assertIn("Setup pending: DEV (A4), MAHENDRA (A5), A6, A7, A8 (5 accounts)", message)
+        self.assertIn("Setup pending: DEV (A4), MAHENDRA (A5), HIRAL (A6), A7, A8 (5 accounts)", message)
         self.assertIn("Account 9: Locked", message)
         self.assertIn("Next account: PANAK (A1) — July 2027", message)
         self.assertIn("Core accounts ready: 2 of 8", message)
