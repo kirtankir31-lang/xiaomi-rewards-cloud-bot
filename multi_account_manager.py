@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Separate sequential manager for Xiaomi Accounts 3-12.
+"""Single sequential manager for Xiaomi accounts in the fixed 2,1,3-9 order.
 
 This module deliberately does not import claim.py. Each account runs in a fresh
 subprocess with only that account's storage-state secret mapped to the generic
@@ -33,8 +33,8 @@ try:
 except ZoneInfoNotFoundError:
     # Windows fallback when the optional IANA timezone database is unavailable.
     IST = timezone(timedelta(hours=5, minutes=30), name="IST")
-ACCOUNT_IDS = tuple(range(3, 13))
-ACCOUNT_DISPLAY_NAMES = {3: "MAYUR"}
+ACCOUNT_IDS = (2, 1, 3, 4, 5, 6, 7, 8, 9)
+ACCOUNT_DISPLAY_NAMES = {2: "KIRTAN", 1: "PANAK", 3: "MAYUR"}
 
 
 def account_display_name(account_id: int, prefix: str = "Account") -> str:
@@ -83,6 +83,11 @@ def save_state(state: dict[str, Any]) -> None:
     temp_path = STATE_FILE.with_suffix(".json.tmp")
     temp_path.write_text(json.dumps(state, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     temp_path.replace(STATE_FILE)
+
+
+def account_is_authorized(account_id: int) -> bool:
+    """Account 9 is the ninth Xiaomi ID; require explicit confirmation of permission."""
+    return account_id != 9 or env_bool("XIAOMI_ACCOUNT9_AUTHORIZED", False)
 
 
 def account_configuration(account_id: int) -> tuple[str, bool]:
@@ -135,6 +140,8 @@ PACE_HISTORY_DAYS = 35
 MIN_PACE_OBSERVATION_DAYS = 14
 TARGET_AIM_DAY = 7
 TARGET_WINDOW_DAYS = 14
+ROTATION_ANCHOR_MONTH = date(2027, 6, 1)
+ROTATION_CYCLE_MONTHS = len(ACCOUNT_IDS)
 
 
 def record_points_observation(account_state: dict[str, Any], observed_on: str, points: int) -> None:
@@ -488,27 +495,41 @@ def add_months(first_day: date, months: int) -> date:
     return date(month_index // 12, month_index % 12 + 1, 1)
 
 
+def next_rotation_target_month(account_id: int, today: date) -> date:
+    """Return this account's next monthly slot in the repeating nine-account cycle."""
+    offset = ACCOUNT_IDS.index(account_id)
+    target_month = add_months(ROTATION_ANCHOR_MONTH, offset)
+    window_end = target_month + timedelta(days=TARGET_WINDOW_DAYS - 1)
+    while window_end < today:
+        target_month = add_months(target_month, ROTATION_CYCLE_MONTHS)
+        window_end = target_month + timedelta(days=TARGET_WINDOW_DAYS - 1)
+    return target_month
+
+
 def initialize_account_schedule(
     state: dict[str, Any], today: date, fallback_points_per_week: int = 170
 ) -> dict[str, Any]:
-    """Assign one target month per account; actual start dates are pace-calculated."""
+    """Assign repeating monthly target slots in KIRTAN, PANAK, MAYUR, 4-9 order."""
     schedule = state.get("account_schedule")
     if not isinstance(schedule, dict):
         schedule = {}
         state["account_schedule"] = schedule
-    lead_months = 1 if today.day <= 26 else 2
-    anchor_month = add_months(date(today.year, today.month, 1), lead_months)
 
-    for offset, account_id in enumerate(ACCOUNT_IDS):
+    active_keys = {str(account_id) for account_id in ACCOUNT_IDS}
+    # Drop obsolete schedule entries for accounts 10-12; this manager is strictly 1-9.
+    for obsolete_key in list(schedule):
+        if obsolete_key not in active_keys:
+            schedule.pop(obsolete_key, None)
+
+    accounts = state.setdefault("accounts", {})
+    for account_id in ACCOUNT_IDS:
         key = str(account_id)
         entry = schedule.get(key)
         if not isinstance(entry, dict):
             entry = {}
             schedule[key] = entry
-        initial_activation_month = add_months(anchor_month, offset)
-        default_target_month = add_months(initial_activation_month, 7)
-        entry.setdefault("target_ready_month", default_target_month.strftime("%Y-%m"))
-        target_month = date.fromisoformat(f"{entry['target_ready_month']}-01")
+        target_month = next_rotation_target_month(account_id, today)
+        entry["target_ready_month"] = target_month.strftime("%Y-%m")
         target_date = date(target_month.year, target_month.month, TARGET_AIM_DAY)
         entry["target_ready_date"] = target_date.isoformat()
         entry["target_window_start"] = target_month.isoformat()
@@ -516,7 +537,8 @@ def initialize_account_schedule(
 
         # A first estimate is stored for reminders; main() refreshes it using
         # each account's observed pace on every manager run.
-        account_state = state.setdefault("accounts", {}).setdefault(key, {})
+        account_state = accounts.setdefault(key, {})
+        account_state["label"] = account_display_name(account_id)
         rate, _ = account_planning_rate(state, account_id, today, fallback_points_per_week)
         if account_state.get("claim_started_on"):
             activation_date = date.fromisoformat(str(account_state["claim_started_on"])[:10])
@@ -543,6 +565,8 @@ def monthly_setup_reminder(state: dict[str, Any], today: date) -> tuple[int, str
     upcoming_month_end = add_months(date(today.year, today.month, 1), 2) - timedelta(days=1)
     eligible_missing: list[int] = []
     for account_id in ACCOUNT_IDS:
+        if not account_is_authorized(account_id):
+            continue
         secret, _ = account_configuration(account_id)
         plan = schedule.get(str(account_id), {})
         planned = plan.get("planned_activation_date")
@@ -656,7 +680,8 @@ def main() -> int:
             f"-> aim {plan['target_ready_date']} "
             f"(window {plan['target_window_start']} to {plan['target_window_end']})"
         )
-    print("Managed accounts: 3-12 only. PANAK and KIRTAN are not read, changed, or launched here.")
+    print("Managed accounts in strict order: KIRTAN -> PANAK -> MAYUR -> Accounts 4-9.")
+    print("All nine accounts share this one workflow and one recurring nine-month readiness calendar.")
     print("Claims are delayed before each account's calculated start; once started, daily attempts continue.")
     print("Reaching 5,000 does not stop future daily attempts.")
 
@@ -664,6 +689,20 @@ def main() -> int:
     eligible_count = 0
     pacing_wait_count = 0
     for index, account_id in enumerate(ACCOUNT_IDS):
+        if not account_is_authorized(account_id):
+            result = {
+                "account_id": account_id,
+                "label": account_display_name(account_id),
+                "configured": False,
+                "enabled": False,
+                "mode": mode,
+                "exit_code": None,
+                "result": "SKIPPED_XIAOMI_AUTHORIZATION_NOT_CONFIRMED",
+            }
+            results.append(result)
+            print(f"[{account_display_name(account_id)}] Skipped: confirm Xiaomi permission for the ninth ID first.")
+            continue
+
         storage, enabled = account_configuration(account_id)
         will_run = bool(storage) and (enabled or mode == "diagnostic")
         waiting_for_pacing = (
@@ -690,6 +729,8 @@ def main() -> int:
             eligible_count += 1
             remaining_due = False
             for next_id in ACCOUNT_IDS[index + 1:]:
+                if not account_is_authorized(next_id):
+                    continue
                 next_storage, next_enabled = account_configuration(next_id)
                 if not next_storage or (mode == "claim" and not next_enabled):
                     continue
@@ -720,7 +761,9 @@ def main() -> int:
             f"{record.get('label', account_display_name(account_id))} (A{account_id})"
             if account_id in ACCOUNT_DISPLAY_NAMES else f"A{account_id}"
         )
-        if record.get("configured"):
+        if result_name == "SKIPPED_XIAOMI_AUTHORIZATION_NOT_CONFIRMED":
+            summaries.append(f"{summary_label}: not activated; Xiaomi permission for a ninth ID has not been confirmed.")
+        elif record.get("configured"):
             plan = schedule.get(str(account_id), {})
             pace = float(plan.get("planning_rate_points_per_week", fallback_points_per_week))
             projection = projected_readiness(points, target_points, pace, today)
@@ -747,7 +790,7 @@ def main() -> int:
         f"Due account runs: {eligible_count}; waiting for calculated start: {pacing_wait_count}; "
         f"verified claim results: {successes}; errors: {failures}."
     )
-    summaries.append("PANAK and KIRTAN were left untouched. Claims continue after 5,000 points.")
+    summaries.append("Run order: KIRTAN -> PANAK -> MAYUR -> Accounts 4-9. Claims continue after 5,000 points.")
     summary_message = "\n".join(summaries)
     print(summary_message)
 
