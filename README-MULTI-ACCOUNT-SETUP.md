@@ -1,8 +1,8 @@
-# Xiaomi Unified Nine-Account Manager
+# Xiaomi Eight-Core + One-Backup Account Manager
 
 ## One workflow and one strict order
 
-All nine account IDs are managed by one scheduled workflow and one sequential Python manager. The run order is fixed:
+Eight core accounts form the monthly rotation. Account 9 is a standby failover, not a normal monthly participant. One scheduled workflow and one sequential Python manager check the core accounts in this order:
 
 1. **KIRTAN** — Account 2
 2. **PANAK** — Account 1
@@ -12,9 +12,9 @@ All nine account IDs are managed by one scheduled workflow and one sequential Py
 6. Account 6
 7. Account 7
 8. Account 8
-9. Account 9
+Account 9 is checked after the core accounts only as a read-only standby. It can claim only when a core monthly slot is unavailable and all three conditions are met: Xiaomi explicitly authorizes the ninth ID, `MI_STORAGE_STATE_ACCOUNT9_B64` exists, and `ENABLE_DAILY_CLAIM_ACCOUNT9=true`.
 
-The manager completes each account subprocess before moving to the next configured account. It does not launch the nine accounts in parallel. Missing sessions, disabled claim switches, or accounts waiting for their calculated start are safely skipped; they do not block later accounts. Each retry starts again at KIRTAN and follows the same order.
+The manager completes each account subprocess before moving to the next configured account. It does not launch accounts in parallel. Missing sessions, disabled claim switches, or accounts waiting for their calculated start are safely skipped; they do not block later accounts. Each retry starts again at KIRTAN and follows the core order.
 
 The old separate PANAK/KIRTAN scheduled workflow is removed in the same deployment so that a single account cannot be claimed concurrently by two scheduled workflows. The unified manager is the only scheduled workflow. It runs at **00:15, 01:15, and 02:15 India time** as three ordered retry slots. It uses the same `claim.py` code, session storage, and account-specific enable switches as before.
 
@@ -44,7 +44,7 @@ The account order contains nine Xiaomi IDs. The previously stated Xiaomi permiss
 
 ## Monthly readiness calendar
 
-The repeating nine-month target order is anchored as follows:
+The eight-core base calendar is anchored as follows; later assignments can be dynamically reordered by measured balances and earning pace:
 
 | Target month | Account | Aim date | Readiness window |
 |---|---|---:|---|
@@ -56,10 +56,9 @@ The repeating nine-month target order is anchored as follows:
 | November 2027 | Account 6 | 7 November | 1-14 November |
 | December 2027 | Account 7 | 7 December | 1-14 December |
 | January 2028 | Account 8 | 7 January | 1-14 January |
-| February 2028 | Account 9 | 7 February | 1-14 February |
-| March 2028 onward | Repeat from KIRTAN | 7th | 1-14 each month |
+| February 2028 onward | Return to KIRTAN (8-month cycle) | 7th | 1-14 each month |
 
-After Account 9, the cycle repeats from KIRTAN every nine months. The manager keeps a separate calculated claim-start date for each account so it begins earning early enough to aim for 5,000 by the 7th. A target remains active through the 14th; after that window closes, its next slot is nine months later.
+After Account 8, the eight-core cycle returns to KIRTAN. Each account's normal turn is approximately eight months after its prior turn. Account 9 does not get a recurring monthly slot; it can replace an unavailable core account for the affected slot only when the ninth-ID authorization gate is open. The manager keeps a separate calculated claim-start date for each assigned account so it begins earning early enough to aim for 5,000 by the 7th. A target remains active through the 14th; after that window closes, its next slot is eight months later.
 
 The calculation is based on each account's actual recent balance history whenever at least 14 days of usable observations exist. Until then, the configured 170 points/week is only a planning fallback:
 
@@ -69,7 +68,7 @@ The calculation is based on each account's actual recent balance history wheneve
 
 Once an account's first successful claim is recorded, its daily claims are not paused again for pacing. Reaching 5,000 does not stop claims. The manager never redeems points; it can only observe the balance reported by Xiaomi. If points are spent, the next observations and calculated pace must reflect the lower balance.
 
-The 5,000-point aim date is a forecast, not a guarantee. Xiaomi reward amounts, streak credits, account eligibility, failed logins, missed attempts, and manual redemptions can change the result. The 1st-14th window is a readiness deadline, not proof that Xiaomi will award a fixed amount.
+The eight-account mathematical break-even is approximately **144 net points per week per account** from zero, assuming the account gets about eight months to rebuild 5,000. The manager must measure at least that rate from the account's own 14+ day history before it labels the measured pace a pass. A fallback rate or another account's median is only a planning estimate, not proof. All eight core sessions must also be configured, enabled and healthy. The 5,000-point aim date is a forecast, not an unconditional guarantee: Xiaomi reward amounts, streak credits, annual earning/holding limits, point expiry, account eligibility, failed logins, missed attempts, and manual redemptions can change the result. Confirm that the current Xiaomi terms apply to Daily Fire points before relying on a ten-year target.
 
 
 ## Balance watch, redemption detection, and dynamic next-month choice
@@ -80,9 +79,13 @@ When a balance first reaches **5,000 or more**, the manager records a new ready 
 
 The manager compares each new observed balance with the previous saved balance. A downward change is recorded with the previous balance, new balance, and difference. This is a **possible redemption or Xiaomi adjustment**; the bot cannot prove the reason for a decrease. If the balance falls below 5,000, the ready cycle closes and the account is eligible to build toward a future target again. If the owner redeems only part of the balance and it remains at or above 5,000, the account remains ready and the partial decrease is still recorded.
 
-After each balance refresh, the manager recalculates the next month's account assignment. It keeps the current month's account fixed, then ranks other accounts that have both a session and an enabled claim switch by their estimated date to 5,000, using that account's 35-day net earning history when at least 14 days of observations exist and the fallback rate otherwise. The earliest projected account is selected for the next month; the remaining accounts are rotated after it. The assignment is recalculated as balances change, so a redemption can change which account is selected for the next month. The current month's already-assigned account is not displaced mid-month.
+After each balance refresh, the manager recalculates the next month's account assignment. It keeps the current month's account fixed, then ranks other healthy core accounts with both a session and an enabled claim switch by their estimated date to 5,000, using that account's 35-day net earning history when at least 14 days of observations exist and the fallback rate otherwise. The earliest projected account is selected for the next month; the remaining accounts are rotated after it. The assignment is saved and preserved during subsequent initialisation rather than being reset to the original fixed order each morning. Accounts returning `LOGIN_REQUIRED` are excluded until a fresh session passes diagnostic mode. If the current slot's account is unavailable, the manager can promote Account 9 as a replacement only when Xiaomi authorises the ninth ID and the backup session and enable switch are configured. Otherwise, it chooses a different healthy core account if one exists and reports an incomplete rotation. A balance/reward forecast is not a guarantee.
 
 The manager sends the full daily balance/hold summary only on the first scheduled slot. The separate 5,000 milestone and balance-decrease alerts may be sent on any retry slot. Read-only monitor runs do not produce repeated per-account diagnostic Telegram messages. The three scheduled slots still run the same one ordered manager.
+
+## Session logout and recovery
+
+A `LOGIN_REQUIRED` result sets `manual_reauth_required`, records the login-required time, and removes that account from the eligible monthly candidate pool. The manager continues read-only diagnostic checks; it does not repeatedly attempt claim clicks with a known-expired session. After manually signing in and replacing only that account's GitHub secret, a successful diagnostic check clears the quarantine and makes the account eligible again. Three consecutive non-login errors also put the account into read-only recovery mode until a diagnostic succeeds. The manager never automates OTP/CAPTCHA/security challenges.
 
 ## Safe setup and rollout
 
@@ -91,7 +94,7 @@ The manager sends the full daily balance/hold summary only on the first schedule
 3. Confirm each additional account's own session using diagnostic mode. Keep its enable switch false until the session is verified.
 4. Set each account's enable variable to true only when that account is authorized and its session is ready.
 5. Account 9 additionally requires Xiaomi authorization and `XIAOMI_ACCOUNT9_AUTHORIZED=true`.
-6. The scheduled run defaults to claim mode and processes the nine IDs in the fixed sequence. The unified manager is the only scheduled owner of daily claims. Later retry slots repeat the same ordered manager run; claim.py's already-claimed check prevents a second daily reward click.
+6. The scheduled run defaults to claim mode and processes the eight core IDs in the fixed sequence, followed by a read-only standby check for Account 9 when separately authorized. The unified manager is the only scheduled owner of daily claims. Later retry slots repeat the same ordered manager run; claim.py's already-claimed check prevents a second daily reward click.
 
 The manager stores only balances, dates, labels, and schedule metadata in `data/multi_account_state.json`. Never commit session JSON, cookies, encoded storage states, or Telegram credentials. The state file is committed after each manager run.
 
