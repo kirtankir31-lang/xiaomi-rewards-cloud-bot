@@ -192,8 +192,10 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertIn("by 2027-02-06", message)
         self.assertIn("calculated claim start: 2027-02-13", message)
         self.assertIn("September 2027 days 1-14", message)
-        self.assertIn("diagnostic mode", message)
-        self.assertIn("unset/false", message)
+        self.assertIn("daily claim probation", message)
+        self.assertIn("seven successful", message)
+        self.assertIn("explicitly false", message)
+        self.assertIn("replacement session restarts", message)
 
     def test_reminder_moves_to_next_scheduled_account_when_secret_exists(self):
         self.set_empty_account_env()
