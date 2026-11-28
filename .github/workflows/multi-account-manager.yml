@@ -2,8 +2,12 @@ name: Xiaomi Unified Nine-Account Manager
 
 on:
   schedule:
-    # One manager calendar at 00:15 IST daily (18:45 UTC on the previous day).
+    # Primary: 00:15 IST (18:45 UTC on the previous day).
     - cron: "45 18 * * *"
+    # Retry 1: 01:15 IST.
+    - cron: "45 19 * * *"
+    # Final retry: 02:15 IST.
+    - cron: "45 20 * * *"
   workflow_dispatch:
     inputs:
       mode:
@@ -48,6 +52,9 @@ jobs:
       - name: Run KIRTAN, PANAK, MAYUR, then Accounts 4-9 sequentially
         env:
           MANAGER_MODE: ${{ inputs.mode || 'claim' }}
+          # Avoid repeated account-level Telegram alerts across scheduled retries.
+          TELEGRAM_NOTIFY_FAILURES: ${{ github.event_name != 'schedule' || github.event.schedule == '45 20 * * *' }}
+          TELEGRAM_NOTIFY_ALREADY_CLAIMED: ${{ github.event_name != 'schedule' || github.event.schedule == '45 18 * * *' }}
           MANAGER_GAP_MINUTES: "5,10,15"
           ACCOUNT_RUN_TIMEOUT_SECONDS: "540"
           TARGET_POINTS: "5000"
