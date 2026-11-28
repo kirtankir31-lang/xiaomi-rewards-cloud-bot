@@ -7,6 +7,7 @@ MI_STORAGE_STATE_B64 variable expected by claim.py.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import os
@@ -100,7 +101,8 @@ def account_configuration(account_id: int) -> tuple[str, bool]:
     secret_name = f"MI_STORAGE_STATE_ACCOUNT{account_id}_B64"
     enabled_name = f"ENABLE_DAILY_CLAIM_ACCOUNT{account_id}"
     storage_state_b64 = os.getenv(secret_name, "").strip()
-    enabled = env_bool(enabled_name, False)
+    # A saved session starts active claim probation unless explicitly paused.
+    enabled = env_bool(enabled_name, bool(storage_state_b64))
     return storage_state_b64, enabled
 
 
@@ -143,11 +145,159 @@ def file_signature(path: Path) -> tuple[int, int] | None:
 
 
 PACE_HISTORY_DAYS = 35
-MIN_PACE_OBSERVATION_DAYS = 14
+CLAIM_PROBATION_REQUIRED_SUCCESS_DAYS = 7
+CLAIM_PROBATION_MIN_ELAPSED_DAYS = 7
+AUTOMATED_CLAIM_RESULTS = {
+    "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+    "DAILY_CLAIM_UI_CONFIRMED",
+}
+MIN_PACE_OBSERVATION_DAYS = 7
 TARGET_AIM_DAY = 7
 TARGET_WINDOW_DAYS = 14
 ROTATION_ANCHOR_MONTH = date(2027, 6, 1)
 ROTATION_CYCLE_MONTHS = len(ROTATION_ACCOUNT_IDS)
+
+
+
+
+def _state_date(value: Any) -> date | None:
+    try:
+        return date.fromisoformat(str(value)[:10]) if value else None
+    except (TypeError, ValueError):
+        return None
+
+
+def _empty_claim_probation(fingerprint: str, reason: str | None = None) -> dict[str, Any]:
+    data = {
+        "session_fingerprint": fingerprint,
+        "started_on": None,
+        "attempt_days": [],
+        "successful_days": [],
+        "automated_claim_days": [],
+        "failed_days": [],
+        "verified_on": None,
+    }
+    if reason:
+        data["reset_reason"] = reason
+    return data
+
+
+def reset_account_claim_probation(account_state: dict[str, Any], reason: str) -> None:
+    fingerprint = str(account_state.get("session_fingerprint") or "")
+    account_state["claim_probation"] = _empty_claim_probation(fingerprint, reason)
+    account_state["points_history"] = []
+
+
+def initialize_account_claim_probation(state: dict[str, Any]) -> None:
+    accounts = state.setdefault("accounts", {})
+    for account_id in ACCOUNT_IDS:
+        session, _ = account_configuration(account_id)
+        if not session or not account_is_authorized(account_id):
+            continue
+        account = accounts.setdefault(str(account_id), {})
+        fingerprint = hashlib.sha256(session.encode("utf-8")).hexdigest()
+        probation = account.get("claim_probation")
+        previous = str(account.get("session_fingerprint") or "")
+        if not previous and isinstance(probation, dict):
+            previous = str(probation.get("session_fingerprint") or "")
+        if previous and previous != fingerprint:
+            account["session_fingerprint"] = fingerprint
+            reset_account_claim_probation(account, "session_secret_replaced")
+        elif not previous and isinstance(probation, dict) and probation.get("started_on"):
+            account["session_fingerprint"] = fingerprint
+            reset_account_claim_probation(account, "legacy_trial_not_bound_to_session")
+        else:
+            account["session_fingerprint"] = fingerprint
+            if not isinstance(probation, dict):
+                account["claim_probation"] = _empty_claim_probation(fingerprint)
+            else:
+                probation["session_fingerprint"] = fingerprint
+
+
+def account_claim_probation_progress(
+    state: dict[str, Any], account_id: int, today: date
+) -> dict[str, Any]:
+    account = state.get("accounts", {}).get(str(account_id), {})
+    trial = account.get("claim_probation", {})
+    if not isinstance(trial, dict):
+        trial = {}
+    started = _state_date(trial.get("started_on"))
+    fingerprint = str(account.get("session_fingerprint") or "")
+    if not started or not fingerprint or trial.get("session_fingerprint") != fingerprint:
+        return {
+            "started_on": started.isoformat() if started else None,
+            "elapsed_days": max(0, (today - started).days) if started else 0,
+            "successful_days": 0,
+            "automated_claim_days": 0,
+            "remaining_success_days": 7,
+            "complete": False,
+        }
+    success_raw = trial.get("successful_days", [])
+    click_raw = trial.get("automated_claim_days", [])
+    if not isinstance(success_raw, list):
+        success_raw = []
+    if not isinstance(click_raw, list):
+        click_raw = []
+    successes = {
+        d for value in success_raw
+        if (d := _state_date(value)) is not None and started <= d <= today
+    }
+    clicks = {
+        d for value in click_raw
+        if (d := _state_date(value)) is not None and started <= d <= today
+    }
+    elapsed = max(0, (today - started).days)
+    complete = elapsed >= 7 and len(successes) >= 7 and bool(clicks)
+    return {
+        "started_on": started.isoformat(),
+        "elapsed_days": elapsed,
+        "successful_days": len(successes),
+        "automated_claim_days": len(clicks),
+        "remaining_success_days": max(0, 7 - len(successes)),
+        "complete": complete,
+    }
+
+
+def record_account_claim_probation_result(
+    account: dict[str, Any], result_name: str, observed_on: str
+) -> None:
+    day = _state_date(observed_on)
+    if not day:
+        return
+    fingerprint = str(account.get("session_fingerprint") or "")
+    trial = account.get("claim_probation")
+    if not isinstance(trial, dict) or trial.get("session_fingerprint") != fingerprint:
+        trial = _empty_claim_probation(fingerprint)
+        account["claim_probation"] = trial
+    started = _state_date(trial.get("started_on"))
+    if not started:
+        started = day
+        trial["started_on"] = day.isoformat()
+    if day < started:
+        return
+
+    def add_day(field: str) -> None:
+        raw = trial.get(field, [])
+        if not isinstance(raw, list):
+            raw = []
+        days = {
+            d.isoformat() for value in raw
+            if (d := _state_date(value)) is not None and d >= started
+        }
+        days.add(day.isoformat())
+        trial[field] = sorted(days)[-PACE_HISTORY_DAYS:]
+
+    add_day("attempt_days")
+    if result_name in SUCCESS_RESULTS:
+        add_day("successful_days")
+        if result_name in AUTOMATED_CLAIM_RESULTS:
+            add_day("automated_claim_days")
+    elif result_name.startswith("ERROR") or result_name in FAILURE_RESULTS:
+        add_day("failed_days")
+    trial["last_result"] = result_name
+    progress = account_claim_probation_progress({"accounts": {"x": account}}, "x", day)
+    if progress["complete"] and not trial.get("verified_on"):
+        trial["verified_on"] = day.isoformat()
 
 
 def record_points_observation(account_state: dict[str, Any], observed_on: str, points: int) -> None:
@@ -167,7 +317,7 @@ def record_points_observation(account_state: dict[str, Any], observed_on: str, p
 
 
 def estimate_account_weekly_rate(account_state: dict[str, Any], today: date) -> float | None:
-    """Estimate net points/week from a 14+ day rolling history, not a fixed guess."""
+    """Estimate net points/week from at least seven elapsed days of this account's own history."""
     history = account_state.get("points_history", [])
     if not isinstance(history, list):
         return None
@@ -216,7 +366,7 @@ def account_planning_rate(
                 observed_rates.append(rate)
     if observed_rates:
         return round(float(statistics.median(observed_rates)), 1), "median of core-account histories"
-    return float(fallback_points_per_week), f"fallback until 14 days of data ({fallback_points_per_week}/week)"
+    return float(fallback_points_per_week), f"planning fallback until seven-day earning data exists ({fallback_points_per_week}/week)"
 
 
 def minimum_weekly_rate_for_rotation(target_points: int, rotation_size: int) -> float:
@@ -250,6 +400,43 @@ def account_is_rotation_eligible(
     return True
 
 
+def account_is_calendar_ready(
+    account_id: int, state: dict[str, Any], today: date,
+    target_points: int, allow_backup: bool = False
+) -> bool:
+    if not account_is_rotation_eligible(account_id, state, allow_backup=allow_backup):
+        return False
+    if not account_claim_probation_progress(state, account_id, today)["complete"]:
+        return False
+    account = state.get("accounts", {}).get(str(account_id), {})
+    try:
+        balance = max(0, int(account.get("last_known_points") or 0))
+    except (TypeError, ValueError):
+        balance = 0
+    if balance >= target_points:
+        return True
+    measured_rate = estimate_account_weekly_rate(account, today)
+    rotation_size = len(state.get("account_schedule", {})) or len(ROTATION_ACCOUNT_IDS)
+    required_rate = minimum_weekly_rate_for_rotation(target_points, rotation_size)
+    return measured_rate is not None and measured_rate >= required_rate
+
+
+def account_can_fill_monthly_slot(
+    account_id: int, state: dict[str, Any], today: date, target_month: date,
+    target_points: int, allow_backup: bool = False
+) -> bool:
+    if not account_is_calendar_ready(
+        account_id, state, today, target_points, allow_backup=allow_backup
+    ):
+        return False
+    estimated_date, _, _, _ = _estimated_ready_date(
+        state, account_id, today, target_points,
+        positive_int_env("POINTS_PER_WEEK", 170),
+    )
+    window_end = target_month + timedelta(days=TARGET_WINDOW_DAYS - 1)
+    return estimated_date <= window_end
+
+
 def update_account_session_health(
     account_state: dict[str, Any], result_name: str, observed_at: str
 ) -> None:
@@ -259,6 +446,7 @@ def update_account_session_health(
         account_state["manual_reauth_required"] = True
         account_state["login_required_since"] = observed_at
         account_state["consecutive_failures"] = 0
+        reset_account_claim_probation(account_state, "login_required_fresh_session_required")
         return
 
     if result_name in SUCCESS_RESULTS or result_name == "DIAGNOSTIC_ONLY":
@@ -601,6 +789,10 @@ def run_one_account(account_id: int, state: dict[str, Any], mode: str, timeout_s
     previous["claims_enabled"] = enabled
     health_observed_at = datetime.now(IST).isoformat(timespec="seconds")
     update_account_session_health(previous, str(record["result"]), health_observed_at)
+    if mode == "claim" and enabled and str(record["result"]) != "LOGIN_REQUIRED":
+        record_account_claim_probation_result(
+            previous, str(record["result"]), datetime.now(IST).date().isoformat()
+        )
     if known_points is not None:
         observed_at = datetime.now(IST).isoformat(timespec="seconds")
         balance_events = observe_balance_change(
@@ -829,28 +1021,32 @@ def update_dynamic_monthly_calendar(
         current_id = ROTATION_ACCOUNT_IDS[months_from_anchor % len(ROTATION_ACCOUNT_IDS)]
 
     original_current_id = current_id
-    current_available = account_is_rotation_eligible(
-        current_id, state, allow_backup=(current_id == BACKUP_ACCOUNT_ID)
+    current_available = account_can_fill_monthly_slot(
+        current_id, state, today, first_slot_month, target_points,
+        allow_backup=(current_id == BACKUP_ACCOUNT_ID),
     )
     backup_used = current_id == BACKUP_ACCOUNT_ID and current_available
     slot_available = current_available
     replacement_details = None
 
     if not current_available:
-        # If the scheduled account is logged out/disabled/unconfigured, first
-        # try the designated standby. It cannot be selected without explicit
-        # Xiaomi authorisation plus its own enabled session.
-        if account_is_rotation_eligible(BACKUP_ACCOUNT_ID, state, allow_backup=True):
+        # Only a session that passed its active-claim trial and has a measured
+        # earning rate can cover a firm monthly slot.
+        if account_can_fill_monthly_slot(
+            BACKUP_ACCOUNT_ID, state, today, first_slot_month, target_points, allow_backup=True
+        ):
             current_id = BACKUP_ACCOUNT_ID
             backup_used = True
             slot_available = True
-            replacement_details = f"Account {original_current_id} unavailable; Account 9 standby activated."
+            replacement_details = f"Account {original_current_id} unavailable or unverified; Account 9 standby activated."
         else:
             replacements = []
             for order_index, account_id in enumerate(ROTATION_ACCOUNT_IDS):
                 if account_id == original_current_id:
                     continue
-                if not account_is_rotation_eligible(account_id, state):
+                if not account_can_fill_monthly_slot(
+                    account_id, state, today, first_slot_month, target_points
+                ):
                     continue
                 ready, pace, source, measured = _estimated_ready_date(
                     state, account_id, today, target_points, fallback_points_per_week
@@ -861,12 +1057,12 @@ def update_dynamic_monthly_calendar(
                 _, _, current_id, _, _ = replacements[0]
                 slot_available = True
                 replacement_details = (
-                    f"Account {original_current_id} unavailable; Account {current_id} temporarily covers its slot."
+                    f"Account {original_current_id} unavailable or unverified; Account {current_id} temporarily covers its slot."
                 )
             else:
                 slot_available = False
                 replacement_details = (
-                    f"Account {original_current_id} is unavailable and no authorised, healthy replacement is configured."
+                    f"Account {original_current_id} has not passed active-claim verification and no verified replacement is ready."
                 )
 
     # Remember the core account displaced for this monthly slot. If A9 is
@@ -887,11 +1083,14 @@ def update_dynamic_monthly_calendar(
     state["backup_reason"] = replacement_details if backup_used else None
     state["backup_activated_on"] = today.isoformat() if backup_used else None
 
+    next_slot_month = add_months(first_slot_month, 1)
     candidates: list[tuple[date, int, int, float, float | None]] = []
     for order_index, account_id in enumerate(ROTATION_ACCOUNT_IDS):
         if account_id == current_id:
             continue
-        if not account_is_rotation_eligible(account_id, state):
+        if not account_can_fill_monthly_slot(
+            account_id, state, today, next_slot_month, target_points
+        ):
             continue
         ready, pace, source, measured = _estimated_ready_date(
             state, account_id, today, target_points, fallback_points_per_week
@@ -899,7 +1098,6 @@ def update_dynamic_monthly_calendar(
         candidates.append((ready, order_index, account_id, pace, measured))
 
     candidates.sort(key=lambda item: (item[0], item[1]))
-    next_slot_month = add_months(first_slot_month, 1)
     if candidates:
         estimated_ready, _, next_id, next_pace, next_measured_rate = candidates[0]
         selected_from_enabled_account = True
@@ -927,19 +1125,23 @@ def update_dynamic_monthly_calendar(
     }
     if displaced_id in ROTATION_ACCOUNT_IDS:
         excluded_ids.add(int(displaced_id))
-    tail = [account_id for account_id in ROTATION_ACCOUNT_IDS if account_id not in excluded_ids]
     if current_id in ROTATION_ACCOUNT_IDS:
         current_index = ROTATION_ACCOUNT_IDS.index(current_id)
         rotated = [
             ROTATION_ACCOUNT_IDS[(current_index + offset) % len(ROTATION_ACCOUNT_IDS)]
             for offset in range(1, len(ROTATION_ACCOUNT_IDS))
         ]
-        tail = [account_id for account_id in rotated if account_id not in excluded_ids]
     else:
-        tail = [account_id for account_id in ROTATION_ACCOUNT_IDS if account_id not in excluded_ids]
+        rotated = list(ROTATION_ACCOUNT_IDS)
 
-    if current_id in tail:
-        tail.remove(current_id)
+    # Rank all verified accounts by their own projected 5,000-point date.
+    # Accounts still in probation retain clearly provisional positions afterwards.
+    ranked_verified_ids = [item[2] for item in candidates]
+    tail = [item for item in ranked_verified_ids if item not in excluded_ids and item != current_id]
+    tail.extend(
+        item for item in rotated
+        if item not in excluded_ids and item != current_id and item not in tail
+    )
     if next_id in tail:
         tail.remove(next_id)
     tail.insert(0, next_id)
@@ -963,10 +1165,74 @@ def update_dynamic_monthly_calendar(
     required_rate = minimum_weekly_rate_for_rotation(target_points, rotation_size)
     healthy_assigned_count = sum(
         1 for account_id in order
-        if account_is_rotation_eligible(
-            account_id, state, allow_backup=(account_id == BACKUP_ACCOUNT_ID)
+        if account_is_calendar_ready(
+            account_id, state, today, target_points,
+            allow_backup=(account_id == BACKUP_ACCOUNT_ID),
         )
     )
+    # Rolling 12-month plan: the eight-account sequence repeats every eight months.
+    # Later cycles assume 5,000 points are redeemed in the preceding assigned month.
+    annual_calendar: list[dict[str, Any]] = []
+    for month_offset in range(12):
+        month = add_months(first_slot_month, month_offset)
+        account_id = order[month_offset % len(order)]
+        account_state = state.get("accounts", {}).get(str(account_id), {})
+        storage, enabled = account_configuration(account_id)
+        probation = account_claim_probation_progress(state, account_id, today)
+        try:
+            balance = max(0, int(account_state.get("last_known_points") or 0))
+        except (TypeError, ValueError):
+            balance = 0
+        measured_rate = estimate_account_weekly_rate(account_state, today)
+        if month_offset < len(order):
+            estimated_date, planning_pace, _, _ = _estimated_ready_date(
+                state, account_id, today, target_points, fallback_points_per_week
+            )
+        elif measured_rate is not None:
+            previous_slot = add_months(month, -len(order))
+            previous_target_day = date(previous_slot.year, previous_slot.month, TARGET_AIM_DAY)
+            days_to_rebuild = math.ceil(target_points * 7 / max(measured_rate, 1.0))
+            estimated_date = previous_target_day + timedelta(days=days_to_rebuild)
+            planning_pace = measured_rate
+        else:
+            estimated_date = None
+            planning_pace = fallback_points_per_week
+
+        window_end = month + timedelta(days=TARGET_WINDOW_DAYS - 1)
+        if not storage:
+            status = "SETUP_PENDING"
+        elif account_requires_manual_reauth(state, account_id):
+            status = "LOGIN_REQUIRED"
+        elif not enabled:
+            status = "CLAIMS_PAUSED"
+        elif not probation["complete"]:
+            status = "PROBATION_PENDING"
+        elif measured_rate is None and balance < target_points:
+            status = "RATE_PENDING"
+        elif measured_rate is not None and measured_rate < required_rate:
+            status = "BELOW_BREAK_EVEN"
+        elif estimated_date is not None and estimated_date > window_end:
+            status = "LATE"
+        else:
+            status = "ON_TRACK"
+
+        annual_calendar.append({
+            "month": month.strftime("%Y-%m"),
+            "account_id": account_id,
+            "label": account_display_name(account_id),
+            "target_day": date(month.year, month.month, TARGET_AIM_DAY).isoformat(),
+            "window_start": month.isoformat(),
+            "window_end": window_end.isoformat(),
+            "estimated_ready_date": estimated_date.isoformat() if estimated_date else None,
+            "planning_rate_points_per_week": planning_pace,
+            "measured_weekly_rate_points": measured_rate,
+            "required_weekly_rate_points": required_rate,
+            "slot_status": status,
+            "successful_claim_days": probation["successful_days"],
+            "probation_complete": probation["complete"],
+        })
+    state["annual_calendar"] = annual_calendar
+
     configuration_status = (
         f"READY_{healthy_assigned_count}_OF_{len(CORE_ACCOUNT_IDS)}"
         if healthy_assigned_count == len(CORE_ACCOUNT_IDS)
@@ -1003,7 +1269,7 @@ def update_dynamic_monthly_calendar(
 
 
 def monthly_setup_reminder(state: dict[str, Any], today: date) -> tuple[int, str] | None:
-    """Remind on days 20-26 about the next account approaching its calculated start."""
+    """Remind on days 20-26 to integrate the next session early enough for claim probation."""
     if not 20 <= today.day <= 26:
         return None
 
@@ -1042,12 +1308,14 @@ def monthly_setup_reminder(state: dict[str, Any], today: date) -> tuple[int, str
     message = (
         f"Xiaomi monthly account setup reminder ({today.strftime('%B %Y')}): prepare {account_display_name(next_id)} (A{next_id}). "
         f"Add its session as GitHub secret MI_STORAGE_STATE_ACCOUNT{next_id}_B64 by "
-        f"{setup_deadline.isoformat()} (calculated claim start: {activation.isoformat()}). "
+        f"{setup_deadline.isoformat()} so the manager has time to verify the session. "
         f"Target: 5,000 points by {target_date.isoformat()}, with the readiness window "
         f"{target_month.strftime('%B %Y')} days 1-14. "
-        f"Keep ENABLE_DAILY_CLAIM_ACCOUNT{next_id} unset/false until the session passes diagnostic mode; "
-        "then set it true so the manager can begin on the calculated date. "
-        "Once daily claiming starts, the manager does not pause it for pacing or stop at 5,000. "
+        "When a session secret is first added, daily claim probation starts automatically unless "
+        f"ENABLE_DAILY_CLAIM_ACCOUNT{next_id} is explicitly false. The manager checks seven successful "
+        "daily claim results across at least seven elapsed days and requires a bot-confirmed claim click. "
+        "After probation it uses this account's measured earning rate to rank monthly slots; daily claims continue. "
+        "A login failure or replacement session restarts the seven-day probation. "
         "Never send session JSON or cookies in Telegram or chat."
     )
     return next_id, message
@@ -1213,6 +1481,16 @@ def format_manager_telegram_summary(
         points = account_state.get("last_known_points")
         points_text = f"{int(points):,} points" if points is not None else "Balance unavailable"
         status = friendly_account_status(record, account_state)
+        probation = account_claim_probation_progress(state, account_id, today)
+        if probation["started_on"] is not None:
+            lines.append(
+                f"   Active-claim trial: {probation['successful_days']}/7 successful days; "
+                f"{probation['elapsed_days']}/7 elapsed days"
+            )
+            if probation["automated_claim_days"]:
+                lines.append("   Bot-driven claim confirmed")
+            if not probation["complete"]:
+                lines.append("   Monthly assignment remains provisional")
 
         result_name = str(record.get("result", "UNKNOWN"))
         if account_requires_manual_reauth({"accounts": {str(account_id): account_state}}, account_id) or is_failure_record(record):
@@ -1231,7 +1509,10 @@ def format_manager_telegram_summary(
         if slot:
             try:
                 slot_label = date.fromisoformat(str(slot) + "-01").strftime("%B %Y")
-                lines.append(f"   Monthly slot: {slot_label}")
+                if account_is_calendar_ready(account_id, state, today, target_points):
+                    lines.append(f"   Monthly slot: {slot_label} — verified")
+                else:
+                    lines.append(f"   Provisional monthly slot: {slot_label} — claim trial pending")
             except ValueError:
                 pass
 
@@ -1272,7 +1553,7 @@ def format_manager_telegram_summary(
         else:
             lines.append(f"Planning estimate: {ready_date} (earning rate not yet verified)")
     else:
-        lines.append("Next account: Waiting for an enabled, healthy account")
+        lines.append("Next account: Waiting for an account to pass active-claim verification and earning-rate measurement")
 
     ready_count = int(next_month_plan.get("healthy_assigned_accounts", 0))
     required_count = int(next_month_plan.get("required_accounts", len(ROTATION_ACCOUNT_IDS)))
@@ -1291,6 +1572,29 @@ def format_manager_telegram_summary(
         lines.append(f"Measured earning rates available: {len(measured_rates)} of {len(ROTATION_ACCOUNT_IDS)} accounts")
     else:
         lines.append("Actual earning rates: Still being measured")
+
+    annual_calendar = state.get("annual_calendar", [])
+    if annual_calendar:
+        lines.extend(["", "12-MONTH CALENDAR"])
+        status_labels = {
+            "ON_TRACK": "verified",
+            "PROBATION_PENDING": "probation",
+            "SETUP_PENDING": "setup pending",
+            "LOGIN_REQUIRED": "login needed",
+            "CLAIMS_PAUSED": "claims paused",
+            "RATE_PENDING": "measuring rate",
+            "BELOW_BREAK_EVEN": "below required pace",
+            "LATE": "not ready by 14th",
+        }
+        for entry in annual_calendar:
+            try:
+                month_label = date.fromisoformat(str(entry["month"]) + "-01").strftime("%b %Y")
+            except (TypeError, ValueError):
+                month_label = str(entry.get("month", "Unknown month"))
+            lines.append(
+                f"{month_label}: {entry.get('label', 'Account')} — "
+                f"{status_labels.get(entry.get('slot_status'), 'provisional')} (days 1-14)"
+            )
 
     lines.extend([
         "",
@@ -1330,6 +1634,7 @@ def main() -> int:
     MANAGER_ARTIFACTS_DIR.mkdir(parents=True, exist_ok=True)
     now_ist = datetime.now(IST)
     today = now_ist.date()
+    initialize_account_claim_probation(state)
     schedule = initialize_account_schedule(state, today, fallback_points_per_week)
     refresh_pacing_schedule(
         state, schedule, today, target_points, fallback_points_per_week
@@ -1338,8 +1643,9 @@ def main() -> int:
     print(f"Xiaomi multi-account manager | {now_ist.isoformat()} | mode={mode}")
     print(
         f"Monthly goal: {target_points} points by the 7th, with a valid readiness window "
-        f"on days 1-14. {fallback_points_per_week}/week is only the fallback until "
-        f"14 days of successful claim history are available."
+        f"on days 1-14. Each account needs seven successful active-claim days across at least "
+        f"seven elapsed days, including a bot-confirmed click, before monthly ranking. "
+        f"{fallback_points_per_week}/week is a planning fallback, not proof of earning capacity."
     )
     print(
         f"Normal monthly rotation: {len(ROTATION_ACCOUNT_IDS)} core accounts; "
@@ -1387,10 +1693,12 @@ def main() -> int:
         needs_reauth = account_requires_manual_reauth(state, account_id)
         is_degraded = account_state.get("session_health") == "degraded"
         has_schedule = str(account_id) in schedule
+        probation_complete = account_claim_probation_progress(state, account_id, today)["complete"]
         waiting_for_pacing = (
             mode == "claim"
             and bool(storage)
             and enabled
+            and probation_complete
             and has_schedule
             and account_waiting_for_pacing(account_id, state, schedule, today, target_points)
         )
