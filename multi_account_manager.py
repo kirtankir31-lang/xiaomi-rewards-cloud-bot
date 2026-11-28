@@ -598,6 +598,8 @@ def run_one_account(account_id: int, state: dict[str, Any], mode: str, timeout_s
     previous["last_result"] = record["result"]
     previous["last_exit_code"] = record["exit_code"]
     previous["claims_enabled"] = enabled
+    health_observed_at = datetime.now(IST).isoformat(timespec="seconds")
+    update_account_session_health(previous, str(record["result"]), health_observed_at)
     if known_points is not None:
         observed_at = datetime.now(IST).isoformat(timespec="seconds")
         balance_events = observe_balance_change(
@@ -658,8 +660,8 @@ def add_months(first_day: date, months: int) -> date:
 
 
 def next_rotation_target_month(account_id: int, today: date) -> date:
-    """Return this account's next monthly slot in the repeating nine-account cycle."""
-    offset = ACCOUNT_IDS.index(account_id)
+    """Return this core account's next monthly slot in the repeating eight-account cycle."""
+    offset = ROTATION_ACCOUNT_IDS.index(account_id)
     target_month = add_months(ROTATION_ANCHOR_MONTH, offset)
     window_end = target_month + timedelta(days=TARGET_WINDOW_DAYS - 1)
     while window_end < today:
@@ -936,7 +938,7 @@ def monthly_setup_reminder(state: dict[str, Any], today: date) -> tuple[int, str
     schedule = state.get("account_schedule", {})
     upcoming_month_end = add_months(date(today.year, today.month, 1), 2) - timedelta(days=1)
     eligible_missing: list[int] = []
-    for account_id in ACCOUNT_IDS:
+    for account_id in ROTATION_ACCOUNT_IDS:
         if not account_is_authorized(account_id):
             continue
         secret, _ = account_configuration(account_id)
@@ -1104,16 +1106,25 @@ def main() -> int:
         f"on days 1-14. {fallback_points_per_week}/week is only the fallback until "
         f"14 days of successful claim history are available."
     )
-    for account_id in ACCOUNT_IDS:
-        plan = schedule[str(account_id)]
+    print(
+        f"Normal monthly rotation: {len(ROTATION_ACCOUNT_IDS)} core accounts; "
+        f"break-even is approximately {minimum_weekly_rate_for_rotation(target_points, len(ROTATION_ACCOUNT_IDS))} "
+        "net points/week per account from zero."
+    )
+    for account_key, plan in sorted(
+        schedule.items(), key=lambda item: item[1].get("target_ready_month", "9999-99")
+    ):
+        account_id = int(account_key)
+        pace = plan.get("planning_rate_points_per_week", fallback_points_per_week)
         print(
-            f"  {account_display_name(account_id)}: start {plan['planned_activation_date']} "
-            f"(pace {plan['planning_rate_points_per_week']}/week; {plan['pacing_source']}) "
+            f"  {account_display_name(account_id)}: start {plan.get('planned_activation_date', 'unplanned')} "
+            f"(pace {pace}/week; {plan.get('pacing_source', 'not yet measured')}; "
+            f"capacity {plan.get('capacity_status', 'UNVERIFIED')}) "
             f"-> aim {plan['target_ready_date']} "
             f"(window {plan['target_window_start']} to {plan['target_window_end']})"
         )
-    print("Managed accounts in strict order: KIRTAN -> PANAK -> MAYUR -> Accounts 4-9.")
-    print("All nine accounts share this one workflow and one recurring nine-month readiness calendar.")
+    print("Monthly rotation: KIRTAN -> PANAK -> MAYUR -> Accounts 4-8 (eight slots).")
+    print("Account 9 is standby failover only and stays read-only unless Xiaomi permission is confirmed and a core slot fails.")
     print("Claims are delayed before each account's calculated start; once started, daily attempts continue.")
     print("Reaching 5,000 does not stop future daily attempts.")
 
@@ -1136,15 +1147,34 @@ def main() -> int:
             continue
 
         storage, enabled = account_configuration(account_id)
+        account_state = state.get("accounts", {}).get(str(account_id), {})
+        is_backup_standby = account_id == BACKUP_ACCOUNT_ID and not state.get("backup_active", False)
+        needs_reauth = account_requires_manual_reauth(state, account_id)
+        is_degraded = account_state.get("session_health") == "degraded"
+        has_schedule = str(account_id) in schedule
         waiting_for_pacing = (
             mode == "claim"
             and bool(storage)
             and enabled
+            and has_schedule
             and account_waiting_for_pacing(account_id, state, schedule, today, target_points)
         )
 
         if mode == "diagnostic":
             account_mode = "diagnostic"
+        elif is_backup_standby:
+            # A9 is probed read-only while on standby; it never earns points in
+            # the ordinary eight-account rotation.
+            account_mode = "diagnostic"
+            if storage:
+                print(f"[{account_display_name(account_id)}] Standby check only; no claim click.")
+        elif needs_reauth:
+            account_mode = "diagnostic"
+            if storage:
+                print(f"[{account_display_name(account_id)}] LOGIN REQUIRED: read-only checks continue; refresh its session manually in GitHub Secrets.")
+        elif is_degraded:
+            account_mode = "diagnostic"
+            print(f"[{account_display_name(account_id)}] Quarantined after repeated failures; read-only recovery check only.")
         elif not enabled:
             account_mode = "diagnostic"
             if storage:
@@ -1159,10 +1189,7 @@ def main() -> int:
         else:
             account_mode = "claim"
 
-        if storage:
-            result = run_one_account(account_id, state, account_mode, timeout_seconds)
-        else:
-            result = run_one_account(account_id, state, account_mode, timeout_seconds)
+        result = run_one_account(account_id, state, account_mode, timeout_seconds)
         results.append(result)
 
         launched = bool(storage)
@@ -1200,16 +1227,26 @@ def main() -> int:
         )
         if result_name == "SKIPPED_XIAOMI_AUTHORIZATION_NOT_CONFIRMED":
             summaries.append(f"{summary_label}: not activated; Xiaomi permission for a ninth ID has not been confirmed.")
+        elif account_id == BACKUP_ACCOUNT_ID and not state.get("backup_active", False):
+            summaries.append(
+                f"{summary_label}: BACKUP STANDBY | session configured; read-only health check; "
+                "not part of the eight-account earning rotation."
+            )
         elif record.get("configured"):
             plan = schedule.get(str(account_id), {})
             pace = float(plan.get("planning_rate_points_per_week", fallback_points_per_week))
             projection = projected_readiness(points, target_points, pace, today)
             points_text = str(points) if points is not None else "not detected"
-            target_date = plan.get("target_ready_date", "unplanned")
+            target_date = plan.get("target_ready_date", "unassigned")
             target_window = (
                 f"{plan.get('target_window_start', '')} to {plan.get('target_window_end', '')}"
             )
-            start_date = plan.get("planned_activation_date", "unplanned")
+            start_date = plan.get("planned_activation_date", "unassigned")
+            capacity_status = plan.get("capacity_status", "UNVERIFIED")
+            required_rate = plan.get(
+                "minimum_required_weekly_rate_points",
+                minimum_weekly_rate_for_rotation(target_points, max(1, len(schedule))),
+            )
             balance_status = "below target"
             if account_state.get("ready_cycle_open"):
                 if account_state.get("spend_seen_since_ready"):
@@ -1225,6 +1262,7 @@ def main() -> int:
                 )
             summaries.append(
                 f"{summary_label}: {result_name} | points={points_text} | pace≈{pace}/week | "
+                f"capacity={capacity_status} (measured threshold {required_rate}/week) | "
                 f"projected 5,000: {projection} | balance status: {balance_status} | "
                 f"start={start_date} | target={target_date} (window {target_window})"
             )
@@ -1242,7 +1280,9 @@ def main() -> int:
         f"{next_month_plan['label']} (A{next_month_plan['account_id']}) for "
         f"{next_month_plan['month']}; estimated ready {next_month_plan['estimated_ready_date']} "
         f"at ≈{next_month_plan['planning_rate_points_per_week']}/week. "
-        f"Selected from enabled sessions: {next_month_plan['selected_from_enabled_account']}."
+        f"Capacity: {next_month_plan['capacity_status']} (requires ≈{next_month_plan['required_weekly_rate_points']}/week). "
+        f"Selected from enabled healthy sessions: {next_month_plan['selected_from_enabled_account']}. "
+        f"Backup active: {next_month_plan['backup_active']}."
     )
 
     reminder = monthly_setup_reminder(state, today)
@@ -1254,7 +1294,7 @@ def main() -> int:
         f"Due account runs: {eligible_count}; waiting for calculated start: {pacing_wait_count}; "
         f"verified claim results: {successes}; errors: {failures}."
     )
-    summaries.append("Run order: KIRTAN -> PANAK -> MAYUR -> Accounts 4-9. Claims continue after 5,000 points.")
+    summaries.append("Core rotation: KIRTAN -> PANAK -> MAYUR -> Accounts 4-8; Account 9 is standby-only. Claims continue after 5,000 points.")
     summary_message = "\n".join(summaries)
     print(summary_message)
 
