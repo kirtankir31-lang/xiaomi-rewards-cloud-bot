@@ -20,14 +20,18 @@ import urllib.request
 from datetime import datetime, timedelta, date, timezone
 from pathlib import Path
 from typing import Any
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 ROOT = Path(__file__).resolve().parent
 CLAIM_SCRIPT = ROOT / "claim.py"
 STATE_FILE = ROOT / "data" / "multi_account_state.json"
 ARTIFACTS_DIR = ROOT / "artifacts"
 MANAGER_ARTIFACTS_DIR = ARTIFACTS_DIR / "multi-account"
-IST = ZoneInfo("Asia/Kolkata")
+try:
+    IST = ZoneInfo("Asia/Kolkata")
+except ZoneInfoNotFoundError:
+    # Windows fallback when the optional IANA timezone database is unavailable.
+    IST = timezone(timedelta(hours=5, minutes=30), name="IST")
 ACCOUNT_IDS = tuple(range(3, 13))
 
 
@@ -277,30 +281,32 @@ def send_telegram(message: str) -> bool:
     request = urllib.request.Request(url, data=body, method="POST")
     try:
         with urllib.request.urlopen(request, timeout=20) as response:
-            return 200 <= response.status < 300
+            payload = json.loads(response.read().decode("utf-8", errors="replace"))
+            return 200 <= response.status < 300 and payload.get("ok") is True
     except Exception as exc:
         print(f"Telegram manager summary warning: {type(exc).__name__}.")
         return False
 
 
-def monthly_setup_reminder(state: dict[str, Any], today: date, configured_ids: list[int]) -> str | None:
+def monthly_setup_reminder(state: dict[str, Any], today: date) -> tuple[int, str] | None:
     if not 20 <= today.day <= 26:
         return None
     missing = [account_id for account_id in ACCOUNT_IDS if not account_configuration(account_id)[0]]
     if not missing:
         return None
     month_key = today.strftime("%Y-%m")
-    reminders = state.setdefault("monthly_reminders", {})
+    reminders = state.get("monthly_reminders", {})
     if reminders.get(month_key):
         return None
     next_id = missing[0]
-    reminders[month_key] = {"account_id": next_id, "sent_on": today.isoformat()}
-    return (
+    message = (
         f"Xiaomi monthly setup reminder ({today.strftime('%B %Y')}): add the session for Account {next_id} "
         f"as GitHub secret MI_STORAGE_STATE_ACCOUNT{next_id}_B64, then set repository variable "
         f"ENABLE_DAILY_CLAIM_ACCOUNT{next_id}=true when you are ready to enable its daily checks. "
         "Do not send session JSON or cookies in Telegram or chat."
     )
+    # The caller records this reminder only after Telegram confirms delivery.
+    return next_id, message
 
 
 def main() -> int:
@@ -344,10 +350,12 @@ def main() -> int:
         results.append(result)
         if will_run:
             eligible_count += 1
-            if eligible_count < sum(
-                1 for next_id in ACCOUNT_IDS[account_id - ACCOUNT_IDS[0] + 1:]
-                if account_configuration(next_id)[0] and (account_configuration(next_id)[1] or mode == "diagnostic")
-            ) + eligible_count:
+            remaining_configured = any(
+                account_configuration(next_id)[0]
+                and (account_configuration(next_id)[1] or mode == "diagnostic")
+                for next_id in ACCOUNT_IDS[account_id - ACCOUNT_IDS[0] + 1:]
+            )
+            if remaining_configured:
                 gap = random.choice(gaps)
                 print(f"Waiting {gap} minutes before the next configured account.")
                 time.sleep(gap * 60)
@@ -363,7 +371,21 @@ def main() -> int:
         result_name = str(record.get("result", "UNKNOWN"))
         if result_name.startswith("DAILY_CLAIM_") or result_name in {"ALREADY_CLAIMED", "CLAIM_ALREADY_DONE"}:
             successes += 1
-        elif result_name.startswith("ERROR") or result_name in {"LOGIN_REQUIRED", "CLICK_NOT_VERIFIED", "CLAIM_STATE_UNCERTAIN", "ANDROID_RESTRICTION_DETECTED"}:
+
+        failure_results = {
+            "LOGIN_REQUIRED",
+            "DAILY_FIRE_CONTROL_NOT_CONFIRMED",
+            "AMBIGUOUS_SELECTOR",
+            "CLICK_NOT_VERIFIED",
+            "ANDROID_RESTRICTION_DETECTED",
+            "CLAIM_STATE_UNCERTAIN",
+            "UNVERIFIED_SELECTOR_REJECTED",
+        }
+        if (
+            record.get("exit_code") not in (None, 0)
+            or result_name.startswith("ERROR")
+            or result_name in failure_results
+        ):
             failures += 1
         if record.get("configured"):
             projection = projected_readiness(points, target_points, points_per_week, today)
@@ -372,9 +394,10 @@ def main() -> int:
         else:
             summaries.append(f"A{account_id}: {result_name} | session secret missing")
 
-    reminder = monthly_setup_reminder(state, today, [r["account_id"] for r in results if r.get("configured")])
+    reminder = monthly_setup_reminder(state, today)
     if reminder:
-        summaries.append(reminder)
+        _, reminder_text = reminder
+        summaries.append(reminder_text)
 
     summaries.append(f"Configured runs: {eligible_count}; claim results: {successes}; errors: {failures}.")
     summaries.append("Accounts 1-2 were left untouched. Reaching 5,000 does not stop future daily attempts.")
@@ -397,7 +420,20 @@ def main() -> int:
         print(f"ERROR saving manager state: {type(exc).__name__}: {exc}")
         return 1
 
-    send_telegram(summary_message[:3900])
+    telegram_sent = send_telegram(summary_message[:3900])
+    if reminder and telegram_sent:
+        reminder_account_id, _ = reminder
+        month_key = today.strftime("%Y-%m")
+        state.setdefault("monthly_reminders", {})[month_key] = {
+            "account_id": reminder_account_id,
+            "sent_on": today.isoformat(),
+        }
+        try:
+            save_state(state)
+        except Exception as exc:
+            print(f"ERROR saving reminder delivery status: {type(exc).__name__}: {exc}")
+            return 1
+
     return 1 if failures else 0
 
 
