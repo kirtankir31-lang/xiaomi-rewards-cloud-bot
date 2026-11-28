@@ -6,17 +6,17 @@
     "1": {
       "label": "PANAK",
       "last_known_points": 110,
-      "last_attempt_utc": "2026-11-28T20:34:08Z",
+      "last_attempt_utc": "2026-11-28T21:34:12Z",
       "last_result": "ALREADY_CLAIMED_NO_ACTION",
       "last_exit_code": 0,
       "claims_enabled": true,
       "claim_started_on": "2026-11-28",
-      "points_updated_utc": "2026-11-28T20:34:19Z",
+      "points_updated_utc": "2026-11-28T21:34:24Z",
       "session_health": "healthy",
       "manual_reauth_required": false,
       "login_required_since": null,
       "consecutive_failures": 0,
-      "last_session_verified_at": "2026-11-29T02:04:19+05:30",
+      "last_session_verified_at": "2026-11-29T03:04:24+05:30",
       "balance_history": [
         {
           "date": "2026-11-28",
@@ -52,17 +52,17 @@
     "2": {
       "label": "KIRTAN",
       "last_known_points": 530,
-      "last_attempt_utc": "2026-11-28T20:28:56Z",
+      "last_attempt_utc": "2026-11-28T21:29:02Z",
       "last_result": "ALREADY_CLAIMED_NO_ACTION",
       "last_exit_code": 0,
       "claims_enabled": true,
       "claim_started_on": "2026-11-28",
-      "points_updated_utc": "2026-11-28T20:29:08Z",
+      "points_updated_utc": "2026-11-28T21:29:12Z",
       "session_health": "healthy",
       "manual_reauth_required": false,
       "login_required_since": null,
       "consecutive_failures": 0,
-      "last_session_verified_at": "2026-11-29T01:59:08+05:30",
+      "last_session_verified_at": "2026-11-29T02:59:12+05:30",
       "balance_history": [
         {
           "date": "2026-11-28",
@@ -98,16 +98,16 @@
     "3": {
       "label": "MAYUR",
       "last_known_points": 110,
-      "last_attempt_utc": "2026-11-28T20:39:19Z",
-      "last_result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+      "last_attempt_utc": "2026-11-28T21:39:24Z",
+      "last_result": "ALREADY_CLAIMED_NO_ACTION",
       "last_exit_code": 0,
       "claims_enabled": true,
-      "points_updated_utc": "2026-11-28T20:39:38Z",
+      "points_updated_utc": "2026-11-28T21:39:33Z",
       "session_health": "healthy",
       "manual_reauth_required": false,
       "login_required_since": null,
       "consecutive_failures": 0,
-      "last_session_verified_at": "2026-11-29T02:09:38+05:30",
+      "last_session_verified_at": "2026-11-29T03:09:33+05:30",
       "balance_history": [
         {
           "date": "2026-11-28",
@@ -133,7 +133,7 @@
         ],
         "failed_days": [],
         "verified_on": null,
-        "last_result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED"
+        "last_result": "ALREADY_CLAIMED_NO_ACTION"
       },
       "claim_started_on": "2026-11-29",
       "points_history": [
@@ -146,15 +146,15 @@
     "4": {
       "label": "DEV",
       "last_known_points": 190,
-      "last_attempt_utc": "2026-11-28T20:49:38Z",
-      "last_result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+      "last_attempt_utc": "2026-11-28T21:44:33Z",
+      "last_result": "ALREADY_CLAIMED_NO_ACTION",
       "last_exit_code": 0,
       "claims_enabled": true,
       "session_health": "healthy",
       "manual_reauth_required": false,
       "login_required_since": null,
       "consecutive_failures": 0,
-      "last_session_verified_at": "2026-11-29T02:19:56+05:30",
+      "last_session_verified_at": "2026-11-29T03:14:43+05:30",
       "balance_history": [
         {
           "date": "2026-11-28",
@@ -165,7 +165,7 @@
           "points": 190
         }
       ],
-      "points_updated_utc": "2026-11-28T20:49:56Z",
+      "points_updated_utc": "2026-11-28T21:44:43Z",
       "session_fingerprint": "4e50a7adf65cfa42570bba634b5dddb22064f4d83fa027a526a831a6b15f4132",
       "claim_probation": {
         "session_fingerprint": "4e50a7adf65cfa42570bba634b5dddb22064f4d83fa027a526a831a6b15f4132",
@@ -181,7 +181,7 @@
         ],
         "failed_days": [],
         "verified_on": null,
-        "last_result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED"
+        "last_result": "ALREADY_CLAIMED_NO_ACTION"
       },
       "claim_started_on": "2026-11-29",
       "points_history": [
@@ -194,13 +194,13 @@
     "5": {
       "label": "MAHENDRA",
       "last_known_points": null,
-      "last_attempt_utc": "2026-11-28T20:59:56Z",
+      "last_attempt_utc": "2026-11-28T21:59:43Z",
       "last_result": "LOGIN_REQUIRED",
       "last_exit_code": 1,
       "claims_enabled": true,
       "session_health": "login_required",
       "manual_reauth_required": true,
-      "login_required_since": "2026-11-29T02:30:09+05:30",
+      "login_required_since": "2026-11-29T03:29:58+05:30",
       "consecutive_failures": 0,
       "session_fingerprint": "3d9a5b778d39e1d2f697d3d1ba57c89ec02b18fab24849489c2c4431d9095e6a",
       "claim_probation": {
@@ -326,7 +326,7 @@
       "capacity_status": "UNVERIFIED"
     }
   },
-  "last_manager_run_ist": "2026-11-29T01:58:56.511970+05:30",
+  "last_manager_run_ist": "2026-11-29T02:59:02.915518+05:30",
   "last_mode": "claim",
   "last_run_summary": {
     "date_ist": "2026-11-29",
