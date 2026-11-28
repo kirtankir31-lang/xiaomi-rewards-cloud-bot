@@ -71,6 +71,19 @@ Once an account's first successful claim is recorded, its daily claims are not p
 
 The 5,000-point aim date is a forecast, not a guarantee. Xiaomi reward amounts, streak credits, account eligibility, failed logins, missed attempts, and manual redemptions can change the result. The 1st-14th window is a readiness deadline, not proof that Xiaomi will award a fixed amount.
 
+
+## Balance watch, redemption detection, and dynamic next-month choice
+
+The manager does not stop observing an account when it is waiting for its calculated claim start or when its claim-enable variable is false. If its session secret exists and the account is authorized, it runs \`claim.py\` in read-only diagnostic mode to refresh the visible Mi Points balance. Diagnostic checks do not click the daily claim control and their per-account Telegram messages are suppressed.
+
+When a balance first reaches **5,000 or more**, the manager records a new ready cycle and sends a separate, prominent Telegram milestone message. That message is queued in the state file and retried if Telegram does not accept it. It is sent once for that ready cycle, not on every later check. While the balance remains at or above 5,000, the daily summary reports that the account is holding its ready balance and waiting for the owner's redemption.
+
+The manager compares each new observed balance with the previous saved balance. A downward change is recorded with the previous balance, new balance, and difference. This is a **possible redemption or Xiaomi adjustment**; the bot cannot prove the reason for a decrease. If the balance falls below 5,000, the ready cycle closes and the account is eligible to build toward a future target again. If the owner redeems only part of the balance and it remains at or above 5,000, the account remains ready and the partial decrease is still recorded.
+
+After each balance refresh, the manager recalculates the next month's account assignment. It keeps the current month's account fixed, then ranks other accounts that have both a session and an enabled claim switch by their estimated date to 5,000, using that account's 35-day net earning history when at least 14 days of observations exist and the fallback rate otherwise. The earliest projected account is selected for the next month; the remaining accounts are rotated after it. The assignment is recalculated as balances change, so a redemption can change which account is selected for the next month. The current month's already-assigned account is not displaced mid-month.
+
+The manager sends the full daily balance/hold summary only on the first scheduled slot. The separate 5,000 milestone and balance-decrease alerts may be sent on any retry slot. Read-only monitor runs do not produce repeated per-account diagnostic Telegram messages. The three scheduled slots still run the same one ordered manager.
+
 ## Safe setup and rollout
 
 1. Keep PANAK and KIRTAN's current session secrets and enable variables unchanged. Do not rotate either session during the migration.
