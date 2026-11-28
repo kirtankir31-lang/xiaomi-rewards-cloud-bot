@@ -365,5 +365,87 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertTrue(manager.is_failure_record(record))
 
 
+    def test_ready_milestone_is_queued_once_per_full_cycle(self):
+        account = {"last_known_points": 4990}
+        first = manager.observe_balance_change(
+            account, 5000, 5000, "2027-06-01T00:15:00+05:30"
+        )
+        self.assertIn("ready_milestone", first)
+        self.assertEqual(account["ready_notification_pending"]["balance"], 5000)
+        self.assertTrue(account["ready_cycle_open"])
+        second = manager.observe_balance_change(
+            account, 5010, 5000, "2027-06-02T00:15:00+05:30"
+        )
+        self.assertNotIn("ready_milestone", second)
+        self.assertEqual(account["ready_cycle_number"], 1)
+
+    def test_balance_drop_detects_spend_and_closes_full_cycle(self):
+        account = {
+            "last_known_points": 5010,
+            "ready_cycle_open": True,
+            "ready_cycle_number": 1,
+            "spend_seen_since_ready": False,
+        }
+        event = manager.observe_balance_change(
+            account, 2210, 5000, "2027-06-12T00:15:00+05:30"
+        )
+        self.assertEqual(event["balance_decrease"]["decrease_points"], 2800)
+        self.assertFalse(account["ready_cycle_open"])
+        self.assertTrue(account["spend_seen_since_ready"])
+        self.assertEqual(account["last_known_points"], 2210)
+        self.assertIsNotNone(account["balance_decrease_pending"])
+
+    def test_partial_redemption_keeps_account_ready_when_balance_stays_above_5000(self):
+        account = {
+            "last_known_points": 7000,
+            "ready_cycle_open": True,
+            "ready_cycle_number": 1,
+            "spend_seen_since_ready": False,
+        }
+        event = manager.observe_balance_change(
+            account, 6000, 5000, "2027-06-12T00:15:00+05:30"
+        )
+        self.assertEqual(event["balance_decrease"]["decrease_points"], 1000)
+        self.assertTrue(account["ready_cycle_open"])
+        self.assertTrue(account["spend_seen_since_ready"])
+        self.assertEqual(account["ready_balance_last_seen"], 6000)
+
+    def test_next_month_dynamic_choice_uses_fastest_enabled_balance_and_preserves_current_slot(self):
+        self.set_empty_account_env()
+        # June 2027 is KIRTAN's already assigned slot.
+        os.environ["MI_STORAGE_STATE_ACCOUNT2_B64"] = "SESSION_2"
+        os.environ["ENABLE_DAILY_CLAIM_ACCOUNT2"] = "true"
+        os.environ["MI_STORAGE_STATE_ACCOUNT1_B64"] = "SESSION_1"
+        os.environ["ENABLE_DAILY_CLAIM_ACCOUNT1"] = "true"
+        os.environ["MI_STORAGE_STATE_ACCOUNT3_B64"] = "SESSION_3"
+        os.environ["ENABLE_DAILY_CLAIM_ACCOUNT3"] = "true"
+        state = {
+            "accounts": {
+                "1": {"last_known_points": 1000},
+                "2": {"last_known_points": 520},
+                "3": {"last_known_points": 4900},
+            }
+        }
+        schedule = manager.initialize_account_schedule(state, date(2026, 11, 28))
+        plan = manager.update_dynamic_monthly_calendar(
+            state, date(2026, 11, 28), 5000, 170
+        )
+        self.assertEqual(plan["current_slot_account_id"], 2)
+        self.assertEqual(plan["account_id"], 3)
+        self.assertEqual(plan["month"], "2027-07")
+        self.assertTrue(plan["selected_from_enabled_account"])
+        self.assertEqual(schedule["2"]["target_ready_month"], "2027-06")
+        self.assertEqual(schedule["3"]["target_ready_month"], "2027-07")
+
+    def test_child_environment_disables_telegram_for_read_only_monitor_checks(self):
+        os.environ["TELEGRAM_BOT_TOKEN"] = "TEST_TOKEN"
+        os.environ["TELEGRAM_CHAT_ID"] = "TEST_CHAT"
+        child = manager.child_environment(3, "ONLY_SESSION_3", False, "diagnostic")
+        self.assertEqual(child["BOT_MODE"], "diagnostic")
+        self.assertEqual(child["ENABLE_DAILY_CLAIM"], "false")
+        self.assertEqual(child["TELEGRAM_BOT_TOKEN"], "")
+        self.assertEqual(child["TELEGRAM_CHAT_ID"], "")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
