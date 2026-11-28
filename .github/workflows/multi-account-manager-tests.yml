@@ -1,0 +1,44 @@
+name: Multi-Account Manager Tests
+
+on:
+  push:
+    branches:
+      - multi-account-manager
+    paths:
+      - "multi_account_manager.py"
+      - "test_multi_account_manager.py"
+      - "data/multi_account_state.json"
+      - ".github/workflows/multi-account-manager-tests.yml"
+      - ".github/workflows/multi-account-manager.yml"
+  pull_request:
+    branches:
+      - main
+    paths:
+      - "multi_account_manager.py"
+      - "test_multi_account_manager.py"
+      - "data/multi_account_state.json"
+      - ".github/workflows/multi-account-manager-tests.yml"
+      - ".github/workflows/multi-account-manager.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  manager-unit-tests:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Compile manager and tests
+        run: python -m py_compile multi_account_manager.py test_multi_account_manager.py
+
+      - name: Run isolated manager unit tests
+        run: python -m unittest -v test_multi_account_manager

@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "target_points": 5000,
+  "planning_points_per_week": 170,
+  "accounts": {
+    "3": {"label": "Account 3", "last_known_points": null},
+    "4": {"label": "Account 4", "last_known_points": null},
+    "5": {"label": "Account 5", "last_known_points": null},
+    "6": {"label": "Account 6", "last_known_points": null},
+    "7": {"label": "Account 7", "last_known_points": null},
+    "8": {"label": "Account 8", "last_known_points": null},
+    "9": {"label": "Account 9", "last_known_points": null},
+    "10": {"label": "Account 10", "last_known_points": null},
+    "11": {"label": "Account 11", "last_known_points": null},
+    "12": {"label": "Account 12", "last_known_points": null}
+  },
+  "monthly_reminders": {}
+}
