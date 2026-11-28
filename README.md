@@ -26,7 +26,7 @@ The workflow operates under two layers of safety switches:
    - `diagnostic` (Default): Loads the authenticated page, checks for login status, inspects the DOM, records candidate interactive elements, captures a diagnostic screenshot, and writes `artifacts/diagnostic.txt`. **Never clicks.**
    - `claim`: Attempts to click the single validated daily fire toggle.
 2. **Per-account `ENABLE_DAILY_CLAIM_...` variables**:
-   - The normal monthly rotation uses eight core accounts in order: KIRTAN, PANAK, MAYUR, DEV, then Accounts 5-8. Account 9 is a standby failover only and is never a normal monthly slot. Each core account refuses to click unless its own matching enable variable is explicitly set to `true`. PANAK and KIRTAN retain their legacy fallback variable names.
+   - The normal monthly rotation uses eight core accounts in order: KIRTAN, PANAK, MAYUR, DEV, MAHENDRA (A5), then Accounts 6-8. Account 9 is a standby failover only and is never a normal monthly slot. Each core account refuses to click unless its own matching enable variable is explicitly set to `true`. PANAK and KIRTAN retain their legacy fallback variable names.
 3. **`CLAIM_BUTTON_SELECTOR` (Repository Variable)**:
    - Unattended claim mode strictly requires this variable to be configured and to match **exactly one** visible, enabled element. If empty or matching multiple elements, the bot aborts with `DAILY_FIRE_CONTROL_NOT_CONFIRMED` or `AMBIGUOUS_SELECTOR` and refuses to click.
 
@@ -82,7 +82,7 @@ In your private GitHub repository, navigate to **Settings → Secrets and variab
 1. Navigate to **Actions → Xiaomi Eight-Core + One-Backup Manager**.
 2. Click **Run workflow**, selecting `mode: diagnostic`.
 3. Check the Telegram manager summary and artifact `xiaomi-multi-account-diagnostics-<run_id>`.
-4. Verify the core order: KIRTAN, PANAK, MAYUR, DEV, then Accounts 5-8. Account 9 is shown separately as a read-only standby only after its separate Xiaomi permission gate is satisfied. Open the per-account diagnostic files. Diagnostic mode never clicks.
+4. Verify the core order: KIRTAN, PANAK, MAYUR, DEV, MAHENDRA (A5), then Accounts 6-8. Account 9 is shown separately as a read-only standby only after its separate Xiaomi permission gate is satisfied. Open the per-account diagnostic files. Diagnostic mode never clicks.
 
 ### 5. Configure the Exact Unique Selector
 
