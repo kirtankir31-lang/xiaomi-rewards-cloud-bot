@@ -14,9 +14,9 @@ All nine account IDs are managed by one scheduled workflow and one sequential Py
 8. Account 8
 9. Account 9
 
-The manager completes each account subprocess before moving to the next configured account. It does not launch the nine accounts in parallel. Missing sessions, disabled claim switches, or accounts waiting for their calculated start are safely skipped; they do not block later accounts.
+The manager completes each account subprocess before moving to the next configured account. It does not launch the nine accounts in parallel. Missing sessions, disabled claim switches, or accounts waiting for their calculated start are safely skipped; they do not block later accounts. Each retry starts again at KIRTAN and follows the same order.
 
-The old separate PANAK/KIRTAN scheduled workflow is removed in the same deployment so that a single account cannot be claimed concurrently by two scheduled workflows. The unified manager runs once daily at **00:15 India time**. It uses the same `claim.py` code, session storage, and account-specific enable switches as before.
+The old separate PANAK/KIRTAN scheduled workflow is removed in the same deployment so that a single account cannot be claimed concurrently by two scheduled workflows. The unified manager is the only scheduled workflow. It runs at **00:15, 01:15, and 02:15 India time** as three ordered retry slots. It uses the same `claim.py` code, session storage, and account-specific enable switches as before.
 
 ## Account credentials and enable switches
 
@@ -78,10 +78,10 @@ The 5,000-point aim date is a forecast, not a guarantee. Xiaomi reward amounts, 
 3. Confirm each additional account's own session using diagnostic mode. Keep its enable switch false until the session is verified.
 4. Set each account's enable variable to true only when that account is authorized and its session is ready.
 5. Account 9 additionally requires Xiaomi authorization and `XIAOMI_ACCOUNT9_AUTHORIZED=true`.
-6. The scheduled run defaults to claim mode and processes the nine IDs in the fixed sequence. The first scheduled run after deployment is the single owner of all daily claims.
+6. The scheduled run defaults to claim mode and processes the nine IDs in the fixed sequence. The unified manager is the only scheduled owner of daily claims. Later retry slots repeat the same ordered manager run; claim.py's already-claimed check prevents a second daily reward click.
 
 The manager stores only balances, dates, labels, and schedule metadata in `data/multi_account_state.json`. Never commit session JSON, cookies, encoded storage states, or Telegram credentials. The state file is committed after each manager run.
 
 ## Failure and notification behavior
 
-Each account runs as its own subprocess. A failed account is recorded and the manager continues with the remaining accounts. Telegram receives the manager's account-by-account summary, including skipped accounts, calculated start dates, 5,000-point projections, and failures. A successful Telegram API response confirms that Telegram accepted the message; it does not prove a device displayed it.
+Each account runs as its own subprocess. A failed account is recorded and the manager continues with the remaining accounts. Telegram receives the manager's account-by-account summary, including skipped accounts, calculated start dates, 5,000-point projections, and failures. Account-level already-claimed notifications are only enabled in the first slot; account-level failure alerts are enabled in the final slot. A successful Telegram API response confirms that Telegram accepted the message; it does not prove a device displayed it.
