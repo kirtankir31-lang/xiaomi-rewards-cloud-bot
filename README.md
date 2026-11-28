@@ -26,7 +26,7 @@ The workflow operates under two layers of safety switches:
    - `diagnostic` (Default): Loads the authenticated page, checks for login status, inspects the DOM, records candidate interactive elements, captures a diagnostic screenshot, and writes `artifacts/diagnostic.txt`. **Never clicks.**
    - `claim`: Attempts to click the single validated daily fire toggle.
 2. **Per-account `ENABLE_DAILY_CLAIM_...` variables**:
-   - The unified manager processes KIRTAN, PANAK, MAYUR, then Accounts 4-9 in order. Each account refuses to click unless its own matching enable variable is explicitly set to `true`. PANAK and KIRTAN retain their legacy fallback variable names.
+   - The normal monthly rotation uses eight core accounts in order: KIRTAN, PANAK, MAYUR, then Accounts 4-8. Account 9 is a standby failover only and is never a normal monthly slot. Each core account refuses to click unless its own matching enable variable is explicitly set to `true`. PANAK and KIRTAN retain their legacy fallback variable names.
 3. **`CLAIM_BUTTON_SELECTOR` (Repository Variable)**:
    - Unattended claim mode strictly requires this variable to be configured and to match **exactly one** visible, enabled element. If empty or matching multiple elements, the bot aborts with `DAILY_FIRE_CONTROL_NOT_CONFIRMED` or `AMBIGUOUS_SELECTOR` and refuses to click.
 
@@ -82,7 +82,7 @@ In your private GitHub repository, navigate to **Settings → Secrets and variab
 1. Navigate to **Actions → Xiaomi Unified Nine-Account Manager**.
 2. Click **Run workflow**, selecting `mode: diagnostic`.
 3. Check the Telegram manager summary and artifact `xiaomi-multi-account-diagnostics-<run_id>`.
-4. Verify the strict order: KIRTAN, PANAK, MAYUR, then Accounts 4-9. Open the per-account diagnostic files. Diagnostic mode never clicks.
+4. Verify the core order: KIRTAN, PANAK, MAYUR, then Accounts 4-8. Account 9 is shown separately as a read-only standby only after its separate Xiaomi permission gate is satisfied. Open the per-account diagnostic files. Diagnostic mode never clicks.
 
 ### 5. Configure the Exact Unique Selector
 
@@ -103,7 +103,7 @@ From your diagnostic run or your local browser DevTools:
 1. Keep PANAK and KIRTAN's current session secrets and enable variables unchanged; the unified manager maps their preferred and legacy names automatically.
 2. After diagnostics, leave each additional account disabled until its own session is verified and authorized.
 3. Test manually with `mode: claim` only for an account that is ready and explicitly enabled.
-4. The unified manager is the only scheduled workflow. It runs the same fixed account order at 00:15, 01:15, and 02:15 IST. Account-level already-claimed notifications are suppressed on retry slots; final-slot failure alerts remain enabled. Account 9 also requires Xiaomi authorization and `XIAOMI_ACCOUNT9_AUTHORIZED=true`.
+4. The unified manager is the only scheduled workflow. It runs the eight core accounts in sequence at 00:15, 01:15, and 02:15 IST. Account 9 is read-only standby unless a core slot becomes unavailable; it can be promoted only when `XIAOMI_ACCOUNT9_AUTHORIZED=true`, its session secret exists, and its own enable variable is true. The previously stated Xiaomi permission covers up to eight IDs, so leave the ninth-ID authorization gate closed unless Xiaomi separately confirms permission.
 
 ---
 
@@ -113,7 +113,7 @@ The unified manager checks configured account balances daily, including read-onl
 
 When an observed balance first reaches 5,000 Mi Points, the manager sends a separate one-time Telegram milestone alert for that ready cycle. It continues monitoring the balance while the owner decides when to redeem. A later downward change is recorded as a possible redemption or Xiaomi adjustment, with the previous balance, latest balance, and difference. The manager then recalculates which enabled account is projected to be ready for the next month.
 
-The current month's assigned account is held fixed. The next month's candidate is selected dynamically from other accounts with verified sessions and enabled claims, using actual recent earning pace when available. A partial redemption that leaves 5,000 or more points still leaves the account ready. A drop below 5,000 closes that ready cycle. The manager cannot guarantee Xiaomi reward amounts or infer the reason for every balance adjustment.
+The current month's assigned account is held fixed and its dynamically selected schedule is persisted between daily runs. The normal rotation has eight monthly slots; each account gets approximately eight months to rebuild 5,000 points. At a constant net earning rate this requires about 144 points per week per account from a zero balance. The manager compares measured 35-day earning history with this break-even rate and labels estimates without sufficient history as `UNVERIFIED`; the eight-account target is not guaranteed unless all eight accounts sustain the required pace and Xiaomi's rules permit the earnings. Account 9 is a standby replacement for an unavailable core account, not a ninth monthly slot. A partial redemption that leaves 5,000 or more points still leaves the account ready. A drop below 5,000 closes that ready cycle. The manager cannot guarantee Xiaomi reward amounts or infer the reason for every balance adjustment.
 
 ---
 
@@ -127,11 +127,15 @@ The current month's assigned account is held fixed. The next month's candidate i
 | `DIAGNOSTIC_ONLY` | Diagnostic | 0 | Control inspected in diagnostic mode; no click attempted. |
 | `AMBIGUOUS_SELECTOR` | Failure | 1 | Selector matched > 1 elements; click refused for safety. |
 | `DAILY_FIRE_CONTROL_NOT_CONFIRMED` | Failure | 1 | No matching visible/enabled control found. |
-| `LOGIN_REQUIRED` | Failure | 1 | Session expired; re-run `save_session.py` to refresh. |
+| `LOGIN_REQUIRED` | Failure | 1 | Session expired; the manager quarantines the account and switches to read-only diagnostics until a fresh manually created session passes a diagnostic check. |
 | `CLICK_NOT_VERIFIED` | Failure | 1 | Click sent, but no points increase or completion state detected. |
 | `ERROR` | Failure | 1 | Runtime exception or network timeout. |
 
 ---
+
+## Login recovery and account health
+
+When Xiaomi reports `LOGIN_REQUIRED`, the manager marks that account as needing manual reauthentication, excludes it from future monthly selection, and runs only read-only diagnostics. Create a fresh session by logging in manually, update only that account's GitHub secret, and let a diagnostic run verify it. A successful diagnostic clears the quarantine. Repeated non-login failures also put an account into read-only recovery checks; no automated OTP, CAPTCHA, or anti-bot bypass is attempted.
 
 ## Security & Privacy Safeguards
 
