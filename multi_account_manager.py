@@ -306,7 +306,10 @@ def initialize_account_schedule(state: dict[str, Any], today: date) -> dict[str,
     begin the plan two months ahead so the user still gets the next reminder
     window before the first account's planned activation month.
     """
-    schedule = state.setdefault("account_schedule", {})
+    schedule = state.get("account_schedule")
+    if not isinstance(schedule, dict):
+        schedule = {}
+        state["account_schedule"] = schedule
     lead_months = 1 if today.day <= 26 else 2
     anchor_month = add_months(date(today.year, today.month, 1), lead_months)
 
