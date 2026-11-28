@@ -1269,7 +1269,7 @@ def update_dynamic_monthly_calendar(
 
 
 def monthly_setup_reminder(state: dict[str, Any], today: date) -> tuple[int, str] | None:
-    """Remind on days 20-26 about the next account approaching its calculated start."""
+    """Remind on days 20-26 to integrate the next session early enough for claim probation."""
     if not 20 <= today.day <= 26:
         return None
 
@@ -1308,12 +1308,14 @@ def monthly_setup_reminder(state: dict[str, Any], today: date) -> tuple[int, str
     message = (
         f"Xiaomi monthly account setup reminder ({today.strftime('%B %Y')}): prepare {account_display_name(next_id)} (A{next_id}). "
         f"Add its session as GitHub secret MI_STORAGE_STATE_ACCOUNT{next_id}_B64 by "
-        f"{setup_deadline.isoformat()} (calculated claim start: {activation.isoformat()}). "
+        f"{setup_deadline.isoformat()} so the manager has time to verify the session. "
         f"Target: 5,000 points by {target_date.isoformat()}, with the readiness window "
         f"{target_month.strftime('%B %Y')} days 1-14. "
-        f"Keep ENABLE_DAILY_CLAIM_ACCOUNT{next_id} unset/false until the session passes diagnostic mode; "
-        "then set it true so the manager can begin on the calculated date. "
-        "Once daily claiming starts, the manager does not pause it for pacing or stop at 5,000. "
+        "When a session secret is first added, daily claim probation starts automatically unless "
+        f"ENABLE_DAILY_CLAIM_ACCOUNT{next_id} is explicitly false. The manager checks seven successful "
+        "daily claim results across at least seven elapsed days and requires a bot-confirmed claim click. "
+        "After probation it uses this account's measured earning rate to rank monthly slots; daily claims continue. "
+        "A login failure or replacement session restarts the seven-day probation. "
         "Never send session JSON or cookies in Telegram or chat."
     )
     return next_id, message
