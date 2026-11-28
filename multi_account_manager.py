@@ -677,7 +677,7 @@ def main() -> int:
             result = pacing_wait_record(account_id, state, schedule, today)
             pacing_wait_count += 1
             print(
-                f"[{account_display_name(account_id)}] Pacing wait: no claim today; planned start 
+                f"[{account_display_name(account_id)}] Pacing wait: no claim today; planned start "
                 f"{result['planned_activation_date']} to target 5,000 by "
                 f"{result['target_ready_date']}."
             )
@@ -731,7 +731,7 @@ def main() -> int:
             )
             start_date = plan.get("planned_activation_date", "unplanned")
             summaries.append(
-                f"{summary_label}: {result_name} | points={points_text} | pace≈{pace}/week | 
+                f"{summary_label}: {result_name} | points={points_text} | pace≈{pace}/week | "
                 f"projected 5,000: {projection} | start={start_date} | "
                 f"target={target_date} (window {target_window})"
             )
