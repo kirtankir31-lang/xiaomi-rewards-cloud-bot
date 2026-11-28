@@ -249,7 +249,31 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertEqual(record["after_points"], 520)
         self.assertEqual(record["known_points"], 520)
         self.assertEqual(state["accounts"]["3"]["last_known_points"], 520)
+        self.assertIn("claim_started_on", state["accounts"]["3"])
+        self.assertEqual(len(state["accounts"]["3"]["points_history"]), 1)
+        self.assertEqual(state["accounts"]["3"]["points_history"][0]["points"], 520)
         self.assertTrue(Path(manager.ROOT / record["diagnostic_artifact"]).is_file())
+
+
+    def test_old_last_known_balance_is_not_added_as_new_history_sample(self):
+        manager.CLAIM_SCRIPT.write_text("# mocked claim entrypoint\\n", encoding="utf-8")
+        manager.ARTIFACTS_DIR.mkdir(parents=True)
+        os.environ["MI_STORAGE_STATE_ACCOUNT3_B64"] = "ENCODED_SESSION_3"
+        os.environ["ENABLE_DAILY_CLAIM_ACCOUNT3"] = "true"
+
+        def fake_run(command, **kwargs):
+            (manager.ARTIFACTS_DIR / "diagnostic.txt").write_text(
+                "result=ALREADY_CLAIMED_NO_ACTION\\nbefore_points=None\\nafter_points=None\\n",
+                encoding="utf-8",
+            )
+            return subprocess.CompletedProcess(command, 0)
+
+        state = {"accounts": {"3": {"last_known_points": 800}}}
+        with patch.object(manager.subprocess, "run", side_effect=fake_run):
+            record = manager.run_one_account(3, state, "claim", 540)
+
+        self.assertEqual(record["known_points"], 800)
+        self.assertNotIn("points_history", state["accounts"]["3"])
 
     def test_account_at_5000_points_is_still_run(self):
         manager.CLAIM_SCRIPT.write_text("# mocked claim entrypoint\n", encoding="utf-8")
