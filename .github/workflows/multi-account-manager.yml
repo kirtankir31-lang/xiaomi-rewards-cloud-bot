@@ -51,7 +51,7 @@ jobs:
           MANAGER_GAP_MINUTES: "5,10,15"
           ACCOUNT_RUN_TIMEOUT_SECONDS: "540"
           TARGET_POINTS: "5000"
-          POINTS_PER_WEEK: "170"
+          POINTS_PER_WEEK: "170" # Fallback only until 14 days of observed claim history exist.
           CLAIM_BUTTON_SELECTOR: ${{ vars.CLAIM_BUTTON_SELECTOR }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
