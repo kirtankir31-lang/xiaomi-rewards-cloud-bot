@@ -40,7 +40,7 @@ CORE_ACCOUNT_IDS = (2, 1, 3, 4, 5, 6, 7, 8)
 BACKUP_ACCOUNT_ID = 9
 ACCOUNT_IDS = CORE_ACCOUNT_IDS + (BACKUP_ACCOUNT_ID,)
 ROTATION_ACCOUNT_IDS = CORE_ACCOUNT_IDS
-ACCOUNT_DISPLAY_NAMES = {2: "KIRTAN", 1: "PANAK", 3: "MAYUR", 4: "DEV", 5: "MAHENDRA"}
+ACCOUNT_DISPLAY_NAMES = {2: "KIRTAN", 1: "PANAK", 3: "MAYUR", 4: "DEV", 5: "MAHENDRA", 6: "HIRAL"}
 
 
 def account_display_name(account_id: int, prefix: str = "Account") -> str:
