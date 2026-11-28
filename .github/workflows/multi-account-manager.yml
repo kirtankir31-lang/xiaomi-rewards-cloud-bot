@@ -1,9 +1,13 @@
-name: Xiaomi Multi-Account Manager (Accounts 3-12)
+name: Xiaomi Unified Nine-Account Manager
 
 on:
   schedule:
-    # 03:15 IST daily; the existing PANAK and KIRTAN workflow has slots at 00:15, 01:15 and 02:15 IST.
-    - cron: "45 21 * * *"
+    # Primary: 00:15 IST (18:45 UTC on the previous day).
+    - cron: "45 18 * * *"
+    # Retry 1: 01:15 IST.
+    - cron: "45 19 * * *"
+    # Final retry: 02:15 IST.
+    - cron: "45 20 * * *"
   workflow_dispatch:
     inputs:
       mode:
@@ -18,15 +22,15 @@ on:
 permissions:
   contents: write
 
-# Intentionally shares the existing concurrency group so the new manager does
-# not overlap the existing workflow. The existing workflow file is not edited.
+# One ordered manager replaces the separate PANAK/KIRTAN scheduled workflow.
+# The legacy workflow file is removed in the same deployment to prevent duplicate claims.
 concurrency:
   group: xiaomi-daily-fire-checkin
   queue: max
   cancel-in-progress: false
 
 jobs:
-  manage-accounts-3-to-12:
+  manage-nine-accounts-in-order:
     runs-on: ubuntu-22.04
     timeout-minutes: 300
     steps:
@@ -45,9 +49,12 @@ jobs:
           pip install -r requirements.txt
           python -m playwright install --with-deps chromium
 
-      - name: Run Accounts 3-12 sequentially
+      - name: Run KIRTAN, PANAK, MAYUR, then Accounts 4-9 sequentially
         env:
           MANAGER_MODE: ${{ inputs.mode || 'claim' }}
+          # Avoid repeated account-level Telegram alerts across scheduled retries.
+          TELEGRAM_NOTIFY_FAILURES: ${{ github.event_name != 'schedule' || github.event.schedule == '45 20 * * *' }}
+          TELEGRAM_NOTIFY_ALREADY_CLAIMED: ${{ github.event_name != 'schedule' || github.event.schedule == '45 18 * * *' }}
           MANAGER_GAP_MINUTES: "5,10,15"
           ACCOUNT_RUN_TIMEOUT_SECONDS: "540"
           TARGET_POINTS: "5000"
@@ -56,6 +63,13 @@ jobs:
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
 
+          # Account 1 PANAK: new key preferred, legacy Account 1 keys retained as fallback.
+          MI_STORAGE_STATE_ACCOUNT1_B64: ${{ secrets.MI_STORAGE_STATE_PANAK_B64 || secrets.MI_STORAGE_STATE_B64 }}
+          ENABLE_DAILY_CLAIM_ACCOUNT1: ${{ vars.ENABLE_DAILY_CLAIM_PANAK || vars.ENABLE_DAILY_CLAIM }}
+          # Account 2 KIRTAN: new key preferred, legacy Account 2 keys retained as fallback.
+          MI_STORAGE_STATE_ACCOUNT2_B64: ${{ secrets.MI_STORAGE_STATE_KIRTAN_B64 || secrets.MI_STORAGE_STATE_ACCOUNT2_B64 }}
+          ENABLE_DAILY_CLAIM_ACCOUNT2: ${{ vars.ENABLE_DAILY_CLAIM_KIRTAN || vars.ENABLE_DAILY_CLAIM_ACCOUNT2 }}
+          # MAYUR remains Account 3; the numeric ID and existing keys are unchanged.
           MI_STORAGE_STATE_ACCOUNT3_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT3_B64 }}
           ENABLE_DAILY_CLAIM_ACCOUNT3: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT3 }}
           MI_STORAGE_STATE_ACCOUNT4_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT4_B64 }}
@@ -70,12 +84,8 @@ jobs:
           ENABLE_DAILY_CLAIM_ACCOUNT8: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT8 }}
           MI_STORAGE_STATE_ACCOUNT9_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT9_B64 }}
           ENABLE_DAILY_CLAIM_ACCOUNT9: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT9 }}
-          MI_STORAGE_STATE_ACCOUNT10_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT10_B64 }}
-          ENABLE_DAILY_CLAIM_ACCOUNT10: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT10 }}
-          MI_STORAGE_STATE_ACCOUNT11_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT11_B64 }}
-          ENABLE_DAILY_CLAIM_ACCOUNT11: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT11 }}
-          MI_STORAGE_STATE_ACCOUNT12_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT12_B64 }}
-          ENABLE_DAILY_CLAIM_ACCOUNT12: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT12 }}
+          # Keep unset/false unless Xiaomi authorizes the ninth ID.
+          XIAOMI_ACCOUNT9_AUTHORIZED: ${{ vars.XIAOMI_ACCOUNT9_AUTHORIZED }}
         run: python multi_account_manager.py
 
       - name: Upload new manager diagnostics only
