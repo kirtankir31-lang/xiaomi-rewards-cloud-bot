@@ -2,7 +2,9 @@
 
 ## Scope and protection
 
-This manager handles Accounts 3 through 12 only. It does not import or launch PANAK or KIRTAN, and does not modify
+This manager handles Accounts 3 through 12 only. **Account 3 is displayed as MAYUR** in claim notifications and manager summaries. Its numeric account ID remains 3, and its existing `MI_STORAGE_STATE_ACCOUNT3_B64` secret and `ENABLE_DAILY_CLAIM_ACCOUNT3` variable names do not change.
+
+The manager does not import or launch PANAK or KIRTAN, and does not modify
 `claim.py` or the existing PANAK/KIRTAN workflow.
 
 Each managed account runs in its own `claim.py` subprocess. Its session is
