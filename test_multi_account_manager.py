@@ -196,7 +196,7 @@ class MultiAccountManagerTests(unittest.TestCase):
 
         def fake_run(command, **kwargs):
             (manager.ARTIFACTS_DIR / "diagnostic.txt").write_text(
-                "result=ALREADY_CLAIMED_NO_ACTION\\nbefore_points=5000\\nafter_points=5000\\n",
+                "result=ALREADY_CLAIMED_NO_ACTION\nbefore_points=5000\nafter_points=5000\n",
                 encoding="utf-8",
             )
             return subprocess.CompletedProcess(command, 0)
