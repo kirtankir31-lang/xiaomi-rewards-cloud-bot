@@ -59,22 +59,42 @@
   },
   "monthly_reminders": {},
   "account_schedule": {
+    "1": {
+      "planned_activation_month": "2026-11",
+      "target_ready_month": "2027-07",
+      "target_ready_date": "2027-07-07",
+      "target_window_start": "2027-07-01",
+      "target_window_end": "2027-07-14",
+      "planned_activation_date": "2026-11-28",
+      "pacing_source": "actual first successful claim date; never paused after start",
+      "planning_rate_points_per_week": 170
+    },
+    "2": {
+      "planned_activation_month": "2026-11",
+      "target_ready_month": "2027-06",
+      "target_ready_date": "2027-06-07",
+      "target_window_start": "2027-06-01",
+      "target_window_end": "2027-06-14",
+      "planned_activation_date": "2026-11-28",
+      "pacing_source": "actual first successful claim date; never paused after start",
+      "planning_rate_points_per_week": 170
+    },
     "3": {
       "planned_activation_month": "2027-01",
       "target_ready_month": "2027-08",
+      "target_ready_date": "2027-08-07",
       "target_window_start": "2027-08-01",
       "target_window_end": "2027-08-14",
-      "target_ready_date": "2027-08-07",
-      "planned_activation_date": "2027-01-13",
+      "planned_activation_date": "2027-01-17",
       "pacing_source": "fallback until 14 days of data (170/week)",
       "planning_rate_points_per_week": 170
     },
     "4": {
       "planned_activation_month": "2027-02",
       "target_ready_month": "2027-09",
+      "target_ready_date": "2027-09-07",
       "target_window_start": "2027-09-01",
       "target_window_end": "2027-09-14",
-      "target_ready_date": "2027-09-07",
       "planned_activation_date": "2027-02-13",
       "pacing_source": "fallback until 14 days of data (170/week)",
       "planning_rate_points_per_week": 170
@@ -82,9 +102,9 @@
     "5": {
       "planned_activation_month": "2027-03",
       "target_ready_month": "2027-10",
+      "target_ready_date": "2027-10-07",
       "target_window_start": "2027-10-01",
       "target_window_end": "2027-10-14",
-      "target_ready_date": "2027-10-07",
       "planned_activation_date": "2027-03-15",
       "pacing_source": "fallback until 14 days of data (170/week)",
       "planning_rate_points_per_week": 170
@@ -92,9 +112,9 @@
     "6": {
       "planned_activation_month": "2027-04",
       "target_ready_month": "2027-11",
+      "target_ready_date": "2027-11-07",
       "target_window_start": "2027-11-01",
       "target_window_end": "2027-11-14",
-      "target_ready_date": "2027-11-07",
       "planned_activation_date": "2027-04-15",
       "pacing_source": "fallback until 14 days of data (170/week)",
       "planning_rate_points_per_week": 170
@@ -102,9 +122,9 @@
     "7": {
       "planned_activation_month": "2027-05",
       "target_ready_month": "2027-12",
+      "target_ready_date": "2027-12-07",
       "target_window_start": "2027-12-01",
       "target_window_end": "2027-12-14",
-      "target_ready_date": "2027-12-07",
       "planned_activation_date": "2027-05-15",
       "pacing_source": "fallback until 14 days of data (170/week)",
       "planning_rate_points_per_week": 170
@@ -112,9 +132,9 @@
     "8": {
       "planned_activation_month": "2027-06",
       "target_ready_month": "2028-01",
+      "target_ready_date": "2028-01-07",
       "target_window_start": "2028-01-01",
       "target_window_end": "2028-01-14",
-      "target_ready_date": "2028-01-07",
       "planned_activation_date": "2027-06-15",
       "pacing_source": "fallback until 14 days of data (170/week)",
       "planning_rate_points_per_week": 170
@@ -122,9 +142,9 @@
     "9": {
       "planned_activation_month": "2027-07",
       "target_ready_month": "2028-02",
+      "target_ready_date": "2028-02-07",
       "target_window_start": "2028-02-01",
       "target_window_end": "2028-02-14",
-      "target_ready_date": "2028-02-07",
       "planned_activation_date": "2027-07-16",
       "pacing_source": "fallback until 14 days of data (170/week)",
       "planning_rate_points_per_week": 170
