@@ -8,6 +8,7 @@ MI_STORAGE_STATE_B64 variable expected by claim.py.
 from __future__ import annotations
 
 import json
+import math
 import os
 import random
 import re
@@ -1186,7 +1187,6 @@ def format_manager_telegram_summary(
     ]
 
     missing_core: list[int] = []
-    claims_off: list[int] = []
     for account_id in ROTATION_ACCOUNT_IDS:
         record = result_by_id.get(account_id, {})
         account_state = accounts.get(str(account_id), {})
@@ -1202,7 +1202,6 @@ def format_manager_telegram_summary(
             lines.append(f"✅ {label} (A{account_id})  ·  {points_text}")
         else:
             lines.append(f"🟡 {label} (A{account_id})  ·  {points_text}")
-            claims_off.append(account_id)
         lines.append(f"   {status}")
 
         if account_state.get("ready_cycle_open") and points is not None:
@@ -1227,10 +1226,6 @@ def format_manager_telegram_summary(
     if missing_core:
         names = ", ".join(f"A{account_id}" for account_id in missing_core)
         lines.extend(["", f"⚪ Sessions not set up: {names}"])
-    if claims_off:
-        names = ", ".join(account_display_name(account_id) for account_id in claims_off)
-        lines.append(f"🟡 Claims currently OFF: {names}")
-
     lines.append("")
     lines.append("BACKUP")
     backup_state = accounts.get(str(BACKUP_ACCOUNT_ID), {})
