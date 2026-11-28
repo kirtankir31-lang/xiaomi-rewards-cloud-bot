@@ -1026,7 +1026,8 @@ def monthly_setup_reminder(state: dict[str, Any], today: date) -> tuple[int, str
         f"Account setup reminder\n"
         f"Prepare {account_display_name(next_id)} (A{next_id}) by {setup_deadline.strftime('%d %b %Y')}.\n"
         f"Add its session as GitHub secret MI_STORAGE_STATE_ACCOUNT{next_id}_B64.\n"
-        f"Run a diagnostic check before enabling daily claims.\n"
+        f"Planned claim start: {activation.strftime('%d %b %Y')}.\n"
+        f"Run a diagnostic check, then enable daily claims.\n"
         f"Target: 5,000 points by {target_date.strftime('%d %b %Y')} "
         f"({target_month.strftime('%B')} 1–14 readiness window)."
     )
@@ -1409,7 +1410,7 @@ def main() -> int:
         fallback_points_per_week=fallback_points_per_week,
         reminder=reminder,
     )
-        print(summary_message)
+    print(summary_message)
 
     state["last_manager_run_ist"] = now_ist.isoformat()
     state["target_points"] = target_points
