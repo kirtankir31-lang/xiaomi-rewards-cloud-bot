@@ -1033,6 +1033,36 @@ def monthly_setup_reminder(state: dict[str, Any], today: date) -> tuple[int, str
     )
     return next_id, message
 
+def format_balance_event_notification(
+    account_id: int, event: dict[str, Any], event_type: str, target_points: int = 5000
+) -> str:
+    """Format one short balance alert without repeating manager instructions."""
+    account_ref = f"{account_display_name(account_id)} (A{account_id})"
+    detected = event.get("detected_at", "Time unavailable")
+    if event_type == "ready":
+        return "\n".join([
+            f"{target_points:,}-point target reached",
+            f"Account: {account_ref}",
+            f"Balance: {int(event.get('balance', 0)):,} points",
+            f"Detected: {detected}",
+            f"Ready cycle: #{event.get('cycle', 1)}",
+            "",
+            "Daily checks will continue. No action is needed until you are ready to redeem.",
+        ])
+    if event_type == "decrease":
+        return "\n".join([
+            "Points balance changed",
+            f"Account: {account_ref}",
+            f"Previous balance: {int(event.get('from_points', 0)):,}",
+            f"Current balance: {int(event.get('to_points', 0)):,}",
+            f"Change: -{int(event.get('decrease_points', 0)):,} points",
+            f"Detected: {detected}",
+            "",
+            "This may be a redemption or a Xiaomi adjustment. The reason is not confirmed.",
+        ])
+    raise ValueError(f"Unsupported balance notification type: {event_type}")
+
+
 def send_pending_balance_notifications(
     state: dict[str, Any],
     schedule: dict[str, Any],
@@ -1043,20 +1073,12 @@ def send_pending_balance_notifications(
     accounts = state.get("accounts", {})
     for account_id in ACCOUNT_IDS:
         account_state = accounts.get(str(account_id), {})
-        label = account_display_name(account_id)
-        account_ref = f"{label} (A{account_id})"
 
         ready_event = account_state.get("ready_notification_pending")
         if isinstance(ready_event, dict):
-            message = "\n".join([
-                "5,000-point target reached",
-                f"Account: {account_ref}",
-                f"Balance: {int(ready_event.get('balance', 0)):,} points",
-                f"Detected: {ready_event.get('detected_at', 'Time unavailable')}",
-                f"Cycle: #{ready_event.get('cycle', 1)}",
-                "",
-                "Daily checks will continue. No action is needed until you are ready to redeem.",
-            ])
+            message = format_balance_event_notification(
+                account_id, ready_event, "ready", target_points
+            )
             if send_telegram(message):
                 account_state["ready_notification_pending"] = None
                 account_state["ready_notification_sent_at"] = datetime.now(IST).isoformat(timespec="seconds")
@@ -1064,16 +1086,9 @@ def send_pending_balance_notifications(
 
         decrease_event = account_state.get("balance_decrease_pending")
         if isinstance(decrease_event, dict):
-            message = "\n".join([
-                "Points balance changed",
-                f"Account: {account_ref}",
-                f"Previous balance: {int(decrease_event.get('from_points', 0)):,}",
-                f"Current balance: {int(decrease_event.get('to_points', 0)):,}",
-                f"Change: -{int(decrease_event.get('decrease_points', 0)):,} points",
-                f"Detected: {decrease_event.get('detected_at', 'Time unavailable')}",
-                "",
-                "This may be a redemption or a Xiaomi adjustment. The reason is not confirmed.",
-            ])
+            message = format_balance_event_notification(
+                account_id, decrease_event, "decrease", target_points
+            )
             if send_telegram(message):
                 account_state["balance_decrease_pending"] = None
                 account_state["last_balance_decrease_notified_at"] = datetime.now(IST).isoformat(timespec="seconds")
