@@ -107,6 +107,16 @@ From your diagnostic run or your local browser DevTools:
 
 ---
 
+## 5,000-point balance milestones and redemption tracking
+
+The unified manager checks configured account balances daily, including read-only checks while an account is waiting for its calculated claim start or its claim switch is disabled. It never clicks in diagnostic mode.
+
+When an observed balance first reaches 5,000 Mi Points, the manager sends a separate one-time Telegram milestone alert for that ready cycle. It continues monitoring the balance while the owner decides when to redeem. A later downward change is recorded as a possible redemption or Xiaomi adjustment, with the previous balance, latest balance, and difference. The manager then recalculates which enabled account is projected to be ready for the next month.
+
+The current month's assigned account is held fixed. The next month's candidate is selected dynamically from other accounts with verified sessions and enabled claims, using actual recent earning pace when available. A partial redemption that leaves 5,000 or more points still leaves the account ready. A drop below 5,000 closes that ready cycle. The manager cannot guarantee Xiaomi reward amounts or infer the reason for every balance adjustment.
+
+---
+
 ## Telegram Status Codes
 
 | Status Code | Outcome | Exit Code | Description |

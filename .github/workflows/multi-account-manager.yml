@@ -52,6 +52,8 @@ jobs:
       - name: Run KIRTAN, PANAK, MAYUR, then Accounts 4-9 sequentially
         env:
           MANAGER_MODE: ${{ inputs.mode || 'claim' }}
+          # Send the daily account/hold summary once, but send milestone and balance-change alerts on any retry.
+          MANAGER_NOTIFY_SUMMARY: ${{ github.event_name != 'schedule' || github.event.schedule == '45 18 * * *' }}
           # Avoid repeated account-level Telegram alerts across scheduled retries.
           TELEGRAM_NOTIFY_FAILURES: ${{ github.event_name != 'schedule' || github.event.schedule == '45 20 * * *' }}
           TELEGRAM_NOTIFY_ALREADY_CLAIMED: ${{ github.event_name != 'schedule' || github.event.schedule == '45 18 * * *' }}
