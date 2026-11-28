@@ -529,6 +529,67 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertEqual(schedule["3"]["capacity_status"], "BELOW_BREAK_EVEN")
         self.assertEqual(schedule["3"]["measured_weekly_rate_points"], 50.0)
 
+    def test_telegram_summary_uses_plain_language_and_groups_missing_accounts(self):
+        self.set_empty_account_env()
+        for account_id in (2, 1, 3):
+            os.environ[f"MI_STORAGE_STATE_ACCOUNT{account_id}_B64"] = f"SESSION_{account_id}"
+        os.environ["ENABLE_DAILY_CLAIM_ACCOUNT2"] = "true"
+        os.environ["ENABLE_DAILY_CLAIM_ACCOUNT1"] = "true"
+        os.environ["ENABLE_DAILY_CLAIM_ACCOUNT3"] = "false"
+
+        state = {
+            "accounts": {
+                "2": {"last_known_points": 520},
+                "1": {"last_known_points": 100},
+                "3": {"last_known_points": 100},
+            }
+        }
+        results = [
+            {"account_id": 2, "label": "KIRTAN", "configured": True, "enabled": True, "result": "ALREADY_CLAIMED_NO_ACTION"},
+            {"account_id": 1, "label": "PANAK", "configured": True, "enabled": True, "result": "ALREADY_CLAIMED_NO_ACTION"},
+            {"account_id": 3, "label": "MAYUR", "configured": True, "enabled": False, "result": "DIAGNOSTIC_ONLY"},
+            *[
+                {"account_id": account_id, "configured": False, "enabled": False, "result": "SKIPPED_MISSING_SESSION_SECRET"}
+                for account_id in (4, 5, 6, 7, 8)
+            ],
+            {"account_id": 9, "configured": False, "enabled": False, "result": "SKIPPED_XIAOMI_AUTHORIZATION_NOT_CONFIRMED"},
+        ]
+        schedule = {
+            "2": {"planning_rate_points_per_week": 170, "measured_weekly_rate_points": None},
+            "1": {"planning_rate_points_per_week": 170, "measured_weekly_rate_points": None},
+            "3": {"planning_rate_points_per_week": 170, "measured_weekly_rate_points": None},
+        }
+        next_plan = {
+            "selected_from_enabled_account": True,
+            "account_id": 1,
+            "month": "2027-07",
+            "estimated_ready_date": "2027-06-18",
+            "measured_weekly_rate_points": None,
+            "healthy_assigned_accounts": 2,
+            "required_accounts": 8,
+        }
+
+        message = manager.format_manager_telegram_summary(
+            results, state, schedule, date(2026, 11, 28),
+            "diagnostic", 5000, next_plan, 0,
+        )
+
+        self.assertIn("🔥 XIAOMI DAILY FIRE", message)
+        self.assertIn("KIRTAN (A2)", message)
+        self.assertIn("Already collected today", message)
+        self.assertIn("MAYUR (A3)", message)
+        self.assertIn("claims are OFF", message)
+        self.assertIn("Sessions not set up: A4, A5, A6, A7, A8", message)
+        self.assertIn("Account 9: locked", message)
+        self.assertIn("Next month: PANAK (A1) · July 2027", message)
+        self.assertIn("Core setup: 2/8 accounts ready", message)
+        self.assertIn("about 144 net points/week per account", message)
+        self.assertNotIn("ALREADY_CLAIMED_NO_ACTION", message)
+        self.assertNotIn("UNVERIFIED", message)
+        self.assertNotIn("143.7", message)
+        self.assertNotIn("planned_activation_date", message)
+        self.assertNotIn("NEXT MONTH SELECTION:", message)
+
     def test_child_environment_disables_telegram_for_read_only_monitor_checks(self):
         os.environ["TELEGRAM_BOT_TOKEN"] = "TEST_TOKEN"
         os.environ["TELEGRAM_CHAT_ID"] = "TEST_CHAT"
