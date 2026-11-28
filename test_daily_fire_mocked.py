@@ -99,6 +99,7 @@ class MockLocator:
 class MockPage:
     def __init__(self, locators=None, default_wallet=True, default_streak=True):
         self._locators = dict(locators or {})
+        self._listeners = {}
         if default_wallet:
             if POINTS_BALANCE_SELECTOR not in self._locators and POINTS_CURRENT_SELECTOR not in self._locators:
                 self._locators[POINTS_BALANCE_SELECTOR] = MockLocator([MockElement(text="0", visible=True)])
@@ -109,6 +110,9 @@ class MockPage:
     def locator(self, selector):
         return self._locators.get(selector, MockLocator([]))
 
+    def on(self, event, callback):
+        self._listeners.setdefault(event, []).append(callback)
+
     @property
     def url(self):
         return "https://m.store.mi.com/in/user/points-center"
@@ -116,6 +120,13 @@ class MockPage:
     async def goto(self, url, *args, **kwargs):
         class MockResponse:
             status = 200
+
+        # No reward-center API response is emitted in this DOM-only mock.
+        # Mark the wait complete immediately so tests exercise the documented
+        # network-failure fallback without waiting for the 15-second timeout.
+        api_event = getattr(self, "_rewardcenter_api_event", None)
+        if api_event is not None:
+            api_event.set()
         return MockResponse()
 
     async def wait_for_load_state(self, *args, **kwargs):
@@ -563,7 +574,10 @@ async def run_tests():
             and exit_code_18 == 1
             and not browser_launched_18
             and len(telegram_calls_18) == 1
-            and "Missing MI_STORAGE_STATE_B64" in telegram_calls_18[0]
+            and "ACTION REQUIRED" in telegram_calls_18[0]
+            and "Status: Error" in telegram_calls_18[0]
+            and "Please check the GitHub Actions run for details." in telegram_calls_18[0]
+            and "MI_STORAGE_STATE_B64" not in telegram_calls_18[0]
         )
         log_result(18, "Startup failure: Missing MI_STORAGE_STATE_B64 -> exit 1, no browser, telegram sent", passed_18, f"exit={exit_code_18}, tg_calls={len(telegram_calls_18)}, browser_launched={browser_launched_18}")
     finally:
@@ -624,8 +638,10 @@ async def run_tests():
         await main(exit_on_finish=False)
         passed_20 = (
             len(tg_received) == 1
-            and "Xiaomi Daily Fire Check-in: ERROR" in tg_received[0]
-            and "Missing MI_STORAGE_STATE_B64" in tg_received[0]
+            and "ACTION REQUIRED" in tg_received[0]
+            and "Status: Error" in tg_received[0]
+            and "Please check the GitHub Actions run for details." in tg_received[0]
+            and "MI_STORAGE_STATE_B64" not in tg_received[0]
             and "SECRET_TOKEN_XYZ" not in tg_received[0]
             and "777888" not in tg_received[0]
         )
@@ -802,8 +818,9 @@ async def run_tests():
         passed_25 = (
             exit_code_25 == 1
             and len(tg_calls_25) == 1
-            and "Playwright driver failed to start" in tg_calls_25[0]
-            and "Xiaomi Daily Fire Check-in: ERROR" in tg_calls_25[0]
+            and "ACTION REQUIRED" in tg_calls_25[0]
+            and "Status: Error" in tg_calls_25[0]
+            and "Playwright driver failed to start" not in tg_calls_25[0]
         )
         log_result(25, "Playwright initialization failure -> ERROR, 1 telegram attempt, exit 1", passed_25, f"code={exit_code_25}, tg_calls={len(tg_calls_25)}")
     finally:
@@ -829,7 +846,9 @@ async def run_tests():
         passed_26 = (
             exit_code_26 == 1
             and len(tg_calls_26) == 1
-            and "Chromium binary missing" in tg_calls_26[0]
+            and "ACTION REQUIRED" in tg_calls_26[0]
+            and "Status: Error" in tg_calls_26[0]
+            and "Chromium binary missing" not in tg_calls_26[0]
             and p_inst_26.stopped is True
         )
         log_result(26, "Chromium launch failure -> ERROR, stopped playwright, 1 telegram attempt, exit 1", passed_26, f"code={exit_code_26}, stopped={p_inst_26.stopped}")
@@ -857,7 +876,9 @@ async def run_tests():
         passed_27 = (
             exit_code_27 == 1
             and len(tg_calls_27) == 1
-            and "Invalid cookie attribute in storage state" in tg_calls_27[0]
+            and "ACTION REQUIRED" in tg_calls_27[0]
+            and "Status: Error" in tg_calls_27[0]
+            and "Invalid cookie attribute in storage state" not in tg_calls_27[0]
             and b_inst_27.closed is True
             and p_inst_27.stopped is True
         )
@@ -887,7 +908,9 @@ async def run_tests():
         passed_28 = (
             exit_code_28 == 1
             and len(tg_calls_28) == 1
-            and "Page allocation crashed" in tg_calls_28[0]
+            and "ACTION REQUIRED" in tg_calls_28[0]
+            and "Status: Error" in tg_calls_28[0]
+            and "Page allocation crashed" not in tg_calls_28[0]
             and c_inst_28.closed is True
             and b_inst_28.closed is True
             and p_inst_28.stopped is True

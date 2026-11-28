@@ -14,7 +14,7 @@ Eight core accounts form the monthly rotation. Account 9 is a standby failover, 
 8. Account 8
 Account 9 is checked after the core accounts only as a read-only standby. It can claim only when a core monthly slot is unavailable and all three conditions are met: Xiaomi explicitly authorizes the ninth ID, `MI_STORAGE_STATE_ACCOUNT9_B64` exists, and `ENABLE_DAILY_CLAIM_ACCOUNT9=true`.
 
-The manager completes each account subprocess before moving to the next configured account. It does not launch accounts in parallel. Missing sessions, disabled claim switches, or accounts waiting for their calculated start are safely skipped; they do not block later accounts. Each retry starts again at KIRTAN and follows the core order.
+The manager completes each account subprocess before moving to the next configured account. It does not launch accounts in parallel. After a configured account run, it waits for a randomly selected 5, 10, or 15 minutes before starting the next configured account; it does not wait after the final configured account. Missing sessions, disabled claim switches, or accounts waiting for their calculated start are safely handled without blocking later accounts. Each retry starts again at KIRTAN and follows the core order.
 
 The old separate PANAK/KIRTAN scheduled workflow is removed in the same deployment so that a single account cannot be claimed concurrently by two scheduled workflows. The unified manager is the only scheduled workflow. It runs at **00:15, 01:15, and 02:15 India time** as three ordered retry slots. It uses the same `claim.py` code, session storage, and account-specific enable switches as before.
 
@@ -90,7 +90,7 @@ A `LOGIN_REQUIRED` result sets `manual_reauth_required`, records the login-requi
 ## Safe setup and rollout
 
 1. Keep PANAK and KIRTAN's current session secrets and enable variables unchanged. Do not rotate either session during the migration.
-2. Run the unified manager manually in diagnostic mode first. Verify that KIRTAN appears before PANAK, followed by MAYUR and Accounts 4-9.
+2. Run the unified manager manually in diagnostic mode first. Verify that KIRTAN appears before PANAK, followed by MAYUR and Accounts 4-8, with Account 9 shown separately as the locked standby.
 3. Confirm each additional account's own session using diagnostic mode. Keep its enable switch false until the session is verified.
 4. Set each account's enable variable to true only when that account is authorized and its session is ready.
 5. Account 9 additionally requires Xiaomi authorization and `XIAOMI_ACCOUNT9_AUTHORIZED=true`.

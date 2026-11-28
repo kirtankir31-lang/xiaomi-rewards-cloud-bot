@@ -1,33 +1,33 @@
-name: Multi-Account Manager Tests
+name: Xiaomi Manager and Claim Safety Tests
 
 on:
   push:
     branches:
-      - multi-account-manager
+      - main
     paths:
-      - "multi_account_manager.py"
-      - "test_multi_account_manager.py"
+      - "*.py"
+      - "**/*.py"
+      - "requirements.txt"
       - "data/multi_account_state.json"
-      - ".github/workflows/multi-account-manager-tests.yml"
-      - ".github/workflows/multi-account-manager.yml"
+      - ".github/workflows/**"
   pull_request:
     branches:
       - main
     paths:
-      - "multi_account_manager.py"
-      - "test_multi_account_manager.py"
+      - "*.py"
+      - "**/*.py"
+      - "requirements.txt"
       - "data/multi_account_state.json"
-      - ".github/workflows/multi-account-manager-tests.yml"
-      - ".github/workflows/multi-account-manager.yml"
+      - ".github/workflows/**"
   workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  manager-unit-tests:
+  manager-and-claim-safety-tests:
     runs-on: ubuntu-22.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - name: Check out repository
         uses: actions/checkout@v4
@@ -36,9 +36,20 @@ jobs:
         uses: actions/setup-python@v5
         with:
           python-version: "3.11"
+          cache: "pip"
 
-      - name: Compile manager and tests
-        run: python -m py_compile multi_account_manager.py test_multi_account_manager.py
+      - name: Install project dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
 
-      - name: Run isolated manager unit tests
+      - name: Compile source and test files
+        run: |
+          python -m py_compile claim.py multi_account_manager.py save_session.py
+          python -m py_compile test_daily_fire_mocked.py test_multi_account_manager.py
+
+      - name: Run multi-account manager unit tests
         run: python -m unittest -v test_multi_account_manager
+
+      - name: Run claim fail-closed safety regression tests
+        run: python test_daily_fire_mocked.py

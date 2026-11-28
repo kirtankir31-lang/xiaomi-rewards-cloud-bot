@@ -654,6 +654,22 @@ def send_telegram(message: str) -> bool:
         return False
 
 
+def wait_between_accounts(gaps: list[int], next_account_label: str) -> int | None:
+    """Actually pause between configured account runs using the selected gap.
+
+    The caller invokes this only when another configured account remains, so
+    no delay is added after the final account. Invalid/non-positive values are
+    ignored rather than causing a zero or negative sleep.
+    """
+    valid_gaps = [gap for gap in gaps if isinstance(gap, int) and gap > 0]
+    if not valid_gaps:
+        return None
+    gap_minutes = random.choice(valid_gaps)
+    print(f"Waiting {gap_minutes} minutes before starting {next_account_label}.")
+    time.sleep(gap_minutes * 60)
+    return gap_minutes
+
+
 def add_months(first_day: date, months: int) -> date:
     """Return the first day of the month offset from first_day."""
     month_index = first_day.year * 12 + (first_day.month - 1) + months
@@ -1420,8 +1436,7 @@ def main() -> int:
                 remaining_due = True
                 break
             if remaining_due:
-                gap = random.choice(gaps)
-                print(f"Waiting {gap} minutes before the next due account.")
+                wait_between_accounts(gaps, account_display_name(next_id))
 
     successes = sum(1 for record in results if is_success_record(record))
     failures = sum(1 for record in results if is_failure_record(record))

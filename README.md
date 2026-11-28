@@ -79,7 +79,7 @@ In your private GitHub repository, navigate to **Settings → Secrets and variab
 
 ### 4. Run Initial Diagnostic Inspection
 
-1. Navigate to **Actions → Xiaomi Unified Nine-Account Manager**.
+1. Navigate to **Actions → Xiaomi Eight-Core + One-Backup Manager**.
 2. Click **Run workflow**, selecting `mode: diagnostic`.
 3. Check the Telegram manager summary and artifact `xiaomi-multi-account-diagnostics-<run_id>`.
 4. Verify the core order: KIRTAN, PANAK, MAYUR, then Accounts 4-8. Account 9 is shown separately as a read-only standby only after its separate Xiaomi permission gate is satisfied. Open the per-account diagnostic files. Diagnostic mode never clicks.
