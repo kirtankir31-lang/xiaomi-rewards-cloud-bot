@@ -650,6 +650,28 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertNotIn("|", message)
 
 
+    def test_inter_account_gap_performs_a_real_wait_for_the_selected_duration(self):
+        with patch.object(manager.random, "choice", return_value=10) as choose_gap:
+            with patch.object(manager.time, "sleep") as sleep:
+                with patch("builtins.print") as print_message:
+                    actual_gap = manager.wait_between_accounts(
+                        [5, 10, 15], "PANAK (A1)"
+                    )
+
+        self.assertEqual(actual_gap, 10)
+        choose_gap.assert_called_once_with([5, 10, 15])
+        sleep.assert_called_once_with(600)
+        print_message.assert_called_once_with(
+            "Waiting 10 minutes before starting PANAK (A1)."
+        )
+
+    def test_inter_account_gap_ignores_non_positive_values(self):
+        with patch.object(manager.time, "sleep") as sleep:
+            actual_gap = manager.wait_between_accounts([0, -5], "PANAK (A1)")
+
+        self.assertIsNone(actual_gap)
+        sleep.assert_not_called()
+
     def test_child_environment_disables_telegram_for_read_only_monitor_checks(self):
         os.environ["TELEGRAM_BOT_TOKEN"] = "TEST_TOKEN"
         os.environ["TELEGRAM_CHAT_ID"] = "TEST_CHAT"
