@@ -45,8 +45,8 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertEqual(manager.account_display_name(1), "PANAK")
         self.assertEqual(manager.account_display_name(3), "MAYUR")
         self.assertEqual(manager.account_display_name(3, prefix="Xiaomi Account"), "MAYUR")
-        self.assertEqual(manager.account_display_name(4), "Account 4")
-        self.assertEqual(manager.account_display_name(4, prefix="Xiaomi Account"), "Xiaomi Account 4")
+        self.assertEqual(manager.account_display_name(4), "DEV")
+        self.assertEqual(manager.account_display_name(4, prefix="Xiaomi Account"), "DEV")
 
     def test_refresh_pacing_schedule_updates_saved_account3_label(self):
         today = date(2026, 11, 28)
@@ -54,7 +54,7 @@ class MultiAccountManagerTests(unittest.TestCase):
         schedule = manager.initialize_account_schedule(state, today)
         manager.refresh_pacing_schedule(state, schedule, today, 5000, 170)
         self.assertEqual(state["accounts"]["3"]["label"], "MAYUR")
-        self.assertEqual(state["accounts"]["4"]["label"], "Account 4")
+        self.assertEqual(state["accounts"]["4"]["label"], "DEV")
 
     def test_eight_core_accounts_and_one_standby_backup_are_separate(self):
         self.assertEqual(manager.ROTATION_ACCOUNT_IDS, (2, 1, 3, 4, 5, 6, 7, 8))
@@ -579,7 +579,7 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertIn("Today's check-in is already complete", message)
         self.assertIn("MAYUR (A3)", message)
         self.assertIn("claims are disabled", message)
-        self.assertIn("Setup pending: A4, A5, A6, A7, A8 (5 accounts)", message)
+        self.assertIn("Setup pending: DEV (A4), A5, A6, A7, A8 (5 accounts)", message)
         self.assertIn("Account 9: Locked", message)
         self.assertIn("Next account: PANAK (A1) — July 2027", message)
         self.assertIn("Core accounts ready: 2 of 8", message)
@@ -639,7 +639,7 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertIn("Today's check-in is already complete", message)
         self.assertIn("MAYUR (A3) — 100 points", message)
         self.assertIn("Balance monitoring only — claims are disabled", message)
-        self.assertIn("Setup pending: A4, A5, A6, A7, A8 (5 accounts)", message)
+        self.assertIn("Setup pending: DEV (A4), A5, A6, A7, A8 (5 accounts)", message)
         self.assertIn("Account 9: Locked", message)
         self.assertIn("Next account: PANAK (A1) — July 2027", message)
         self.assertIn("Core accounts ready: 2 of 8", message)
