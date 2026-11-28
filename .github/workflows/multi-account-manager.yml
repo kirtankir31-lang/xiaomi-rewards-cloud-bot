@@ -74,6 +74,7 @@ jobs:
           # MAYUR remains Account 3; the numeric ID and existing keys are unchanged.
           MI_STORAGE_STATE_ACCOUNT3_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT3_B64 }}
           ENABLE_DAILY_CLAIM_ACCOUNT3: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT3 }}
+          # DEV is Account 4; retain the existing Account 4 secret and variable names.
           MI_STORAGE_STATE_ACCOUNT4_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT4_B64 }}
           ENABLE_DAILY_CLAIM_ACCOUNT4: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT4 }}
           MI_STORAGE_STATE_ACCOUNT5_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT5_B64 }}
