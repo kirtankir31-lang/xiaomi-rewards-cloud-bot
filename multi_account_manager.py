@@ -127,7 +127,13 @@ def copy_run_artifacts(
     account_id: int, timestamp: str, previous_screenshots: set[Path],
     previous_diag_signature: tuple[int, int] | None,
 ) -> Path | None:
-    MANAGER_ARTIFACTS_DIR.mkdir(parents=True, exist_ok=True)
+    try:
+        MANAGER_ARTIFACTS_DIR.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        # Missing artifact storage must not abort the remaining account sequence.
+        print(f"[Account {account_id}] Artifact directory warning: {type(exc).__name__}")
+        return None
+
     source_diag = ARTIFACTS_DIR / "diagnostic.txt"
     copied_diag: Path | None = None
     current_diag_signature = file_signature(source_diag)
