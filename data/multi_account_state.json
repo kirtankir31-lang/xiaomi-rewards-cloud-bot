@@ -6,31 +6,64 @@
     "1": {
       "label": "PANAK",
       "last_known_points": 100,
-      "last_attempt_utc": "2026-11-28T11:42:00Z",
+      "last_attempt_utc": "2026-11-28T12:23:28Z",
       "last_result": "ALREADY_CLAIMED_NO_ACTION",
       "last_exit_code": 0,
       "claims_enabled": true,
       "claim_started_on": "2026-11-28",
-      "points_updated_utc": "2026-11-28T11:42:09Z"
+      "points_updated_utc": "2026-11-28T12:23:39Z",
+      "session_health": "healthy",
+      "manual_reauth_required": false,
+      "login_required_since": null,
+      "consecutive_failures": 0,
+      "last_session_verified_at": "2026-11-28T17:53:39+05:30",
+      "balance_history": [
+        {
+          "date": "2026-11-28",
+          "points": 100
+        }
+      ]
     },
     "2": {
       "label": "KIRTAN",
       "last_known_points": 520,
-      "last_attempt_utc": "2026-11-28T11:41:47Z",
+      "last_attempt_utc": "2026-11-28T12:23:12Z",
       "last_result": "ALREADY_CLAIMED_NO_ACTION",
       "last_exit_code": 0,
       "claims_enabled": true,
       "claim_started_on": "2026-11-28",
-      "points_updated_utc": "2026-11-28T11:42:00Z"
+      "points_updated_utc": "2026-11-28T12:23:28Z",
+      "session_health": "healthy",
+      "manual_reauth_required": false,
+      "login_required_since": null,
+      "consecutive_failures": 0,
+      "last_session_verified_at": "2026-11-28T17:53:28+05:30",
+      "balance_history": [
+        {
+          "date": "2026-11-28",
+          "points": 520
+        }
+      ]
     },
     "3": {
       "label": "MAYUR",
       "last_known_points": 100,
-      "last_attempt_utc": "2026-11-28T11:42:09Z",
+      "last_attempt_utc": "2026-11-28T12:23:39Z",
       "last_result": "DIAGNOSTIC_ONLY",
       "last_exit_code": 0,
       "claims_enabled": false,
-      "points_updated_utc": "2026-11-28T11:42:17Z"
+      "points_updated_utc": "2026-11-28T12:23:49Z",
+      "session_health": "healthy",
+      "manual_reauth_required": false,
+      "login_required_since": null,
+      "consecutive_failures": 0,
+      "last_session_verified_at": "2026-11-28T17:53:49+05:30",
+      "balance_history": [
+        {
+          "date": "2026-11-28",
+          "points": 100
+        }
+      ]
     },
     "4": {
       "label": "Account 4",
@@ -59,98 +92,112 @@
   },
   "monthly_reminders": {},
   "account_schedule": {
-    "1": {
-      "planned_activation_month": "2026-11",
-      "target_ready_month": "2027-07",
-      "target_ready_date": "2027-07-07",
-      "target_window_start": "2027-07-01",
-      "target_window_end": "2027-07-14",
-      "planned_activation_date": "2026-11-28",
-      "pacing_source": "actual first successful claim date; never paused after start",
-      "planning_rate_points_per_week": 170.0
-    },
     "2": {
-      "planned_activation_month": "2026-11",
       "target_ready_month": "2027-06",
       "target_ready_date": "2027-06-07",
       "target_window_start": "2027-06-01",
       "target_window_end": "2027-06-14",
       "planned_activation_date": "2026-11-28",
+      "planned_activation_month": "2026-11",
+      "planning_rate_points_per_week": 170.0,
       "pacing_source": "actual first successful claim date; never paused after start",
-      "planning_rate_points_per_week": 170.0
+      "measured_weekly_rate_points": null,
+      "minimum_required_weekly_rate_points": 143.7,
+      "capacity_status": "UNVERIFIED"
+    },
+    "1": {
+      "target_ready_month": "2027-07",
+      "target_ready_date": "2027-07-07",
+      "target_window_start": "2027-07-01",
+      "target_window_end": "2027-07-14",
+      "planned_activation_date": "2026-11-28",
+      "planned_activation_month": "2026-11",
+      "planning_rate_points_per_week": 170.0,
+      "pacing_source": "actual first successful claim date; never paused after start",
+      "measured_weekly_rate_points": null,
+      "minimum_required_weekly_rate_points": 143.7,
+      "capacity_status": "UNVERIFIED"
     },
     "3": {
-      "planned_activation_month": "2027-01",
       "target_ready_month": "2027-08",
       "target_ready_date": "2027-08-07",
       "target_window_start": "2027-08-01",
       "target_window_end": "2027-08-14",
       "planned_activation_date": "2027-01-17",
+      "planned_activation_month": "2027-01",
+      "planning_rate_points_per_week": 170.0,
       "pacing_source": "fallback until 14 days of data (170/week)",
-      "planning_rate_points_per_week": 170.0
+      "measured_weekly_rate_points": null,
+      "minimum_required_weekly_rate_points": 143.7,
+      "capacity_status": "UNVERIFIED"
     },
     "4": {
-      "planned_activation_month": "2027-02",
       "target_ready_month": "2027-09",
       "target_ready_date": "2027-09-07",
       "target_window_start": "2027-09-01",
       "target_window_end": "2027-09-14",
       "planned_activation_date": "2027-02-13",
+      "planned_activation_month": "2027-02",
+      "planning_rate_points_per_week": 170.0,
       "pacing_source": "fallback until 14 days of data (170/week)",
-      "planning_rate_points_per_week": 170.0
+      "measured_weekly_rate_points": null,
+      "minimum_required_weekly_rate_points": 143.7,
+      "capacity_status": "UNVERIFIED"
     },
     "5": {
-      "planned_activation_month": "2027-03",
       "target_ready_month": "2027-10",
       "target_ready_date": "2027-10-07",
       "target_window_start": "2027-10-01",
       "target_window_end": "2027-10-14",
       "planned_activation_date": "2027-03-15",
+      "planned_activation_month": "2027-03",
+      "planning_rate_points_per_week": 170.0,
       "pacing_source": "fallback until 14 days of data (170/week)",
-      "planning_rate_points_per_week": 170.0
+      "measured_weekly_rate_points": null,
+      "minimum_required_weekly_rate_points": 143.7,
+      "capacity_status": "UNVERIFIED"
     },
     "6": {
-      "planned_activation_month": "2027-04",
       "target_ready_month": "2027-11",
       "target_ready_date": "2027-11-07",
       "target_window_start": "2027-11-01",
       "target_window_end": "2027-11-14",
       "planned_activation_date": "2027-04-15",
+      "planned_activation_month": "2027-04",
+      "planning_rate_points_per_week": 170.0,
       "pacing_source": "fallback until 14 days of data (170/week)",
-      "planning_rate_points_per_week": 170.0
+      "measured_weekly_rate_points": null,
+      "minimum_required_weekly_rate_points": 143.7,
+      "capacity_status": "UNVERIFIED"
     },
     "7": {
-      "planned_activation_month": "2027-05",
       "target_ready_month": "2027-12",
       "target_ready_date": "2027-12-07",
       "target_window_start": "2027-12-01",
       "target_window_end": "2027-12-14",
       "planned_activation_date": "2027-05-15",
+      "planned_activation_month": "2027-05",
+      "planning_rate_points_per_week": 170.0,
       "pacing_source": "fallback until 14 days of data (170/week)",
-      "planning_rate_points_per_week": 170.0
+      "measured_weekly_rate_points": null,
+      "minimum_required_weekly_rate_points": 143.7,
+      "capacity_status": "UNVERIFIED"
     },
     "8": {
-      "planned_activation_month": "2027-06",
       "target_ready_month": "2028-01",
       "target_ready_date": "2028-01-07",
       "target_window_start": "2028-01-01",
       "target_window_end": "2028-01-14",
       "planned_activation_date": "2027-06-15",
+      "planned_activation_month": "2027-06",
+      "planning_rate_points_per_week": 170.0,
       "pacing_source": "fallback until 14 days of data (170/week)",
-      "planning_rate_points_per_week": 170.0
-    },
-    "9": {
-      "planned_activation_month": "2027-07",
-      "target_ready_month": "2028-02",
-      "target_ready_date": "2028-02-07",
-      "target_window_start": "2028-02-01",
-      "target_window_end": "2028-02-14",
-      "planned_activation_date": "2027-07-16",
-      "pacing_source": "fallback until 14 days of data (170/week)",
-      "planning_rate_points_per_week": 170.0
+      "measured_weekly_rate_points": null,
+      "minimum_required_weekly_rate_points": 143.7,
+      "capacity_status": "UNVERIFIED"
     }
   },
-  "last_manager_run_ist": "2026-11-28T17:11:47.130043+05:30",
+  "last_manager_run_ist": "2026-11-28T17:53:12.427312+05:30",
   "last_mode": "diagnostic",
   "last_run_summary": {
     "date_ist": "2026-11-28",
@@ -158,5 +205,33 @@
     "pacing_wait_count": 0,
     "claim_result_count": 2,
     "error_count": 0
-  }
+  },
+  "calendar_version": 3,
+  "backup_active": false,
+  "backup_reason": null,
+  "displaced_account_id": null,
+  "displaced_slot_month": null,
+  "backup_activated_on": null,
+  "next_month_candidate": {
+    "month": "2027-07",
+    "account_id": 1,
+    "label": "PANAK",
+    "estimated_ready_date": "2027-06-18",
+    "planning_rate_points_per_week": 170.0,
+    "measured_weekly_rate_points": null,
+    "minimum_required_weekly_rate_points": 143.7,
+    "capacity_status": "UNVERIFIED",
+    "selected_from_enabled_account": true,
+    "recalculated_on": "2026-11-28",
+    "current_slot_account_id": 2,
+    "current_slot_available": true,
+    "backup_active": false,
+    "backup_reason": null,
+    "rotation_size": 8,
+    "required_weekly_rate_points": 143.7,
+    "healthy_assigned_accounts": 2,
+    "required_accounts": 8,
+    "configuration_status": "INCOMPLETE_2_OF_8"
+  },
+  "calendar_last_recalculated_on": "2026-11-28"
 }
