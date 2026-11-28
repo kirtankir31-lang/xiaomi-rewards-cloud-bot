@@ -1,118 +1,87 @@
-# Xiaomi Multi-Account Manager - Accounts 3-12
+# Xiaomi Unified Nine-Account Manager
 
-## Scope and protection
+## One workflow and one strict order
 
-This manager handles Accounts 3 through 12 only. **Account 3 is displayed as MAYUR** in claim notifications and manager summaries. Its numeric account ID remains 3, and its existing `MI_STORAGE_STATE_ACCOUNT3_B64` secret and `ENABLE_DAILY_CLAIM_ACCOUNT3` variable names do not change.
+All nine account IDs are managed by one scheduled workflow and one sequential Python manager. The run order is fixed:
 
-The manager does not import or launch PANAK or KIRTAN, and does not modify
-`claim.py` or the existing PANAK/KIRTAN workflow.
+1. **KIRTAN** — Account 2
+2. **PANAK** — Account 1
+3. **MAYUR** — Account 3
+4. Account 4
+5. Account 5
+6. Account 6
+7. Account 7
+8. Account 8
+9. Account 9
 
-Each managed account runs in its own `claim.py` subprocess. Its session is
-passed through the existing `MI_STORAGE_STATE_B64` environment variable.
-Session data, cookies, and Telegram credentials must never be committed to Git.
+The manager completes each account subprocess before moving to the next configured account. It does not launch the nine accounts in parallel. Missing sessions, disabled claim switches, or accounts waiting for their calculated start are safely skipped; they do not block later accounts.
 
-## GitHub Actions configuration
+The old separate PANAK/KIRTAN scheduled workflow is removed in the same deployment so that a single account cannot be claimed concurrently by two scheduled workflows. The unified manager runs once daily at **00:15 India time**. It uses the same `claim.py` code, session storage, and account-specific enable switches as before.
 
-Open the repository's **Settings > Secrets and variables > Actions**.
+## Account credentials and enable switches
 
-Create these ten repository secrets, each containing that account's own
-Base64-encoded Playwright storage-state JSON:
+Open **Settings > Secrets and variables > Actions** in the private repository.
 
-- `MI_STORAGE_STATE_ACCOUNT3_B64`
-- `MI_STORAGE_STATE_ACCOUNT4_B64`
-- `MI_STORAGE_STATE_ACCOUNT5_B64`
-- `MI_STORAGE_STATE_ACCOUNT6_B64`
-- `MI_STORAGE_STATE_ACCOUNT7_B64`
-- `MI_STORAGE_STATE_ACCOUNT8_B64`
-- `MI_STORAGE_STATE_ACCOUNT9_B64`
-- `MI_STORAGE_STATE_ACCOUNT10_B64`
-- `MI_STORAGE_STATE_ACCOUNT11_B64`
-- `MI_STORAGE_STATE_ACCOUNT12_B64`
+| Account | Session secret used by the manager | Enable variable used by the manager |
+|---|---|---|
+| PANAK (1) | `MI_STORAGE_STATE_PANAK_B64` (falls back to legacy `MI_STORAGE_STATE_B64`) | `ENABLE_DAILY_CLAIM_PANAK` (falls back to `ENABLE_DAILY_CLAIM`) |
+| KIRTAN (2) | `MI_STORAGE_STATE_KIRTAN_B64` (falls back to legacy `MI_STORAGE_STATE_ACCOUNT2_B64`) | `ENABLE_DAILY_CLAIM_KIRTAN` (falls back to `ENABLE_DAILY_CLAIM_ACCOUNT2`) |
+| MAYUR (3) | `MI_STORAGE_STATE_ACCOUNT3_B64` | `ENABLE_DAILY_CLAIM_ACCOUNT3` |
+| Account 4 | `MI_STORAGE_STATE_ACCOUNT4_B64` | `ENABLE_DAILY_CLAIM_ACCOUNT4` |
+| Account 5 | `MI_STORAGE_STATE_ACCOUNT5_B64` | `ENABLE_DAILY_CLAIM_ACCOUNT5` |
+| Account 6 | `MI_STORAGE_STATE_ACCOUNT6_B64` | `ENABLE_DAILY_CLAIM_ACCOUNT6` |
+| Account 7 | `MI_STORAGE_STATE_ACCOUNT7_B64` | `ENABLE_DAILY_CLAIM_ACCOUNT7` |
+| Account 8 | `MI_STORAGE_STATE_ACCOUNT8_B64` | `ENABLE_DAILY_CLAIM_ACCOUNT8` |
+| Account 9 | `MI_STORAGE_STATE_ACCOUNT9_B64` | `ENABLE_DAILY_CLAIM_ACCOUNT9` |
 
-Create the matching repository variables:
+**Do not rename or delete PANAK/KIRTAN's existing secrets or variables.** The workflow prefers the newer names and keeps the old names as fallbacks. Existing session data is passed to `claim.py` only for the account currently being processed; other accounts' session values are stripped from that child process.
 
-- `ENABLE_DAILY_CLAIM_ACCOUNT3`
-- `ENABLE_DAILY_CLAIM_ACCOUNT4`
-- `ENABLE_DAILY_CLAIM_ACCOUNT5`
-- `ENABLE_DAILY_CLAIM_ACCOUNT6`
-- `ENABLE_DAILY_CLAIM_ACCOUNT7`
-- `ENABLE_DAILY_CLAIM_ACCOUNT8`
-- `ENABLE_DAILY_CLAIM_ACCOUNT9`
-- `ENABLE_DAILY_CLAIM_ACCOUNT10`
-- `ENABLE_DAILY_CLAIM_ACCOUNT11`
-- `ENABLE_DAILY_CLAIM_ACCOUNT12`
+The manager also requires `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`. It uses the repository's existing `CLAIM_BUTTON_SELECTOR` value. Keep each account's enable variable unset or false until its own session has passed a diagnostic check.
 
-Keep each enable variable unset or `false` initially. The existing Telegram
-secrets `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID` are reused. The optional
-`CLAIM_BUTTON_SELECTOR` repository variable is also passed through to `claim.py`.
+### Ninth-ID permission safety
 
-## Safe first test
+The account order contains nine Xiaomi IDs. The previously stated Xiaomi permission covered up to eight IDs, so **Account 9 must remain unactivated unless Xiaomi has explicitly authorized the ninth ID**. Even if Account 9's session and enable variable exist, the manager will skip it until the repository variable `XIAOMI_ACCOUNT9_AUTHORIZED` is set to `true`. Do not set that variable without the required authorization. Accounts 1-8 are not affected by this guard.
 
-1. Add the session secret for only one new account.
-2. Leave that account's enable variable unset or `false`.
-3. Run **Xiaomi Multi-Account Manager (Accounts 3-12)** manually with mode
-   `diagnostic`.
-4. Inspect the uploaded `xiaomi-multi-account-diagnostics-*` artifact.
-5. Only after confirming the correct account and session, enable that one
-   account and manually dispatch mode `claim`.
-6. Add further accounts individually after reviewing their diagnostic results.
+## Monthly readiness calendar
 
-A `diagnostic` run inspects configured sessions but does not enable claims.
-A scheduled run uses `claim` mode and only attempts accounts whose matching
-enable variable is `true` and whose session secret is present.
+The repeating nine-month target order is anchored as follows:
 
-## Calendar-synchronised readiness plan
+| Target month | Account | Aim date | Readiness window |
+|---|---|---:|---|
+| June 2027 | KIRTAN (2) | 7 June | 1-14 June |
+| July 2027 | PANAK (1) | 7 July | 1-14 July |
+| August 2027 | MAYUR (3) | 7 August | 1-14 August |
+| September 2027 | Account 4 | 7 September | 1-14 September |
+| October 2027 | Account 5 | 7 October | 1-14 October |
+| November 2027 | Account 6 | 7 November | 1-14 November |
+| December 2027 | Account 7 | 7 December | 1-14 December |
+| January 2028 | Account 8 | 7 January | 1-14 January |
+| February 2028 | Account 9 | 7 February | 1-14 February |
+| March 2028 onward | Repeat from KIRTAN | 7th | 1-14 each month |
 
-The manager assigns one account to each monthly readiness slot. The goal is
-5,000 points by the 7th of that month, with the required readiness window
-running from day 1 through day 14. A balance reached earlier remains ready;
-the manager does not spend points or reset the balance.
+After Account 9, the cycle repeats from KIRTAN every nine months. The manager keeps a separate calculated claim-start date for each account so it begins earning early enough to aim for 5,000 by the 7th. A target remains active through the 14th; after that window closes, its next slot is nine months later.
 
-The manager does **not** assume that every account earns exactly 170 points
-per week. The 170/week setting is only a temporary fallback for an account
-until at least 14 days of successful claim-mode balance history exist. It then
-calculates that account's own rolling 35-day net pace. For accounts not yet
-started, it uses the median observed pace from the already measured managed
-accounts. The manager recalculates each future account's start date from:
+The calculation is based on each account's actual recent balance history whenever at least 14 days of usable observations exist. Until then, the configured 170 points/week is only a planning fallback:
 
-`days required = ceil((5,000 - current balance) × 7 ÷ observed points per week)`
+**Days required** = ceil((5,000 - current balance) × 7 ÷ points per week)
 
-`calculated start date = target date (month day 7) - days required`
+**Calculated start** = target date - days required
 
-For example, with a zero balance and a measured 250 points/week, the estimated
-time is 140 days, not 206 days. For an August 7, 2027 target, the calculated
-start would be March 20, 2027. At the fallback 170/week, it would be January
-13, 2027. This allows later accounts to start later when actual earning speed
-is faster, while preserving one target account per month.
+Once an account's first successful claim is recorded, its daily claims are not paused again for pacing. Reaching 5,000 does not stop claims. The manager never redeems points; it can only observe the balance reported by Xiaomi. If points are spent, the next observations and calculated pace must reflect the lower balance.
 
-Before its calculated start date, a configured and enabled account is held
-in a **pacing wait** and no claim is attempted. After the first successful
-claim, its start date is fixed and the manager does not pause daily attempts
-to manipulate its pace. This protects the daily/streak sequence from
-unnecessary interruptions. If the balance reaches 5,000 early, it remains
-ready for its assigned month and daily claim attempts continue; reaching
-5,000 never disables future attempts.
+The 5,000-point aim date is a forecast, not a guarantee. Xiaomi reward amounts, streak credits, account eligibility, failed logins, missed attempts, and manual redemptions can change the result. The 1st-14th window is a readiness deadline, not proof that Xiaomi will award a fixed amount.
 
-The target date is a mathematical estimate, not a guarantee. Actual Xiaomi
-credits, account eligibility, streak rules, missed claims, manual balance
-changes, and delayed session setup can affect the result. The manager reports
-the measured pace, calculated start date, projection, and target window in
-its logs and Telegram summary. The first managed account starts from the
-170/week fallback until its own 14-day history is available; later accounts
-can use the observed median from earlier accounts.
+## Safe setup and rollout
 
-Monthly reminders are sent on days 20-26 for the next missing account whose
-calculated start is approaching. Add its session before the calculated start,
-keep its enable variable false until diagnostic mode verifies the session,
-then set it true so the manager can start it on schedule. The manager never
-automatically enables claims.
+1. Keep PANAK and KIRTAN's current session secrets and enable variables unchanged. Do not rotate either session during the migration.
+2. Run the unified manager manually in diagnostic mode first. Verify that KIRTAN appears before PANAK, followed by MAYUR and Accounts 4-9.
+3. Confirm each additional account's own session using diagnostic mode. Keep its enable switch false until the session is verified.
+4. Set each account's enable variable to true only when that account is authorized and its session is ready.
+5. Account 9 additionally requires Xiaomi authorization and `XIAOMI_ACCOUNT9_AUTHORIZED=true`.
+6. The scheduled run defaults to claim mode and processes the nine IDs in the fixed sequence. The first scheduled run after deployment is the single owner of all daily claims.
 
-The state file `data/multi_account_state.json` stores the activation calendar,
-detected balances, timestamps, and reminder metadata. It must not contain
-session JSON, cookies, or tokens. The workflow commits state updates to the
-branch on which it runs. The Actions token needs permission to push to that
-branch; branch protection may require a different persistence arrangement.
+The manager stores only balances, dates, labels, and schedule metadata in `data/multi_account_state.json`. Never commit session JSON, cookies, encoded storage states, or Telegram credentials. The state file is committed after each manager run.
 
-Monthly reminders are marked as sent only after Telegram confirms successful
-delivery. A temporary artifact-copy error is recorded in the logs and does not
-stop the manager from attempting the remaining configured accounts.
+## Failure and notification behavior
+
+Each account runs as its own subprocess. A failed account is recorded and the manager continues with the remaining accounts. Telegram receives the manager's account-by-account summary, including skipped accounts, calculated start dates, 5,000-point projections, and failures. A successful Telegram API response confirms that Telegram accepted the message; it does not prove a device displayed it.
