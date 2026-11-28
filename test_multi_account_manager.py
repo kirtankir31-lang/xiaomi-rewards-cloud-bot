@@ -76,11 +76,12 @@ class MultiAccountManagerTests(unittest.TestCase):
     def test_monthly_schedule_starts_two_months_ahead_after_day_26(self):
         state = {}
         schedule = manager.initialize_account_schedule(state, date(2026, 11, 28))
-        self.assertEqual(schedule["3"]["planned_activation_month"], "2027-01")
+        self.assertEqual(schedule["3"]["planned_activation_date"], "2027-01-13")
         self.assertEqual(schedule["3"]["target_ready_month"], "2027-08")
+        self.assertEqual(schedule["3"]["target_ready_date"], "2027-08-07")
         self.assertEqual(schedule["3"]["target_window_start"], "2027-08-01")
-        self.assertEqual(schedule["3"]["target_window_end"], "2027-08-15")
-        self.assertEqual(schedule["4"]["planned_activation_month"], "2027-02")
+        self.assertEqual(schedule["3"]["target_window_end"], "2027-08-14")
+        self.assertEqual(schedule["4"]["planned_activation_date"], "2027-02-13")
         self.assertEqual(schedule["4"]["target_ready_month"], "2027-09")
 
     def test_schedule_is_persistent_and_not_rebased_each_run(self):
@@ -104,9 +105,10 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertIsNotNone(reminder)
         account_id, message = reminder
         self.assertEqual(account_id, 3)
-        self.assertIn("by 2026-12-31", message)
-        self.assertIn("August 2027 days 1-15", message)
-        self.assertIn("diagnostic mode first", message)
+        self.assertIn("by 2027-01-06", message)
+        self.assertIn("calculated claim start: 2027-01-13", message)
+        self.assertIn("August 2027 days 1-14", message)
+        self.assertIn("diagnostic mode", message)
         self.assertIn("unset/false", message)
 
     def test_reminder_moves_to_next_scheduled_account_when_secret_exists(self):
@@ -133,6 +135,59 @@ class MultiAccountManagerTests(unittest.TestCase):
             "target reached; daily checks will continue",
         )
         self.assertIn("about 7 days", manager.projected_readiness(4830, 5000, 170, date(2026, 11, 28)))
+
+
+    def test_faster_observed_pace_delays_future_account_activation(self):
+        state = {
+            "accounts": {
+                "3": {
+                    "points_history": [
+                        {"date": "2027-01-01", "points": 100},
+                        {"date": "2027-01-15", "points": 600},
+                    ]
+                }
+            }
+        }
+        schedule = manager.initialize_account_schedule(state, date(2026, 11, 28))
+        manager.refresh_pacing_schedule(state, schedule, date(2027, 1, 16), 5000, 170)
+        self.assertEqual(schedule["4"]["planning_rate_points_per_week"], 250.0)
+        self.assertEqual(schedule["4"]["planned_activation_date"], "2027-04-20")
+
+    def test_account_history_requires_fourteen_days_and_uses_net_gain(self):
+        account_state = {
+            "points_history": [
+                {"date": "2027-01-01", "points": 100},
+                {"date": "2027-01-08", "points": 350},
+            ]
+        }
+        self.assertIsNone(manager.estimate_account_weekly_rate(account_state, date(2027, 1, 8)))
+        account_state["points_history"].append({"date": "2027-01-15", "points": 600})
+        self.assertEqual(manager.estimate_account_weekly_rate(account_state, date(2027, 1, 15)), 250.0)
+
+    def test_pacing_wait_only_applies_before_start_and_below_target(self):
+        state = {"accounts": {"3": {"last_known_points": 1200}}}
+        schedule = {"3": {"planned_activation_date": "2027-03-20"}}
+        self.assertTrue(manager.account_waiting_for_pacing(3, state, schedule, date(2027, 3, 19), 5000))
+        self.assertFalse(manager.account_waiting_for_pacing(3, state, schedule, date(2027, 3, 20), 5000))
+        state["accounts"]["3"]["last_known_points"] = 5000
+        self.assertFalse(manager.account_waiting_for_pacing(3, state, schedule, date(2027, 3, 1), 5000))
+
+    def test_started_account_never_gets_repaused_by_rate_recalculation(self):
+        state = {
+            "accounts": {
+                "3": {
+                    "claim_started_on": "2027-01-13",
+                    "points_history": [
+                        {"date": "2027-01-13", "points": 100},
+                        {"date": "2027-01-27", "points": 1100},
+                    ],
+                }
+            }
+        }
+        schedule = manager.initialize_account_schedule(state, date(2026, 11, 28))
+        manager.refresh_pacing_schedule(state, schedule, date(2027, 2, 1), 5000, 170)
+        self.assertEqual(schedule["3"]["planned_activation_date"], "2027-01-13")
+        self.assertIn("never paused", schedule["3"]["pacing_source"])
 
     def test_failure_and_success_result_classification(self):
         self.assertTrue(manager.is_failure_record({"result": "AMBIGUOUS_SELECTOR", "exit_code": 1}))
