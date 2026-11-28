@@ -649,7 +649,7 @@ def main() -> int:
             f"-> aim {plan['target_ready_date']} "
             f"(window {plan['target_window_start']} to {plan['target_window_end']})"
         )
-    print("Managed accounts: 3-12 only. Accounts 1 and 2 are not read, changed, or launched here.")
+    print("Managed accounts: 3-12 only. Account 1 and KIRTAN are not read, changed, or launched here.")
     print("Claims are delayed before each account's calculated start; once started, daily attempts continue.")
     print("Reaching 5,000 does not stop future daily attempts.")
 
@@ -736,7 +736,7 @@ def main() -> int:
         f"Due account runs: {eligible_count}; waiting for calculated start: {pacing_wait_count}; "
         f"verified claim results: {successes}; errors: {failures}."
     )
-    summaries.append("Accounts 1-2 were left untouched. Claims continue after 5,000 points.")
+    summaries.append("Account 1 and KIRTAN were left untouched. Claims continue after 5,000 points.")
     summary_message = "\n".join(summaries)
     print(summary_message)
 
