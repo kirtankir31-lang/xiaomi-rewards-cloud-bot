@@ -55,8 +55,8 @@ class MultiAccountManagerTests(unittest.TestCase):
             "verified_on": (start + manager.timedelta(days=7)).isoformat(),
         }
         account["points_history"] = [
-            {"date": start.isoformat(), "points": max(0, current_points - 100)},
-            {"date": (start + manager.timedelta(days=7)).isoformat(), "points": current_points},
+            {"date": start.isoformat(), "points": 0},
+            {"date": (start + manager.timedelta(days=7)).isoformat(), "points": 200},
         ]
         account["last_known_points"] = current_points
 
@@ -579,6 +579,55 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertIsNone(account["claim_probation"]["started_on"])
         self.assertEqual(account["claim_probation"]["successful_days"], [])
         self.assertEqual(account["points_history"], [])
+
+
+    def test_calendar_eligibility_requires_break_even_pace_or_existing_target_balance(self):
+        self.set_empty_account_env()
+        os.environ["MI_STORAGE_STATE_ACCOUNT3_B64"] = "SESSION_3"
+        os.environ["ENABLE_DAILY_CLAIM_ACCOUNT3"] = "true"
+        state = {"accounts": {"3": {}}}
+        self.mark_calendar_ready(state, 3, 1000)
+        state["accounts"]["3"]["points_history"] = [
+            {"date": "2027-01-01", "points": 0},
+            {"date": "2027-01-08", "points": 70},
+        ]
+        self.assertFalse(
+            manager.account_is_calendar_ready(3, state, date(2027, 1, 8), 5000)
+        )
+        state["accounts"]["3"]["last_known_points"] = 5000
+        self.assertTrue(
+            manager.account_is_calendar_ready(3, state, date(2027, 1, 8), 5000)
+        )
+
+    def test_month_slot_is_rejected_when_estimated_ready_date_misses_first_fourteen_days(self):
+        self.set_empty_account_env()
+        os.environ["MI_STORAGE_STATE_ACCOUNT3_B64"] = "SESSION_3"
+        os.environ["ENABLE_DAILY_CLAIM_ACCOUNT3"] = "true"
+        state = {"accounts": {"3": {}}}
+        self.mark_calendar_ready(state, 3, 1000)
+        self.assertFalse(
+            manager.account_can_fill_monthly_slot(
+                3, state, date(2027, 1, 1), date(2027, 2, 1), 5000
+            )
+        )
+
+    def test_rolling_calendar_covers_twelve_months_and_repeats_eight_account_cycle(self):
+        self.set_empty_account_env()
+        state = {"accounts": {}}
+        for account_id in manager.ROTATION_ACCOUNT_IDS:
+            os.environ[f"MI_STORAGE_STATE_ACCOUNT{account_id}_B64"] = f"SESSION_{account_id}"
+            os.environ[f"ENABLE_DAILY_CLAIM_ACCOUNT{account_id}"] = "true"
+            self.mark_calendar_ready(state, account_id, 1000 + 10 * account_id)
+        schedule = manager.initialize_account_schedule(state, date(2026, 11, 28))
+        manager.update_dynamic_monthly_calendar(state, date(2026, 11, 28), 5000, 170)
+        calendar = state["annual_calendar"]
+        self.assertEqual(len(calendar), 12)
+        self.assertEqual(calendar[0]["month"], "2027-06")
+        self.assertEqual(calendar[-1]["month"], "2028-05")
+        self.assertEqual(calendar[0]["account_id"], calendar[8]["account_id"])
+        self.assertEqual(calendar[0]["window_start"], "2027-06-01")
+        self.assertEqual(calendar[0]["window_end"], "2027-06-14")
+        self.assertEqual(schedule["2"]["target_ready_month"], "2027-06")
 
     def test_login_required_quarantines_account_until_successful_diagnostic(self):
         os.environ["MI_STORAGE_STATE_ACCOUNT3_B64"] = "SESSION_3"
