@@ -651,7 +651,7 @@ def main() -> int:
     for account_id in ACCOUNT_IDS:
         plan = schedule[str(account_id)]
         print(
-            f"  {account_display_name(account_id)}: start {plan['planned_activation_date']} 
+            f"  {account_display_name(account_id)}: start {plan['planned_activation_date']} "
             f"(pace {plan['planning_rate_points_per_week']}/week; {plan['pacing_source']}) "
             f"-> aim {plan['target_ready_date']} "
             f"(window {plan['target_window_start']} to {plan['target_window_end']})"
