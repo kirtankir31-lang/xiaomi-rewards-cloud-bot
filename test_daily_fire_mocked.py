@@ -575,7 +575,7 @@ async def run_tests():
             and not browser_launched_18
             and len(telegram_calls_18) == 1
             and "ACTION REQUIRED" in telegram_calls_18[0]
-            and "The bot could not start." in telegram_calls_18[0]
+            and "Status: Error" in telegram_calls_18[0]
             and "Please check the GitHub Actions run for details." in telegram_calls_18[0]
             and "MI_STORAGE_STATE_B64" not in telegram_calls_18[0]
         )
@@ -639,7 +639,7 @@ async def run_tests():
         passed_20 = (
             len(tg_received) == 1
             and "ACTION REQUIRED" in tg_received[0]
-            and "The bot could not start." in tg_received[0]
+            and "Status: Error" in tg_received[0]
             and "Please check the GitHub Actions run for details." in tg_received[0]
             and "MI_STORAGE_STATE_B64" not in tg_received[0]
             and "SECRET_TOKEN_XYZ" not in tg_received[0]
