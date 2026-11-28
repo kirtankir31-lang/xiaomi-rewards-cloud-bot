@@ -133,7 +133,12 @@ def copy_run_artifacts(
     current_diag_signature = file_signature(source_diag)
     if source_diag.exists() and current_diag_signature != previous_diag_signature:
         copied_diag = MANAGER_ARTIFACTS_DIR / f"account-{account_id:02d}-{timestamp}-diagnostic.txt"
-        shutil.copy2(source_diag, copied_diag)
+        try:
+            shutil.copy2(source_diag, copied_diag)
+        except OSError as exc:
+            # A diagnostic artifact failure must never stop later account runs.
+            print(f"[Account {account_id}] Diagnostic copy warning: {type(exc).__name__}")
+            copied_diag = None
 
     for screenshot in sorted(ARTIFACTS_DIR.glob("points-center-*.png")):
         if screenshot not in previous_screenshots:
@@ -288,25 +293,116 @@ def send_telegram(message: str) -> bool:
         return False
 
 
+def add_months(first_day: date, months: int) -> date:
+    """Return the first day of the month offset from first_day."""
+    month_index = first_day.year * 12 + (first_day.month - 1) + months
+    return date(month_index // 12, month_index % 12 + 1, 1)
+
+
+def initialize_account_schedule(state: dict[str, Any], today: date) -> dict[str, Any]:
+    """Assign one managed account per month, with seven months to accumulate points.
+
+    A reminder can be sent on days 20-26. If the first run is after day 26,
+    begin the plan two months ahead so the user still gets the next reminder
+    window before the first account's planned activation month.
+    """
+    schedule = state.setdefault("account_schedule", {})
+    lead_months = 1 if today.day <= 26 else 2
+    anchor_month = add_months(date(today.year, today.month, 1), lead_months)
+
+    for offset, account_id in enumerate(ACCOUNT_IDS):
+        key = str(account_id)
+        entry = schedule.get(key)
+        if not isinstance(entry, dict):
+            entry = {}
+            schedule[key] = entry
+        activation_month = add_months(anchor_month, offset)
+        target_month = add_months(activation_month, 7)
+        entry.setdefault("planned_activation_month", activation_month.strftime("%Y-%m"))
+        entry.setdefault("target_ready_month", target_month.strftime("%Y-%m"))
+        entry.setdefault("target_window_start", target_month.isoformat())
+        entry.setdefault("target_window_end", (target_month + timedelta(days=14)).isoformat())
+
+    return schedule
+
+
 def monthly_setup_reminder(state: dict[str, Any], today: date) -> tuple[int, str] | None:
+    """Remind during days 20-26 to prepare the next account scheduled to activate."""
     if not 20 <= today.day <= 26:
         return None
-    missing = [account_id for account_id in ACCOUNT_IDS if not account_configuration(account_id)[0]]
-    if not missing:
-        return None
+
     month_key = today.strftime("%Y-%m")
     reminders = state.get("monthly_reminders", {})
     if reminders.get(month_key):
         return None
-    next_id = missing[0]
+
+    schedule = state.get("account_schedule", {})
+    upcoming_activation_month = add_months(date(today.year, today.month, 1), 1)
+    eligible_missing: list[int] = []
+    for account_id in ACCOUNT_IDS:
+        secret, _ = account_configuration(account_id)
+        planned = schedule.get(str(account_id), {}).get("planned_activation_month")
+        if secret or not planned:
+            continue
+        try:
+            planned_month = date.fromisoformat(f"{planned}-01")
+        except ValueError:
+            continue
+        if planned_month <= upcoming_activation_month:
+            eligible_missing.append(account_id)
+
+    if not eligible_missing:
+        return None
+
+    next_id = eligible_missing[0]
+    plan = schedule.get(str(next_id), {})
+    activation = date.fromisoformat(f"{plan['planned_activation_month']}-01")
+    target_month = date.fromisoformat(f"{plan['target_ready_month']}-01")
+    setup_deadline = activation - timedelta(days=1)
     message = (
-        f"Xiaomi monthly setup reminder ({today.strftime('%B %Y')}): add the session for Account {next_id} "
-        f"as GitHub secret MI_STORAGE_STATE_ACCOUNT{next_id}_B64, then set repository variable "
-        f"ENABLE_DAILY_CLAIM_ACCOUNT{next_id}=true when you are ready to enable its daily checks. "
-        "Do not send session JSON or cookies in Telegram or chat."
+        f"Xiaomi monthly account setup reminder ({today.strftime('%B %Y')}): prepare Account {next_id}. "
+        f"Add its session as GitHub secret MI_STORAGE_STATE_ACCOUNT{next_id}_B64 by "
+        f"{setup_deadline.isoformat()} (planned activation: {activation.strftime('%B %Y')}). "
+        f"Target readiness window: {target_month.strftime('%B %Y')} days 1-15. "
+        f"Keep ENABLE_DAILY_CLAIM_ACCOUNT{next_id} unset/false, run diagnostic mode first, "
+        "and enable claims only after the session has been verified. "
+        "Never send session JSON or cookies in Telegram or chat."
     )
     # The caller records this reminder only after Telegram confirms delivery.
     return next_id, message
+
+
+SUCCESS_RESULTS = {
+    "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+    "DAILY_CLAIM_UI_CONFIRMED",
+    "ALREADY_CLAIMED_NO_ACTION",
+    "ALREADY_CLAIMED",
+    "CLAIM_ALREADY_DONE",
+}
+FAILURE_RESULTS = {
+    "ERROR",
+    "LOGIN_REQUIRED",
+    "DAILY_FIRE_CONTROL_NOT_CONFIRMED",
+    "AMBIGUOUS_SELECTOR",
+    "CLICK_NOT_VERIFIED",
+    "ANDROID_RESTRICTION_DETECTED",
+    "CLAIM_STATE_UNCERTAIN",
+    "UNVERIFIED_SELECTOR_REJECTED",
+    "ERROR_DIAGNOSTIC_NOT_CREATED",
+}
+
+
+def is_failure_record(record: dict[str, Any]) -> bool:
+    result_name = str(record.get("result", "UNKNOWN"))
+    return (
+        record.get("exit_code") not in (None, 0)
+        or result_name.startswith("ERROR")
+        or result_name in FAILURE_RESULTS
+    )
+
+
+def is_success_record(record: dict[str, Any]) -> bool:
+    return str(record.get("result", "UNKNOWN")) in SUCCESS_RESULTS
 
 
 def main() -> int:
@@ -336,7 +432,15 @@ def main() -> int:
     MANAGER_ARTIFACTS_DIR.mkdir(parents=True, exist_ok=True)
     now_ist = datetime.now(IST)
     today = now_ist.date()
+    schedule = initialize_account_schedule(state, today)
     print(f"Xiaomi multi-account manager | {now_ist.isoformat()} | mode={mode}")
+    print("Monthly readiness plan (170 points/week reference; actual dates depend on credited points):")
+    for account_id in ACCOUNT_IDS:
+        plan = schedule[str(account_id)]
+        print(
+            f"  Account {account_id}: activate {plan['planned_activation_month']} "
+            f"-> target ready {plan['target_ready_month']} (days 1-15)"
+        )
     print("Managed accounts: 3-12 only. Accounts 1 and 2 are not read, changed, or launched here.")
     print(f"Target reference: {target_points} points; planning rate: {points_per_week} points/week.")
     print("The manager does not stop or disable claims when an account reaches the target balance.")
@@ -369,28 +473,18 @@ def main() -> int:
         account_state = state.get("accounts", {}).get(str(account_id), {})
         points = account_state.get("last_known_points")
         result_name = str(record.get("result", "UNKNOWN"))
-        if result_name.startswith("DAILY_CLAIM_") or result_name in {"ALREADY_CLAIMED", "CLAIM_ALREADY_DONE"}:
+        if is_success_record(record):
             successes += 1
-
-        failure_results = {
-            "LOGIN_REQUIRED",
-            "DAILY_FIRE_CONTROL_NOT_CONFIRMED",
-            "AMBIGUOUS_SELECTOR",
-            "CLICK_NOT_VERIFIED",
-            "ANDROID_RESTRICTION_DETECTED",
-            "CLAIM_STATE_UNCERTAIN",
-            "UNVERIFIED_SELECTOR_REJECTED",
-        }
-        if (
-            record.get("exit_code") not in (None, 0)
-            or result_name.startswith("ERROR")
-            or result_name in failure_results
-        ):
+        if is_failure_record(record):
             failures += 1
         if record.get("configured"):
             projection = projected_readiness(points, target_points, points_per_week, today)
             points_text = str(points) if points is not None else "not detected"
-            summaries.append(f"A{account_id}: {result_name} | points={points_text} | 5,000 target: {projection}")
+            target_month = schedule.get(str(account_id), {}).get("target_ready_month", "unplanned")
+            summaries.append(
+                f"A{account_id}: {result_name} | points={points_text} | "
+                f"projected 5,000: {projection} | planned-ready window: {target_month} days 1-15"
+            )
         else:
             summaries.append(f"A{account_id}: {result_name} | session secret missing")
 
