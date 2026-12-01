@@ -5,18 +5,18 @@
   "accounts": {
     "1": {
       "label": "PANAK",
-      "last_known_points": 230,
-      "last_attempt_utc": "2026-11-30T21:49:42Z",
-      "last_result": "ALREADY_CLAIMED_NO_ACTION",
+      "last_known_points": 240,
+      "last_attempt_utc": "2026-12-01T21:08:47Z",
+      "last_result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
       "last_exit_code": 0,
       "claims_enabled": true,
       "claim_started_on": "2026-11-28",
-      "points_updated_utc": "2026-11-30T21:49:52Z",
+      "points_updated_utc": "2026-12-01T21:09:09Z",
       "session_health": "healthy",
       "manual_reauth_required": false,
       "login_required_since": null,
       "consecutive_failures": 0,
-      "last_session_verified_at": "2026-12-01T03:19:52+05:30",
+      "last_session_verified_at": "2026-12-02T02:39:09+05:30",
       "balance_history": [
         {
           "date": "2026-11-28",
@@ -33,6 +33,10 @@
         {
           "date": "2026-12-01",
           "points": 230
+        },
+        {
+          "date": "2026-12-02",
+          "points": 240
         }
       ],
       "points_history": [
@@ -47,6 +51,10 @@
         {
           "date": "2026-12-01",
           "points": 230
+        },
+        {
+          "date": "2026-12-02",
+          "points": 240
         }
       ],
       "session_fingerprint": "3d64eb6e32f00a95c2315573305086472047773766932d02c7657d9936e5e858",
@@ -56,36 +64,39 @@
         "attempt_days": [
           "2026-11-29",
           "2026-11-30",
-          "2026-12-01"
+          "2026-12-01",
+          "2026-12-02"
         ],
         "successful_days": [
           "2026-11-29",
           "2026-11-30",
-          "2026-12-01"
+          "2026-12-01",
+          "2026-12-02"
         ],
         "automated_claim_days": [
           "2026-11-30",
-          "2026-12-01"
+          "2026-12-01",
+          "2026-12-02"
         ],
         "failed_days": [],
         "verified_on": null,
-        "last_result": "ALREADY_CLAIMED_NO_ACTION"
+        "last_result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED"
       }
     },
     "2": {
       "label": "KIRTAN",
-      "last_known_points": 550,
-      "last_attempt_utc": "2026-11-30T21:39:30Z",
-      "last_result": "ALREADY_CLAIMED_NO_ACTION",
+      "last_known_points": 560,
+      "last_attempt_utc": "2026-12-01T20:53:26Z",
+      "last_result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
       "last_exit_code": 0,
       "claims_enabled": true,
       "claim_started_on": "2026-11-28",
-      "points_updated_utc": "2026-11-30T21:39:42Z",
+      "points_updated_utc": "2026-12-01T20:53:47Z",
       "session_health": "healthy",
       "manual_reauth_required": false,
       "login_required_since": null,
       "consecutive_failures": 0,
-      "last_session_verified_at": "2026-12-01T03:09:42+05:30",
+      "last_session_verified_at": "2026-12-02T02:23:47+05:30",
       "balance_history": [
         {
           "date": "2026-11-28",
@@ -102,6 +113,10 @@
         {
           "date": "2026-12-01",
           "points": 550
+        },
+        {
+          "date": "2026-12-02",
+          "points": 560
         }
       ],
       "points_history": [
@@ -116,6 +131,10 @@
         {
           "date": "2026-12-01",
           "points": 550
+        },
+        {
+          "date": "2026-12-02",
+          "points": 560
         }
       ],
       "session_fingerprint": "6350096a2c352c0c4b990224761133b5801aa9095cac812131318ad798d151ca",
@@ -125,35 +144,38 @@
         "attempt_days": [
           "2026-11-29",
           "2026-11-30",
-          "2026-12-01"
+          "2026-12-01",
+          "2026-12-02"
         ],
         "successful_days": [
           "2026-11-29",
           "2026-11-30",
-          "2026-12-01"
+          "2026-12-01",
+          "2026-12-02"
         ],
         "automated_claim_days": [
           "2026-11-30",
-          "2026-12-01"
+          "2026-12-01",
+          "2026-12-02"
         ],
         "failed_days": [],
         "verified_on": null,
-        "last_result": "ALREADY_CLAIMED_NO_ACTION"
+        "last_result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED"
       }
     },
     "3": {
       "label": "MAYUR",
-      "last_known_points": 130,
-      "last_attempt_utc": "2026-11-30T22:04:52Z",
-      "last_result": "ALREADY_CLAIMED_NO_ACTION",
+      "last_known_points": 140,
+      "last_attempt_utc": "2026-12-01T21:14:09Z",
+      "last_result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
       "last_exit_code": 0,
       "claims_enabled": true,
-      "points_updated_utc": "2026-11-30T22:05:05Z",
+      "points_updated_utc": "2026-12-01T21:14:29Z",
       "session_health": "healthy",
       "manual_reauth_required": false,
       "login_required_since": null,
       "consecutive_failures": 0,
-      "last_session_verified_at": "2026-12-01T03:35:05+05:30",
+      "last_session_verified_at": "2026-12-02T02:44:29+05:30",
       "balance_history": [
         {
           "date": "2026-11-28",
@@ -170,6 +192,10 @@
         {
           "date": "2026-12-01",
           "points": 130
+        },
+        {
+          "date": "2026-12-02",
+          "points": 140
         }
       ],
       "session_fingerprint": "8b626c95eb31fd002c105a0b9de157c2801ceb952fb3fd59af439b3940f16bbc",
@@ -179,21 +205,24 @@
         "attempt_days": [
           "2026-11-29",
           "2026-11-30",
-          "2026-12-01"
+          "2026-12-01",
+          "2026-12-02"
         ],
         "successful_days": [
           "2026-11-29",
           "2026-11-30",
-          "2026-12-01"
+          "2026-12-01",
+          "2026-12-02"
         ],
         "automated_claim_days": [
           "2026-11-29",
           "2026-11-30",
-          "2026-12-01"
+          "2026-12-01",
+          "2026-12-02"
         ],
         "failed_days": [],
         "verified_on": null,
-        "last_result": "ALREADY_CLAIMED_NO_ACTION"
+        "last_result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED"
       },
       "claim_started_on": "2026-11-29",
       "points_history": [
@@ -208,21 +237,25 @@
         {
           "date": "2026-12-01",
           "points": 130
+        },
+        {
+          "date": "2026-12-02",
+          "points": 140
         }
       ]
     },
     "4": {
       "label": "DEV",
-      "last_known_points": 210,
-      "last_attempt_utc": "2026-11-30T22:20:05Z",
-      "last_result": "ALREADY_CLAIMED_NO_ACTION",
+      "last_known_points": 220,
+      "last_attempt_utc": "2026-12-01T21:29:29Z",
+      "last_result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
       "last_exit_code": 0,
       "claims_enabled": true,
       "session_health": "healthy",
       "manual_reauth_required": false,
       "login_required_since": null,
       "consecutive_failures": 0,
-      "last_session_verified_at": "2026-12-01T03:50:15+05:30",
+      "last_session_verified_at": "2026-12-02T02:59:51+05:30",
       "balance_history": [
         {
           "date": "2026-11-28",
@@ -239,9 +272,13 @@
         {
           "date": "2026-12-01",
           "points": 210
+        },
+        {
+          "date": "2026-12-02",
+          "points": 220
         }
       ],
-      "points_updated_utc": "2026-11-30T22:20:15Z",
+      "points_updated_utc": "2026-12-01T21:29:51Z",
       "session_fingerprint": "4e50a7adf65cfa42570bba634b5dddb22064f4d83fa027a526a831a6b15f4132",
       "claim_probation": {
         "session_fingerprint": "4e50a7adf65cfa42570bba634b5dddb22064f4d83fa027a526a831a6b15f4132",
@@ -249,21 +286,24 @@
         "attempt_days": [
           "2026-11-29",
           "2026-11-30",
-          "2026-12-01"
+          "2026-12-01",
+          "2026-12-02"
         ],
         "successful_days": [
           "2026-11-29",
           "2026-11-30",
-          "2026-12-01"
+          "2026-12-01",
+          "2026-12-02"
         ],
         "automated_claim_days": [
           "2026-11-29",
           "2026-11-30",
-          "2026-12-01"
+          "2026-12-01",
+          "2026-12-02"
         ],
         "failed_days": [],
         "verified_on": null,
-        "last_result": "ALREADY_CLAIMED_NO_ACTION"
+        "last_result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED"
       },
       "claim_started_on": "2026-11-29",
       "points_history": [
@@ -278,14 +318,18 @@
         {
           "date": "2026-12-01",
           "points": 210
+        },
+        {
+          "date": "2026-12-02",
+          "points": 220
         }
       ]
     },
     "5": {
       "label": "MAHENDRA",
-      "last_known_points": 120,
-      "last_attempt_utc": "2026-11-30T22:30:15Z",
-      "last_result": "ALREADY_CLAIMED_NO_ACTION",
+      "last_known_points": 130,
+      "last_attempt_utc": "2026-12-01T21:34:51Z",
+      "last_result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
       "last_exit_code": 0,
       "claims_enabled": true,
       "session_health": "healthy",
@@ -298,20 +342,23 @@
         "started_on": "2026-11-30",
         "attempt_days": [
           "2026-11-30",
-          "2026-12-01"
+          "2026-12-01",
+          "2026-12-02"
         ],
         "successful_days": [
           "2026-11-30",
-          "2026-12-01"
+          "2026-12-01",
+          "2026-12-02"
         ],
         "automated_claim_days": [
           "2026-11-30",
-          "2026-12-01"
+          "2026-12-01",
+          "2026-12-02"
         ],
         "failed_days": [],
         "verified_on": null,
         "reset_reason": "session_secret_replaced",
-        "last_result": "ALREADY_CLAIMED_NO_ACTION"
+        "last_result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED"
       },
       "points_history": [
         {
@@ -321,9 +368,13 @@
         {
           "date": "2026-12-01",
           "points": 120
+        },
+        {
+          "date": "2026-12-02",
+          "points": 130
         }
       ],
-      "last_session_verified_at": "2026-12-01T04:00:25+05:30",
+      "last_session_verified_at": "2026-12-02T03:05:08+05:30",
       "balance_history": [
         {
           "date": "2026-11-30",
@@ -332,9 +383,13 @@
         {
           "date": "2026-12-01",
           "points": 120
+        },
+        {
+          "date": "2026-12-02",
+          "points": 130
         }
       ],
-      "points_updated_utc": "2026-11-30T22:30:25Z",
+      "points_updated_utc": "2026-12-01T21:35:08Z",
       "claim_started_on": "2026-11-30"
     },
     "6": {
@@ -461,10 +516,10 @@
       "capacity_status": "UNVERIFIED"
     }
   },
-  "last_manager_run_ist": "2026-12-01T03:09:30.094964+05:30",
+  "last_manager_run_ist": "2026-12-02T02:23:26.031611+05:30",
   "last_mode": "claim",
   "last_run_summary": {
-    "date_ist": "2026-12-01",
+    "date_ist": "2026-12-02",
     "configured_accounts_attempted": 5,
     "pacing_wait_count": 0,
     "claim_result_count": 5,
@@ -486,7 +541,7 @@
     "minimum_required_weekly_rate_points": 143.7,
     "capacity_status": "UNVERIFIED",
     "selected_from_enabled_account": false,
-    "recalculated_on": "2026-12-01",
+    "recalculated_on": "2026-12-02",
     "current_slot_account_id": 2,
     "current_slot_available": false,
     "backup_active": false,
@@ -497,7 +552,7 @@
     "required_accounts": 8,
     "configuration_status": "INCOMPLETE_0_OF_8"
   },
-  "calendar_last_recalculated_on": "2026-12-01",
+  "calendar_last_recalculated_on": "2026-12-02",
   "annual_calendar": [
     {
       "month": "2027-06",
@@ -511,7 +566,7 @@
       "measured_weekly_rate_points": null,
       "required_weekly_rate_points": 143.7,
       "slot_status": "PROBATION_PENDING",
-      "successful_claim_days": 3,
+      "successful_claim_days": 4,
       "probation_complete": false
     },
     {
@@ -526,7 +581,7 @@
       "measured_weekly_rate_points": null,
       "required_weekly_rate_points": 143.7,
       "slot_status": "PROBATION_PENDING",
-      "successful_claim_days": 3,
+      "successful_claim_days": 4,
       "probation_complete": false
     },
     {
@@ -536,12 +591,12 @@
       "target_day": "2027-08-07",
       "window_start": "2027-08-01",
       "window_end": "2027-08-14",
-      "estimated_ready_date": "2027-06-20",
+      "estimated_ready_date": "2027-06-21",
       "planning_rate_points_per_week": 170.0,
       "measured_weekly_rate_points": null,
       "required_weekly_rate_points": 143.7,
       "slot_status": "PROBATION_PENDING",
-      "successful_claim_days": 3,
+      "successful_claim_days": 4,
       "probation_complete": false
     },
     {
@@ -556,7 +611,7 @@
       "measured_weekly_rate_points": null,
       "required_weekly_rate_points": 143.7,
       "slot_status": "PROBATION_PENDING",
-      "successful_claim_days": 3,
+      "successful_claim_days": 4,
       "probation_complete": false
     },
     {
@@ -566,12 +621,12 @@
       "target_day": "2027-10-07",
       "window_start": "2027-10-01",
       "window_end": "2027-10-14",
-      "estimated_ready_date": "2027-06-20",
+      "estimated_ready_date": "2027-06-21",
       "planning_rate_points_per_week": 170.0,
       "measured_weekly_rate_points": null,
       "required_weekly_rate_points": 143.7,
       "slot_status": "PROBATION_PENDING",
-      "successful_claim_days": 2,
+      "successful_claim_days": 3,
       "probation_complete": false
     },
     {
@@ -581,7 +636,7 @@
       "target_day": "2027-11-07",
       "window_start": "2027-11-01",
       "window_end": "2027-11-14",
-      "estimated_ready_date": "2027-06-25",
+      "estimated_ready_date": "2027-06-26",
       "planning_rate_points_per_week": 170.0,
       "measured_weekly_rate_points": null,
       "required_weekly_rate_points": 143.7,
@@ -596,7 +651,7 @@
       "target_day": "2027-12-07",
       "window_start": "2027-12-01",
       "window_end": "2027-12-14",
-      "estimated_ready_date": "2027-06-25",
+      "estimated_ready_date": "2027-06-26",
       "planning_rate_points_per_week": 170.0,
       "measured_weekly_rate_points": null,
       "required_weekly_rate_points": 143.7,
@@ -611,7 +666,7 @@
       "target_day": "2028-01-07",
       "window_start": "2028-01-01",
       "window_end": "2028-01-14",
-      "estimated_ready_date": "2027-06-25",
+      "estimated_ready_date": "2027-06-26",
       "planning_rate_points_per_week": 170.0,
       "measured_weekly_rate_points": null,
       "required_weekly_rate_points": 143.7,
@@ -631,7 +686,7 @@
       "measured_weekly_rate_points": null,
       "required_weekly_rate_points": 143.7,
       "slot_status": "PROBATION_PENDING",
-      "successful_claim_days": 3,
+      "successful_claim_days": 4,
       "probation_complete": false
     },
     {
@@ -646,7 +701,7 @@
       "measured_weekly_rate_points": null,
       "required_weekly_rate_points": 143.7,
       "slot_status": "PROBATION_PENDING",
-      "successful_claim_days": 3,
+      "successful_claim_days": 4,
       "probation_complete": false
     },
     {
@@ -661,7 +716,7 @@
       "measured_weekly_rate_points": null,
       "required_weekly_rate_points": 143.7,
       "slot_status": "PROBATION_PENDING",
-      "successful_claim_days": 3,
+      "successful_claim_days": 4,
       "probation_complete": false
     },
     {
@@ -676,7 +731,7 @@
       "measured_weekly_rate_points": null,
       "required_weekly_rate_points": 143.7,
       "slot_status": "PROBATION_PENDING",
-      "successful_claim_days": 3,
+      "successful_claim_days": 4,
       "probation_complete": false
     }
   ]
