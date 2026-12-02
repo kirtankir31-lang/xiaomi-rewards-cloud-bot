@@ -376,6 +376,17 @@ def minimum_weekly_rate_for_rotation(target_points: int, rotation_size: int) -> 
     return round(max(0, int(target_points)) * 7.0 / cycle_days, 1)
 
 
+def minimum_weekly_rate_for_account_cycle(
+    target_points: int, target_day: date, rotation_size: int
+) -> float:
+    """Exact per-account refill rate for its scheduled target-day anniversary."""
+    next_target_day = add_months(target_day, max(1, int(rotation_size)))
+    cycle_days = (next_target_day - target_day).days
+    if cycle_days <= 0:
+        return minimum_weekly_rate_for_rotation(target_points, rotation_size)
+    return round(max(0, int(target_points)) * 7.0 / cycle_days, 1)
+
+
 def required_weekly_rate_for_window(
     current_points: int | None,
     target_points: int,
@@ -434,8 +445,13 @@ def account_is_calendar_ready(
         return True
     measured_rate = estimate_account_weekly_rate(account, today)
     rotation_size = len(state.get("account_schedule", {})) or len(ROTATION_ACCOUNT_IDS)
-    required_rate = minimum_weekly_rate_for_rotation(target_points, rotation_size)
-    return measured_rate is not None and measured_rate >= math.ceil(required_rate)
+    plan = state.get("account_schedule", {}).get(str(account_id), {})
+    target_day = _state_date(plan.get("target_ready_date"))
+    required_rate = (
+        minimum_weekly_rate_for_account_cycle(target_points, target_day, rotation_size)
+        if target_day else minimum_weekly_rate_for_rotation(target_points, rotation_size)
+    )
+    return measured_rate is not None and measured_rate >= required_rate
 
 
 def account_can_fill_monthly_slot(
