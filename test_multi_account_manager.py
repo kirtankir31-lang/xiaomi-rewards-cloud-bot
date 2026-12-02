@@ -652,7 +652,7 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertEqual(calendar[0]["window_start"], "2027-06-01")
         self.assertEqual(calendar[0]["window_end"], "2027-06-14")
         self.assertIsNotNone(calendar[0]["first_cycle_required_weekly_rate_points"])
-        self.assertEqual(calendar[6]["label"], "VIMAL")
+        self.assertEqual(next(entry["label"] for entry in calendar if entry["account_id"] == 7), "VIMAL")
         self.assertEqual(schedule["2"]["target_ready_month"], "2027-06")
 
     def test_login_required_quarantines_account_until_successful_diagnostic(self):
