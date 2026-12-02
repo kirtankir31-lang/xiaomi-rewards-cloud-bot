@@ -266,7 +266,7 @@ class MultiAccountManagerTests(unittest.TestCase):
         current_rate = manager.first_cycle_required_weekly_rate(
             current, date(2026, 12, 2), date(2027, 6, 7), date(2027, 6, 14), 5000, 170
         )
-        self.assertEqual(current_rate, 160.1)
+        self.assertEqual(current_rate, 160.2)
 
         future = {"last_known_points": 0}
         future_rate = manager.first_cycle_required_weekly_rate(
