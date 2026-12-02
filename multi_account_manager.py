@@ -480,6 +480,7 @@ def calculate_activation_date(
     required_days = int((remaining * 7 + safe_rate - 1) // safe_rate)
     return target_date - timedelta(days=required_days)
 
+
 def first_cycle_required_weekly_rate(
     account_state: dict[str, Any], today: date, target_day: date, window_end: date,
     target_points: int, planning_rate: float,
