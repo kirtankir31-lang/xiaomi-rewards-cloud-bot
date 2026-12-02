@@ -34,8 +34,13 @@ jobs:
     runs-on: ubuntu-22.04
     timeout-minutes: 300
     steps:
-      - name: Check out repository
+      - name: Check out the current branch tip
         uses: actions/checkout@v4
+        with:
+          # Scheduled runs can wait in the concurrency queue with an old immutable GITHUB_SHA.
+          # Resolve the branch tip only when this serialized job actually starts.
+          ref: ${{ github.ref_name }}
+          fetch-depth: 0
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -67,27 +72,28 @@ jobs:
 
           # Account 1 PANAK: new key preferred, legacy Account 1 keys retained as fallback.
           MI_STORAGE_STATE_ACCOUNT1_B64: ${{ secrets.MI_STORAGE_STATE_PANAK_B64 || secrets.MI_STORAGE_STATE_B64 }}
-          ENABLE_DAILY_CLAIM_ACCOUNT1: ${{ vars.ENABLE_DAILY_CLAIM_PANAK || vars.ENABLE_DAILY_CLAIM }}
+          ENABLE_DAILY_CLAIM_ACCOUNT1: ${{ vars.ENABLE_DAILY_CLAIM_PANAK || vars.ENABLE_DAILY_CLAIM || 'true' }}
           # Account 2 KIRTAN: new key preferred, legacy Account 2 keys retained as fallback.
           MI_STORAGE_STATE_ACCOUNT2_B64: ${{ secrets.MI_STORAGE_STATE_KIRTAN_B64 || secrets.MI_STORAGE_STATE_ACCOUNT2_B64 }}
-          ENABLE_DAILY_CLAIM_ACCOUNT2: ${{ vars.ENABLE_DAILY_CLAIM_KIRTAN || vars.ENABLE_DAILY_CLAIM_ACCOUNT2 }}
+          ENABLE_DAILY_CLAIM_ACCOUNT2: ${{ vars.ENABLE_DAILY_CLAIM_KIRTAN || vars.ENABLE_DAILY_CLAIM_ACCOUNT2 || 'true' }}
           # MAYUR remains Account 3; the numeric ID and existing keys are unchanged.
           MI_STORAGE_STATE_ACCOUNT3_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT3_B64 }}
-          ENABLE_DAILY_CLAIM_ACCOUNT3: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT3 }}
+          ENABLE_DAILY_CLAIM_ACCOUNT3: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT3 || 'true' }}
           # DEV is Account 4; retain the existing Account 4 secret and variable names.
           MI_STORAGE_STATE_ACCOUNT4_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT4_B64 }}
-          ENABLE_DAILY_CLAIM_ACCOUNT4: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT4 }}
+          ENABLE_DAILY_CLAIM_ACCOUNT4: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT4 || 'true' }}
           # MAHENDRA is Account 5; keep the existing numbered secret and variable names stable.
           MI_STORAGE_STATE_ACCOUNT5_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT5_B64 }}
-          ENABLE_DAILY_CLAIM_ACCOUNT5: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT5 }}
+          ENABLE_DAILY_CLAIM_ACCOUNT5: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT5 || 'true' }}
           MI_STORAGE_STATE_ACCOUNT6_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT6_B64 }}
-          ENABLE_DAILY_CLAIM_ACCOUNT6: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT6 }}
+          ENABLE_DAILY_CLAIM_ACCOUNT6: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT6 || 'false' }}
+          # VIMAL is the seventh core account; keep it read-only until its own diagnostic passes.
           MI_STORAGE_STATE_ACCOUNT7_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT7_B64 }}
-          ENABLE_DAILY_CLAIM_ACCOUNT7: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT7 }}
+          ENABLE_DAILY_CLAIM_ACCOUNT7: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT7 || 'false' }}
           MI_STORAGE_STATE_ACCOUNT8_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT8_B64 }}
-          ENABLE_DAILY_CLAIM_ACCOUNT8: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT8 }}
+          ENABLE_DAILY_CLAIM_ACCOUNT8: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT8 || 'false' }}
           MI_STORAGE_STATE_ACCOUNT9_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT9_B64 }}
-          ENABLE_DAILY_CLAIM_ACCOUNT9: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT9 }}
+          ENABLE_DAILY_CLAIM_ACCOUNT9: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT9 || 'false' }}
           # Keep unset/false unless Xiaomi authorizes the ninth ID.
           XIAOMI_ACCOUNT9_AUTHORIZED: ${{ vars.XIAOMI_ACCOUNT9_AUTHORIZED }}
         run: python multi_account_manager.py
@@ -111,5 +117,9 @@ jobs:
             echo "No manager-state changes to commit."
           else
             git commit -m "Update Xiaomi multi-account manager state"
+            # Fetch/rebase against the live branch tip so external changes do not get overwritten.
+            # Conflicts fail safely rather than discarding a concurrent state update.
+            git fetch --no-tags origin "${GITHUB_REF_NAME}"
+            git rebase "origin/${GITHUB_REF_NAME}"
             git push origin "HEAD:${GITHUB_REF_NAME}"
           fi
