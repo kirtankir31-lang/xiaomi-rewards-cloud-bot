@@ -1381,7 +1381,7 @@ def monthly_setup_reminder(state: dict[str, Any], today: date) -> tuple[int, str
         f"Target: 5,000 points by {target_date.isoformat()}, with the readiness window "
         f"{target_month.strftime('%B %Y')} days 1-14. "
         f"When a session secret is first added, it stays read-only until ENABLE_DAILY_CLAIM_ACCOUNT{next_id} is explicitly true. "
-        "The manager checks seven successful claim-days across at least seven elapsed days and requires at least one bot-confirmed click. "
+        "The daily claim probation checks seven successful claim-days across at least seven elapsed days and requires at least one bot-confirmed click. "
         "These days need not be consecutive and do not prove Xiaomi's seven-day streak bonus. "
         "A measured earning rate requires 28 elapsed days of this account's own balance history. "
         "After verification it uses this account's measured earning rate to rank monthly slots; daily claims continue. "
