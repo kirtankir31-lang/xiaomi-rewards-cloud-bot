@@ -1581,7 +1581,25 @@ def format_manager_telegram_summary(
                 if account_is_calendar_ready(account_id, state, today, target_points):
                     lines.append(f"   Monthly slot: {slot_label} — verified")
                 else:
-                    lines.append(f"   Provisional monthly slot: {slot_label} — claim trial pending")
+                    calendar_entry = next((
+                        item for item in state.get("annual_calendar", [])
+                        if int(item.get("account_id", -1)) == account_id and item.get("month") == str(slot)
+                    ), None)
+                    reason_labels = {
+                        "SETUP_PENDING": "session setup pending",
+                        "LOGIN_REQUIRED": "manual session recovery pending",
+                        "CLAIMS_PAUSED": "claims paused",
+                        "PROBATION_PENDING": "active-claim verification pending",
+                        "RATE_PENDING": "28-day earning-rate measurement pending",
+                        "BELOW_BREAK_EVEN": "below steady-state break-even pace",
+                        "FIRST_CYCLE_PACE_SHORT": "below first-cycle deadline pace",
+                        "LATE": "not projected ready by day 14",
+                    }
+                    reason = reason_labels.get(
+                        calendar_entry.get("slot_status") if calendar_entry else None,
+                        "verification or earning-rate measurement pending",
+                    )
+                    lines.append(f"   Provisional monthly slot: {slot_label} — {reason}")
             except ValueError:
                 pass
 
@@ -1626,11 +1644,20 @@ def format_manager_telegram_summary(
 
     ready_count = int(next_month_plan.get("healthy_assigned_accounts", 0))
     required_count = int(next_month_plan.get("required_accounts", len(ROTATION_ACCOUNT_IDS)))
-    lines.append(f"Core accounts ready: {ready_count} of {required_count}")
+    lines.append(f"Core accounts verified for monthly rotation: {ready_count} of {required_count}")
     required_rate = math.ceil(
         minimum_weekly_rate_for_rotation(target_points, len(ROTATION_ACCOUNT_IDS))
     )
-    lines.append(f"Required earning pace: about {required_rate} points per week per account")
+    lines.append(f"Steady-state break-even pace: about {required_rate} net points per week per account")
+    if state.get("annual_calendar"):
+        first_slot = state["annual_calendar"][0]
+        first_rate = first_slot.get("required_weekly_rate_points")
+        if isinstance(first_rate, (int, float)) and first_rate > 0:
+            lines.append(
+                f"First-cycle deadline pace: {first_slot.get('label', 'next account')} needs about "
+                f"{math.ceil(first_rate)} net points/week from {format_short_date(first_slot.get('pace_start_date'))} "
+                f"through {format_short_date(first_slot.get('window_end'))}."
+            )
 
     measured_rates = [
         schedule.get(str(account_id), {}).get("measured_weekly_rate_points")
@@ -1653,6 +1680,7 @@ def format_manager_telegram_summary(
             "CLAIMS_PAUSED": "claims paused",
             "RATE_PENDING": "measuring rate",
             "BELOW_BREAK_EVEN": "below required pace",
+            "FIRST_CYCLE_PACE_SHORT": "first-cycle pace short",
             "LATE": "not ready by 14th",
         }
         for entry in annual_calendar:
@@ -1733,7 +1761,10 @@ def main() -> int:
             f"-> aim {plan['target_ready_date']} "
             f"(window {plan['target_window_start']} to {plan['target_window_end']})"
         )
-    print("Monthly rotation: KIRTAN -> PANAK -> MAYUR -> DEV -> Accounts 5-8 (eight slots).")
+    rotation_text = " -> ".join(
+        f"{account_display_name(account_id)} (A{account_id})" for account_id in ROTATION_ACCOUNT_IDS
+    )
+    print(f"Monthly rotation: {rotation_text} (eight core slots).")
     print("Account 9 is standby failover only and stays read-only unless Xiaomi permission is confirmed and a core slot fails.")
     print("Claims are delayed before each account's calculated start; once started, daily attempts continue.")
     print("Reaching 5,000 does not stop future daily attempts.")
