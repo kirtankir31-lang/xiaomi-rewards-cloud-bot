@@ -228,7 +228,7 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertNotIn("calculated claim start", message)
         self.assertIn("daily claim probation", message)
         self.assertIn("seven successful", message)
-        self.assertIn("explicitly false", message)
+        self.assertIn("explicitly true", message)
         self.assertIn("replacement session restarts", message)
 
     def test_reminder_moves_to_next_scheduled_account_when_secret_exists(self):
