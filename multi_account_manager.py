@@ -524,13 +524,15 @@ def refresh_pacing_schedule(
         if str(key).isdigit() and isinstance(value, dict) and value.get("target_ready_date")
     ]
     rotation_size = max(1, len(assigned_ids))
-    required_rate = minimum_weekly_rate_for_rotation(target_points, rotation_size)
     for account_id in assigned_ids:
         key = str(account_id)
         account_state = accounts.setdefault(key, {})
         account_state["label"] = account_display_name(account_id)
         plan = schedule[key]
         target_date = date.fromisoformat(plan["target_ready_date"])
+        required_rate = minimum_weekly_rate_for_account_cycle(
+            target_points, target_date, rotation_size
+        )
         pace, pace_source = account_planning_rate(
             state, account_id, today, fallback_points_per_week
         )
@@ -554,7 +556,7 @@ def refresh_pacing_schedule(
         plan["minimum_required_weekly_rate_points"] = required_rate
         if measured_rate is None:
             plan["capacity_status"] = "UNVERIFIED"
-        elif measured_rate >= math.ceil(required_rate):
+        elif measured_rate >= required_rate:
             plan["capacity_status"] = "MEASURED_PASS"
         else:
             plan["capacity_status"] = "BELOW_BREAK_EVEN"
