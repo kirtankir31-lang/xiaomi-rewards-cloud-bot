@@ -376,6 +376,23 @@ def minimum_weekly_rate_for_rotation(target_points: int, rotation_size: int) -> 
     return round(max(0, int(target_points)) * 7.0 / cycle_days, 1)
 
 
+def required_weekly_rate_for_window(
+    current_points: int | None,
+    target_points: int,
+    start_date: date,
+    window_end: date,
+) -> float | None:
+    """Net points/week needed through the inclusive deadline."""
+    balance = max(0, int(current_points or 0))
+    remaining = max(0, int(target_points) - balance)
+    if remaining == 0:
+        return 0.0
+    available_days = (window_end - start_date).days + 1
+    if available_days <= 0:
+        return None
+    return round(remaining * 7.0 / available_days, 1)
+
+
 def account_requires_manual_reauth(state: dict[str, Any], account_id: int) -> bool:
     account_state = state.get("accounts", {}).get(str(account_id), {})
     return bool(
@@ -418,7 +435,7 @@ def account_is_calendar_ready(
     measured_rate = estimate_account_weekly_rate(account, today)
     rotation_size = len(state.get("account_schedule", {})) or len(ROTATION_ACCOUNT_IDS)
     required_rate = minimum_weekly_rate_for_rotation(target_points, rotation_size)
-    return measured_rate is not None and measured_rate >= required_rate
+    return measured_rate is not None and measured_rate >= math.ceil(required_rate)
 
 
 def account_can_fill_monthly_slot(
@@ -521,7 +538,7 @@ def refresh_pacing_schedule(
         plan["minimum_required_weekly_rate_points"] = required_rate
         if measured_rate is None:
             plan["capacity_status"] = "UNVERIFIED"
-        elif measured_rate >= required_rate:
+        elif measured_rate >= math.ceil(required_rate):
             plan["capacity_status"] = "MEASURED_PASS"
         else:
             plan["capacity_status"] = "BELOW_BREAK_EVEN"
@@ -649,6 +666,10 @@ def observe_balance_change(
         }
         account_state["balance_decrease_pending"] = event
         account_state["last_balance_decrease"] = event
+        # A lower balance starts a new earning epoch (typically after redemption).
+        # Do not calculate refill pace across the previous 5,000+ balance.
+        account_state["points_history"] = [{"date": observed_at[:10], "points": current}]
+        account_state["points_history_reset_on"] = observed_at[:10]
         if account_state.get("ready_cycle_open"):
             account_state["spend_seen_since_ready"] = True
         events["balance_decrease"] = event
@@ -985,8 +1006,16 @@ def _estimated_ready_date(
         (max(0, target_points - balance) * 7 + max(pace, 1.0) - 1)
         // max(pace, 1.0)
     )
+    # Deferred accounts cannot earn before their planned activation date.
+    # Once claims start, they continue daily and are not re-paused.
+    if account_state.get("claim_started_on"):
+        earning_start = today
+    else:
+        plan = state.get("account_schedule", {}).get(str(account_id), {})
+        planned_start = _state_date(plan.get("planned_activation_date"))
+        earning_start = max(today, planned_start) if planned_start else today
     measured = estimate_account_weekly_rate(account_state, today)
-    return today + timedelta(days=days), pace, source, measured
+    return earning_start + timedelta(days=days), pace, source, measured
 
 
 def update_dynamic_monthly_calendar(
