@@ -41,7 +41,7 @@ CORE_ACCOUNT_IDS = (2, 1, 3, 4, 5, 6, 7, 8)
 BACKUP_ACCOUNT_ID = 9
 ACCOUNT_IDS = CORE_ACCOUNT_IDS + (BACKUP_ACCOUNT_ID,)
 ROTATION_ACCOUNT_IDS = CORE_ACCOUNT_IDS
-ACCOUNT_DISPLAY_NAMES = {2: "KIRTAN", 1: "PANAK", 3: "MAYUR", 4: "DEV", 5: "MAHENDRA", 6: "HIRAL"}
+ACCOUNT_DISPLAY_NAMES = {2: "KIRTAN", 1: "PANAK", 3: "MAYUR", 4: "DEV", 5: "MAHENDRA", 6: "HIRAL", 7: "VIMAL"}
 
 
 def account_display_name(account_id: int, prefix: str = "Account") -> str:
@@ -101,8 +101,8 @@ def account_configuration(account_id: int) -> tuple[str, bool]:
     secret_name = f"MI_STORAGE_STATE_ACCOUNT{account_id}_B64"
     enabled_name = f"ENABLE_DAILY_CLAIM_ACCOUNT{account_id}"
     storage_state_b64 = os.getenv(secret_name, "").strip()
-    # A saved session starts active claim probation unless explicitly paused.
-    enabled = env_bool(enabled_name, bool(storage_state_b64))
+    # Fail closed: new sessions remain read-only until explicitly enabled.
+    enabled = env_bool(enabled_name, False)
     return storage_state_b64, enabled
 
 
@@ -151,7 +151,7 @@ AUTOMATED_CLAIM_RESULTS = {
     "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
     "DAILY_CLAIM_UI_CONFIRMED",
 }
-MIN_PACE_OBSERVATION_DAYS = 7
+MIN_PACE_OBSERVATION_DAYS = 28
 TARGET_AIM_DAY = 7
 TARGET_WINDOW_DAYS = 14
 ROTATION_ANCHOR_MONTH = date(2027, 6, 1)
@@ -366,7 +366,7 @@ def account_planning_rate(
                 observed_rates.append(rate)
     if observed_rates:
         return round(float(statistics.median(observed_rates)), 1), "median of core-account histories"
-    return float(fallback_points_per_week), f"planning fallback until seven-day earning data exists ({fallback_points_per_week}/week)"
+    return float(fallback_points_per_week), f"planning fallback until 28-day earning history exists ({fallback_points_per_week}/week)"
 
 
 def minimum_weekly_rate_for_rotation(target_points: int, rotation_size: int) -> float:
