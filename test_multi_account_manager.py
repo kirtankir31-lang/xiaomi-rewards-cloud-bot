@@ -74,16 +74,20 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertEqual(manager.account_display_name(6, prefix="Xiaomi Account"), "HIRAL")
         self.assertEqual(manager.account_display_name(7), "VIMAL")
         self.assertEqual(manager.account_display_name(7, prefix="Xiaomi Account"), "VIMAL")
+        self.assertEqual(manager.account_display_name(8), "VIKAS")
+        self.assertEqual(manager.account_display_name(8, prefix="Xiaomi Account"), "VIKAS")
+        self.assertEqual(manager.account_display_name(6), "HIRAL")
 
     def test_refresh_pacing_schedule_updates_saved_account3_label(self):
         today = date(2026, 11, 28)
-        state = {"accounts": {"3": {"label": "Account 3", "last_known_points": 100}, "5": {"label": "Account 5", "last_known_points": None}}}
+        state = {"accounts": {"3": {"label": "Account 3", "last_known_points": 100}, "5": {"label": "Account 5", "last_known_points": None}, "8": {"label": "Account 8", "last_known_points": None}}}
         schedule = manager.initialize_account_schedule(state, today)
         manager.refresh_pacing_schedule(state, schedule, today, 5000, 170)
         self.assertEqual(state["accounts"]["3"]["label"], "MAYUR")
         self.assertEqual(state["accounts"]["4"]["label"], "DEV")
         self.assertEqual(state["accounts"]["5"]["label"], "MAHENDRA")
         self.assertEqual(state["accounts"]["6"]["label"], "HIRAL")
+        self.assertEqual(state["accounts"]["8"]["label"], "VIKAS")
 
     def test_vimal_is_account7_and_keeps_its_december_2027_core_slot(self):
         state = {}
@@ -834,7 +838,7 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertIn("Today's check-in is already complete", message)
         self.assertIn("MAYUR (A3)", message)
         self.assertIn("claims are disabled", message)
-        self.assertIn("Setup pending: DEV (A4), MAHENDRA (A5), HIRAL (A6), VIMAL (A7), A8 (5 accounts)", message)
+        self.assertIn("Setup pending: DEV (A4), MAHENDRA (A5), HIRAL (A6), VIMAL (A7), VIKAS (A8) (5 accounts)", message)
         self.assertIn("Account 9: Locked", message)
         self.assertIn("Next account: PANAK (A1) — July 2027", message)
         self.assertIn("Core accounts verified for monthly rotation: 2 of 8", message)
@@ -894,7 +898,7 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertIn("Today's check-in is already complete", message)
         self.assertIn("MAYUR (A3) — 100 points", message)
         self.assertIn("Balance monitoring only — claims are disabled", message)
-        self.assertIn("Setup pending: DEV (A4), MAHENDRA (A5), HIRAL (A6), VIMAL (A7), A8 (5 accounts)", message)
+        self.assertIn("Setup pending: DEV (A4), MAHENDRA (A5), HIRAL (A6), VIMAL (A7), VIKAS (A8) (5 accounts)", message)
         self.assertIn("Account 9: Locked", message)
         self.assertIn("Next account: PANAK (A1) — July 2027", message)
         self.assertIn("Core accounts verified for monthly rotation: 2 of 8", message)
