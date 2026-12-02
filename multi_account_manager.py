@@ -1228,6 +1228,40 @@ def update_dynamic_monthly_calendar(
             planning_pace = fallback_points_per_week
 
         window_end = month + timedelta(days=TARGET_WINDOW_DAYS - 1)
+        if month_offset < len(order):
+            # First-cycle pace is based on the current balance and actual time
+            # remaining after the account is scheduled to begin claiming.
+            if account_state.get("claim_started_on"):
+                pace_start_date = today
+            else:
+                planned_activation = calculate_activation_date(
+                    date(month.year, month.month, TARGET_AIM_DAY),
+                    balance, target_points, planning_pace,
+                )
+                pace_start_date = max(today, planned_activation)
+            remaining = max(0, target_points - balance)
+            days_to_target = math.ceil(remaining * 7 / max(planning_pace, 1.0))
+            estimated_date = pace_start_date + timedelta(days=days_to_target)
+            slot_required_rate = required_weekly_rate_for_window(
+                balance, target_points, pace_start_date, window_end,
+            )
+        else:
+            # Recurring turns begin at the previous turn date and have the
+            # exact calendar-day interval until this account returns.
+            previous_slot = add_months(month, -len(order))
+            previous_target_day = date(previous_slot.year, previous_slot.month, TARGET_AIM_DAY)
+            current_target_day = date(month.year, month.month, TARGET_AIM_DAY)
+            cycle_days = (current_target_day - previous_target_day).days
+            pace_start_date = previous_target_day
+            slot_required_rate = (
+                round(target_points * 7.0 / cycle_days, 1) if cycle_days > 0 else None
+            )
+            if measured_rate is not None:
+                days_to_target = math.ceil(target_points * 7 / max(measured_rate, 1.0))
+                estimated_date = previous_target_day + timedelta(days=days_to_target)
+            else:
+                estimated_date = None
+
         if not storage:
             status = "SETUP_PENDING"
         elif account_requires_manual_reauth(state, account_id):
@@ -1236,9 +1270,13 @@ def update_dynamic_monthly_calendar(
             status = "CLAIMS_PAUSED"
         elif not probation["complete"]:
             status = "PROBATION_PENDING"
-        elif measured_rate is None and balance < target_points:
+        elif month_offset < len(order) and balance >= target_points:
+            status = "ON_TRACK"
+        elif measured_rate is None:
             status = "RATE_PENDING"
-        elif measured_rate is not None and measured_rate < required_rate:
+        elif slot_required_rate is None or measured_rate < slot_required_rate:
+            status = "FIRST_CYCLE_PACE_SHORT" if month_offset < len(order) else "LATE"
+        elif measured_rate < math.ceil(required_rate):
             status = "BELOW_BREAK_EVEN"
         elif estimated_date is not None and estimated_date > window_end:
             status = "LATE"
@@ -1252,10 +1290,12 @@ def update_dynamic_monthly_calendar(
             "target_day": date(month.year, month.month, TARGET_AIM_DAY).isoformat(),
             "window_start": month.isoformat(),
             "window_end": window_end.isoformat(),
+            "pace_start_date": pace_start_date.isoformat(),
             "estimated_ready_date": estimated_date.isoformat() if estimated_date else None,
             "planning_rate_points_per_week": planning_pace,
             "measured_weekly_rate_points": measured_rate,
-            "required_weekly_rate_points": required_rate,
+            "required_weekly_rate_points": slot_required_rate,
+            "steady_state_required_weekly_rate_points": round(required_rate, 1),
             "slot_status": status,
             "successful_claim_days": probation["successful_days"],
             "probation_complete": probation["complete"],
