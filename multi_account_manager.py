@@ -1551,15 +1551,6 @@ def format_manager_telegram_summary(
         points_text = f"{int(points):,} points" if points is not None else "Balance unavailable"
         status = friendly_account_status(record, account_state)
         probation = account_claim_probation_progress(state, account_id, today)
-        if probation["started_on"] is not None:
-            lines.append(
-                f"   Active-claim trial: {probation['successful_days']}/7 successful days; "
-                f"{probation['elapsed_days']}/7 elapsed days"
-            )
-            if probation["automated_claim_days"]:
-                lines.append("   Bot-driven claim confirmed")
-            if not probation["complete"]:
-                lines.append("   Monthly assignment remains provisional")
 
         result_name = str(record.get("result", "UNKNOWN"))
         if account_requires_manual_reauth({"accounts": {str(account_id): account_state}}, account_id) or is_failure_record(record):
@@ -1571,6 +1562,15 @@ def format_manager_telegram_summary(
 
         lines.append(f"{icon} {label} (A{account_id}) — {points_text}")
         lines.append(f"   {status}")
+        if probation["started_on"] is not None:
+            lines.append(
+                f"   Active-claim verification: {probation['successful_days']}/7 successful claim-days; "
+                f"{probation['elapsed_days']} elapsed days since trial start"
+            )
+            if probation["automated_claim_days"]:
+                lines.append("   At least one bot-driven claim click confirmed")
+            if not probation["complete"]:
+                lines.append("   Monthly assignment remains provisional")
 
         if account_state.get("ready_cycle_open") and points is not None:
             lines.append(f"   5,000-point target reached")
