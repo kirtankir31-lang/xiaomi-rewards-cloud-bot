@@ -9,8 +9,8 @@ Eight core accounts form the monthly rotation. Account 9 is a standby failover, 
 3. **MAYUR** — Account 3
 4. **DEV** — Account 4
 5. **MAHENDRA** — Account 5
-6. Account 6
-7. Account 7
+6. **HIRAL** — Account 6
+7. **VIMAL** — Account 7
 8. Account 8
 Account 9 is checked after the core accounts only as a read-only standby. It can claim only when a core monthly slot is unavailable and all three conditions are met: Xiaomi explicitly authorizes the ninth ID, `MI_STORAGE_STATE_ACCOUNT9_B64` exists, and `ENABLE_DAILY_CLAIM_ACCOUNT9=true`.
 
@@ -29,14 +29,14 @@ Open **Settings > Secrets and variables > Actions** in the private repository.
 | MAYUR (3) | `MI_STORAGE_STATE_ACCOUNT3_B64` | `ENABLE_DAILY_CLAIM_ACCOUNT3` |
 | DEV (4) | `MI_STORAGE_STATE_ACCOUNT4_B64` | `ENABLE_DAILY_CLAIM_ACCOUNT4` |
 | MAHENDRA (5) | `MI_STORAGE_STATE_ACCOUNT5_B64` | `ENABLE_DAILY_CLAIM_ACCOUNT5` |
-| Account 6 | `MI_STORAGE_STATE_ACCOUNT6_B64` | `ENABLE_DAILY_CLAIM_ACCOUNT6` |
-| Account 7 | `MI_STORAGE_STATE_ACCOUNT7_B64` | `ENABLE_DAILY_CLAIM_ACCOUNT7` |
+| HIRAL (6) | `MI_STORAGE_STATE_ACCOUNT6_B64` | `ENABLE_DAILY_CLAIM_ACCOUNT6` |
+| VIMAL (7) | `MI_STORAGE_STATE_ACCOUNT7_B64` | `ENABLE_DAILY_CLAIM_ACCOUNT7` |
 | Account 8 | `MI_STORAGE_STATE_ACCOUNT8_B64` | `ENABLE_DAILY_CLAIM_ACCOUNT8` |
 | Account 9 | `MI_STORAGE_STATE_ACCOUNT9_B64` | `ENABLE_DAILY_CLAIM_ACCOUNT9` |
 
 **Do not rename or delete PANAK/KIRTAN's existing secrets or variables.** The workflow prefers the newer names and keeps the old names as fallbacks. Existing session data is passed to `claim.py` only for the account currently being processed; other accounts' session values are stripped from that child process.
 
-The manager also requires `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`. It uses the repository's existing `CLAIM_BUTTON_SELECTOR` value. Keep each account's enable variable unset or false until its own session has passed a diagnostic check.
+The manager also requires `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`. It uses the repository's existing `CLAIM_BUTTON_SELECTOR` value. The Python manager defaults every account to read-only when its enable switch is unset. The workflow explicitly preserves claims for the five already-running accounts (A1-A5), while new core accounts A6-A8 default to claims disabled until their switches are explicitly set to `true` after a successful diagnostic.
 
 ### Ninth-ID permission safety
 
@@ -53,8 +53,8 @@ The eight-core base calendar is anchored as follows; later assignments can be dy
 | August 2027 | MAYUR (3) | 7 August | 1-14 August |
 | September 2027 | DEV (4) | 7 September | 1-14 September |
 | October 2027 | MAHENDRA (5) | 7 October | 1-14 October |
-| November 2027 | Account 6 | 7 November | 1-14 November |
-| December 2027 | Account 7 | 7 December | 1-14 December |
+| November 2027 | HIRAL (6) | 7 November | 1-14 November |
+| December 2027 | VIMAL (7) | 7 December | 1-14 December |
 | January 2028 | Account 8 | 7 January | 1-14 January |
 | February 2028 onward | Return to KIRTAN (8-month cycle) | 7th | 1-14 each month |
 
@@ -68,8 +68,10 @@ The calculation is based on each account's actual recent balance history wheneve
 
 Once an account's first successful claim is recorded, its daily claims are not paused again for pacing. Reaching 5,000 does not stop claims. The manager never redeems points; it can only observe the balance reported by Xiaomi. If points are spent, the next observations and calculated pace must reflect the lower balance.
 
-The eight-account mathematical break-even is approximately **144 net points per week per account** from zero, assuming the account gets about eight months to rebuild 5,000. The manager must measure at least that rate from the account's own 14+ day history before it labels the measured pace a pass. A fallback rate or another account's median is only a planning estimate, not proof. All eight core sessions must also be configured, enabled and healthy. The 5,000-point aim date is a forecast, not an unconditional guarantee: Xiaomi reward amounts, streak credits, annual earning/holding limits, point expiry, account eligibility, failed logins, missed attempts, and manual redemptions can change the result. Confirm that the current Xiaomi terms apply to Daily Fire points before relying on a ten-year target.
+The eight-account steady-state break-even is approximately **144 net points per week per account** from zero, assuming each account is redeemed near its 7th-day target and has about eight months to rebuild 5,000. This is the recurring-cycle threshold, not the first-cycle requirement. The manager now reports a separate first-cycle pace for each account, based on its current balance, remaining time to the 14th, and planned activation date. It must measure at least the recurring break-even rate from that account's own history spanning at least 14 elapsed days before it labels the recurring capacity a pass. A fallback rate or another account's median is only a planning estimate, not proof. All eight core sessions must also be configured, enabled and healthy. The 5,000-point aim date is a forecast, not an unconditional guarantee.
 
+
+**Important Xiaomi policy ambiguity — do not treat the 8-account calendar as guaranteed capacity yet.** Xiaomi India's [Rewards Club Terms](https://www.mi.com/in/support/terms/mi-points/) state both a maximum accumulation of 5,000 Mi Points during a calendar year and a maximum account balance of 5,000. Its [Rewards Club FAQ](https://www.mi.com/in/support/guidance/xiaomi-rewards-faqs/) describes the 5,000 limit as a balance threshold, saying further points are not credited until existing points are redeemed. These descriptions do not clearly establish whether redemption resets only the balance cap or also permits more than 5,000 points to be accumulated per account per calendar year, nor whether Daily Fire rewards are governed identically. The current 8-account/144-points-per-week model assumes the balance cap is reusable after redemption. If a separate 5,000-per-calendar-year earning cap applies to Daily Fire, the eight-month repeat cycle may not be sustainable. Obtain Xiaomi's written clarification before treating twelve monthly 5,000-point redemptions as assured; do not bypass the separate Account 9 authorization gate or create more accounts to work around an unclear limit.
 
 ## Balance watch, redemption detection, and dynamic next-month choice
 
@@ -79,7 +81,7 @@ When a balance first reaches **5,000 or more**, the manager records a new ready 
 
 The manager compares each new observed balance with the previous saved balance. A downward change is recorded with the previous balance, new balance, and difference. This is a **possible redemption or Xiaomi adjustment**; the bot cannot prove the reason for a decrease. If the balance falls below 5,000, the ready cycle closes and the account is eligible to build toward a future target again. If the owner redeems only part of the balance and it remains at or above 5,000, the account remains ready and the partial decrease is still recorded.
 
-After each balance refresh, the manager recalculates the next month's account assignment. It keeps the current month's account fixed, then ranks other healthy core accounts with both a session and an enabled claim switch by their estimated date to 5,000, using that account's 35-day net earning history when at least 14 days of observations exist and the fallback rate otherwise. The earliest projected account is selected for the next month; the remaining accounts are rotated after it. The assignment is saved and preserved during subsequent initialisation rather than being reset to the original fixed order each morning. Accounts returning `LOGIN_REQUIRED` are excluded until a fresh session passes diagnostic mode. If the current slot's account is unavailable, the manager can promote Account 9 as a replacement only when Xiaomi authorises the ninth ID and the backup session and enable switch are configured. Otherwise, it chooses a different healthy core account if one exists and reports an incomplete rotation. A balance/reward forecast is not a guarantee.
+After each balance refresh, the manager recalculates the next month's account assignment. It keeps the current month's account fixed, then ranks other healthy core accounts with both a session and an enabled claim switch by their estimated date to 5,000, using that account's 35-day net earning history when at least 14 elapsed days separate the first and last observations and the fallback rate otherwise. The earliest projected account is selected for the next month; the remaining accounts are rotated after it. The assignment is saved and preserved during subsequent initialisation rather than being reset to the original fixed order each morning. Accounts returning `LOGIN_REQUIRED` are excluded until a fresh session passes diagnostic mode. If the current slot's account is unavailable, the manager can promote Account 9 as a replacement only when Xiaomi authorises the ninth ID and the backup session and enable switch are configured. Otherwise, it chooses a different healthy core account if one exists and reports an incomplete rotation. A balance/reward forecast is not a guarantee.
 
 The manager sends the full daily balance/hold summary only on the first scheduled slot. The separate 5,000 milestone and balance-decrease alerts may be sent on any retry slot. Read-only monitor runs do not produce repeated per-account diagnostic Telegram messages. The three scheduled slots still run the same one ordered manager.
 
@@ -90,7 +92,7 @@ A `LOGIN_REQUIRED` result sets `manual_reauth_required`, records the login-requi
 ## Safe setup and rollout
 
 1. Keep PANAK and KIRTAN's current session secrets and enable variables unchanged. Do not rotate either session during the migration.
-2. Run the unified manager manually in diagnostic mode first. Verify that KIRTAN appears before PANAK, followed by MAYUR, DEV, MAHENDRA and Accounts 6-8, with Account 9 shown separately as the locked standby.
+2. Run the unified manager manually in diagnostic mode first. Verify that KIRTAN appears before PANAK, followed by MAYUR, DEV, MAHENDRA, HIRAL, VIMAL and Account 8, with Account 9 shown separately as the locked standby.
 3. Confirm each additional account's own session using diagnostic mode. Keep its enable switch false until the session is verified.
 4. Set each account's enable variable to true only when that account is authorized and its session is ready.
 5. Account 9 additionally requires Xiaomi authorization and `XIAOMI_ACCOUNT9_AUTHORIZED=true`.
