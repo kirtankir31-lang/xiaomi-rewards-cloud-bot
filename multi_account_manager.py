@@ -317,7 +317,7 @@ def record_points_observation(account_state: dict[str, Any], observed_on: str, p
 
 
 def estimate_account_weekly_rate(account_state: dict[str, Any], today: date) -> float | None:
-    """Estimate net points/week from at least seven elapsed days of this account's own history."""
+    """Estimate net points/week after at least 28 elapsed days of this account's own history."""
     history = account_state.get("points_history", [])
     if not isinstance(history, list):
         return None
