@@ -17,6 +17,7 @@ on:
     paths:
       - "*.py"
       - "**/*.py"
+      - "**/*.sh"
       - "requirements.txt"
       - "data/multi_account_state.json"
       - ".github/workflows/**"
