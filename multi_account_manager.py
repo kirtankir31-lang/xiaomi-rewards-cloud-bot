@@ -1246,6 +1246,10 @@ def update_dynamic_monthly_calendar(
             planning_pace = fallback_points_per_week
 
         window_end = month + timedelta(days=TARGET_WINDOW_DAYS - 1)
+        current_target_day = date(month.year, month.month, TARGET_AIM_DAY)
+        steady_required_rate = minimum_weekly_rate_for_account_cycle(
+            target_points, current_target_day, len(order)
+        )
         if month_offset < len(order):
             # First-cycle pace is based on the current balance and actual time
             # remaining after the account is scheduled to begin claiming.
@@ -1268,12 +1272,8 @@ def update_dynamic_monthly_calendar(
             # exact calendar-day interval until this account returns.
             previous_slot = add_months(month, -len(order))
             previous_target_day = date(previous_slot.year, previous_slot.month, TARGET_AIM_DAY)
-            current_target_day = date(month.year, month.month, TARGET_AIM_DAY)
-            cycle_days = (current_target_day - previous_target_day).days
             pace_start_date = previous_target_day
-            slot_required_rate = (
-                round(target_points * 7.0 / cycle_days, 1) if cycle_days > 0 else None
-            )
+            slot_required_rate = steady_required_rate
             if measured_rate is not None:
                 days_to_target = math.ceil(target_points * 7 / max(measured_rate, 1.0))
                 estimated_date = previous_target_day + timedelta(days=days_to_target)
@@ -1294,7 +1294,7 @@ def update_dynamic_monthly_calendar(
             status = "RATE_PENDING"
         elif slot_required_rate is None or measured_rate < slot_required_rate:
             status = "FIRST_CYCLE_PACE_SHORT" if month_offset < len(order) else "LATE"
-        elif measured_rate < math.ceil(required_rate):
+        elif measured_rate < steady_required_rate:
             status = "BELOW_BREAK_EVEN"
         elif estimated_date is not None and estimated_date > window_end:
             status = "LATE"
@@ -1313,7 +1313,7 @@ def update_dynamic_monthly_calendar(
             "planning_rate_points_per_week": planning_pace,
             "measured_weekly_rate_points": measured_rate,
             "required_weekly_rate_points": slot_required_rate,
-            "steady_state_required_weekly_rate_points": round(required_rate, 1),
+            "steady_state_required_weekly_rate_points": steady_required_rate,
             "slot_status": status,
             "successful_claim_days": probation["successful_days"],
             "probation_complete": probation["complete"],
@@ -1325,6 +1325,10 @@ def update_dynamic_monthly_calendar(
         if healthy_assigned_count == len(CORE_ACCOUNT_IDS)
         else f"INCOMPLETE_{healthy_assigned_count}_OF_{len(CORE_ACCOUNT_IDS)}"
     )
+    next_target_day = date(next_slot_month.year, next_slot_month.month, TARGET_AIM_DAY)
+    next_required_rate = minimum_weekly_rate_for_account_cycle(
+        target_points, next_target_day, rotation_size
+    )
     next_plan = {
         "month": next_slot_month.strftime("%Y-%m"),
         "account_id": next_id,
@@ -1332,10 +1336,11 @@ def update_dynamic_monthly_calendar(
         "estimated_ready_date": estimated_ready.isoformat(),
         "planning_rate_points_per_week": next_pace,
         "measured_weekly_rate_points": next_measured_rate,
-        "minimum_required_weekly_rate_points": required_rate,
+        "minimum_required_weekly_rate_points": next_required_rate,
+        "average_steady_state_required_weekly_rate_points": required_rate,
         "capacity_status": (
             "UNVERIFIED" if next_measured_rate is None
-            else "MEASURED_PASS" if next_measured_rate >= required_rate
+            else "MEASURED_PASS" if next_measured_rate >= next_required_rate
             else "BELOW_BREAK_EVEN"
         ),
         "selected_from_enabled_account": selected_from_enabled_account,
@@ -1345,7 +1350,7 @@ def update_dynamic_monthly_calendar(
         "backup_active": bool(backup_used),
         "backup_reason": replacement_details if backup_used else None,
         "rotation_size": rotation_size,
-        "required_weekly_rate_points": required_rate,
+        "required_weekly_rate_points": next_required_rate,
         "healthy_assigned_accounts": healthy_assigned_count,
         "required_accounts": len(CORE_ACCOUNT_IDS),
         "configuration_status": configuration_status,
