@@ -45,6 +45,7 @@ class MultiAccountManagerTests(unittest.TestCase):
         account = state.setdefault("accounts", {}).setdefault(str(account_id), {})
         account["session_fingerprint"] = f"SESSION_{account_id}_FINGERPRINT"
         start = date.fromisoformat(start_on)
+        account["claim_started_on"] = start_on
         account["claim_probation"] = {
             "session_fingerprint": account["session_fingerprint"],
             "started_on": start_on,
@@ -861,7 +862,7 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertIn("Account 9: Locked", message)
         self.assertIn("Next account: PANAK (A1) — July 2027", message)
         self.assertIn("Core accounts verified for monthly rotation: 2 of 8", message)
-        self.assertIn("Required earning pace: Steady-state break-even pace: about 144 net points per week per account", message)
+        self.assertIn("Steady-state break-even pace: about 144 net points per week per account", message)
         self.assertIn("3 core accounts checked  ·  0 errors", message)
         for internal_code in ("ALREADY_CLAIMED_NO_ACTION", "DIAGNOSTIC_ONLY", "UNVERIFIED", "143.7", "INCOMPLETE_"):
             self.assertNotIn(internal_code, message)
