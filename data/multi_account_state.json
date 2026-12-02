@@ -401,7 +401,7 @@
       "last_known_points": null
     },
     "8": {
-      "label": "Account 8",
+      "label": "VIKAS",
       "last_known_points": null
     },
     "9": {
@@ -662,7 +662,7 @@
     {
       "month": "2028-01",
       "account_id": 8,
-      "label": "Account 8",
+      "label": "VIKAS",
       "target_day": "2028-01-07",
       "window_start": "2028-01-01",
       "window_end": "2028-01-14",
