@@ -1380,10 +1380,11 @@ def monthly_setup_reminder(state: dict[str, Any], today: date) -> tuple[int, str
         f"{setup_deadline.isoformat()} so the manager has time to verify the session. "
         f"Target: 5,000 points by {target_date.isoformat()}, with the readiness window "
         f"{target_month.strftime('%B %Y')} days 1-14. "
-        "When a session secret is first added, daily claim probation starts automatically unless "
-        f"ENABLE_DAILY_CLAIM_ACCOUNT{next_id} is explicitly false. The manager checks seven successful "
-        "daily claim results across at least seven elapsed days and requires a bot-confirmed claim click. "
-        "After probation it uses this account's measured earning rate to rank monthly slots; daily claims continue. "
+        f"When a session secret is first added, it stays read-only until ENABLE_DAILY_CLAIM_ACCOUNT{next_id} is explicitly true. "
+        "The manager checks seven successful claim-days across at least seven elapsed days and requires at least one bot-confirmed click. "
+        "These days need not be consecutive and do not prove Xiaomi's seven-day streak bonus. "
+        "A measured earning rate requires 28 elapsed days of this account's own balance history. "
+        "After verification it uses this account's measured earning rate to rank monthly slots; daily claims continue. "
         "A login failure or replacement session restarts the seven-day probation. "
         "Never send session JSON or cookies in Telegram or chat."
     )
@@ -1742,7 +1743,9 @@ def main() -> int:
         f"Monthly goal: {target_points} points by the 7th, with a valid readiness window "
         f"on days 1-14. Each account needs seven successful active-claim days across at least "
         f"seven elapsed days, including a bot-confirmed click, before monthly ranking. "
-        f"{fallback_points_per_week}/week is a planning fallback, not proof of earning capacity."
+        f"{fallback_points_per_week}/week is a planning fallback, not proof of earning capacity. "
+        f"A measured rate requires {MIN_PACE_OBSERVATION_DAYS} elapsed days of the account's own balance history. "
+        "The seven-day claim-verification trial is not a consecutive-streak or streak-bonus test."
     )
     print(
         f"Normal monthly rotation: {len(ROTATION_ACCOUNT_IDS)} core accounts; "
