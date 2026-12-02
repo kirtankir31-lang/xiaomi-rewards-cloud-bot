@@ -510,6 +510,34 @@ def calculate_activation_date(
     return target_date - timedelta(days=required_days)
 
 
+def first_cycle_pace_dates(
+    account_state: dict[str, Any], today: date, target_date: date,
+    target_points: int, planning_rate: float,
+) -> tuple[date, date]:
+    """Return (first future earning day, projection baseline) for a first-cycle slot."""
+    if account_state.get("claim_started_on"):
+        trial = account_state.get("claim_probation", {})
+        successful_days = trial.get("successful_days", []) if isinstance(trial, dict) else []
+        # The balance after a successful check-in already includes today's reward.
+        # Do not count today again as an available future earning day.
+        claimed_today = any(
+            (parsed := _state_date(value)) == today
+            for value in successful_days
+        ) if isinstance(successful_days, list) else False
+        pace_start_date = today + timedelta(days=1) if claimed_today else today
+        return pace_start_date, today
+
+    try:
+        balance = max(0, int(account_state.get("last_known_points") or 0))
+    except (TypeError, ValueError):
+        balance = 0
+    planned_activation = calculate_activation_date(
+        target_date, balance, target_points, planning_rate
+    )
+    pace_start_date = max(today, planned_activation)
+    return pace_start_date, pace_start_date
+
+
 def refresh_pacing_schedule(
     state: dict[str, Any],
     schedule: dict[str, Any],
@@ -1251,19 +1279,16 @@ def update_dynamic_monthly_calendar(
             target_points, current_target_day, len(order)
         )
         if month_offset < len(order):
-            # First-cycle pace is based on the current balance and actual time
-            # remaining after the account is scheduled to begin claiming.
-            if account_state.get("claim_started_on"):
-                pace_start_date = today
-            else:
-                planned_activation = calculate_activation_date(
-                    date(month.year, month.month, TARGET_AIM_DAY),
-                    balance, target_points, planning_pace,
-                )
-                pace_start_date = max(today, planned_activation)
+            # Existing balances include today's reward when today's active claim succeeded.
+            # Future earning starts tomorrow in that case; projections stay anchored to today's balance.
+            pace_start_date, projection_start_date = first_cycle_pace_dates(
+                account_state, today,
+                date(month.year, month.month, TARGET_AIM_DAY),
+                target_points, planning_pace,
+            )
             remaining = max(0, target_points - balance)
             days_to_target = math.ceil(remaining * 7 / max(planning_pace, 1.0))
-            estimated_date = pace_start_date + timedelta(days=days_to_target)
+            estimated_date = projection_start_date + timedelta(days=days_to_target)
             slot_required_rate = required_weekly_rate_for_window(
                 balance, target_points, pace_start_date, window_end,
             )
