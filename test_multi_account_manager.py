@@ -287,6 +287,42 @@ class MultiAccountManagerTests(unittest.TestCase):
         account_state["points_history"].append({"date": "2027-01-29", "points": 300})
         self.assertEqual(manager.estimate_account_weekly_rate(account_state, date(2027, 1, 29)), 50.0)
 
+    def test_first_cycle_window_excludes_today_after_successful_claim(self):
+        active = {
+            "claim_started_on": "2026-11-28",
+            "last_known_points": 560,
+            "claim_probation": {"successful_days": ["2026-12-01", "2026-12-02"]},
+        }
+        pace_start, projection_start = manager.first_cycle_pace_dates(
+            active, date(2026, 12, 2), date(2027, 6, 7), 5000, 170
+        )
+        self.assertEqual(pace_start, date(2026, 12, 3))
+        self.assertEqual(projection_start, date(2026, 12, 2))
+        self.assertEqual(
+            manager.required_weekly_rate_for_window(
+                560, 5000, pace_start, date(2027, 6, 14)
+            ),
+            160.2,
+        )
+
+        active["claim_probation"]["successful_days"] = ["2026-12-01"]
+        pace_start, projection_start = manager.first_cycle_pace_dates(
+            active, date(2026, 12, 2), date(2027, 6, 7), 5000, 170
+        )
+        self.assertEqual(pace_start, date(2026, 12, 2))
+        self.assertEqual(projection_start, date(2026, 12, 2))
+
+    def test_unstarted_first_cycle_uses_planned_activation_as_both_dates(self):
+        pending = {"last_known_points": 0}
+        expected = manager.calculate_activation_date(
+            date(2027, 12, 7), 0, 5000, 170
+        )
+        pace_start, projection_start = manager.first_cycle_pace_dates(
+            pending, date(2026, 12, 2), date(2027, 12, 7), 5000, 170
+        )
+        self.assertEqual(pace_start, expected)
+        self.assertEqual(projection_start, expected)
+
     def test_pacing_wait_only_applies_before_start_and_below_target(self):
         state = {"accounts": {"3": {"last_known_points": 1200}}}
         schedule = {"3": {"planned_activation_date": "2027-03-20"}}
