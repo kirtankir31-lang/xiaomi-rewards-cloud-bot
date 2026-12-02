@@ -35,10 +35,14 @@ jobs:
     timeout-minutes: 300
     steps:
       - name: Check out repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7.0.1
+        with:
+          # Scheduled events can queue; load the latest saved state when the job starts.
+          ref: main
+          fetch-depth: 0
 
       - name: Set up Python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v7.1.0
         with:
           python-version: "3.11"
           cache: "pip"
@@ -60,41 +64,42 @@ jobs:
           MANAGER_GAP_MINUTES: "5,10,15"
           ACCOUNT_RUN_TIMEOUT_SECONDS: "540"
           TARGET_POINTS: "5000"
-          POINTS_PER_WEEK: "170" # Fallback only until 14 days of observed claim history exist.
+          POINTS_PER_WEEK: "170" # Planning fallback only until at least 28 elapsed days are observed.
           CLAIM_BUTTON_SELECTOR: ${{ vars.CLAIM_BUTTON_SELECTOR }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
 
           # Account 1 PANAK: new key preferred, legacy Account 1 keys retained as fallback.
           MI_STORAGE_STATE_ACCOUNT1_B64: ${{ secrets.MI_STORAGE_STATE_PANAK_B64 || secrets.MI_STORAGE_STATE_B64 }}
-          ENABLE_DAILY_CLAIM_ACCOUNT1: ${{ vars.ENABLE_DAILY_CLAIM_PANAK || vars.ENABLE_DAILY_CLAIM }}
+          ENABLE_DAILY_CLAIM_ACCOUNT1: ${{ vars.ENABLE_DAILY_CLAIM_PANAK || vars.ENABLE_DAILY_CLAIM || 'true' }}
           # Account 2 KIRTAN: new key preferred, legacy Account 2 keys retained as fallback.
           MI_STORAGE_STATE_ACCOUNT2_B64: ${{ secrets.MI_STORAGE_STATE_KIRTAN_B64 || secrets.MI_STORAGE_STATE_ACCOUNT2_B64 }}
-          ENABLE_DAILY_CLAIM_ACCOUNT2: ${{ vars.ENABLE_DAILY_CLAIM_KIRTAN || vars.ENABLE_DAILY_CLAIM_ACCOUNT2 }}
+          ENABLE_DAILY_CLAIM_ACCOUNT2: ${{ vars.ENABLE_DAILY_CLAIM_KIRTAN || vars.ENABLE_DAILY_CLAIM_ACCOUNT2 || 'true' }}
           # MAYUR remains Account 3; the numeric ID and existing keys are unchanged.
           MI_STORAGE_STATE_ACCOUNT3_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT3_B64 }}
-          ENABLE_DAILY_CLAIM_ACCOUNT3: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT3 }}
+          ENABLE_DAILY_CLAIM_ACCOUNT3: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT3 || 'true' }}
           # DEV is Account 4; retain the existing Account 4 secret and variable names.
           MI_STORAGE_STATE_ACCOUNT4_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT4_B64 }}
-          ENABLE_DAILY_CLAIM_ACCOUNT4: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT4 }}
+          ENABLE_DAILY_CLAIM_ACCOUNT4: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT4 || 'true' }}
           # MAHENDRA is Account 5; keep the existing numbered secret and variable names stable.
           MI_STORAGE_STATE_ACCOUNT5_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT5_B64 }}
-          ENABLE_DAILY_CLAIM_ACCOUNT5: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT5 }}
+          ENABLE_DAILY_CLAIM_ACCOUNT5: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT5 || 'true' }}
           MI_STORAGE_STATE_ACCOUNT6_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT6_B64 }}
-          ENABLE_DAILY_CLAIM_ACCOUNT6: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT6 }}
+          ENABLE_DAILY_CLAIM_ACCOUNT6: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT6 || 'false' }}
+          # Account 7 VIMAL: keep claims off until the session passes diagnostics.
           MI_STORAGE_STATE_ACCOUNT7_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT7_B64 }}
-          ENABLE_DAILY_CLAIM_ACCOUNT7: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT7 }}
+          ENABLE_DAILY_CLAIM_ACCOUNT7: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT7 || 'false' }}
           MI_STORAGE_STATE_ACCOUNT8_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT8_B64 }}
-          ENABLE_DAILY_CLAIM_ACCOUNT8: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT8 }}
+          ENABLE_DAILY_CLAIM_ACCOUNT8: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT8 || 'false' }}
           MI_STORAGE_STATE_ACCOUNT9_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT9_B64 }}
-          ENABLE_DAILY_CLAIM_ACCOUNT9: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT9 }}
+          ENABLE_DAILY_CLAIM_ACCOUNT9: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT9 || 'false' }}
           # Keep unset/false unless Xiaomi authorizes the ninth ID.
           XIAOMI_ACCOUNT9_AUTHORIZED: ${{ vars.XIAOMI_ACCOUNT9_AUTHORIZED }}
         run: python multi_account_manager.py
 
       - name: Upload new manager diagnostics only
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7.0.2
         with:
           name: xiaomi-multi-account-diagnostics-${{ github.run_id }}
           path: artifacts/multi-account/
@@ -111,5 +116,8 @@ jobs:
             echo "No manager-state changes to commit."
           else
             git commit -m "Update Xiaomi multi-account manager state"
-            git push origin "HEAD:${GITHUB_REF_NAME}"
+            # Rebase the saved state onto the live tip before pushing queued runs.
+            git fetch origin main
+            git rebase origin/main
+            git push origin HEAD:main
           fi
