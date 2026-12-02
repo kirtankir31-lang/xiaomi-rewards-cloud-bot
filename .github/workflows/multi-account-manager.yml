@@ -108,26 +108,4 @@ jobs:
 
       - name: Persist manager state
         if: always()
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data/multi_account_state.json
-          if git diff --cached --quiet; then
-            echo "No manager-state changes to commit."
-          else
-            git commit -m "Update Xiaomi multi-account manager state"
-            # Refresh the actual remote-tracking ref, then rebase queued-run state commits.
-            # Retry non-fast-forward races; a real rebase conflict fails closed.
-            for attempt in 1 2 3; do
-              git fetch --no-tags origin "+refs/heads/main:refs/remotes/origin/main"
-              git rebase origin/main
-              if git push origin HEAD:main; then
-                exit 0
-              fi
-              if [ "$attempt" -eq 3 ]; then
-                echo "State push was rejected after three fetch/rebase attempts."
-                exit 1
-              fi
-              echo "State push raced with another main update; retrying."
-            done
-          fi
+        run: bash scripts/persist_manager_state.sh
