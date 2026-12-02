@@ -11,7 +11,7 @@ Eight core accounts form the monthly rotation. Account 9 is a standby failover, 
 5. **MAHENDRA** — Account 5
 6. **HIRAL** — Account 6
 7. **VIMAL** — Account 7
-8. Account 8
+8. **VIKAS** — Account 8
 Account 9 is checked after the core accounts only as a read-only standby. It can claim only when a core monthly slot is unavailable and all three conditions are met: Xiaomi explicitly authorizes the ninth ID, `MI_STORAGE_STATE_ACCOUNT9_B64` exists, and `ENABLE_DAILY_CLAIM_ACCOUNT9=true`.
 
 The manager completes each account subprocess before moving to the next configured account. It does not launch accounts in parallel. After a configured account run, it waits for a randomly selected 5, 10, or 15 minutes before starting the next configured account; it does not wait after the final configured account. Missing sessions, disabled claim switches, or accounts waiting for their calculated start are safely handled without blocking later accounts. Each retry starts again at KIRTAN and follows the core order.
@@ -31,10 +31,10 @@ Open **Settings > Secrets and variables > Actions** in the private repository.
 | MAHENDRA (5) | `MI_STORAGE_STATE_ACCOUNT5_B64` | `ENABLE_DAILY_CLAIM_ACCOUNT5` |
 | HIRAL (6) | `MI_STORAGE_STATE_ACCOUNT6_B64` | `ENABLE_DAILY_CLAIM_ACCOUNT6` |
 | VIMAL (7) | `MI_STORAGE_STATE_ACCOUNT7_B64` | `ENABLE_DAILY_CLAIM_ACCOUNT7` |
-| Account 8 | `MI_STORAGE_STATE_ACCOUNT8_B64` | `ENABLE_DAILY_CLAIM_ACCOUNT8` |
+| VIKAS (8) | `MI_STORAGE_STATE_ACCOUNT8_B64` | `ENABLE_DAILY_CLAIM_ACCOUNT8` |
 | Account 9 | `MI_STORAGE_STATE_ACCOUNT9_B64` | `ENABLE_DAILY_CLAIM_ACCOUNT9` |
 
-**New accounts fail closed:** the manager treats a new session as read-only until its matching `ENABLE_DAILY_CLAIM_ACCOUNTn` variable is explicitly `true`. The workflow preserves the existing active behavior for A1-A5; A6 HIRAL, A7 VIMAL, and A8 default to claims disabled. Set `ENABLE_DAILY_CLAIM_ACCOUNT7=false` before adding VIMAL's session, run a diagnostic check, and only enable claims after verifying the session and intending to start daily claiming.
+**New accounts fail closed:** the manager treats a new session as read-only until its matching `ENABLE_DAILY_CLAIM_ACCOUNTn` variable is explicitly `true`. The workflow preserves the existing active behavior for A1-A5; A6 HIRAL, A7 VIMAL, and A8 VIKAS default to claims disabled. Set `ENABLE_DAILY_CLAIM_ACCOUNT7=false` before adding VIMAL's session, run a diagnostic check, and only enable claims after verifying the session and intending to start daily claiming.
 
 **Do not rename or delete PANAK/KIRTAN's existing secrets or variables.** The workflow prefers the newer names and keeps the old names as fallbacks. Existing session data is passed to `claim.py` only for the account currently being processed; other accounts' session values are stripped from that child process.
 
@@ -57,10 +57,10 @@ The eight-core base calendar is anchored as follows; later assignments can be dy
 | October 2027 | MAHENDRA (5) | 7 October | 1-14 October |
 | November 2027 | HIRAL (6) | 7 November | 1-14 November |
 | December 2027 | VIMAL (7) | 7 December | 1-14 December |
-| January 2028 | Account 8 | 7 January | 1-14 January |
+| January 2028 | VIKAS (8) | 7 January | 1-14 January |
 | February 2028 onward | Return to KIRTAN (8-month cycle) | 7th | 1-14 each month |
 
-After Account 8, the eight-core cycle returns to KIRTAN. Each account's normal turn is approximately eight months after its prior turn. Account 9 does not get a recurring monthly slot; it can replace an unavailable core account for the affected slot only when the ninth-ID authorization gate is open. The manager keeps a separate calculated claim-start date for each assigned account so it begins earning early enough to aim for 5,000 by the 7th. A target remains active through the 14th; after that window closes, its next slot is eight months later.
+After VIKAS (8), the eight-core cycle returns to KIRTAN. Each account's normal turn is approximately eight months after its prior turn. Account 9 does not get a recurring monthly slot; it can replace an unavailable core account for the affected slot only when the ninth-ID authorization gate is open. The manager keeps a separate calculated claim-start date for each assigned account so it begins earning early enough to aim for 5,000 by the 7th. A target remains active through the 14th; after that window closes, its next slot is eight months later.
 
 The calculation uses each account's own rolling 35-day balance history only after at least 28 elapsed days between usable observations. Until then, 170 points/week (or another account's median) is a planning fallback only, never measured proof:
 
@@ -94,7 +94,7 @@ A `LOGIN_REQUIRED` result sets `manual_reauth_required`, records the login-requi
 ## Safe setup and rollout
 
 1. Keep PANAK and KIRTAN's current session secrets and enable variables unchanged. Do not rotate either session during the migration.
-2. Run the unified manager manually in diagnostic mode first. Verify that KIRTAN appears before PANAK, followed by MAYUR, DEV, MAHENDRA, HIRAL (A6), VIMAL (A7), and Account 8, with Account 9 shown separately as the locked standby.
+2. Run the unified manager manually in diagnostic mode first. Verify that KIRTAN appears before PANAK, followed by MAYUR, DEV, MAHENDRA, HIRAL (A6), VIMAL (A7), and VIKAS (A8), with Account 9 shown separately as the locked standby.
 3. Confirm each additional account's own session using diagnostic mode. Keep its enable switch false until the session is verified.
 4. Set each account's enable variable to true only when that account is authorized and its session is ready.
 5. Account 9 additionally requires Xiaomi authorization and `XIAOMI_ACCOUNT9_AUTHORIZED=true`.
