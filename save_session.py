@@ -1,32 +1,50 @@
 """
-Save Xiaomi Authenticated Session
-Run this script locally on your workstation to manually log in and export
-your Playwright session to auth.json.
+Save one Xiaomi authenticated session locally.
 
-Requirements:
-    pip install playwright
-    playwright install chromium
+Example:
+    python save_session.py --account-id 7 --output auth_vimal.json
 
-Usage:
-    python save_session.py
+The account ID is used only to print the matching GitHub Actions secret/variable names.
+Login and any OTP/security challenges must be completed manually.
 """
-
+import argparse
 from pathlib import Path
+
 from playwright.sync_api import sync_playwright
 
 TARGET_URL = "https://m.store.mi.com/in/user/points-center"
-AUTH_FILE = Path("auth.json")
+
+
+def parse_args():
+    parser = argparse.ArgumentParser(
+        description="Manually log in to Xiaomi and export one Playwright session."
+    )
+    parser.add_argument(
+        "--output",
+        default="auth.json",
+        help="Local session file path (default: auth.json).",
+    )
+    parser.add_argument(
+        "--account-id",
+        type=int,
+        choices=range(1, 10),
+        help="Account number; prints the corresponding GitHub secret and enable switch.",
+    )
+    return parser.parse_args()
 
 
 def main():
+    args = parse_args()
+    auth_file = Path(args.output).expanduser().resolve()
     print("=" * 60)
     print("Xiaomi Session Saver")
     print("=" * 60)
-    print(f"Launching Chromium browser to: {TARGET_URL}\n")
+    print(f"Launching Chromium browser to: {TARGET_URL}")
+    print(f"Session output: {auth_file}\n")
     print("Instructions:")
     print("  1. Complete login manually in the opened browser window.")
     print("  2. Complete any required OTP, SMS, or security checks yourself.")
-    print("  3. Ensure you are on the Points Center page and the daily fire toggle is visible.")
+    print("  3. Ensure you are on Points Center and the daily fire toggle is visible.")
     print("  4. Return to this terminal and press Enter to save the session.\n")
 
     with sync_playwright() as p:
@@ -38,23 +56,25 @@ def main():
         )
         page = context.new_page()
         page.goto(TARGET_URL)
-
-        input("Press Enter here AFTER you have successfully logged in and loaded Points Center...")
-
-        context.storage_state(path=str(AUTH_FILE))
+        input("Press Enter AFTER you have successfully logged in and loaded Points Center...")
+        auth_file.parent.mkdir(parents=True, exist_ok=True)
+        context.storage_state(path=str(auth_file))
         browser.close()
 
-    if AUTH_FILE.exists():
-        print(f"\n[OK] Storage state saved to {AUTH_FILE.name}")
-        print("\nNext step: Encode auth.json to Base64, then save it as the matching account secret:")
-        print("  PANAK: MI_STORAGE_STATE_PANAK_B64")
-        print("  KIRTAN: MI_STORAGE_STATE_KIRTAN_B64")
-        print("  (Legacy fallback names remain supported during migration.)")
-        print("  Windows (PowerShell):")
-        print('    [Convert]::ToBase64String([IO.File]::ReadAllBytes("auth.json"))')
-        print("  macOS / Linux:")
-        print("    base64 -w 0 auth.json\n")
-        print("SECURITY NOTICE: Never commit auth.json to git or share it publicly.")
+    if auth_file.exists():
+        print(f"\n[OK] Storage state saved to {auth_file}")
+        print("\nEncode this file to Base64 and save it as a GitHub Actions secret:")
+        if args.account_id is not None:
+            print(f"  Secret: MI_STORAGE_STATE_ACCOUNT{args.account_id}_B64")
+            print(f"  Enable variable: ENABLE_DAILY_CLAIM_ACCOUNT{args.account_id}")
+            print("  Keep the enable variable false until a diagnostic run verifies this session.")
+        else:
+            print("  Select the exact matching account secret; do not reuse another account's session.")
+        print("  Windows PowerShell:")
+        print(f'    [Convert]::ToBase64String([IO.File]::ReadAllBytes("{auth_file}"))')
+        print("  Linux/macOS:")
+        print(f'    base64 "{auth_file}" | tr -d \'\\n\'')
+        print("\nSECURITY NOTICE: Never commit this session file or share it in chat.")
     else:
         print("\n[ERROR] Failed to save session file.")
 

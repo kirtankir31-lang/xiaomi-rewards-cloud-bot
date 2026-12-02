@@ -26,7 +26,7 @@ The workflow operates under two layers of safety switches:
    - `diagnostic` (Default): Loads the authenticated page, checks for login status, inspects the DOM, records candidate interactive elements, captures a diagnostic screenshot, and writes `artifacts/diagnostic.txt`. **Never clicks.**
    - `claim`: Attempts to click the single validated daily fire toggle.
 2. **Per-account `ENABLE_DAILY_CLAIM_...` variables**:
-   - The normal monthly rotation uses eight core accounts in order: KIRTAN, PANAK, MAYUR, DEV, MAHENDRA (A5), then Accounts 6-8. Account 9 is a standby failover only and is never a normal monthly slot. Each core account refuses to click unless its own matching enable variable is explicitly set to `true`. PANAK and KIRTAN retain their legacy fallback variable names.
+   - The normal monthly rotation uses eight core accounts in order: KIRTAN (A2), PANAK (A1), MAYUR (A3), DEV (A4), MAHENDRA (A5), HIRAL (A6), VIMAL (A7), and Account 8. Account 9 is a standby failover only and is never a normal monthly slot. New sessions default to read-only; a core account clicks only when its own matching enable variable is explicitly `true`. The workflow explicitly preserves the existing active behavior for A1-A5 and defaults A6-A8 to disabled. PANAK and KIRTAN retain their legacy fallback variable names.
 3. **`CLAIM_BUTTON_SELECTOR` (Repository Variable)**:
    - Unattended claim mode strictly requires this variable to be configured and to match **exactly one** visible, enabled element. If empty or matching multiple elements, the bot aborts with `DAILY_FIRE_CONTROL_NOT_CONFIRMED` or `AMBIGUOUS_SELECTOR` and refuses to click.
 
@@ -41,20 +41,20 @@ Run the included session saver on your local PC:
 ```bash
 pip install -r requirements.txt
 playwright install chromium
-python save_session.py
+python save_session.py --account-id 7 --output auth_vimal.json
 ```
 
 1. Log into your Xiaomi account manually in the opened browser window.
 2. Complete any required OTP, SMS, or security verification yourself.
 3. Ensure you have navigated to `https://m.store.mi.com/in/user/points-center` and the daily fire toggle is visible.
-4. Return to the terminal and press `Enter` to generate `auth.json`.
+4. Return to the terminal and press `Enter` to generate `auth_vimal.json` for VIMAL (A7). Omit the arguments to retain the default `auth.json` output.
 
 > [!CAUTION]
 > **Never commit `auth.json`, upload it as a public artifact, or paste it into chat.** It contains sensitive session authentication cookies.
 
 ### 2. Base64 Encode `auth.json`
 
-Encode `auth.json` to a single Base64 string:
+Encode the account-specific session file (for VIMAL, `auth_vimal.json`) to a single Base64 string:
 
 - **Windows PowerShell**:
   ```powershell
@@ -74,6 +74,7 @@ In your private GitHub repository, navigate to **Settings → Secrets and variab
 | :--- | :--- |
 | `MI_STORAGE_STATE_PANAK_B64` | PANAK's single-line Base64 string from `auth.json` (preferred). |
 | `MI_STORAGE_STATE_B64` | Legacy fallback for PANAK while migrating existing configuration. |
+| `MI_STORAGE_STATE_ACCOUNT7_B64` | VIMAL (A7) session; do not add it until the A7 claims switch is explicitly `false`. |
 | `TELEGRAM_BOT_TOKEN` | Your Telegram bot API token from `@BotFather`. |
 | `TELEGRAM_CHAT_ID` | Your numeric Telegram chat ID. |
 
@@ -82,7 +83,7 @@ In your private GitHub repository, navigate to **Settings → Secrets and variab
 1. Navigate to **Actions → Xiaomi Eight-Core + One-Backup Manager**.
 2. Click **Run workflow**, selecting `mode: diagnostic`.
 3. Check the Telegram manager summary and artifact `xiaomi-multi-account-diagnostics-<run_id>`.
-4. Verify the core order: KIRTAN, PANAK, MAYUR, DEV, MAHENDRA (A5), then Accounts 6-8. Account 9 is shown separately as a read-only standby only after its separate Xiaomi permission gate is satisfied. Open the per-account diagnostic files. Diagnostic mode never clicks.
+4. Verify the core order: KIRTAN, PANAK, MAYUR, DEV, MAHENDRA (A5), HIRAL (A6), VIMAL (A7), and Account 8. Account 9 is shown separately as a read-only standby only after its separate Xiaomi permission gate is satisfied. Open the per-account diagnostic files. Diagnostic mode never clicks.
 
 ### 5. Configure the Exact Unique Selector
 
@@ -101,7 +102,7 @@ From your diagnostic run or your local browser DevTools:
 ### 6. Enable Automatic Daily Claiming
 
 1. Keep PANAK and KIRTAN's current session secrets and enable variables unchanged; the unified manager maps their preferred and legacy names automatically.
-2. After diagnostics, leave each additional account disabled until its own session is verified and authorized.
+2. Keep `ENABLE_DAILY_CLAIM_ACCOUNT7=false` while adding VIMAL's A7 session and running diagnostics. A6 HIRAL and A8 also default to claims disabled; enable each only after verifying its own session.
 3. Test manually with `mode: claim` only for an account that is ready and explicitly enabled.
 4. The unified manager is the only scheduled workflow. It runs the eight core accounts in sequence at 00:15, 01:15, and 02:15 IST. Account 9 is read-only standby unless a core slot becomes unavailable; it can be promoted only when `XIAOMI_ACCOUNT9_AUTHORIZED=true`, its session secret exists, and its own enable variable is true. The previously stated Xiaomi permission covers up to eight IDs, so leave the ninth-ID authorization gate closed unless Xiaomi separately confirms permission.
 
@@ -113,7 +114,7 @@ The unified manager checks configured account balances daily, including read-onl
 
 When an observed balance first reaches 5,000 Mi Points, the manager sends a separate one-time Telegram milestone alert for that ready cycle. It continues monitoring the balance while the owner decides when to redeem. A later downward change is recorded as a possible redemption or Xiaomi adjustment, with the previous balance, latest balance, and difference. The manager then recalculates which enabled account is projected to be ready for the next month.
 
-The current month's assigned account is held fixed and its dynamically selected schedule is persisted between daily runs. The normal rotation has eight monthly slots; each account gets approximately eight months to rebuild 5,000 points. At a constant net earning rate this requires about 144 points per week per account from a zero balance. The manager compares measured 35-day earning history with this break-even rate and labels estimates without sufficient history as `UNVERIFIED`; the eight-account target is not guaranteed unless all eight accounts sustain the required pace and Xiaomi's rules permit the earnings. Account 9 is a standby replacement for an unavailable core account, not a ninth monthly slot. A partial redemption that leaves 5,000 or more points still leaves the account ready. A drop below 5,000 closes that ready cycle. The manager cannot guarantee Xiaomi reward amounts or infer the reason for every balance adjustment.
+The current month's assigned account is held fixed and its dynamically selected schedule is persisted between daily runs. The normal rotation has eight monthly slots; each account gets approximately eight months to rebuild 5,000 points. At a constant net earning rate this requires about 144 points per week per account from a zero balance. The manager requires at least 28 elapsed days of an account's own balance observations before measuring its 35-day net earning rate. It reports a separate first-cycle deadline pace using the remaining balance, planned activation date and day-14 cutoff; the approximately 144-point/week figure is only the long-run steady-state break-even; the eight-account target is not guaranteed unless all eight accounts sustain the required pace and Xiaomi's rules permit the earnings. Account 9 is a standby replacement for an unavailable core account, not a ninth monthly slot. A partial redemption that leaves 5,000 or more points still leaves the account ready. A drop below 5,000 closes that ready cycle. The manager cannot guarantee Xiaomi reward amounts or infer the reason for every balance adjustment.
 
 ---
 
@@ -141,5 +142,5 @@ When Xiaomi reports `LOGIN_REQUIRED`, the manager marks that account as needing 
 
 - **Token Masking**: Telegram error handling automatically redacts bot tokens from exception logs.
 - **URL Sanitization**: Query parameters and login tokens/tickets are stripped from all logged URLs.
-- **Credential Storage**: Credentials exist only in GitHub Actions Secrets and local untracked `auth.json`.
+- **Credential Storage**: Credentials exist only in GitHub Actions Secrets and local untracked account-specific session files such as `auth_vimal.json`.
 - **Private Repository Enforcement**: Workflow and artifacts are designed solely for private repository use.
