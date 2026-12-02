@@ -41,7 +41,7 @@ class MultiAccountManagerTests(unittest.TestCase):
             os.environ[f"ENABLE_DAILY_CLAIM_ACCOUNT{account_id}"] = "false"
         os.environ["XIAOMI_ACCOUNT9_AUTHORIZED"] = "false"
 
-    def mark_calendar_ready(self, state, account_id, current_points, start_on="2026-11-20"):
+    def mark_calendar_ready(self, state, account_id, current_points, start_on="2026-10-30"):
         account = state.setdefault("accounts", {}).setdefault(str(account_id), {})
         account["session_fingerprint"] = f"SESSION_{account_id}_FINGERPRINT"
         start = date.fromisoformat(start_on)
@@ -56,7 +56,7 @@ class MultiAccountManagerTests(unittest.TestCase):
         }
         account["points_history"] = [
             {"date": start.isoformat(), "points": 0},
-            {"date": (start + manager.timedelta(days=7)).isoformat(), "points": 200},
+            {"date": (start + manager.timedelta(days=28)).isoformat(), "points": 1000},
         ]
         account["last_known_points"] = current_points
 
@@ -71,6 +71,8 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertEqual(manager.account_display_name(5, prefix="Xiaomi Account"), "MAHENDRA")
         self.assertEqual(manager.account_display_name(6), "HIRAL")
         self.assertEqual(manager.account_display_name(6, prefix="Xiaomi Account"), "HIRAL")
+        self.assertEqual(manager.account_display_name(7), "VIMAL")
+        self.assertEqual(manager.account_display_name(7, prefix="Xiaomi Account"), "VIMAL")
 
     def test_refresh_pacing_schedule_updates_saved_account3_label(self):
         today = date(2026, 11, 28)
@@ -81,6 +83,34 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertEqual(state["accounts"]["4"]["label"], "DEV")
         self.assertEqual(state["accounts"]["5"]["label"], "MAHENDRA")
         self.assertEqual(state["accounts"]["6"]["label"], "HIRAL")
+
+    def test_vimal_is_account7_and_keeps_its_december_2027_core_slot(self):
+        state = {}
+        schedule = manager.initialize_account_schedule(state, date(2026, 12, 2))
+        self.assertEqual(manager.account_display_name(7), "VIMAL")
+        self.assertEqual(schedule["7"]["target_ready_month"], "2027-12")
+        self.assertEqual(manager.ROTATION_ACCOUNT_IDS, (2, 1, 3, 4, 5, 6, 7, 8))
+
+    def test_first_cycle_rate_uses_remaining_balance_and_inclusive_deadline(self):
+        self.assertEqual(
+            manager.required_weekly_rate_for_window(
+                1000, 5000, date(2027, 1, 1), date(2027, 1, 14)
+            ),
+            2000.0,
+        )
+
+    def test_unstarted_account_readiness_projection_respects_activation_date(self):
+        state = {
+            "accounts": {"7": {"last_known_points": 0}},
+            "account_schedule": {"7": {"planned_activation_date": "2027-05-15"}},
+        }
+        ready, pace, source, measured = manager._estimated_ready_date(
+            state, 7, date(2026, 12, 2), 5000, 170
+        )
+        expected_days = (5000 * 7 + 169) // 170
+        self.assertEqual(ready, date(2027, 5, 15) + manager.timedelta(days=expected_days))
+        self.assertEqual(pace, 170.0)
+        self.assertIsNone(measured)
 
     def test_eight_core_accounts_and_one_standby_backup_are_separate(self):
         self.assertEqual(manager.ROTATION_ACCOUNT_IDS, (2, 1, 3, 4, 5, 6, 7, 8))
@@ -114,11 +144,14 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertEqual(child["TELEGRAM_CHAT_ID"], "TEST_CHAT")
         self.assertEqual(child["CLAIM_BUTTON_SELECTOR"], ".verified-selector")
 
-    def test_configured_sessions_default_to_active_claim_probation(self):
-        for account_id in (3, 5, 6):
+    def test_new_sessions_default_to_read_only_until_explicitly_enabled(self):
+        for account_id in (3, 5, 6, 7, 8):
             os.environ[f"MI_STORAGE_STATE_ACCOUNT{account_id}_B64"] = f"SESSION_{account_id}"
             os.environ.pop(f"ENABLE_DAILY_CLAIM_ACCOUNT{account_id}", None)
-            self.assertEqual(manager.account_configuration(account_id), (f"SESSION_{account_id}", True))
+            self.assertEqual(manager.account_configuration(account_id), (f"SESSION_{account_id}", False))
+        os.environ["MI_STORAGE_STATE_ACCOUNT7_B64"] = "VIMAL_SESSION"
+        os.environ["ENABLE_DAILY_CLAIM_ACCOUNT7"] = "true"
+        self.assertEqual(manager.account_configuration(7), ("VIMAL_SESSION", True))
 
     def test_explicit_false_still_pauses_claims(self):
         os.environ["MI_STORAGE_STATE_ACCOUNT3_B64"] = "SESSION_3"
@@ -231,26 +264,27 @@ class MultiAccountManagerTests(unittest.TestCase):
                 "3": {
                     "points_history": [
                         {"date": "2027-01-01", "points": 100},
-                        {"date": "2027-01-15", "points": 600},
+                        {"date": "2027-01-29", "points": 1100},
                     ]
                 }
             }
         }
         schedule = manager.initialize_account_schedule(state, date(2026, 11, 28))
-        manager.refresh_pacing_schedule(state, schedule, date(2027, 1, 16), 5000, 170)
+        manager.refresh_pacing_schedule(state, schedule, date(2027, 1, 30), 5000, 170)
         self.assertEqual(schedule["4"]["planning_rate_points_per_week"], 250.0)
         self.assertEqual(schedule["4"]["planned_activation_date"], "2027-04-20")
 
-    def test_account_history_requires_seven_elapsed_days_and_uses_net_gain(self):
+    def test_account_history_requires_28_elapsed_days_and_uses_net_gain(self):
         account_state = {
             "points_history": [
                 {"date": "2027-01-01", "points": 100},
-                {"date": "2027-01-07", "points": 350},
+                {"date": "2027-01-15", "points": 200},
+                {"date": "2027-01-28", "points": 250},
             ]
         }
-        self.assertIsNone(manager.estimate_account_weekly_rate(account_state, date(2027, 1, 7)))
-        account_state["points_history"].append({"date": "2027-01-08", "points": 350})
-        self.assertEqual(manager.estimate_account_weekly_rate(account_state, date(2027, 1, 8)), 250.0)
+        self.assertIsNone(manager.estimate_account_weekly_rate(account_state, date(2027, 1, 28)))
+        account_state["points_history"].append({"date": "2027-01-29", "points": 300})
+        self.assertEqual(manager.estimate_account_weekly_rate(account_state, date(2027, 1, 29)), 50.0)
 
     def test_pacing_wait_only_applies_before_start_and_below_target(self):
         state = {"accounts": {"3": {"last_known_points": 1200}}}
@@ -266,8 +300,8 @@ class MultiAccountManagerTests(unittest.TestCase):
                 "3": {
                     "claim_started_on": "2027-01-13",
                     "points_history": [
-                        {"date": "2027-01-13", "points": 100},
-                        {"date": "2027-01-27", "points": 1100},
+                        {"date": "2027-01-01", "points": 100},
+                        {"date": "2027-01-29", "points": 1100},
                     ],
                 }
             }
@@ -427,6 +461,8 @@ class MultiAccountManagerTests(unittest.TestCase):
             account, 2210, 5000, "2027-06-12T00:15:00+05:30"
         )
         self.assertEqual(event["balance_decrease"]["decrease_points"], 2800)
+        self.assertEqual(account["points_history"], [{"date": "2027-06-12", "points": 2210}])
+        self.assertEqual(account["points_history_reset_on"], "2027-06-12")
         self.assertFalse(account["ready_cycle_open"])
         self.assertTrue(account["spend_seen_since_ready"])
         self.assertEqual(account["last_known_points"], 2210)
@@ -591,10 +627,10 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.mark_calendar_ready(state, 3, 1000)
         state["accounts"]["3"]["points_history"] = [
             {"date": "2027-01-01", "points": 0},
-            {"date": "2027-01-08", "points": 70},
+            {"date": "2027-01-29", "points": 280},
         ]
         self.assertFalse(
-            manager.account_is_calendar_ready(3, state, date(2027, 1, 8), 5000)
+            manager.account_is_calendar_ready(3, state, date(2027, 1, 29), 5000)
         )
         state["accounts"]["3"]["last_known_points"] = 5000
         self.assertTrue(
@@ -702,12 +738,12 @@ class MultiAccountManagerTests(unittest.TestCase):
             "accounts": {
                 "3": {"points_history": [
                     {"date": "2027-01-01", "points": 100},
-                    {"date": "2027-01-15", "points": 200},
+                    {"date": "2027-01-29", "points": 300},
                 ]}
             }
         }
         schedule = manager.initialize_account_schedule(state, date(2026, 11, 28))
-        manager.refresh_pacing_schedule(state, schedule, date(2027, 1, 16), 5000, 170)
+        manager.refresh_pacing_schedule(state, schedule, date(2027, 1, 30), 5000, 170)
         self.assertEqual(schedule["3"]["capacity_status"], "BELOW_BREAK_EVEN")
         self.assertEqual(schedule["3"]["measured_weekly_rate_points"], 50.0)
 
@@ -761,11 +797,11 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertIn("Today's check-in is already complete", message)
         self.assertIn("MAYUR (A3)", message)
         self.assertIn("claims are disabled", message)
-        self.assertIn("Setup pending: DEV (A4), MAHENDRA (A5), HIRAL (A6), A7, A8 (5 accounts)", message)
+        self.assertIn("Setup pending: DEV (A4), MAHENDRA (A5), HIRAL (A6), VIMAL (A7), A8 (5 accounts)", message)
         self.assertIn("Account 9: Locked", message)
         self.assertIn("Next account: PANAK (A1) — July 2027", message)
-        self.assertIn("Core accounts ready: 2 of 8", message)
-        self.assertIn("about 144 points per week per account", message)
+        self.assertIn("Core accounts verified for monthly rotation: 2 of 8", message)
+        self.assertIn("Steady-state break-even pace: about 144 net points per week per account", message)
         self.assertNotIn("ALREADY_CLAIMED_NO_ACTION", message)
         self.assertNotIn("UNVERIFIED", message)
         self.assertNotIn("143.7", message)
@@ -821,11 +857,11 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertIn("Today's check-in is already complete", message)
         self.assertIn("MAYUR (A3) — 100 points", message)
         self.assertIn("Balance monitoring only — claims are disabled", message)
-        self.assertIn("Setup pending: DEV (A4), MAHENDRA (A5), HIRAL (A6), A7, A8 (5 accounts)", message)
+        self.assertIn("Setup pending: DEV (A4), MAHENDRA (A5), HIRAL (A6), VIMAL (A7), A8 (5 accounts)", message)
         self.assertIn("Account 9: Locked", message)
         self.assertIn("Next account: PANAK (A1) — July 2027", message)
-        self.assertIn("Core accounts ready: 2 of 8", message)
-        self.assertIn("Required earning pace: about 144 points per week per account", message)
+        self.assertIn("Core accounts verified for monthly rotation: 2 of 8", message)
+        self.assertIn("Required earning pace: Steady-state break-even pace: about 144 net points per week per account", message)
         self.assertIn("3 core accounts checked  ·  0 errors", message)
         for internal_code in ("ALREADY_CLAIMED_NO_ACTION", "DIAGNOSTIC_ONLY", "UNVERIFIED", "143.7", "INCOMPLETE_"):
             self.assertNotIn(internal_code, message)
