@@ -2,8 +2,8 @@ __pycache__/
 *.py[cod]
 *$py.class
 .venv/
-auth.json
-storage-state.json
+auth*.json
+storage-state*.json
 .env
 artifacts/
 playwright-report/
