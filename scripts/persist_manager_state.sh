@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
-STATE_FILE="\${MANAGER_STATE_FILE:-data/multi_account_state.json}"
-BRANCH="\${MANAGER_STATE_BRANCH:-main}"
+STATE_FILE="${MANAGER_STATE_FILE:-data/multi_account_state.json}"
+BRANCH="${MANAGER_STATE_BRANCH:-main}"
 
 git config user.name "github-actions[bot]"
 git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -18,16 +18,16 @@ git commit -m "Update Xiaomi multi-account manager state"
 # A queued or long-running job can lose a race with a newer main commit.
 # Always refresh, rebase, and retry without ever force-pushing.
 for attempt in 1 2 3; do
-  git fetch --no-tags origin "+refs/heads/\${BRANCH}:refs/remotes/origin/\${BRANCH}"
+  git fetch --no-tags origin "+refs/heads/${BRANCH}:refs/remotes/origin/${BRANCH}"
 
-  if ! git rebase "origin/\${BRANCH}"; then
+  if ! git rebase "origin/${BRANCH}"; then
     git rebase --abort || true
-    echo "State rebase conflicted with a newer \${BRANCH} commit; refusing to overwrite remote state." >&2
+    echo "State rebase conflicted with a newer ${BRANCH} commit; refusing to overwrite remote state." >&2
     exit 1
   fi
 
-  if git push origin "HEAD:refs/heads/\${BRANCH}"; then
-    echo "Manager state persisted to \${BRANCH}."
+  if git push origin "HEAD:refs/heads/${BRANCH}"; then
+    echo "Manager state persisted to ${BRANCH}."
     exit 0
   fi
 
@@ -36,7 +36,7 @@ for attempt in 1 2 3; do
     exit 1
   fi
 
-  echo "State push raced with another \${BRANCH} update; refreshing and retrying."
+  echo "State push raced with another ${BRANCH} update; refreshing and retrying."
 done
 
 echo "Manager-state persistence stopped unexpectedly." >&2
