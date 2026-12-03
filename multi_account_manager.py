@@ -35,13 +35,11 @@ try:
 except ZoneInfoNotFoundError:
     # Windows fallback when the optional IANA timezone database is unavailable.
     IST = timezone(timedelta(hours=5, minutes=30), name="IST")
-# Eight accounts form the normal monthly rotation. Account 9 is a standby
-# replacement only; it remains disabled unless Xiaomi explicitly authorizes it.
-CORE_ACCOUNT_IDS = (2, 1, 3, 4, 5, 6, 7, 8)
-BACKUP_ACCOUNT_ID = 9
-ACCOUNT_IDS = CORE_ACCOUNT_IDS + (BACKUP_ACCOUNT_ID,)
+# Nine named accounts share one normal monthly rotation.
+CORE_ACCOUNT_IDS = (2, 1, 3, 4, 5, 6, 7, 8, 9)
+ACCOUNT_IDS = CORE_ACCOUNT_IDS
 ROTATION_ACCOUNT_IDS = CORE_ACCOUNT_IDS
-ACCOUNT_DISPLAY_NAMES = {2: "KIRTAN", 1: "PANAK", 3: "MAYUR", 4: "DEV", 5: "MAHENDRA", 6: "HIRAL", 7: "VIMAL", 8: "VIKAS"}
+ACCOUNT_DISPLAY_NAMES = {2: "KIRTAN", 1: "PANAK", 3: "MAYUR", 4: "DEV", 5: "MAHENDRA", 6: "HIRAL", 7: "VIMAL", 8: "VIKAS", 9: "DHAVAL"}
 
 
 def account_display_name(account_id: int, prefix: str = "Account") -> str:
@@ -90,11 +88,6 @@ def save_state(state: dict[str, Any]) -> None:
     temp_path = STATE_FILE.with_suffix(".json.tmp")
     temp_path.write_text(json.dumps(state, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     temp_path.replace(STATE_FILE)
-
-
-def account_is_authorized(account_id: int) -> bool:
-    """Account 9 is the ninth Xiaomi ID; require explicit confirmation of permission."""
-    return account_id != 9 or env_bool("XIAOMI_ACCOUNT9_AUTHORIZED", False)
 
 
 def account_configuration(account_id: int) -> tuple[str, bool]:
@@ -192,7 +185,7 @@ def initialize_account_claim_probation(state: dict[str, Any]) -> None:
     accounts = state.setdefault("accounts", {})
     for account_id in ACCOUNT_IDS:
         session, _ = account_configuration(account_id)
-        if not session or not account_is_authorized(account_id):
+        if not session:
             continue
         account = accounts.setdefault(str(account_id), {})
         fingerprint = hashlib.sha256(session.encode("utf-8")).hexdigest()
@@ -413,12 +406,8 @@ def account_requires_manual_reauth(state: dict[str, Any], account_id: int) -> bo
 
 
 def account_is_rotation_eligible(
-    account_id: int, state: dict[str, Any], allow_backup: bool = False
+    account_id: int, state: dict[str, Any]
 ) -> bool:
-    if account_id == BACKUP_ACCOUNT_ID and not allow_backup:
-        return False
-    if not account_is_authorized(account_id):
-        return False
     storage, enabled = account_configuration(account_id)
     if not storage or not enabled or account_requires_manual_reauth(state, account_id):
         return False
@@ -430,9 +419,9 @@ def account_is_rotation_eligible(
 
 def account_is_calendar_ready(
     account_id: int, state: dict[str, Any], today: date,
-    target_points: int, allow_backup: bool = False
+    target_points: int
 ) -> bool:
-    if not account_is_rotation_eligible(account_id, state, allow_backup=allow_backup):
+    if not account_is_rotation_eligible(account_id, state):
         return False
     if not account_claim_probation_progress(state, account_id, today)["complete"]:
         return False
@@ -456,10 +445,10 @@ def account_is_calendar_ready(
 
 def account_can_fill_monthly_slot(
     account_id: int, state: dict[str, Any], today: date, target_month: date,
-    target_points: int, allow_backup: bool = False
+    target_points: int,
 ) -> bool:
     if not account_is_calendar_ready(
-        account_id, state, today, target_points, allow_backup=allow_backup
+        account_id, state, today, target_points
     ):
         return False
     estimated_date, _, _, _ = _estimated_ready_date(
@@ -936,7 +925,7 @@ def add_months(first_day: date, months: int) -> date:
 
 
 def next_rotation_target_month(account_id: int, today: date) -> date:
-    """Return this core account's next monthly slot in the repeating eight-account cycle."""
+    """Return this core account's next monthly slot in the repeating nine-account cycle."""
     offset = ROTATION_ACCOUNT_IDS.index(account_id)
     target_month = add_months(ROTATION_ANCHOR_MONTH, offset)
     window_end = target_month + timedelta(days=TARGET_WINDOW_DAYS - 1)
@@ -949,7 +938,7 @@ def next_rotation_target_month(account_id: int, today: date) -> date:
 def initialize_account_schedule(
     state: dict[str, Any], today: date, fallback_points_per_week: int = 170
 ) -> dict[str, Any]:
-    """Create the eight-account calendar once, then preserve its dynamic assignments."""
+    """Create the nine-account calendar once, then preserve its dynamic assignments."""
     schedule = state.get("account_schedule")
     if not isinstance(schedule, dict):
         schedule = {}
@@ -974,7 +963,7 @@ def initialize_account_schedule(
             for item in valid_entries.values()
         )
         persistent_calendar = (
-            state.get("calendar_version") == 3
+            state.get("calendar_version") == 4
             and 1 <= len(valid_entries) <= len(CORE_ACCOUNT_IDS)
             and len(set(valid_months)) == len(valid_months)
             and dates_valid
@@ -995,13 +984,16 @@ def initialize_account_schedule(
                     target_month + timedelta(days=TARGET_WINDOW_DAYS - 1)
                 ).isoformat(),
             }
-        state["calendar_version"] = 3
-        state["backup_active"] = False
-        state["backup_reason"] = None
+        state["calendar_version"] = 4
     else:
         # Keep the dynamic mapping written by the previous run. In particular,
         # do not silently rebuild the original fixed order every morning.
         state["account_schedule"] = schedule
+
+    # Remove metadata from the former A9 standby design.
+    state.pop("backup_active", None)
+    state.pop("backup_reason", None)
+    state.pop("backup_activated_on", None)
 
     accounts = state.setdefault("accounts", {})
     for account_id in ACCOUNT_IDS:
@@ -1070,7 +1062,7 @@ def update_dynamic_monthly_calendar(
     target_points: int,
     fallback_points_per_week: int,
 ) -> dict[str, Any]:
-    """Keep the current slot fixed, re-rank healthy core accounts, and use A9 only as failover."""
+    """Keep the current slot fixed and rank all nine core accounts by readiness."""
     schedule = state.setdefault("account_schedule", {})
     today_month = date(today.year, today.month, 1)
     if today < ROTATION_ANCHOR_MONTH:
@@ -1097,52 +1089,39 @@ def update_dynamic_monthly_calendar(
 
     original_current_id = current_id
     current_available = account_can_fill_monthly_slot(
-        current_id, state, today, first_slot_month, target_points,
-        allow_backup=(current_id == BACKUP_ACCOUNT_ID),
+        current_id, state, today, first_slot_month, target_points
     )
-    backup_used = current_id == BACKUP_ACCOUNT_ID and current_available
     slot_available = current_available
     replacement_details = None
 
     if not current_available:
-        # Only a session that passed its active-claim trial and has a measured
-        # earning rate can cover a firm monthly slot.
-        if account_can_fill_monthly_slot(
-            BACKUP_ACCOUNT_ID, state, today, first_slot_month, target_points, allow_backup=True
-        ):
-            current_id = BACKUP_ACCOUNT_ID
-            backup_used = True
+        replacements = []
+        for order_index, account_id in enumerate(ROTATION_ACCOUNT_IDS):
+            if account_id == original_current_id:
+                continue
+            if not account_can_fill_monthly_slot(
+                account_id, state, today, first_slot_month, target_points
+            ):
+                continue
+            ready, pace, source, measured = _estimated_ready_date(
+                state, account_id, today, target_points, fallback_points_per_week
+            )
+            replacements.append((ready, order_index, account_id, pace, measured))
+        if replacements:
+            replacements.sort(key=lambda item: (item[0], item[1]))
+            _, _, current_id, _, _ = replacements[0]
             slot_available = True
-            replacement_details = f"Account {original_current_id} unavailable or unverified; Account 9 standby activated."
+            replacement_details = (
+                f"Account {original_current_id} unavailable or unverified; "
+                f"Account {current_id} temporarily covers its slot."
+            )
         else:
-            replacements = []
-            for order_index, account_id in enumerate(ROTATION_ACCOUNT_IDS):
-                if account_id == original_current_id:
-                    continue
-                if not account_can_fill_monthly_slot(
-                    account_id, state, today, first_slot_month, target_points
-                ):
-                    continue
-                ready, pace, source, measured = _estimated_ready_date(
-                    state, account_id, today, target_points, fallback_points_per_week
-                )
-                replacements.append((ready, order_index, account_id, pace, measured))
-            if replacements:
-                replacements.sort(key=lambda item: (item[0], item[1]))
-                _, _, current_id, _, _ = replacements[0]
-                slot_available = True
-                replacement_details = (
-                    f"Account {original_current_id} unavailable or unverified; Account {current_id} temporarily covers its slot."
-                )
-            else:
-                slot_available = False
-                replacement_details = (
-                    f"Account {original_current_id} has not passed active-claim verification and no verified replacement is ready."
-                )
+            slot_available = False
+            replacement_details = (
+                f"Account {original_current_id} has not passed active-claim verification "
+                "and no verified replacement is ready."
+            )
 
-    # Remember the core account displaced for this monthly slot. If A9 is
-    # active, the displaced account stays out of the eight assignments until
-    # the next slot month, even if a diagnostic later clears its logout flag.
     displaced_id = None
     if current_id != original_current_id:
         displaced_id = original_current_id
@@ -1154,9 +1133,9 @@ def update_dynamic_monthly_calendar(
         state["displaced_account_id"] = None
         state["displaced_slot_month"] = None
 
-    state["backup_active"] = bool(backup_used)
-    state["backup_reason"] = replacement_details if backup_used else None
-    state["backup_activated_on"] = today.isoformat() if backup_used else None
+    state.pop("backup_active", None)
+    state.pop("backup_reason", None)
+    state.pop("backup_activated_on", None)
 
     next_slot_month = add_months(first_slot_month, 1)
     candidates: list[tuple[date, int, int, float, float | None]] = []
@@ -1177,40 +1156,24 @@ def update_dynamic_monthly_calendar(
         estimated_ready, _, next_id, next_pace, next_measured_rate = candidates[0]
         selected_from_enabled_account = True
     else:
-        # Preserve the next slot's canonical position, but label it unfilled.
-        if current_id == BACKUP_ACCOUNT_ID:
-            next_id = next(
-                (item for item in ROTATION_ACCOUNT_IDS if not account_requires_manual_reauth(state, item)),
-                ROTATION_ACCOUNT_IDS[0],
-            )
-        else:
-            current_index = ROTATION_ACCOUNT_IDS.index(current_id)
-            next_id = ROTATION_ACCOUNT_IDS[(current_index + 1) % len(ROTATION_ACCOUNT_IDS)]
+        current_index = ROTATION_ACCOUNT_IDS.index(current_id)
+        next_id = ROTATION_ACCOUNT_IDS[(current_index + 1) % len(ROTATION_ACCOUNT_IDS)]
         estimated_ready, next_pace, _, next_measured_rate = _estimated_ready_date(
             state, next_id, today, target_points, fallback_points_per_week
         )
         selected_from_enabled_account = False
 
-    # Exclude a logged-out account from the active rotation until a later
-    # diagnostic run verifies that its replacement session works. Other
-    # unconfigured accounts keep future placeholder slots for setup reminders.
     excluded_ids = {
         account_id for account_id in ROTATION_ACCOUNT_IDS
         if account_requires_manual_reauth(state, account_id)
     }
     if displaced_id in ROTATION_ACCOUNT_IDS:
         excluded_ids.add(int(displaced_id))
-    if current_id in ROTATION_ACCOUNT_IDS:
-        current_index = ROTATION_ACCOUNT_IDS.index(current_id)
-        rotated = [
-            ROTATION_ACCOUNT_IDS[(current_index + offset) % len(ROTATION_ACCOUNT_IDS)]
-            for offset in range(1, len(ROTATION_ACCOUNT_IDS))
-        ]
-    else:
-        rotated = list(ROTATION_ACCOUNT_IDS)
-
-    # Rank all verified accounts by their own projected 5,000-point date.
-    # Accounts still in probation retain clearly provisional positions afterwards.
+    current_index = ROTATION_ACCOUNT_IDS.index(current_id)
+    rotated = [
+        ROTATION_ACCOUNT_IDS[(current_index + offset) % len(ROTATION_ACCOUNT_IDS)]
+        for offset in range(1, len(ROTATION_ACCOUNT_IDS))
+    ]
     ranked_verified_ids = [item[2] for item in candidates]
     tail = [item for item in ranked_verified_ids if item not in excluded_ids and item != current_id]
     tail.extend(
@@ -1221,8 +1184,6 @@ def update_dynamic_monthly_calendar(
         tail.remove(next_id)
     tail.insert(0, next_id)
     order = [current_id] + tail
-    # A displaced account can be absent from the calendar while logged out;
-    # when a fresh session passes a diagnostic it becomes eligible again.
 
     schedule.clear()
     for offset, account_id in enumerate(order):
@@ -1240,13 +1201,9 @@ def update_dynamic_monthly_calendar(
     required_rate = minimum_weekly_rate_for_rotation(target_points, rotation_size)
     healthy_assigned_count = sum(
         1 for account_id in order
-        if account_is_calendar_ready(
-            account_id, state, today, target_points,
-            allow_backup=(account_id == BACKUP_ACCOUNT_ID),
-        )
+        if account_is_calendar_ready(account_id, state, today, target_points)
     )
-    # Rolling 12-month plan: the eight-account sequence repeats every eight months.
-    # Later cycles assume 5,000 points are redeemed in the preceding assigned month.
+
     annual_calendar: list[dict[str, Any]] = []
     for month_offset in range(12):
         month = add_months(first_slot_month, month_offset)
@@ -1279,8 +1236,6 @@ def update_dynamic_monthly_calendar(
             target_points, current_target_day, len(order)
         )
         if month_offset < len(order):
-            # Existing balances include today's reward when today's active claim succeeded.
-            # Future earning starts tomorrow in that case; projections stay anchored to today's balance.
             pace_start_date, projection_start_date = first_cycle_pace_dates(
                 account_state, today,
                 date(month.year, month.month, TARGET_AIM_DAY),
@@ -1293,8 +1248,6 @@ def update_dynamic_monthly_calendar(
                 balance, target_points, pace_start_date, window_end,
             )
         else:
-            # Recurring turns begin at the previous turn date and have the
-            # exact calendar-day interval until this account returns.
             previous_slot = add_months(month, -len(order))
             previous_target_day = date(previous_slot.year, previous_slot.month, TARGET_AIM_DAY)
             pace_start_date = previous_target_day
@@ -1372,8 +1325,7 @@ def update_dynamic_monthly_calendar(
         "recalculated_on": today.isoformat(),
         "current_slot_account_id": current_id,
         "current_slot_available": slot_available,
-        "backup_active": bool(backup_used),
-        "backup_reason": replacement_details if backup_used else None,
+        "slot_replacement_reason": replacement_details,
         "rotation_size": rotation_size,
         "required_weekly_rate_points": next_required_rate,
         "healthy_assigned_accounts": healthy_assigned_count,
@@ -1399,8 +1351,6 @@ def monthly_setup_reminder(state: dict[str, Any], today: date) -> tuple[int, str
     upcoming_month_end = add_months(date(today.year, today.month, 1), 2) - timedelta(days=1)
     eligible_missing: list[int] = []
     for account_id in ROTATION_ACCOUNT_IDS:
-        if not account_is_authorized(account_id):
-            continue
         secret, _ = account_configuration(account_id)
         plan = schedule.get(str(account_id), {})
         planned = plan.get("planned_activation_date")
@@ -1660,19 +1610,6 @@ def format_manager_telegram_summary(
         )
         lines.extend(["", f"Setup pending: {missing_text} ({len(missing_core)} accounts)"])
 
-    lines.extend(["", "BACKUP"])
-    backup_record = result_by_id.get(BACKUP_ACCOUNT_ID, {})
-    if not account_is_authorized(BACKUP_ACCOUNT_ID):
-        lines.append("Account 9: Locked — Xiaomi approval for a ninth ID is not confirmed")
-    elif state.get("backup_active"):
-        lines.append("Account 9: Active — covering an unavailable core account")
-    elif account_is_rotation_eligible(BACKUP_ACCOUNT_ID, state, allow_backup=True):
-        lines.append("Account 9: Ready as standby")
-    elif backup_record.get("configured"):
-        lines.append("Account 9: Session saved; standby check needs attention")
-    else:
-        lines.append("Account 9: Standby session not configured")
-
     lines.extend(["", "NEXT MONTH"])
     if next_month_plan.get("selected_from_enabled_account"):
         month_value = str(next_month_plan.get("month", ""))
@@ -1786,7 +1723,7 @@ def main() -> int:
         state, schedule, today, target_points, fallback_points_per_week
     )
 
-    print(f"Xiaomi multi-account manager | {now_ist.isoformat()} | mode={mode}")
+    print(f"Xiaomi nine-account manager | {now_ist.isoformat()} | mode={mode})
     print(
         f"Monthly goal: {target_points} points by the 7th, with a valid readiness window "
         f"on days 1-14. Each account needs seven successful active-claim days across at least "
@@ -1815,8 +1752,7 @@ def main() -> int:
     rotation_text = " -> ".join(
         f"{account_display_name(account_id)} (A{account_id})" for account_id in ROTATION_ACCOUNT_IDS
     )
-    print(f"Monthly rotation: {rotation_text} (eight core slots).")
-    print("Account 9 is standby failover only and stays read-only unless Xiaomi permission is confirmed and a core slot fails.")
+    print(f"Monthly rotation: {rotation_text} (nine core slots).")
     print("Claims are delayed before each account's calculated start; once started, daily attempts continue.")
     print("Reaching 5,000 does not stop future daily attempts.")
 
@@ -1824,23 +1760,8 @@ def main() -> int:
     eligible_count = 0
     pacing_wait_count = 0
     for index, account_id in enumerate(ACCOUNT_IDS):
-        if not account_is_authorized(account_id):
-            result = {
-                "account_id": account_id,
-                "label": account_display_name(account_id),
-                "configured": False,
-                "enabled": False,
-                "mode": mode,
-                "exit_code": None,
-                "result": "SKIPPED_XIAOMI_AUTHORIZATION_NOT_CONFIRMED",
-            }
-            results.append(result)
-            print(f"[{account_display_name(account_id)}] Skipped: confirm Xiaomi permission for the ninth ID first.")
-            continue
-
         storage, enabled = account_configuration(account_id)
         account_state = state.get("accounts", {}).get(str(account_id), {})
-        is_backup_standby = account_id == BACKUP_ACCOUNT_ID and not state.get("backup_active", False)
         needs_reauth = account_requires_manual_reauth(state, account_id)
         is_degraded = account_state.get("session_health") == "degraded"
         has_schedule = str(account_id) in schedule
@@ -1856,12 +1777,6 @@ def main() -> int:
 
         if mode == "diagnostic":
             account_mode = "diagnostic"
-        elif is_backup_standby:
-            # A9 is probed read-only while on standby; it never earns points in
-            # the ordinary eight-account rotation.
-            account_mode = "diagnostic"
-            if storage:
-                print(f"[{account_display_name(account_id)}] Standby check only; no claim click.")
         elif needs_reauth:
             account_mode = "diagnostic"
             if storage:
@@ -1891,8 +1806,6 @@ def main() -> int:
             eligible_count += 1
             remaining_due = False
             for next_id in ACCOUNT_IDS[index + 1:]:
-                if not account_is_authorized(next_id):
-                    continue
                 next_storage, _ = account_configuration(next_id)
                 if not next_storage:
                     continue
