@@ -74,7 +74,7 @@ In your private GitHub repository, navigate to **Settings → Secrets and variab
 | :--- | :--- |
 | `MI_STORAGE_STATE_PANAK_B64` | PANAK's single-line Base64 string from `auth.json` (preferred). |
 | `MI_STORAGE_STATE_B64` | Legacy fallback for PANAK while migrating existing configuration. |
-| `MI_STORAGE_STATE_ACCOUNT7_B64` | VIMAL (A7) session; do not add it until the A7 claims switch is explicitly `false`. |
+| `MI_STORAGE_STATE_ACCOUNT7_B64` | VIMAL (A7) session; A7 is enabled by default once this session secret is present. Set `ENABLE_DAILY_CLAIM_ACCOUNT7=false` to pause it. |
 | `TELEGRAM_BOT_TOKEN` | Your Telegram bot API token from `@BotFather`. |
 | `TELEGRAM_CHAT_ID` | Your numeric Telegram chat ID. |
 
