@@ -722,8 +722,8 @@ def observe_balance_change(
         if account_state.get("ready_cycle_open"):
             account_state["spend_seen_since_ready"] = True
         events["balance_decrease"] = event
-        if previous_points >= target_points > current:
-            # A redemption below target starts a fresh milestone-notification cycle.
+        if current < target_points:
+            # Any detected decrease below target starts a fresh warning cycle.
             account_state["balance_milestones_notified"] = []
             account_state["balance_milestone_pending"] = None
 
