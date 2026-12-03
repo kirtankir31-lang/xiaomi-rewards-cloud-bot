@@ -570,7 +570,7 @@ class MultiAccountManagerTests(unittest.TestCase):
         next_day = manager.initialize_account_schedule(state, date(2026, 11, 29))
         self.assertEqual(next_day["3"]["target_ready_month"], "2027-07")
         self.assertEqual(next_day["2"]["target_ready_month"], "2027-06")
-        self.assertEqual(state["calendar_version"], 3)
+        self.assertEqual(state["calendar_version"], 4)
 
 
     def test_new_account_requires_seven_successful_claim_days_and_seven_elapsed_days(self):
