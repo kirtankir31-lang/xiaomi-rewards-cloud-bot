@@ -980,6 +980,8 @@ class MultiAccountManagerTests(unittest.TestCase):
             # Spending below 5,000 opens a new earning cycle and rearms warnings.
             manager.observe_balance_change(account, 4700, 5000, "2026-12-08T01:00:00+05:30")
             self.assertEqual(account["balance_milestones_notified"], [])
+            self.assertIsNone(account["balance_milestone_pending"])
+            manager.observe_balance_change(account, 4800, 5000, "2026-12-09T01:00:00+05:30")
             self.assertEqual(account["balance_milestone_pending"]["threshold"], 4800)
             self.assertEqual(send.call_count, 3)
 
