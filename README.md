@@ -80,7 +80,7 @@ In your private GitHub repository, navigate to **Settings → Secrets and variab
 
 ### 4. Run Initial Diagnostic Inspection
 
-1. Navigate to **Actions → Xiaomi Nine-Core Manager**.
+1. Navigate to **Actions → Xiaomi Eight-Account Active Manager**.
 2. Click **Run workflow**, selecting `mode: diagnostic`.
 3. Check the Telegram manager summary and artifact `xiaomi-multi-account-diagnostics-<run_id>`.
 4. Verify the eight active accounts in order: KIRTAN (A2), PANAK (A1), MAYUR (A3), DEV (A4), MAHENDRA (A5), VIMAL (A7), VIKAS (A8), and DHAVAL (A9). HIRAL (A6) remains parked. Open the per-account diagnostic files. Diagnostic mode never clicks.
