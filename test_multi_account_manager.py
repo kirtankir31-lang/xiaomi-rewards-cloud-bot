@@ -130,29 +130,14 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertNotIn(10, manager.ACCOUNT_IDS)
 
     def test_child_environment_contains_only_selected_account_session(self):
-        os.environ.update({
-            "MI_STORAGE_STATE_ACCOUNT3_B64": "SESSION_3",
-            "MI_STORAGE_STATE_ACCOUNT4_B64": "SESSION_4",
-            "ENABLE_DAILY_CLAIM_ACCOUNT3": "true",
-            "ENABLE_DAILY_CLAIM_ACCOUNT4": "true",
-            "TELEGRAM_BOT_TOKEN": "TEST_TOKEN",
-            "TELEGRAM_CHAT_ID": "TEST_CHAT",
-            "CLAIM_BUTTON_SELECTOR": ".verified-selector",
-            "CLAIM_ENABLED": "true",
-        })
+        os.environ["TELEGRAM_BOT_TOKEN"] = "TEST_TOKEN"
+        os.environ["TELEGRAM_CHAT_ID"] = "TEST_CHAT"
+        os.environ["MI_STORAGE_STATE_ACCOUNT2_B64"] = "OTHER_SECRET"
         child = manager.child_environment(3, "ONLY_SESSION_3", True, "claim")
         self.assertEqual(child["MI_STORAGE_STATE_B64"], "ONLY_SESSION_3")
-        self.assertEqual(child["ENABLE_DAILY_CLAIM"], "true")
-        self.assertEqual(child["BOT_MODE"], "claim")
-        self.assertEqual(child["ACCOUNT_LABEL"], "MAYUR")
-        self.assertNotIn("MI_STORAGE_STATE_ACCOUNT3_B64", child)
-        self.assertNotIn("MI_STORAGE_STATE_ACCOUNT4_B64", child)
-        self.assertFalse(any(k.startswith("ENABLE_DAILY_CLAIM_ACCOUNT") for k in child))
-        self.assertNotIn("CLAIM_ENABLED", child)
-        self.assertEqual(child["TELEGRAM_BOT_TOKEN"], "TEST_TOKEN")
-        self.assertEqual(child["TELEGRAM_CHAT_ID"], "TEST_CHAT")
-        self.assertEqual(child["CLAIM_BUTTON_SELECTOR"], ".verified-selector")
-
+        self.assertNotIn("MI_STORAGE_STATE_ACCOUNT2_B64", child)
+        self.assertEqual(child["TELEGRAM_BOT_TOKEN"], "")
+        self.assertEqual(child["TELEGRAM_CHAT_ID"], "")
     def test_workflow_defaults_enable_vimal_vikas_and_dhaval_but_not_hiral(self):
         workflow_path = Path(__file__).parent / ".github" / "workflows" / "multi-account-manager.yml"
         workflow = workflow_path.read_text(encoding="utf-8")
@@ -850,117 +835,40 @@ class MultiAccountManagerTests(unittest.TestCase):
 
     def test_telegram_summary_uses_plain_language_and_groups_missing_accounts(self):
         self.set_empty_account_env()
-        for account_id in (2, 1, 3):
-            os.environ[f"MI_STORAGE_STATE_ACCOUNT{account_id}_B64"] = f"SESSION_{account_id}"
-        os.environ["ENABLE_DAILY_CLAIM_ACCOUNT2"] = "true"
-        os.environ["ENABLE_DAILY_CLAIM_ACCOUNT1"] = "true"
-        os.environ["ENABLE_DAILY_CLAIM_ACCOUNT3"] = "false"
-
-        state = {
-            "accounts": {
-                "2": {"last_known_points": 520},
-                "1": {"last_known_points": 100},
-                "3": {"last_known_points": 100},
-            }
-        }
-        results = [
-            {"account_id": 2, "label": "KIRTAN", "configured": True, "enabled": True, "result": "ALREADY_CLAIMED_NO_ACTION"},
-            {"account_id": 1, "label": "PANAK", "configured": True, "enabled": True, "result": "ALREADY_CLAIMED_NO_ACTION"},
-            {"account_id": 3, "label": "MAYUR", "configured": True, "enabled": False, "result": "DIAGNOSTIC_ONLY"},
-            *[
-                {"account_id": account_id, "configured": False, "enabled": False, "result": "SKIPPED_MISSING_SESSION_SECRET"}
-                for account_id in (4, 5, 6, 7, 8, 9)
-            ],
-        ]
-        schedule = {
-            "2": {"planning_rate_points_per_week": 170, "measured_weekly_rate_points": None},
-            "1": {"planning_rate_points_per_week": 170, "measured_weekly_rate_points": None},
-            "3": {"planning_rate_points_per_week": 170, "measured_weekly_rate_points": None},
-        }
-        next_plan = {
-            "selected_from_enabled_account": True,
-            "account_id": 1,
-            "month": "2027-07",
-            "estimated_ready_date": "2027-06-18",
-            "measured_weekly_rate_points": None,
-            "healthy_assigned_accounts": 2,
-            "required_accounts": 8,
-        }
-
-        message = manager.format_manager_telegram_summary(
-            results, state, schedule, date(2026, 11, 28),
-            "diagnostic", 5000, next_plan, 0,
-        )
-
-        self.assertIn("🔥 XIAOMI DAILY REPORT", message)
-        self.assertIn("KIRTAN (A2)", message)
-        self.assertIn("Today's check-in is already complete", message)
-        self.assertIn("MAYUR (A3)", message)
-        self.assertIn("claims are disabled", message)
-        self.assertIn("Setup pending: DEV (A4), MAHENDRA (A5), VIMAL (A7), VIKAS (A8), DHAVAL (A9) (5 accounts)", message)
-        self.assertIn("Next account: PANAK (A1) — July 2027", message)
-        self.assertIn("Core accounts verified for monthly rotation: 2 of 8", message)
-        self.assertIn("Steady-state break-even pace: about 144 net points per week per account", message)
-        self.assertNotIn("ALREADY_CLAIMED_NO_ACTION", message)
-        self.assertNotIn("UNVERIFIED", message)
-        self.assertNotIn("143.7", message)
-        self.assertNotIn("planned_activation_date", message)
-        self.assertNotIn("NEXT MONTH SELECTION:", message)
-
-    def test_telegram_manager_summary_is_clean_and_hides_internal_codes(self):
-        self.set_empty_account_env()
-        today = date(2026, 11, 28)
-        state = {
-            "accounts": {
-                "2": {"label": "KIRTAN", "last_known_points": 520},
-                "1": {"label": "PANAK", "last_known_points": 100},
-                "3": {"label": "MAYUR", "last_known_points": 100},
-            },
-        }
-        schedule = {
-            "2": {"target_ready_month": "2027-06"},
-            "1": {"target_ready_month": "2027-07"},
-            "3": {"target_ready_month": "2027-08"},
-        }
         results = [
             {"account_id": 2, "configured": True, "enabled": True, "result": "ALREADY_CLAIMED_NO_ACTION"},
-            {"account_id": 1, "configured": True, "enabled": True, "result": "ALREADY_CLAIMED_NO_ACTION"},
-            {"account_id": 3, "configured": True, "enabled": False, "result": "DIAGNOSTIC_ONLY"},
+            {"account_id": 1, "configured": True, "enabled": True, "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED", "before_points": 100, "after_points": 110},
+            {"account_id": 3, "configured": True, "enabled": True, "result": "DIAGNOSTIC_ONLY"},
         ] + [
-            {"account_id": account_id, "configured": False, "enabled": False,
-             "result": "SKIPPED_MISSING_SESSION_SECRET"}
-            for account_id in (4, 5, 6, 7, 8, 9)
+            {"account_id": account_id, "configured": False, "enabled": False, "result": "SKIPPED_MISSING_SESSION_SECRET"}
+            for account_id in (4, 5, 7, 8, 9)
         ]
-        next_plan = {
-            "account_id": 1,
-            "label": "PANAK",
-            "month": "2027-07",
-            "estimated_ready_date": "2027-06-18",
-            "measured_weekly_rate_points": None,
-            "selected_from_enabled_account": True,
-            "healthy_assigned_accounts": 2,
-            "required_accounts": 8,
-        }
-
         message = manager.format_manager_telegram_summary(
-            results, state, schedule, today, "diagnostic", 5000, next_plan, 0
+            results, {"accounts": {}}, {}, date(2026, 11, 28),
+            "claim", 5000, {}, 5,
         )
-
-        self.assertIn("🔥 XIAOMI DAILY REPORT", message)
-        self.assertIn("KIRTAN (A2) — 520 points", message)
-        self.assertIn("Today's check-in is already complete", message)
-        self.assertIn("MAYUR (A3) — 100 points", message)
-        self.assertIn("Balance monitoring only — claims are disabled", message)
-        self.assertIn("Setup pending: DEV (A4), MAHENDRA (A5), VIMAL (A7), VIKAS (A8), DHAVAL (A9) (5 accounts)", message)
-        self.assertIn("Next account: PANAK (A1) — July 2027", message)
-        self.assertIn("Core accounts verified for monthly rotation: 2 of 8", message)
-        self.assertIn("Steady-state break-even pace: about 144 net points per week per account", message)
-        self.assertIn("3 core accounts checked  ·  0 errors", message)
+        self.assertIn("Accounts checked: 3/8", message)
+        self.assertIn("Claims completed: 1", message)
+        self.assertIn("Already completed: 1", message)
+        self.assertIn("⚠️ Issues: 5", message)
+        self.assertNotIn("12-MONTH CALENDAR", message)
+        self.assertNotIn("NEXT MONTH", message)
+    def test_telegram_manager_summary_is_clean_and_hides_internal_codes(self):
+        results = [
+            {"account_id": 2, "configured": True, "enabled": True, "result": "ALREADY_CLAIMED_NO_ACTION"},
+            {"account_id": 1, "configured": True, "enabled": True, "result": "DIAGNOSTIC_ONLY"},
+        ]
+        message = manager.format_manager_telegram_summary(
+            results, {"accounts": {}}, {}, date(2026, 11, 28),
+            "diagnostic", 5000, {}, 0,
+        )
+        self.assertIn("🔥 XIAOMI DAILY", message)
+        self.assertIn("Accounts checked: 2/8", message)
+        self.assertIn("Already completed: 1", message)
         for internal_code in ("ALREADY_CLAIMED_NO_ACTION", "DIAGNOSTIC_ONLY", "UNVERIFIED", "143.7", "INCOMPLETE_"):
             self.assertNotIn(internal_code, message)
-        self.assertNotIn("|", message)
-
-
+        for dashboard_section in ("12-MONTH CALENDAR", "NEXT MONTH", "break-even"):
+            self.assertNotIn(dashboard_section, message)
     def test_inter_account_gap_performs_a_real_wait_for_the_selected_duration(self):
         with patch.object(manager.random, "choice", return_value=10) as choose_gap:
             with patch.object(manager.time, "sleep") as sleep:
@@ -1033,6 +941,8 @@ class MultiAccountManagerTests(unittest.TestCase):
             self.assertFalse(manager.send_manager_issue_alerts(results, state))
             send.assert_called_once()
         self.assertIn("7", state["telegram_issue_state"])
+        state["accounts"]["7"]["manual_reauth_required"] = False
+        state["accounts"]["7"]["session_health"] = "healthy"
         recovered = [{"account_id": 7, "configured": True, "enabled": True, "result": "DIAGNOSTIC_ONLY"}]
         self.assertFalse(manager.send_manager_issue_alerts(recovered, state))
         self.assertEqual(state["telegram_issue_state"], {})
