@@ -26,7 +26,7 @@ The workflow operates under two layers of safety switches:
    - `diagnostic` (Default): Loads the authenticated page, checks for login status, inspects the DOM, records candidate interactive elements, captures a diagnostic screenshot, and writes `artifacts/diagnostic.txt`. **Never clicks.**
    - `claim`: Attempts to click the single validated daily fire toggle.
 2. **Per-account `ENABLE_DAILY_CLAIM_...` variables**:
-   - The normal monthly rotation uses nine core accounts in order: KIRTAN (A2), PANAK (A1), MAYUR (A3), DEV (A4), MAHENDRA (A5), HIRAL (A6), VIMAL (A7), VIKAS (A8), and DHAVAL (A9). All nine use the same per-account session, verification, and monthly scheduling logic. The workflow preserves active-by-default behaviour for A1-A5 and also enables VIMAL (A7) and DHAVAL (A9) by default. HIRAL (A6) and VIKAS (A8) remain disabled by default. A missing account session secret is skipped safely; an explicit matching enable variable set to `false` pauses that account. PANAK and KIRTAN retain their legacy fallback variable names.
+   - The normal monthly rotation uses nine core accounts in order: KIRTAN (A2), PANAK (A1), MAYUR (A3), DEV (A4), MAHENDRA (A5), HIRAL (A6), VIMAL (A7), VIKAS (A8), and DHAVAL (A9). All nine use the same per-account session, verification, and monthly scheduling logic. The workflow preserves active-by-default behaviour for A1-A5 and also enables VIMAL (A7), VIKAS (A8), and DHAVAL (A9) by default. HIRAL (A6) remains disabled by default. A missing account session secret is skipped safely; an explicit matching enable variable set to `false` pauses that account. PANAK and KIRTAN retain their legacy fallback variable names.
 3. **`CLAIM_BUTTON_SELECTOR` (Repository Variable)**:
    - Unattended claim mode strictly requires this variable to be configured and to match **exactly one** visible, enabled element. If empty or matching multiple elements, the bot aborts with `DAILY_FIRE_CONTROL_NOT_CONFIRMED` or `AMBIGUOUS_SELECTOR` and refuses to click.
 
@@ -102,7 +102,7 @@ From your diagnostic run or your local browser DevTools:
 ### 6. Enable Automatic Daily Claiming
 
 1. Keep PANAK and KIRTAN's current session secrets and enable variables unchanged; the unified manager maps their preferred and legacy names automatically.
-2. VIMAL (A7) and DHAVAL (A9) are enabled by default like A3-A5 when their matching session secrets are present. HIRAL (A6) and VIKAS (A8) remain disabled by default. A missing session secret is skipped safely; set an account's matching enable variable to `false` to pause it.
+2. VIMAL (A7), VIKAS (A8), and DHAVAL (A9) are enabled by default like A3-A5 when their matching session secrets are present. HIRAL (A6) remains disabled by default. A missing session secret is skipped safely; set an account's matching enable variable to `false` to pause it.
 3. Test manually with `mode: claim` only for an account that is ready and explicitly enabled.
 4. The unified manager is the only scheduled workflow. It runs all nine core accounts in sequence at 00:15, 01:15, and 02:15 IST. DHAVAL (A9) uses `MI_STORAGE_STATE_ACCOUNT9_B64`; its claim switch defaults to `true`, matching VIMAL (A7) and A3-A5. Keep the session secret private and inspect account diagnostics for login or claim failures.
 
