@@ -56,8 +56,8 @@ jobs:
       - name: Run all eight active accounts in configured order
         env:
           MANAGER_MODE: ${{ inputs.mode || 'claim' }}
-          # Send the daily account/hold summary once, but send milestone and balance-change alerts on any retry.
-          MANAGER_NOTIFY_SUMMARY: ${{ github.event_name != 'schedule' || github.event.schedule == '45 18 * * *' }}
+          # Send one final daily summary after the last retry; issue alerts remain immediate on every run.
+          MANAGER_NOTIFY_SUMMARY: ${{ github.event_name != 'schedule' || github.event.schedule == '45 20 * * *' }}
           # The manager sends deduplicated issue alerts immediately; child scripts never send Telegram messages.
           TELEGRAM_NOTIFY_FAILURES: 'true'
           TELEGRAM_NOTIFY_ALREADY_CLAIMED: 'false'
