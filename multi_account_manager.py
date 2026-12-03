@@ -35,8 +35,9 @@ try:
 except ZoneInfoNotFoundError:
     # Windows fallback when the optional IANA timezone database is unavailable.
     IST = timezone(timedelta(hours=5, minutes=30), name="IST")
-# Nine named accounts share one normal monthly rotation.
-CORE_ACCOUNT_IDS = (2, 1, 3, 4, 5, 6, 7, 8, 9)
+# Eight active accounts claim daily and share the monthly rotation.
+# HIRAL (A6) remains parked outside the active rotation until deliberately activated.
+CORE_ACCOUNT_IDS = (2, 1, 3, 4, 5, 7, 8, 9)
 ACCOUNT_IDS = CORE_ACCOUNT_IDS
 ROTATION_ACCOUNT_IDS = CORE_ACCOUNT_IDS
 ACCOUNT_DISPLAY_NAMES = {2: "KIRTAN", 1: "PANAK", 3: "MAYUR", 4: "DEV", 5: "MAHENDRA", 6: "HIRAL", 7: "VIMAL", 8: "VIKAS", 9: "DHAVAL"}
@@ -925,7 +926,7 @@ def add_months(first_day: date, months: int) -> date:
 
 
 def next_rotation_target_month(account_id: int, today: date) -> date:
-    """Return this core account's next monthly slot in the repeating nine-account cycle."""
+    """Return this active account's next monthly slot in the repeating eight-account cycle."""
     offset = ROTATION_ACCOUNT_IDS.index(account_id)
     target_month = add_months(ROTATION_ANCHOR_MONTH, offset)
     window_end = target_month + timedelta(days=TARGET_WINDOW_DAYS - 1)
@@ -938,7 +939,7 @@ def next_rotation_target_month(account_id: int, today: date) -> date:
 def initialize_account_schedule(
     state: dict[str, Any], today: date, fallback_points_per_week: int = 170
 ) -> dict[str, Any]:
-    """Create the nine-account calendar once, then preserve its dynamic assignments."""
+    """Create the eight-active-account calendar once, then preserve its dynamic assignments."""
     schedule = state.get("account_schedule")
     if not isinstance(schedule, dict):
         schedule = {}
@@ -947,7 +948,7 @@ def initialize_account_schedule(
     valid_entries = {
         str(key): value for key, value in schedule.items()
         if str(key).isdigit()
-        and int(key) in ACCOUNT_IDS
+        and int(key) in ROTATION_ACCOUNT_IDS
         and isinstance(value, dict)
         and value.get("target_ready_month")
         and value.get("target_ready_date")
@@ -962,9 +963,10 @@ def initialize_account_schedule(
             and date.fromisoformat(str(item["target_window_end"])[:10])
             for item in valid_entries.values()
         )
+        expected_rotation_keys = {str(account_id) for account_id in ROTATION_ACCOUNT_IDS}
         persistent_calendar = (
-            state.get("calendar_version") == 4
-            and 1 <= len(valid_entries) <= len(CORE_ACCOUNT_IDS)
+            state.get("calendar_version") == 5
+            and set(valid_entries) == expected_rotation_keys
             and len(set(valid_months)) == len(valid_months)
             and dates_valid
         )
@@ -984,7 +986,7 @@ def initialize_account_schedule(
                     target_month + timedelta(days=TARGET_WINDOW_DAYS - 1)
                 ).isoformat(),
             }
-        state["calendar_version"] = 4
+        state["calendar_version"] = 5
     else:
         # Keep the dynamic mapping written by the previous run. In particular,
         # do not silently rebuild the original fixed order every morning.
@@ -1062,7 +1064,7 @@ def update_dynamic_monthly_calendar(
     target_points: int,
     fallback_points_per_week: int,
 ) -> dict[str, Any]:
-    """Keep the current slot fixed and rank all nine core accounts by readiness."""
+    """Keep the current slot fixed and rank the eight active accounts by readiness."""
     schedule = state.setdefault("account_schedule", {})
     today_month = date(today.year, today.month, 1)
     if today < ROTATION_ANCHOR_MONTH:
@@ -1299,9 +1301,9 @@ def update_dynamic_monthly_calendar(
     state["annual_calendar"] = annual_calendar
 
     configuration_status = (
-        f"READY_{healthy_assigned_count}_OF_{len(CORE_ACCOUNT_IDS)}"
-        if healthy_assigned_count == len(CORE_ACCOUNT_IDS)
-        else f"INCOMPLETE_{healthy_assigned_count}_OF_{len(CORE_ACCOUNT_IDS)}"
+        f"READY_{healthy_assigned_count}_OF_{len(ROTATION_ACCOUNT_IDS)}"
+        if healthy_assigned_count == len(ROTATION_ACCOUNT_IDS)
+        else f"INCOMPLETE_{healthy_assigned_count}_OF_{len(ROTATION_ACCOUNT_IDS)}"
     )
     next_target_day = date(next_slot_month.year, next_slot_month.month, TARGET_AIM_DAY)
     next_required_rate = minimum_weekly_rate_for_account_cycle(
@@ -1329,7 +1331,7 @@ def update_dynamic_monthly_calendar(
         "rotation_size": rotation_size,
         "required_weekly_rate_points": next_required_rate,
         "healthy_assigned_accounts": healthy_assigned_count,
-        "required_accounts": len(CORE_ACCOUNT_IDS),
+        "required_accounts": len(ROTATION_ACCOUNT_IDS),
         "configuration_status": configuration_status,
     }
     state["next_month_candidate"] = next_plan
@@ -1378,7 +1380,7 @@ def monthly_setup_reminder(state: dict[str, Any], today: date) -> tuple[int, str
         f"{setup_deadline.isoformat()} so the manager has time to verify the session. "
         f"Target: 5,000 points by {target_date.isoformat()}, with the readiness window "
         f"{target_month.strftime('%B %Y')} days 1-14. "
-        f"When a session secret is first added, it stays read-only until ENABLE_DAILY_CLAIM_ACCOUNT{next_id} is explicitly true. "
+        f"The eight active rotation accounts are enabled by default when their session secret is present; set ENABLE_DAILY_CLAIM_ACCOUNT{next_id}=false to pause one. "
         "The daily claim probation checks seven successful claim-days across at least seven elapsed days and requires at least one bot-confirmed click. "
         "These days need not be consecutive and do not prove Xiaomi's seven-day streak bonus. "
         "A measured earning rate requires 28 elapsed days of this account's own balance history. "
@@ -1723,7 +1725,7 @@ def main() -> int:
         state, schedule, today, target_points, fallback_points_per_week
     )
 
-    print(f"Xiaomi nine-account manager | {now_ist.isoformat()} | mode={mode}")
+    print(f"Xiaomi eight-account manager | {now_ist.isoformat()} | mode={mode}")
     print(
         f"Monthly goal: {target_points} points by the 7th, with a valid readiness window "
         f"on days 1-14. Each account needs seven successful active-claim days across at least "
@@ -1733,7 +1735,7 @@ def main() -> int:
         "The seven-day claim-verification trial is not a consecutive-streak or streak-bonus test."
     )
     print(
-        f"Normal monthly rotation: {len(ROTATION_ACCOUNT_IDS)} core accounts; "
+        f"Active monthly rotation: {len(ROTATION_ACCOUNT_IDS)} accounts; "
         f"break-even is approximately {minimum_weekly_rate_for_rotation(target_points, len(ROTATION_ACCOUNT_IDS))} "
         "net points/week per account from zero."
     )
@@ -1752,7 +1754,7 @@ def main() -> int:
     rotation_text = " -> ".join(
         f"{account_display_name(account_id)} (A{account_id})" for account_id in ROTATION_ACCOUNT_IDS
     )
-    print(f"Monthly rotation: {rotation_text} (nine core slots).")
+    print(f"Monthly rotation: {rotation_text} (eight active slots; HIRAL A6 parked).")
     print("Claims are delayed before each account's calculated start; once started, daily attempts continue.")
     print("Reaching 5,000 does not stop future daily attempts.")
 
