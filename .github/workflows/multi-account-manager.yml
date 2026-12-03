@@ -84,17 +84,19 @@ jobs:
           # MAHENDRA is Account 5; keep the existing numbered secret and variable names stable.
           MI_STORAGE_STATE_ACCOUNT5_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT5_B64 }}
           ENABLE_DAILY_CLAIM_ACCOUNT5: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT5 || 'true' }}
+          # Accounts 6-9 use the same enabled-by-default policy as A1-A5.
+          # Missing session secrets are safely skipped by the manager; set an account variable to 'false' to pause it.
           MI_STORAGE_STATE_ACCOUNT6_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT6_B64 }}
-          ENABLE_DAILY_CLAIM_ACCOUNT6: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT6 || 'false' }}
-          # Account 7 VIMAL: keep claims off until the session passes diagnostics.
+          ENABLE_DAILY_CLAIM_ACCOUNT6: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT6 || 'true' }}
+          # Account 7 VIMAL.
           MI_STORAGE_STATE_ACCOUNT7_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT7_B64 }}
-          ENABLE_DAILY_CLAIM_ACCOUNT7: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT7 || 'false' }}
-          # Account 8 VIKAS: new sessions remain read-only until explicitly enabled.
+          ENABLE_DAILY_CLAIM_ACCOUNT7: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT7 || 'true' }}
+          # Account 8 VIKAS.
           MI_STORAGE_STATE_ACCOUNT8_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT8_B64 }}
-          ENABLE_DAILY_CLAIM_ACCOUNT8: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT8 || 'false' }}
-          # Account 9 DHAVAL: normal ninth rotation slot; read-only until explicitly enabled.
+          ENABLE_DAILY_CLAIM_ACCOUNT8: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT8 || 'true' }}
+          # Account 9 DHAVAL: normal ninth rotation slot.
           MI_STORAGE_STATE_ACCOUNT9_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT9_B64 }}
-          ENABLE_DAILY_CLAIM_ACCOUNT9: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT9 || 'false' }}
+          ENABLE_DAILY_CLAIM_ACCOUNT9: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT9 || 'true' }}
         run: python multi_account_manager.py
 
       - name: Upload new manager diagnostics only
