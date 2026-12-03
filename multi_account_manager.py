@@ -197,9 +197,13 @@ def initialize_account_claim_probation(state: dict[str, Any]) -> None:
         if previous and previous != fingerprint:
             account["session_fingerprint"] = fingerprint
             reset_account_claim_probation(account, "session_secret_replaced")
+            account["session_health"] = "unverified"
+            account.pop("last_session_verified_at", None)
         elif not previous and isinstance(probation, dict) and probation.get("started_on"):
             account["session_fingerprint"] = fingerprint
             reset_account_claim_probation(account, "legacy_trial_not_bound_to_session")
+            account["session_health"] = "unverified"
+            account.pop("last_session_verified_at", None)
         else:
             account["session_fingerprint"] = fingerprint
             if not isinstance(probation, dict):
@@ -403,6 +407,14 @@ def account_requires_manual_reauth(state: dict[str, Any], account_id: int) -> bo
     return bool(
         account_state.get("manual_reauth_required")
         or account_state.get("session_health") == "login_required"
+    )
+
+
+def account_requires_initial_diagnostic(account_state: dict[str, Any]) -> bool:
+    """Require one successful read-only cloud check before a new/replaced session can click."""
+    return (
+        account_state.get("session_health") != "healthy"
+        or not account_state.get("last_session_verified_at")
     )
 
 
@@ -1790,6 +1802,9 @@ def main() -> int:
             account_mode = "diagnostic"
             if storage:
                 print(f"[{account_display_name(account_id)}] Monitor-only: claims are disabled; balance will still be checked.")
+        elif storage and account_requires_initial_diagnostic(account_state):
+            account_mode = "diagnostic"
+            print(f"[{account_display_name(account_id)}] New or replaced session: read-only cloud diagnostic required before its first automated claim.")
         elif waiting_for_pacing:
             account_mode = "diagnostic"
             pacing_wait_count += 1
