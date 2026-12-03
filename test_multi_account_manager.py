@@ -156,11 +156,13 @@ class MultiAccountManagerTests(unittest.TestCase):
     def test_workflow_defaults_enable_vimal_vikas_and_dhaval_but_not_hiral(self):
         workflow_path = Path(__file__).parent / ".github" / "workflows" / "multi-account-manager.yml"
         workflow = workflow_path.read_text(encoding="utf-8")
-        for account_id in (3, 4, 5, 7, 8, 9):
+        for account_id in (3, 4, 5, 7, 9):
             self.assertIn(
                 f"ENABLE_DAILY_CLAIM_ACCOUNT{account_id}: ${{{{ vars.ENABLE_DAILY_CLAIM_ACCOUNT{account_id} || 'true' }}}}",
                 workflow,
             )
+        # VIKAS is deliberately forced on; an old repository variable must not pause A8.
+        self.assertIn("ENABLE_DAILY_CLAIM_ACCOUNT8: 'true'", workflow)
         self.assertNotIn("MI_STORAGE_STATE_ACCOUNT6_B64:", workflow)
         self.assertNotIn("ENABLE_DAILY_CLAIM_ACCOUNT6:", workflow)
 
