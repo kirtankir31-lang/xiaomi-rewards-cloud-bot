@@ -26,7 +26,7 @@ The workflow operates under two layers of safety switches:
    - `diagnostic` (Default): Loads the authenticated page, checks for login status, inspects the DOM, records candidate interactive elements, captures a diagnostic screenshot, and writes `artifacts/diagnostic.txt`. **Never clicks.**
    - `claim`: Attempts to click the single validated daily fire toggle.
 2. **Per-account `ENABLE_DAILY_CLAIM_...` variables**:
-   - The normal monthly rotation uses eight core accounts in order: KIRTAN (A2), PANAK (A1), MAYUR (A3), DEV (A4), MAHENDRA (A5), HIRAL (A6), VIMAL (A7), and VIKAS (A8). Account 9 is a standby failover only and is never a normal monthly slot. New sessions default to read-only; a core account clicks only when its own matching enable variable is explicitly `true`. The workflow explicitly preserves the existing active behavior for A1-A5 and defaults A6-A8 to disabled. PANAK and KIRTAN retain their legacy fallback variable names.
+   - The normal monthly rotation uses nine core accounts in order: KIRTAN (A2), PANAK (A1), MAYUR (A3), DEV (A4), MAHENDRA (A5), HIRAL (A6), VIMAL (A7), VIKAS (A8), and DHAVAL (A9). All nine use the same per-account session, verification, and monthly scheduling logic. New sessions default to read-only; an account clicks only when its own matching enable variable is explicitly `true`. The workflow preserves the existing active behavior for A1-A5 and defaults A6-A9 to disabled. PANAK and KIRTAN retain their legacy fallback variable names.
 3. **`CLAIM_BUTTON_SELECTOR` (Repository Variable)**:
    - Unattended claim mode strictly requires this variable to be configured and to match **exactly one** visible, enabled element. If empty or matching multiple elements, the bot aborts with `DAILY_FIRE_CONTROL_NOT_CONFIRMED` or `AMBIGUOUS_SELECTOR` and refuses to click.
 
@@ -80,10 +80,10 @@ In your private GitHub repository, navigate to **Settings → Secrets and variab
 
 ### 4. Run Initial Diagnostic Inspection
 
-1. Navigate to **Actions → Xiaomi Eight-Core + One-Backup Manager**.
+1. Navigate to **Actions → Xiaomi Nine-Core Manager**.
 2. Click **Run workflow**, selecting `mode: diagnostic`.
 3. Check the Telegram manager summary and artifact `xiaomi-multi-account-diagnostics-<run_id>`.
-4. Verify the core order: KIRTAN, PANAK, MAYUR, DEV, MAHENDRA (A5), HIRAL (A6), VIMAL (A7), and VIKAS (A8). Account 9 is shown separately as a read-only standby only after its separate Xiaomi permission gate is satisfied. Open the per-account diagnostic files. Diagnostic mode never clicks.
+4. Verify the nine-account order: KIRTAN (A2), PANAK (A1), MAYUR (A3), DEV (A4), MAHENDRA (A5), HIRAL (A6), VIMAL (A7), VIKAS (A8), and DHAVAL (A9). Open the per-account diagnostic files. Diagnostic mode never clicks.
 
 ### 5. Configure the Exact Unique Selector
 
@@ -102,9 +102,9 @@ From your diagnostic run or your local browser DevTools:
 ### 6. Enable Automatic Daily Claiming
 
 1. Keep PANAK and KIRTAN's current session secrets and enable variables unchanged; the unified manager maps their preferred and legacy names automatically.
-2. Keep `ENABLE_DAILY_CLAIM_ACCOUNT7=false` while adding VIMAL's A7 session and running diagnostics. A6 HIRAL and A8 also default to claims disabled; enable each only after verifying its own session.
+2. Keep `ENABLE_DAILY_CLAIM_ACCOUNT7=false` while adding VIMAL's A7 session and running diagnostics. A6 HIRAL, A7 VIMAL, A8 VIKAS, and A9 DHAVAL default to claims disabled; enable each only after verifying its own session.
 3. Test manually with `mode: claim` only for an account that is ready and explicitly enabled.
-4. The unified manager is the only scheduled workflow. It runs the eight core accounts in sequence at 00:15, 01:15, and 02:15 IST. Account 9 is read-only standby unless a core slot becomes unavailable; it can be promoted only when `XIAOMI_ACCOUNT9_AUTHORIZED=true`, its session secret exists, and its own enable variable is true. The previously stated Xiaomi permission covers up to eight IDs, so leave the ninth-ID authorization gate closed unless Xiaomi separately confirms permission.
+4. The unified manager is the only scheduled workflow. It runs all nine core accounts in sequence at 00:15, 01:15, and 02:15 IST. DHAVAL (A9) uses `MI_STORAGE_STATE_ACCOUNT9_B64` and `ENABLE_DAILY_CLAIM_ACCOUNT9`, with claims disabled by default until its session has passed diagnostics.
 
 ---
 
@@ -114,7 +114,7 @@ The unified manager checks configured account balances daily, including read-onl
 
 When an observed balance first reaches 5,000 Mi Points, the manager sends a separate one-time Telegram milestone alert for that ready cycle. It continues monitoring the balance while the owner decides when to redeem. A later downward change is recorded as a possible redemption or Xiaomi adjustment, with the previous balance, latest balance, and difference. The manager then recalculates which enabled account is projected to be ready for the next month.
 
-The current month's assigned account is held fixed and its dynamically selected schedule is persisted between daily runs. The normal rotation has eight monthly slots; each account gets approximately eight months to rebuild 5,000 points. At a constant net earning rate this requires about 144 points per week per account from a zero balance. The manager requires at least 28 elapsed days of an account's own balance observations before measuring its 35-day net earning rate. It reports a separate first-cycle deadline pace using the remaining balance, planned activation date and day-14 cutoff; the approximately 144-point/week figure is only the long-run steady-state break-even; the eight-account target is not guaranteed unless all eight accounts sustain the required pace and Xiaomi's rules permit the earnings. Account 9 is a standby replacement for an unavailable core account, not a ninth monthly slot. A partial redemption that leaves 5,000 or more points still leaves the account ready. A drop below 5,000 closes that ready cycle. The manager cannot guarantee Xiaomi reward amounts or infer the reason for every balance adjustment.
+The current month's assigned account is held fixed and its dynamically selected schedule is persisted between daily runs. The normal rotation has nine monthly slots; each account gets approximately nine months to rebuild 5,000 points. At a constant net earning rate this requires about 128 points per week per account from a zero balance. The manager requires at least 28 elapsed days of an account's own balance observations before measuring its 35-day net earning rate. It reports a separate first-cycle deadline pace using the remaining balance, planned activation date and day-14 cutoff; the approximately 128-point/week figure is only the long-run steady-state break-even; the nine-account target is not guaranteed unless all nine accounts sustain the required pace and Xiaomi's rules permit the earnings. A partial redemption that leaves 5,000 or more points still leaves the account ready. A drop below 5,000 closes that ready cycle. The manager cannot guarantee Xiaomi reward amounts or infer the reason for every balance adjustment.
 
 ---
 
