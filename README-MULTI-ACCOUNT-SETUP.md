@@ -25,11 +25,11 @@ Open **Settings > Secrets and variables > Actions** in the private repository.
 | VIMAL (7) | `MI_STORAGE_STATE_ACCOUNT7_B64` | `ENABLE_DAILY_CLAIM_ACCOUNT7` |
 | VIKAS (8) | `MI_STORAGE_STATE_ACCOUNT8_B64` | `ENABLE_DAILY_CLAIM_ACCOUNT8` |
 | DHAVAL (9) | `MI_STORAGE_STATE_ACCOUNT9_B64` | `ENABLE_DAILY_CLAIM_ACCOUNT9` |
-**New accounts fail closed:** the manager treats a new session as read-only until its matching `ENABLE_DAILY_CLAIM_ACCOUNTn` variable is explicitly `true`. The workflow preserves the existing active behavior for A1-A5; A6 HIRAL, A7 VIMAL, A8 VIKAS, and A9 DHAVAL default to claims disabled. Set `ENABLE_DAILY_CLAIM_ACCOUNT7=false` before adding VIMAL's session, run a diagnostic check, and only enable claims after verifying the session and intending to start daily claiming.
+**Account claim defaults:** the workflow keeps A1-A5 enabled by default, and VIMAL (A7) plus DHAVAL (A9) now use the same enabled-by-default policy. HIRAL (A6) and VIKAS (A8) remain disabled by default. An account with no matching `MI_STORAGE_STATE_ACCOUNTn_B64` secret is skipped safely; a matching `ENABLE_DAILY_CLAIM_ACCOUNTn=false` variable pauses an account.
 **Do not rename or delete PANAK/KIRTAN's existing secrets or variables.** The workflow prefers the newer names and keeps the old names as fallbacks. Existing session data is passed to `claim.py` only for the account currently being processed; other accounts' session values are stripped from that child process.
-The manager also requires `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`. It uses the repository's existing `CLAIM_BUTTON_SELECTOR` value. Keep each account's enable variable unset or false until its own session has passed a diagnostic check.
+The manager also requires `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`. It uses the repository's existing `CLAIM_BUTTON_SELECTOR` value. Review each account's diagnostic result for session validity; missing or expired sessions do not produce a successful claim.
 ### DHAVAL (Account 9)
-DHAVAL is a normal ninth account in the monthly rotation, not a standby account. Configure its session using `MI_STORAGE_STATE_ACCOUNT9_B64`, run a diagnostic, and only then set `ENABLE_DAILY_CLAIM_ACCOUNT9=true` when the account is ready for daily check-ins. No separate Account 9 authorization variable is used by the manager.
+DHAVAL is a normal ninth account in the monthly rotation, not a standby account. Configure its session using `MI_STORAGE_STATE_ACCOUNT9_B64`. Its claim switch defaults to enabled, matching VIMAL (A7) and A3-A5; set `ENABLE_DAILY_CLAIM_ACCOUNT9=false` to pause it. No separate Account 9 authorization variable is used by the manager.
 ## Monthly readiness calendar
 The eight-core base calendar is anchored as follows; later assignments can be dynamically reordered by measured balances and earning pace:
 | Target month | Account | Aim date | Readiness window |
