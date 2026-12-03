@@ -147,6 +147,7 @@ AUTOMATED_CLAIM_RESULTS = {
     "DAILY_CLAIM_UI_CONFIRMED",
 }
 MIN_PACE_OBSERVATION_DAYS = 28
+BALANCE_MILESTONE_THRESHOLDS = (4800, 4900, 4990)
 TARGET_AIM_DAY = 7
 TARGET_WINDOW_DAYS = 14
 ROTATION_ANCHOR_MONTH = date(2027, 6, 1)
@@ -721,6 +722,10 @@ def observe_balance_change(
         if account_state.get("ready_cycle_open"):
             account_state["spend_seen_since_ready"] = True
         events["balance_decrease"] = event
+        if previous_points >= target_points > current:
+            # A redemption below target starts a fresh milestone-notification cycle.
+            account_state["balance_milestones_notified"] = []
+            account_state["balance_milestone_pending"] = None
 
     if current >= target_points and not account_state.get("ready_cycle_open", False):
         cycle = int(account_state.get("ready_cycle_number", 0)) + 1
@@ -743,6 +748,27 @@ def observe_balance_change(
     if current >= target_points and account_state.get("ready_cycle_open", False):
         account_state["ready_balance_last_seen"] = current
         account_state["ready_balance_last_checked_at"] = observed_at
+
+    # Send one escalating near-target warning per earning cycle. If a balance
+    # jumps over several thresholds between observations, report only the highest
+    # applicable warning; the existing 5,000-point ready alert handles achievement.
+    if current < target_points and not isinstance(
+        account_state.get("balance_milestone_pending"), dict
+    ):
+        notified = account_state.get("balance_milestones_notified", [])
+        if not isinstance(notified, list):
+            notified = []
+        eligible = [
+            threshold for threshold in BALANCE_MILESTONE_THRESHOLDS
+            if current >= threshold and threshold not in notified
+        ]
+        if eligible:
+            threshold = max(eligible)
+            account_state["balance_milestone_pending"] = {
+                "threshold": threshold,
+                "balance": current,
+                "detected_at": observed_at,
+            }
 
     history = account_state.setdefault("balance_history", [])
     if not isinstance(history, list):
@@ -1438,6 +1464,42 @@ def send_pending_balance_notifications(
             if send_telegram(message):
                 account_state["ready_notification_pending"] = None
                 account_state["ready_notification_sent_at"] = datetime.now(IST).isoformat(timespec="seconds")
+                sent_count += 1
+
+        milestone_event = account_state.get("balance_milestone_pending")
+        if isinstance(milestone_event, dict):
+            threshold = int(milestone_event.get("threshold", 0))
+            remaining = max(0, target_points - int(milestone_event.get("balance", 0)))
+            if threshold >= 4990:
+                heading = "🚨 XIAOMI FINAL 5,000-POINT ALERT"
+                detail = "Only a few points remain. This account is at the final approach to your 5,000-point target."
+            elif threshold >= 4900:
+                heading = "🔔 XIAOMI 100-POINT WARNING"
+                detail = "This account has entered the final 100-point range before your target."
+            else:
+                heading = "📈 XIAOMI 200-POINT WARNING"
+                detail = "This account is now within 200 points of your target."
+            message = (
+                f"{heading}\n\n"
+                f"👤 Account: {label} (A{account_id})\n"
+                f"💰 Verified balance: {int(milestone_event.get('balance', 0)):,} Mi Points\n"
+                f"🎯 Target: {target_points:,} Mi Points\n"
+                f"📉 Remaining: {remaining:,} points\n"
+                f"🕒 Detected: {milestone_event.get('detected_at', 'time unavailable')}\n\n"
+                f"{detail}\n"
+                "This warning is sent once per earning cycle. The final achievement alert is sent separately at 5,000 or above."
+            )
+            if send_telegram(message):
+                notified = account_state.get("balance_milestones_notified", [])
+                if not isinstance(notified, list):
+                    notified = []
+                if threshold not in notified:
+                    notified.append(threshold)
+                account_state["balance_milestones_notified"] = sorted(
+                    set(int(value) for value in notified)
+                )
+                account_state["balance_milestone_pending"] = None
+                account_state["last_balance_milestone_notified_at"] = datetime.now(IST).isoformat(timespec="seconds")
                 sent_count += 1
 
         decrease_event = account_state.get("balance_decrease_pending")
