@@ -752,9 +752,10 @@ def observe_balance_change(
     # Send one escalating near-target warning per earning cycle. If a balance
     # jumps over several thresholds between observations, report only the highest
     # applicable warning; the existing 5,000-point ready alert handles achievement.
-    if current < target_points and not isinstance(
-        account_state.get("balance_milestone_pending"), dict
-    ):
+    if current >= target_points:
+        # The achievement notification supersedes any unsent near-target warning.
+        account_state["balance_milestone_pending"] = None
+    else:
         notified = account_state.get("balance_milestones_notified", [])
         if not isinstance(notified, list):
             notified = []
@@ -764,11 +765,17 @@ def observe_balance_change(
         ]
         if eligible:
             threshold = max(eligible)
-            account_state["balance_milestone_pending"] = {
-                "threshold": threshold,
-                "balance": current,
-                "detected_at": observed_at,
-            }
+            pending = account_state.get("balance_milestone_pending")
+            pending_threshold = (
+                int(pending.get("threshold", 0)) if isinstance(pending, dict) else 0
+            )
+            # Upgrade a failed-to-send warning when the balance enters a higher tier.
+            if threshold > pending_threshold:
+                account_state["balance_milestone_pending"] = {
+                    "threshold": threshold,
+                    "balance": current,
+                    "detected_at": observed_at,
+                }
 
     history = account_state.setdefault("balance_history", [])
     if not isinstance(history, list):
