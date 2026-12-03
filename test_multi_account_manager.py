@@ -151,6 +151,20 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertEqual(child["TELEGRAM_CHAT_ID"], "TEST_CHAT")
         self.assertEqual(child["CLAIM_BUTTON_SELECTOR"], ".verified-selector")
 
+    def test_workflow_defaults_enable_vimal_and_dhaval_but_not_hiral_or_vikas(self):
+        workflow_path = Path(__file__).parent / ".github" / "workflows" / "multi-account-manager.yml"
+        workflow = workflow_path.read_text(encoding="utf-8")
+        for account_id in (3, 4, 5, 7, 9):
+            self.assertIn(
+                f"ENABLE_DAILY_CLAIM_ACCOUNT{account_id}: ${{{{ vars.ENABLE_DAILY_CLAIM_ACCOUNT{account_id} || 'true' }}}}",
+                workflow,
+            )
+        for account_id in (6, 8):
+            self.assertIn(
+                f"ENABLE_DAILY_CLAIM_ACCOUNT{account_id}: ${{{{ vars.ENABLE_DAILY_CLAIM_ACCOUNT{account_id} || 'false' }}}}",
+                workflow,
+            )
+
     def test_new_sessions_default_to_read_only_until_explicitly_enabled(self):
         for account_id in (3, 5, 6, 7, 8, 9):
             os.environ[f"MI_STORAGE_STATE_ACCOUNT{account_id}_B64"] = f"SESSION_{account_id}"
