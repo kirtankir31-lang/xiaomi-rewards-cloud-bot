@@ -985,6 +985,17 @@ class MultiAccountManagerTests(unittest.TestCase):
             self.assertEqual(account["balance_milestone_pending"]["threshold"], 4800)
             self.assertEqual(send.call_count, 3)
 
+    def test_balance_decrease_below_target_rearms_warning_sequence(self):
+        account = {
+            "last_known_points": 4950,
+            "balance_milestones_notified": [4800, 4900],
+        }
+        manager.observe_balance_change(account, 4700, 5000, "2026-12-04T01:00:00+05:30")
+        self.assertEqual(account["balance_milestones_notified"], [])
+        self.assertIsNone(account["balance_milestone_pending"])
+        manager.observe_balance_change(account, 4800, 5000, "2026-12-05T01:00:00+05:30")
+        self.assertEqual(account["balance_milestone_pending"]["threshold"], 4800)
+
     def test_balance_milestone_alert_waits_for_telegram_success(self):
         account = {}
         manager.observe_balance_change(account, 4900, 5000, "2026-12-04T01:00:00+05:30")
