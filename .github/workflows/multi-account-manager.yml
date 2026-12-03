@@ -1,4 +1,4 @@
-name: Xiaomi Eight-Core + One-Backup Manager
+name: Xiaomi Nine-Core Manager
 
 on:
   schedule:
@@ -30,7 +30,7 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  manage-eight-core-plus-backup:
+  manage-nine-core-accounts:
     runs-on: ubuntu-22.04
     timeout-minutes: 300
     steps:
@@ -53,7 +53,7 @@ jobs:
           pip install -r requirements.txt
           python -m playwright install --with-deps chromium
 
-      - name: Run eight core accounts, then check the gated standby account
+      - name: Run all nine core accounts in configured order
         env:
           MANAGER_MODE: ${{ inputs.mode || 'claim' }}
           # Send the daily account/hold summary once, but send milestone and balance-change alerts on any retry.
@@ -92,10 +92,9 @@ jobs:
           # Account 8 VIKAS: new sessions remain read-only until explicitly enabled.
           MI_STORAGE_STATE_ACCOUNT8_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT8_B64 }}
           ENABLE_DAILY_CLAIM_ACCOUNT8: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT8 || 'false' }}
+          # Account 9 DHAVAL: normal ninth rotation slot; read-only until explicitly enabled.
           MI_STORAGE_STATE_ACCOUNT9_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT9_B64 }}
           ENABLE_DAILY_CLAIM_ACCOUNT9: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT9 || 'false' }}
-          # Keep unset/false unless Xiaomi authorizes the ninth ID.
-          XIAOMI_ACCOUNT9_AUTHORIZED: ${{ vars.XIAOMI_ACCOUNT9_AUTHORIZED }}
         run: python multi_account_manager.py
 
       - name: Upload new manager diagnostics only
