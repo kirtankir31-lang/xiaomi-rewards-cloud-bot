@@ -947,6 +947,54 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertFalse(manager.send_manager_issue_alerts(recovered, state))
         self.assertEqual(state["telegram_issue_state"], {})
 
+    def test_balance_milestone_alerts_escalate_once_and_reset_after_redemption(self):
+        account = {}
+        schedule = {}
+        with patch.object(manager, "send_telegram", return_value=True) as send:
+            manager.observe_balance_change(account, 4800, 5000, "2026-12-04T01:00:00+05:30")
+            self.assertEqual(account["balance_milestone_pending"]["threshold"], 4800)
+            manager.send_pending_balance_notifications({"accounts": {"2": account}}, schedule, 5000)
+            self.assertEqual(account["balance_milestones_notified"], [4800])
+            self.assertIsNone(account["balance_milestone_pending"])
+
+            manager.observe_balance_change(account, 4900, 5000, "2026-12-05T01:00:00+05:30")
+            self.assertEqual(account["balance_milestone_pending"]["threshold"], 4900)
+            manager.send_pending_balance_notifications({"accounts": {"2": account}}, schedule, 5000)
+            self.assertEqual(account["balance_milestones_notified"], [4800, 4900])
+
+            manager.observe_balance_change(account, 4990, 5000, "2026-12-06T01:00:00+05:30")
+            self.assertEqual(account["balance_milestone_pending"]["threshold"], 4990)
+            manager.send_pending_balance_notifications({"accounts": {"2": account}}, schedule, 5000)
+            self.assertEqual(account["balance_milestones_notified"], [4800, 4900, 4990])
+
+            # Repeated observations in the same cycle do not send duplicate warnings.
+            manager.observe_balance_change(account, 4995, 5000, "2026-12-06T02:00:00+05:30")
+            self.assertIsNone(account["balance_milestone_pending"])
+
+            # Reaching the goal uses the existing, stronger achievement notification.
+            events = manager.observe_balance_change(account, 5000, 5000, "2026-12-07T01:00:00+05:30")
+            self.assertIn("ready_milestone", events)
+            self.assertIsInstance(account["ready_notification_pending"], dict)
+            self.assertIsNone(account["balance_milestone_pending"])
+
+            # Spending below 5,000 opens a new earning cycle and rearms warnings.
+            manager.observe_balance_change(account, 4700, 5000, "2026-12-08T01:00:00+05:30")
+            self.assertEqual(account["balance_milestones_notified"], [])
+            self.assertEqual(account["balance_milestone_pending"]["threshold"], 4800)
+            self.assertEqual(send.call_count, 3)
+
+    def test_balance_milestone_alert_waits_for_telegram_success(self):
+        account = {}
+        manager.observe_balance_change(account, 4900, 5000, "2026-12-04T01:00:00+05:30")
+        with patch.object(manager, "send_telegram", return_value=False):
+            manager.send_pending_balance_notifications({"accounts": {"2": account}}, {}, 5000)
+        self.assertEqual(account["balance_milestone_pending"]["threshold"], 4900)
+        self.assertNotIn(4900, account.get("balance_milestones_notified", []))
+        with patch.object(manager, "send_telegram", return_value=True):
+            manager.send_pending_balance_notifications({"accounts": {"2": account}}, {}, 5000)
+        self.assertIsNone(account["balance_milestone_pending"])
+        self.assertIn(4900, account["balance_milestones_notified"])
+
     def test_child_environment_never_sends_per_account_telegram_messages(self):
         os.environ["TELEGRAM_BOT_TOKEN"] = "TEST_TOKEN"
         os.environ["TELEGRAM_CHAT_ID"] = "TEST_CHAT"
