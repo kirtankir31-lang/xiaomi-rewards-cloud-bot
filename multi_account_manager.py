@@ -677,11 +677,10 @@ def child_environment(account_id: int, storage_state_b64: str, enabled: bool, mo
     child_env["ENABLE_DAILY_CLAIM"] = "true" if enabled else "false"
     child_env["BOT_MODE"] = mode
     child_env["ACCOUNT_LABEL"] = account_display_name(account_id, prefix="Xiaomi Account")
-    # Diagnostic balance checks are monitor-only; do not emit a diagnostic Telegram
-    # message for every account and retry slot. Claim-mode notifications stay unchanged.
-    if mode != "claim":
-        child_env["TELEGRAM_BOT_TOKEN"] = ""
-        child_env["TELEGRAM_CHAT_ID"] = ""
+    # Telegram is managed centrally so one concise summary and deduplicated
+    # issue alerts are sent instead of one noisy message per account.
+    child_env["TELEGRAM_BOT_TOKEN"] = ""
+    child_env["TELEGRAM_CHAT_ID"] = ""
     child_env.pop("CLAIM_ENABLED", None)
     return child_env
 
@@ -1530,6 +1529,115 @@ def friendly_account_status(record: dict[str, Any], account_state: dict[str, Any
     return "Check complete"
 
 
+def collect_manager_issues(
+    results: list[dict[str, Any]], state: dict[str, Any]
+) -> list[dict[str, Any]]:
+    """Return actionable account problems; intentional pauses and read-only checks are not errors."""
+    accounts = state.get("accounts", {})
+    issues: list[dict[str, Any]] = []
+    for record in results:
+        account_id = int(record.get("account_id", 0))
+        if account_id not in ROTATION_ACCOUNT_IDS:
+            continue
+        account_state = accounts.get(str(account_id), {})
+        result_name = str(record.get("result", "UNKNOWN"))
+
+        if not record.get("configured"):
+            title = "Session secret missing"
+            action = f"Add MI_STORAGE_STATE_ACCOUNT{account_id}_B64 in GitHub Actions secrets."
+        elif result_name == "LOGIN_REQUIRED" or account_requires_manual_reauth(
+            {"accounts": {str(account_id): account_state}}, account_id
+        ):
+            title = "Session logged out"
+            action = "Sign in to Xiaomi again, save a fresh session, and replace this account's GitHub secret."
+        elif is_failure_record(record):
+            title = "Claim or session check failed"
+            if result_name == "ERROR_ACCOUNT_TIMEOUT":
+                action = "The account run timed out. Check the GitHub Actions log; it will retry."
+            elif result_name.startswith("ERROR_"):
+                action = "Automation error. Open the GitHub Actions run for the exact failure."
+            elif result_name in {"ANDROID_RESTRICTION_DETECTED"}:
+                action = "Xiaomi blocked or restricted the session. Review the Actions log and resolve any account-side prompt manually."
+            else:
+                action = "The claim could not be verified. Review the GitHub Actions log before changing the session or selector."
+        else:
+            continue
+
+        issues.append({
+            "account_id": account_id,
+            "label": account_display_name(account_id),
+            "title": title,
+            "action": action,
+            "fingerprint": f"{result_name}|{title}",
+        })
+    return issues
+
+
+def format_manager_issue_alert(issues: list[dict[str, Any]]) -> str:
+    """Format one compact alert containing only new actionable account issues."""
+    count = len(issues)
+    lines = [
+        "⚠️ XIAOMI ACCOUNT ALERT",
+        f"{count} account{'s' if count != 1 else ''} need{'s' if count == 1 else ''} attention",
+        "",
+    ]
+    for issue in issues:
+        lines.append(
+            f"{issue['label']} (A{issue['account_id']}) — {issue['title']}"
+        )
+        lines.append(issue["action"])
+        lines.append("")
+    run_url = manager_run_url()
+    if run_url:
+        lines.append(f"GitHub Actions: {run_url}")
+    return "\n".join(lines).strip()
+
+
+def manager_run_url() -> str:
+    server = os.getenv("GITHUB_SERVER_URL", "https://github.com").rstrip("/")
+    repo = os.getenv("GITHUB_REPOSITORY", "").strip("/")
+    run_id = os.getenv("GITHUB_RUN_ID", "").strip()
+    if repo and run_id:
+        return f"{server}/{repo}/actions/runs/{run_id}"
+    return ""
+
+
+def send_manager_issue_alerts(
+    results: list[dict[str, Any]], state: dict[str, Any]
+) -> bool:
+    """Alert immediately on new issues, suppressing repeats until the issue clears."""
+    previous = state.get("telegram_issue_state", {})
+    if not isinstance(previous, dict):
+        previous = {}
+    current_issues = collect_manager_issues(results, state)
+    current = {
+        str(issue["account_id"]): issue["fingerprint"]
+        for issue in current_issues
+    }
+    new_issues = [
+        issue for issue in current_issues
+        if previous.get(str(issue["account_id"])) != issue["fingerprint"]
+    ]
+
+    if not new_issues:
+        # Clearing a resolved issue rearms notifications if it happens again later.
+        state["telegram_issue_state"] = current
+        return False
+
+    if send_telegram(format_manager_issue_alert(new_issues)):
+        state["telegram_issue_state"] = current
+        return True
+
+    # Keep unresolved issues that were already notified, but do not mark a new
+    # alert as sent when Telegram rejected it; the next retry can try again.
+    state["telegram_issue_state"] = {
+        account_id: fingerprint
+        for account_id, fingerprint in previous.items()
+        if account_id in current
+    }
+    return False
+
+
 def format_manager_telegram_summary(
     results: list[dict[str, Any]],
     state: dict[str, Any],
@@ -1540,177 +1648,50 @@ def format_manager_telegram_summary(
     next_month_plan: dict[str, Any],
     failures: int,
 ) -> str:
-    """Create a clear Telegram report without internal codes or diagnostic jargon."""
-    result_by_id = {int(item["account_id"]): item for item in results}
-    accounts = state.get("accounts", {})
-    lines = [
-        "🔥 XIAOMI DAILY REPORT",
-        f"{today.strftime('%d %b %Y')}  ·  {'Diagnostic check' if mode == 'diagnostic' else 'Daily check-in run'}",
-        "",
-        "ACCOUNTS",
-    ]
-
-    missing_core: list[int] = []
-    checked_count = 0
-    for account_id in ROTATION_ACCOUNT_IDS:
-        record = result_by_id.get(account_id, {})
-        account_state = accounts.get(str(account_id), {})
-        if not record.get("configured"):
-            missing_core.append(account_id)
-            continue
-
-        checked_count += 1
-        label = account_display_name(account_id)
-        points = account_state.get("last_known_points")
-        points_text = f"{int(points):,} points" if points is not None else "Balance unavailable"
-        status = friendly_account_status(record, account_state)
-        probation = account_claim_probation_progress(state, account_id, today)
-
-        result_name = str(record.get("result", "UNKNOWN"))
-        if account_requires_manual_reauth({"accounts": {str(account_id): account_state}}, account_id) or is_failure_record(record):
-            icon = "⚠️"
-        elif result_name == "DIAGNOSTIC_ONLY" or not record.get("enabled"):
-            icon = "🟡"
-        else:
-            icon = "✅"
-
-        lines.append(f"{icon} {label} (A{account_id}) — {points_text}")
-        lines.append(f"   {status}")
-        if probation["started_on"] is not None:
-            lines.append(
-                f"   Active-claim verification: {probation['successful_days']}/7 successful claim-days; "
-                f"{probation['elapsed_days']} elapsed days since trial start"
-            )
-            if probation["automated_claim_days"]:
-                lines.append("   At least one bot-driven claim click confirmed")
-            if not probation["complete"]:
-                lines.append("   Monthly assignment remains provisional")
-
-        if account_state.get("ready_cycle_open") and points is not None:
-            lines.append(f"   5,000-point target reached")
-        slot = schedule.get(str(account_id), {}).get("target_ready_month")
-        if slot:
-            try:
-                slot_label = date.fromisoformat(str(slot) + "-01").strftime("%B %Y")
-                if account_is_calendar_ready(account_id, state, today, target_points):
-                    lines.append(f"   Monthly slot: {slot_label} — verified")
-                else:
-                    calendar_entry = next((
-                        item for item in state.get("annual_calendar", [])
-                        if int(item.get("account_id", -1)) == account_id and item.get("month") == str(slot)
-                    ), None)
-                    reason_labels = {
-                        "SETUP_PENDING": "session setup pending",
-                        "LOGIN_REQUIRED": "manual session recovery pending",
-                        "CLAIMS_PAUSED": "claims paused",
-                        "PROBATION_PENDING": "active-claim verification pending",
-                        "RATE_PENDING": "28-day earning-rate measurement pending",
-                        "BELOW_BREAK_EVEN": "below steady-state break-even pace",
-                        "FIRST_CYCLE_PACE_SHORT": "below first-cycle deadline pace",
-                        "LATE": "not projected ready by day 14",
-                    }
-                    reason = reason_labels.get(
-                        calendar_entry.get("slot_status") if calendar_entry else None,
-                        "verification or earning-rate measurement pending",
-                    )
-                    lines.append(f"   Provisional monthly slot: {slot_label} — {reason}")
-            except ValueError:
-                pass
-
-    if missing_core:
-        missing_text = ", ".join(
-            f"{account_display_name(account_id)} (A{account_id})"
-            if account_id in ACCOUNT_DISPLAY_NAMES else f"A{account_id}"
-            for account_id in missing_core
-        )
-        lines.extend(["", f"Setup pending: {missing_text} ({len(missing_core)} accounts)"])
-
-    if PARKED_ACCOUNT_IDS:
-        parked_text = ", ".join(
-            f"{account_display_name(account_id)} (A{account_id})"
-            for account_id in PARKED_ACCOUNT_IDS
-        )
-        lines.extend(["", f"Parked outside active rotation: {parked_text}"])
-
-    lines.extend(["", "NEXT MONTH"])
-    if next_month_plan.get("selected_from_enabled_account"):
-        month_value = str(next_month_plan.get("month", ""))
-        try:
-            month_label = date.fromisoformat(month_value + "-01").strftime("%B %Y")
-        except ValueError:
-            month_label = month_value or "Not assigned"
-        selected_id = int(next_month_plan["account_id"])
-        selected_name = account_display_name(selected_id)
-        lines.append(f"Next account: {selected_name} (A{selected_id}) — {month_label}")
-        ready_date = format_short_date(next_month_plan.get("estimated_ready_date"))
-        if next_month_plan.get("measured_weekly_rate_points") is not None:
-            lines.append(f"Estimated 5,000-point date: {ready_date}")
-        else:
-            lines.append(f"Planning estimate: {ready_date} (earning rate not yet verified)")
-    else:
-        lines.append("Next account: Waiting for an account to pass active-claim verification and earning-rate measurement")
-
-    ready_count = int(next_month_plan.get("healthy_assigned_accounts", 0))
-    required_count = int(next_month_plan.get("required_accounts", len(ROTATION_ACCOUNT_IDS)))
-    lines.append(f"Core accounts verified for monthly rotation: {ready_count} of {required_count}")
-    required_rate = math.ceil(
-        minimum_weekly_rate_for_rotation(target_points, len(ROTATION_ACCOUNT_IDS))
-    )
-    lines.append(f"Steady-state break-even pace: about {required_rate} net points per week per account")
-    if state.get("annual_calendar"):
-        first_slot = state["annual_calendar"][0]
-        first_rate = first_slot.get("required_weekly_rate_points")
-        if isinstance(first_rate, (int, float)) and first_rate > 0:
-            lines.append(
-                f"First-cycle deadline pace: {first_slot.get('label', 'next account')} needs about "
-                f"{math.ceil(first_rate)} net points/week from {format_short_date(first_slot.get('pace_start_date'))} "
-                f"through {format_short_date(first_slot.get('window_end'))}."
-            )
-
-    measured_rates = [
-        schedule.get(str(account_id), {}).get("measured_weekly_rate_points")
-        for account_id in ROTATION_ACCOUNT_IDS
-        if schedule.get(str(account_id), {}).get("measured_weekly_rate_points") is not None
-    ]
-    if measured_rates:
-        lines.append(f"Measured earning rates available: {len(measured_rates)} of {len(ROTATION_ACCOUNT_IDS)} accounts")
-    else:
-        lines.append("Actual earning rates: Still being measured")
-
-    annual_calendar = state.get("annual_calendar", [])
-    if annual_calendar:
-        lines.extend(["", "12-MONTH CALENDAR"])
-        status_labels = {
-            "ON_TRACK": "verified",
-            "PROBATION_PENDING": "probation",
-            "SETUP_PENDING": "setup pending",
-            "LOGIN_REQUIRED": "login needed",
-            "CLAIMS_PAUSED": "claims paused",
-            "RATE_PENDING": "measuring rate",
-            "BELOW_BREAK_EVEN": "below required pace",
-            "FIRST_CYCLE_PACE_SHORT": "first-cycle pace short",
-            "LATE": "not ready by 14th",
+    """Create a concise operational summary; planning detail stays in saved state/artifacts."""
+    configured = [item for item in results if item.get("configured")]
+    checked_count = len(configured)
+    claim_results = {
+        "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+        "DAILY_CLAIM_UI_CONFIRMED",
+    }
+    already_results = {
+        "ALREADY_CLAIMED_NO_ACTION",
+        "ALREADY_CLAIMED",
+        "CLAIM_ALREADY_DONE",
+    }
+    claimed = sum(str(item.get("result")) in claim_results for item in configured)
+    already = sum(str(item.get("result")) in already_results for item in configured)
+    issues = collect_manager_issues(results, state)
+    monitoring = sum(
+        str(item.get("result")) in {
+            "DIAGNOSTIC_ONLY", "SKIPPED_PACING_WAIT", "SKIPPED_CLAIMS_DISABLED"
         }
-        for entry in annual_calendar:
-            try:
-                month_label = date.fromisoformat(str(entry["month"]) + "-01").strftime("%b %Y")
-            except (TypeError, ValueError):
-                month_label = str(entry.get("month", "Unknown month"))
-            lines.append(
-                f"{month_label}: {entry.get('label', 'Account')} — "
-                f"{status_labels.get(entry.get('slot_status'), 'provisional')} (days 1-14)"
-            )
-
-    lines.extend([
+        for item in configured
+    )
+    verified_points = sum(
+        max(0, int(item.get("after_points") or 0) - int(item.get("before_points") or 0))
+        for item in configured
+        if str(item.get("result")) == "DAILY_CLAIM_VERIFIED_POINTS_INCREASED"
+    )
+    mode_label = "Diagnostic" if mode == "diagnostic" else "Claim run"
+    lines = [
+        "🔥 XIAOMI DAILY",
+        f"{today.strftime('%d %b %Y')} · {mode_label}",
         "",
-        "RUN SUMMARY",
-        f"{checked_count} core accounts checked  ·  {failures} errors",
-    ])
-    if mode != "diagnostic":
-        lines.append("Daily check-ins continue after reaching 5,000 points.")
-
+        f"Accounts checked: {checked_count}/{len(ROTATION_ACCOUNT_IDS)}",
+        f"Claims completed: {claimed}",
+        f"Already completed: {already}",
+    ]
+    if verified_points:
+        lines.append(f"Points verified: +{verified_points:,}")
+    if monitoring:
+        lines.append(f"Not attempted / monitoring: {monitoring}")
+    if issues:
+        lines.append(f"⚠️ Issues: {len(issues)} — details sent separately")
+    else:
+        lines.append("Status: No account errors detected")
     return "\n".join(lines)
-
 
 def main() -> int:
     mode = os.getenv("MANAGER_MODE", "claim").strip().lower()
@@ -1891,11 +1872,20 @@ def main() -> int:
         print(f"ERROR saving notification state: {type(exc).__name__}: {exc}")
         return 1
 
+    # Actionable account issues are alerted on every run, including retries.
+    # The saved fingerprint suppresses duplicate alerts until the issue clears.
+    send_manager_issue_alerts(results, state)
+    try:
+        save_state(state)
+    except Exception as exc:
+        print(f"ERROR saving Telegram issue state: {type(exc).__name__}: {exc}")
+        return 1
+
     telegram_sent = False
     if env_bool("MANAGER_NOTIFY_SUMMARY", True):
         telegram_sent = send_telegram(summary_message[:3900])
     else:
-        print("Daily manager summary suppressed on this retry slot; event alerts remain enabled.")
+        print("Daily summary suppressed on this retry slot; new issue alerts remain enabled.")
     if reminder and telegram_sent:
         reminder_account_id, _ = reminder
         month_key = today.strftime("%Y-%m")
