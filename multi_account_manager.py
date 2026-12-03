@@ -40,6 +40,7 @@ except ZoneInfoNotFoundError:
 CORE_ACCOUNT_IDS = (2, 1, 3, 4, 5, 7, 8, 9)
 ACCOUNT_IDS = CORE_ACCOUNT_IDS
 ROTATION_ACCOUNT_IDS = CORE_ACCOUNT_IDS
+PARKED_ACCOUNT_IDS = (6,)
 ACCOUNT_DISPLAY_NAMES = {2: "KIRTAN", 1: "PANAK", 3: "MAYUR", 4: "DEV", 5: "MAHENDRA", 6: "HIRAL", 7: "VIMAL", 8: "VIKAS", 9: "DHAVAL"}
 
 
@@ -1010,7 +1011,7 @@ def initialize_account_schedule(
     state.pop("backup_activated_on", None)
 
     accounts = state.setdefault("accounts", {})
-    for account_id in ACCOUNT_IDS:
+    for account_id in (*ACCOUNT_IDS, *PARKED_ACCOUNT_IDS):
         account_state = accounts.setdefault(str(account_id), {})
         account_state["label"] = account_display_name(account_id)
 
@@ -1623,6 +1624,13 @@ def format_manager_telegram_summary(
             for account_id in missing_core
         )
         lines.extend(["", f"Setup pending: {missing_text} ({len(missing_core)} accounts)"])
+
+    if PARKED_ACCOUNT_IDS:
+        parked_text = ", ".join(
+            f"{account_display_name(account_id)} (A{account_id})"
+            for account_id in PARKED_ACCOUNT_IDS
+        )
+        lines.extend(["", f"Parked outside active rotation: {parked_text}"])
 
     lines.extend(["", "NEXT MONTH"])
     if next_month_plan.get("selected_from_enabled_account"):
