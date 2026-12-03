@@ -161,11 +161,8 @@ class MultiAccountManagerTests(unittest.TestCase):
                 f"ENABLE_DAILY_CLAIM_ACCOUNT{account_id}: ${{{{ vars.ENABLE_DAILY_CLAIM_ACCOUNT{account_id} || 'true' }}}}",
                 workflow,
             )
-        for account_id in (6,):
-            self.assertIn(
-                f"ENABLE_DAILY_CLAIM_ACCOUNT{account_id}: ${{{{ vars.ENABLE_DAILY_CLAIM_ACCOUNT{account_id} || 'false' }}}}",
-                workflow,
-            )
+        self.assertNotIn("MI_STORAGE_STATE_ACCOUNT6_B64:", workflow)
+        self.assertNotIn("ENABLE_DAILY_CLAIM_ACCOUNT6:", workflow)
 
     def test_new_sessions_default_to_read_only_until_explicitly_enabled(self):
         for account_id in (3, 5, 6, 7, 8, 9):
@@ -278,12 +275,12 @@ class MultiAccountManagerTests(unittest.TestCase):
         second = manager.initialize_account_schedule(state, date(2027, 3, 21))
         self.assertEqual(second, original)
 
-    def test_rotation_targets_repeat_every_nine_months_and_keep_window_through_day_14(self):
+    def test_rotation_targets_repeat_every_eight_months_and_keep_window_through_day_14(self):
         schedule = manager.initialize_account_schedule({}, date(2026, 11, 20))
         self.assertEqual(schedule["2"]["target_ready_month"], "2027-06")
         self.assertEqual(schedule["1"]["target_ready_month"], "2027-07")
-        self.assertEqual(manager.next_rotation_target_month(2, date(2028, 3, 14)), date(2028, 3, 1))
-        self.assertEqual(manager.next_rotation_target_month(2, date(2028, 3, 15)), date(2028, 12, 1))
+        self.assertEqual(manager.next_rotation_target_month(2, date(2028, 3, 14)), date(2028, 10, 1))
+        self.assertEqual(manager.next_rotation_target_month(2, date(2028, 3, 15)), date(2028, 10, 1))
 
     def test_monthly_reminder_only_runs_between_20th_and_26th(self):
         self.set_empty_account_env()
@@ -301,7 +298,8 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertNotIn("calculated claim start", message)
         self.assertIn("daily claim probation", message)
         self.assertIn("seven successful", message)
-        self.assertIn("explicitly true", message)
+        self.assertIn("eight active rotation accounts are enabled by default", message)
+        self.assertIn("set ENABLE_DAILY_CLAIM_ACCOUNT4=false to pause one", message)
         self.assertIn("replacement session restarts", message)
 
     def test_reminder_moves_to_next_scheduled_account_when_secret_exists(self):
