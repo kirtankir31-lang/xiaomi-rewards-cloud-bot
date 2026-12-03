@@ -6,17 +6,17 @@
     "1": {
       "label": "PANAK",
       "last_known_points": 250,
-      "last_attempt_utc": "2026-12-02T22:44:56Z",
+      "last_attempt_utc": "2026-12-03T14:07:25Z",
       "last_result": "ALREADY_CLAIMED_NO_ACTION",
       "last_exit_code": 0,
       "claims_enabled": true,
       "claim_started_on": "2026-11-28",
-      "points_updated_utc": "2026-12-02T22:45:06Z",
+      "points_updated_utc": "2026-12-03T14:07:35Z",
       "session_health": "healthy",
       "manual_reauth_required": false,
       "login_required_since": null,
       "consecutive_failures": 0,
-      "last_session_verified_at": "2026-12-03T04:15:06+05:30",
+      "last_session_verified_at": "2026-12-03T19:37:35+05:30",
       "balance_history": [
         {
           "date": "2026-11-28",
@@ -97,17 +97,17 @@
     "2": {
       "label": "KIRTAN",
       "last_known_points": 570,
-      "last_attempt_utc": "2026-12-02T22:39:45Z",
+      "last_attempt_utc": "2026-12-03T13:52:14Z",
       "last_result": "ALREADY_CLAIMED_NO_ACTION",
       "last_exit_code": 0,
       "claims_enabled": true,
       "claim_started_on": "2026-11-28",
-      "points_updated_utc": "2026-12-02T22:39:56Z",
+      "points_updated_utc": "2026-12-03T13:52:25Z",
       "session_health": "healthy",
       "manual_reauth_required": false,
       "login_required_since": null,
       "consecutive_failures": 0,
-      "last_session_verified_at": "2026-12-03T04:09:56+05:30",
+      "last_session_verified_at": "2026-12-03T19:22:25+05:30",
       "balance_history": [
         {
           "date": "2026-11-28",
@@ -188,16 +188,16 @@
     "3": {
       "label": "MAYUR",
       "last_known_points": 150,
-      "last_attempt_utc": "2026-12-02T22:50:06Z",
+      "last_attempt_utc": "2026-12-03T14:17:35Z",
       "last_result": "ALREADY_CLAIMED_NO_ACTION",
       "last_exit_code": 0,
       "claims_enabled": true,
-      "points_updated_utc": "2026-12-02T22:50:16Z",
+      "points_updated_utc": "2026-12-03T14:17:49Z",
       "session_health": "healthy",
       "manual_reauth_required": false,
       "login_required_since": null,
       "consecutive_failures": 0,
-      "last_session_verified_at": "2026-12-03T04:20:16+05:30",
+      "last_session_verified_at": "2026-12-03T19:47:49+05:30",
       "balance_history": [
         {
           "date": "2026-11-28",
@@ -280,7 +280,7 @@
     "4": {
       "label": "DEV",
       "last_known_points": 230,
-      "last_attempt_utc": "2026-12-02T22:55:16Z",
+      "last_attempt_utc": "2026-12-03T14:27:49Z",
       "last_result": "ALREADY_CLAIMED_NO_ACTION",
       "last_exit_code": 0,
       "claims_enabled": true,
@@ -288,7 +288,7 @@
       "manual_reauth_required": false,
       "login_required_since": null,
       "consecutive_failures": 0,
-      "last_session_verified_at": "2026-12-03T04:25:25+05:30",
+      "last_session_verified_at": "2026-12-03T19:58:01+05:30",
       "balance_history": [
         {
           "date": "2026-11-28",
@@ -315,7 +315,7 @@
           "points": 230
         }
       ],
-      "points_updated_utc": "2026-12-02T22:55:25Z",
+      "points_updated_utc": "2026-12-03T14:28:01Z",
       "session_fingerprint": "4e50a7adf65cfa42570bba634b5dddb22064f4d83fa027a526a831a6b15f4132",
       "claim_probation": {
         "session_fingerprint": "4e50a7adf65cfa42570bba634b5dddb22064f4d83fa027a526a831a6b15f4132",
@@ -372,7 +372,7 @@
     "5": {
       "label": "MAHENDRA",
       "last_known_points": 140,
-      "last_attempt_utc": "2026-12-02T23:05:25Z",
+      "last_attempt_utc": "2026-12-03T14:38:01Z",
       "last_result": "ALREADY_CLAIMED_NO_ACTION",
       "last_exit_code": 0,
       "claims_enabled": true,
@@ -425,7 +425,7 @@
           "points": 140
         }
       ],
-      "last_session_verified_at": "2026-12-03T04:35:34+05:30",
+      "last_session_verified_at": "2026-12-03T20:08:11+05:30",
       "balance_history": [
         {
           "date": "2026-11-30",
@@ -444,7 +444,7 @@
           "points": 140
         }
       ],
-      "points_updated_utc": "2026-12-02T23:05:34Z",
+      "points_updated_utc": "2026-12-03T14:38:11Z",
       "claim_started_on": "2026-11-30"
     },
     "6": {
@@ -464,30 +464,82 @@
         "failed_days": [],
         "verified_on": null
       },
-      "last_attempt_utc": "2026-12-02T23:15:34Z",
+      "last_attempt_utc": "2026-12-03T14:48:11Z",
       "last_result": "DIAGNOSTIC_ONLY",
       "last_exit_code": 0,
-      "claims_enabled": false,
+      "claims_enabled": true,
       "session_health": "healthy",
       "manual_reauth_required": false,
       "login_required_since": null,
       "consecutive_failures": 0,
-      "last_session_verified_at": "2026-12-03T04:45:45+05:30",
+      "last_session_verified_at": "2026-12-03T20:18:21+05:30",
       "balance_history": [
         {
           "date": "2026-12-03",
           "points": 110
         }
       ],
-      "points_updated_utc": "2026-12-02T23:15:45Z"
+      "points_updated_utc": "2026-12-03T14:48:21Z"
     },
     "8": {
       "label": "VIKAS",
-      "last_known_points": null
+      "last_known_points": 110,
+      "session_fingerprint": "12e813964b714e98b3b731ea1f6d7db720636ee79b36d1a745a0ab9cb5dcfe66",
+      "claim_probation": {
+        "session_fingerprint": "12e813964b714e98b3b731ea1f6d7db720636ee79b36d1a745a0ab9cb5dcfe66",
+        "started_on": null,
+        "attempt_days": [],
+        "successful_days": [],
+        "automated_claim_days": [],
+        "failed_days": [],
+        "verified_on": null
+      },
+      "last_attempt_utc": "2026-12-03T15:03:21Z",
+      "last_result": "ALREADY_CLAIMED_NO_ACTION",
+      "last_exit_code": 0,
+      "claims_enabled": true,
+      "session_health": "healthy",
+      "manual_reauth_required": false,
+      "login_required_since": null,
+      "consecutive_failures": 0,
+      "last_session_verified_at": "2026-12-03T20:33:31+05:30",
+      "balance_history": [
+        {
+          "date": "2026-12-03",
+          "points": 110
+        }
+      ],
+      "points_updated_utc": "2026-12-03T15:03:31Z"
     },
     "9": {
-      "label": "Account 9",
-      "last_known_points": null
+      "label": "DHAVAL",
+      "last_known_points": 110,
+      "session_fingerprint": "23957761286d49cbe6100b12e7e0d3ac77273b88f948bc62ac3325500a7685dd",
+      "claim_probation": {
+        "session_fingerprint": "23957761286d49cbe6100b12e7e0d3ac77273b88f948bc62ac3325500a7685dd",
+        "started_on": null,
+        "attempt_days": [],
+        "successful_days": [],
+        "automated_claim_days": [],
+        "failed_days": [],
+        "verified_on": null
+      },
+      "last_attempt_utc": "2026-12-03T15:08:31Z",
+      "last_result": "ALREADY_CLAIMED_NO_ACTION",
+      "last_exit_code": 0,
+      "claims_enabled": true,
+      "session_health": "healthy",
+      "manual_reauth_required": false,
+      "login_required_since": null,
+      "consecutive_failures": 0,
+      "last_session_verified_at": "2026-12-03T20:38:40+05:30",
+      "balance_history": [
+        {
+          "date": "2026-12-03",
+          "points": 110
+        }
+      ],
+      "points_updated_utc": "2026-12-03T15:08:40Z"
     }
   },
   "monthly_reminders": {},
@@ -557,12 +609,12 @@
       "minimum_required_weekly_rate_points": 147.1,
       "capacity_status": "UNVERIFIED"
     },
-    "6": {
+    "7": {
       "target_ready_month": "2027-11",
       "target_ready_date": "2027-11-07",
       "target_window_start": "2027-11-01",
       "target_window_end": "2027-11-14",
-      "planned_activation_date": "2027-04-15",
+      "planned_activation_date": "2027-04-19",
       "planned_activation_month": "2027-04",
       "planning_rate_points_per_week": 170.0,
       "pacing_source": "planning fallback until 28-day earning history exists (170/week)",
@@ -570,7 +622,7 @@
       "minimum_required_weekly_rate_points": 147.7,
       "capacity_status": "UNVERIFIED"
     },
-    "7": {
+    "8": {
       "target_ready_month": "2027-12",
       "target_ready_date": "2027-12-07",
       "target_window_start": "2027-12-01",
@@ -583,12 +635,12 @@
       "minimum_required_weekly_rate_points": 147.1,
       "capacity_status": "UNVERIFIED"
     },
-    "8": {
+    "9": {
       "target_ready_month": "2028-01",
       "target_ready_date": "2028-01-07",
       "target_window_start": "2028-01-01",
       "target_window_end": "2028-01-14",
-      "planned_activation_date": "2027-06-15",
+      "planned_activation_date": "2027-06-19",
       "planned_activation_month": "2027-06",
       "planning_rate_points_per_week": 170.0,
       "pacing_source": "planning fallback until 28-day earning history exists (170/week)",
@@ -597,21 +649,18 @@
       "capacity_status": "UNVERIFIED"
     }
   },
-  "last_manager_run_ist": "2026-12-03T04:09:45.246959+05:30",
-  "last_mode": "claim",
+  "last_manager_run_ist": "2026-12-03T19:22:14.088630+05:30",
+  "last_mode": "diagnostic",
   "last_run_summary": {
     "date_ist": "2026-12-03",
-    "configured_accounts_attempted": 6,
+    "configured_accounts_attempted": 8,
     "pacing_wait_count": 0,
-    "claim_result_count": 5,
+    "claim_result_count": 7,
     "error_count": 0
   },
-  "calendar_version": 3,
-  "backup_active": false,
-  "backup_reason": null,
+  "calendar_version": 5,
   "displaced_account_id": null,
   "displaced_slot_month": null,
-  "backup_activated_on": null,
   "next_month_candidate": {
     "month": "2027-07",
     "account_id": 1,
@@ -626,8 +675,7 @@
     "recalculated_on": "2026-12-03",
     "current_slot_account_id": 2,
     "current_slot_available": false,
-    "backup_active": false,
-    "backup_reason": null,
+    "slot_replacement_reason": "Account 2 has not passed active-claim verification and no verified replacement is ready.",
     "rotation_size": 8,
     "required_weekly_rate_points": 147.1,
     "healthy_assigned_accounts": 0,
@@ -723,25 +771,25 @@
     },
     {
       "month": "2027-11",
-      "account_id": 6,
-      "label": "HIRAL",
+      "account_id": 7,
+      "label": "VIMAL",
       "target_day": "2027-11-07",
       "window_start": "2027-11-01",
       "window_end": "2027-11-14",
-      "pace_start_date": "2027-04-15",
+      "pace_start_date": "2027-04-19",
       "estimated_ready_date": "2027-11-07",
       "planning_rate_points_per_week": 170.0,
       "measured_weekly_rate_points": null,
-      "required_weekly_rate_points": 163.6,
+      "required_weekly_rate_points": 163.0,
       "steady_state_required_weekly_rate_points": 147.7,
-      "slot_status": "SETUP_PENDING",
+      "slot_status": "PROBATION_PENDING",
       "successful_claim_days": 0,
       "probation_complete": false
     },
     {
       "month": "2027-12",
-      "account_id": 7,
-      "label": "VIMAL",
+      "account_id": 8,
+      "label": "VIKAS",
       "target_day": "2027-12-07",
       "window_start": "2027-12-01",
       "window_end": "2027-12-14",
@@ -751,24 +799,24 @@
       "measured_weekly_rate_points": null,
       "required_weekly_rate_points": 163.0,
       "steady_state_required_weekly_rate_points": 147.1,
-      "slot_status": "CLAIMS_PAUSED",
+      "slot_status": "PROBATION_PENDING",
       "successful_claim_days": 0,
       "probation_complete": false
     },
     {
       "month": "2028-01",
-      "account_id": 8,
-      "label": "VIKAS",
+      "account_id": 9,
+      "label": "DHAVAL",
       "target_day": "2028-01-07",
       "window_start": "2028-01-01",
       "window_end": "2028-01-14",
-      "pace_start_date": "2027-06-15",
+      "pace_start_date": "2027-06-19",
       "estimated_ready_date": "2028-01-07",
       "planning_rate_points_per_week": 170.0,
       "measured_weekly_rate_points": null,
-      "required_weekly_rate_points": 163.6,
+      "required_weekly_rate_points": 163.0,
       "steady_state_required_weekly_rate_points": 147.1,
-      "slot_status": "SETUP_PENDING",
+      "slot_status": "PROBATION_PENDING",
       "successful_claim_days": 0,
       "probation_complete": false
     },
