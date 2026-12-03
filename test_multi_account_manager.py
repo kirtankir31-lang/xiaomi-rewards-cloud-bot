@@ -993,5 +993,56 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertEqual(child["TELEGRAM_CHAT_ID"], "")
 
 
+
+    def test_telegram_daily_summary_is_compact_and_excludes_planning_dashboard(self):
+        results = [
+            {"account_id": 2, "configured": True, "enabled": True, "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED", "before_points": 100, "after_points": 110},
+            {"account_id": 1, "configured": True, "enabled": True, "result": "ALREADY_CLAIMED_NO_ACTION"},
+            {"account_id": 7, "configured": True, "enabled": True, "result": "DIAGNOSTIC_ONLY"},
+        ]
+        state = {"accounts": {}}
+        message = manager.format_manager_telegram_summary(
+            results, state, {}, date(2026, 12, 3), "claim", 5000, {}, 0
+        )
+        self.assertIn("Accounts checked: 3/8", message)
+        self.assertIn("Claims completed: 1", message)
+        self.assertIn("Already completed: 1", message)
+        self.assertIn("Points verified: +10", message)
+        self.assertIn("Not attempted / monitoring: 1", message)
+        for unwanted in ("12-MONTH CALENDAR", "NEXT MONTH", "probation", "break-even", "earning rate"):
+            self.assertNotIn(unwanted, message)
+
+    def test_issue_alert_identifies_logged_out_session_and_missing_secret(self):
+        results = [
+            {"account_id": 7, "configured": True, "enabled": True, "result": "LOGIN_REQUIRED"},
+            {"account_id": 9, "configured": False, "enabled": False, "result": "SKIPPED_MISSING_SESSION_SECRET"},
+        ]
+        state = {"accounts": {"7": {"manual_reauth_required": True}}}
+        issues = manager.collect_manager_issues(results, state)
+        message = manager.format_manager_issue_alert(issues)
+        self.assertIn("VIMAL (A7) — Session logged out", message)
+        self.assertIn("DHAVAL (A9) — Session secret missing", message)
+        self.assertIn("replace this account's GitHub secret", message)
+        self.assertNotIn("LOGIN_REQUIRED", message)
+
+    def test_issue_alert_deduplicates_until_recovery(self):
+        results = [{"account_id": 7, "configured": True, "enabled": True, "result": "LOGIN_REQUIRED"}]
+        state = {"accounts": {"7": {"manual_reauth_required": True}}}
+        with patch.object(manager, "send_telegram", return_value=True) as send:
+            self.assertTrue(manager.send_manager_issue_alerts(results, state))
+            self.assertFalse(manager.send_manager_issue_alerts(results, state))
+            send.assert_called_once()
+        self.assertIn("7", state["telegram_issue_state"])
+        recovered = [{"account_id": 7, "configured": True, "enabled": True, "result": "DIAGNOSTIC_ONLY"}]
+        self.assertFalse(manager.send_manager_issue_alerts(recovered, state))
+        self.assertEqual(state["telegram_issue_state"], {})
+
+    def test_child_environment_never_sends_per_account_telegram_messages(self):
+        os.environ["TELEGRAM_BOT_TOKEN"] = "TEST_TOKEN"
+        os.environ["TELEGRAM_CHAT_ID"] = "TEST_CHAT"
+        child = manager.child_environment(7, "SESSION_7", True, "claim")
+        self.assertEqual(child["TELEGRAM_BOT_TOKEN"], "")
+        self.assertEqual(child["TELEGRAM_CHAT_ID"], "")
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
