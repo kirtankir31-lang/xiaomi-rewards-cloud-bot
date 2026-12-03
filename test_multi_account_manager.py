@@ -176,6 +176,31 @@ class MultiAccountManagerTests(unittest.TestCase):
         os.environ["ENABLE_DAILY_CLAIM_ACCOUNT7"] = "true"
         self.assertEqual(manager.account_configuration(7), ("VIMAL_SESSION", True))
 
+    def test_new_or_replaced_sessions_require_initial_read_only_diagnostic(self):
+        self.assertTrue(manager.account_requires_initial_diagnostic({}))
+        verified = {
+            "session_health": "healthy",
+            "last_session_verified_at": "2026-12-03T04:00:00+05:30",
+        }
+        self.assertFalse(manager.account_requires_initial_diagnostic(verified))
+
+        os.environ["MI_STORAGE_STATE_ACCOUNT8_B64"] = "NEW_VIKAS_SESSION"
+        state = {
+            "accounts": {
+                "8": {
+                    "session_fingerprint": "OLD_FINGERPRINT",
+                    "session_health": "healthy",
+                    "last_session_verified_at": "2026-12-02T04:00:00+05:30",
+                    "claim_probation": {"session_fingerprint": "OLD_FINGERPRINT", "started_on": "2026-12-01"},
+                }
+            }
+        }
+        manager.initialize_account_claim_probation(state)
+        account = state["accounts"]["8"]
+        self.assertEqual(account["session_health"], "unverified")
+        self.assertNotIn("last_session_verified_at", account)
+        self.assertTrue(manager.account_requires_initial_diagnostic(account))
+
     def test_explicit_false_still_pauses_claims(self):
         os.environ["MI_STORAGE_STATE_ACCOUNT3_B64"] = "SESSION_3"
         os.environ["ENABLE_DAILY_CLAIM_ACCOUNT3"] = "false"
@@ -217,6 +242,34 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertEqual(schedule["1"]["planned_activation_date"], "2026-11-28")
         self.assertEqual(schedule["9"]["target_ready_month"], "2028-01")
         self.assertEqual(state["calendar_version"], 5)
+
+    def test_legacy_nine_slot_calendar_migrates_to_eight_active_accounts(self):
+        def entry(month):
+            month_date = date.fromisoformat(month + "-01")
+            return {
+                "target_ready_month": month,
+                "target_ready_date": date(month_date.year, month_date.month, 7).isoformat(),
+                "target_window_start": month_date.isoformat(),
+                "target_window_end": (month_date + manager.timedelta(days=13)).isoformat(),
+            }
+
+        legacy = {
+            "calendar_version": 4,
+            "account_schedule": {
+                "2": entry("2027-06"), "1": entry("2027-07"),
+                "3": entry("2027-08"), "4": entry("2027-09"),
+                "5": entry("2027-10"), "6": entry("2027-11"),
+                "7": entry("2027-12"), "8": entry("2028-01"),
+            },
+        }
+        schedule = manager.initialize_account_schedule(legacy, date(2026, 11, 28))
+        expected = {"1", "2", "3", "4", "5", "7", "8", "9"}
+        self.assertEqual(set(schedule), expected)
+        self.assertNotIn("6", schedule)
+        self.assertEqual(schedule["7"]["target_ready_month"], "2027-11")
+        self.assertEqual(schedule["8"]["target_ready_month"], "2027-12")
+        self.assertEqual(schedule["9"]["target_ready_month"], "2028-01")
+        self.assertEqual(legacy["calendar_version"], 5)
 
     def test_schedule_is_persistent_and_not_rebased_each_run(self):
         state = {}
