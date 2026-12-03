@@ -173,7 +173,7 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertEqual(manager.account_configuration(9), ("DHAVAL_SESSION", True))
         self.assertTrue(manager.account_is_rotation_eligible(9, {"accounts": {}}))
 
-    def test_monthly_schedule_uses_eight_core_slots_from_june_2027(self):
+    def test_monthly_schedule_uses_nine_core_slots_from_june_2027(self):
         state = {
             "accounts": {
                 "1": {"last_known_points": 100, "claim_started_on": "2026-11-28"},
@@ -214,7 +214,7 @@ class MultiAccountManagerTests(unittest.TestCase):
         schedule = manager.initialize_account_schedule({}, date(2026, 11, 20))
         self.assertEqual(schedule["2"]["target_ready_month"], "2027-06")
         self.assertEqual(schedule["1"]["target_ready_month"], "2027-07")
-        self.assertEqual(manager.next_rotation_target_month(2, date(2028, 3, 14)), date(2028, 12, 1))
+        self.assertEqual(manager.next_rotation_target_month(2, date(2028, 3, 14)), date(2028, 3, 1))
         self.assertEqual(manager.next_rotation_target_month(2, date(2028, 3, 15)), date(2028, 12, 1))
 
     def test_monthly_reminder_only_runs_between_20th_and_26th(self):
