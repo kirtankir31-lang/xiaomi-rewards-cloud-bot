@@ -84,7 +84,7 @@ jobs:
           # MAHENDRA is Account 5; keep the existing numbered secret and variable names stable.
           MI_STORAGE_STATE_ACCOUNT5_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT5_B64 }}
           ENABLE_DAILY_CLAIM_ACCOUNT5: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT5 || 'true' }}
-          # HIRAL (A6) and VIKAS (A8) remain opt-in; missing sessions are skipped.
+          # HIRAL (A6) is parked outside this active eight-account rotation.
           # VIMAL (A7) uses the same enabled-by-default policy as A3-A5.
           MI_STORAGE_STATE_ACCOUNT7_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT7_B64 }}
           ENABLE_DAILY_CLAIM_ACCOUNT7: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT7 || 'true' }}
