@@ -1723,7 +1723,7 @@ def main() -> int:
         state, schedule, today, target_points, fallback_points_per_week
     )
 
-    print(f"Xiaomi nine-account manager | {now_ist.isoformat()} | mode={mode})
+    print(f"Xiaomi nine-account manager | {now_ist.isoformat()} | mode={mode}")
     print(
         f"Monthly goal: {target_points} points by the 7th, with a valid readiness window "
         f"on days 1-14. Each account needs seven successful active-claim days across at least "
