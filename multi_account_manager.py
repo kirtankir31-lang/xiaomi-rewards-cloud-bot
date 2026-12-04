@@ -1812,6 +1812,7 @@ def format_manager_telegram_summary(
         "🔥 XIAOMI DAILY OPERATIONS",
         f"📅 {today.strftime('%A · %d %b %Y')}  |  {mode_label}",
         "━━━━━━━━━━━━━━━━━━",
+        f"🔍 Accounts checked this run: {checked_count}/{len(ROTATION_ACCOUNT_IDS)}",
         f"✅ Check-ins complete: {daily_successful}/{len(ROTATION_ACCOUNT_IDS)}",
         f"🤖 Bot-confirmed claims today: {daily_automated}",
     ]
