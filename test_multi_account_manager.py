@@ -3,7 +3,7 @@ import os
 import subprocess
 import tempfile
 import unittest
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -906,7 +906,7 @@ class MultiAccountManagerTests(unittest.TestCase):
         )
         self.assertIn("🔥 XIAOMI DAILY", message)
         self.assertIn("Check-ins complete: 1/8", message)
-        self.assertIn("Already completed: 1", message)
+        self.assertIn("Final verification: 1 already claimed", message)
         for internal_code in ("ALREADY_CLAIMED_NO_ACTION", "DIAGNOSTIC_ONLY", "UNVERIFIED", "143.7", "INCOMPLETE_"):
             self.assertNotIn(internal_code, message)
         for dashboard_section in ("12-MONTH CALENDAR", "NEXT MONTH", "break-even"):
@@ -955,8 +955,8 @@ class MultiAccountManagerTests(unittest.TestCase):
             results, state, {}, date(2026, 12, 3), "claim", 5000, {}, 0
         )
         self.assertIn("Check-ins complete: 2/8", message)
-        self.assertIn("Claims completed: 1", message)
-        self.assertIn("Already completed: 1", message)
+        self.assertIn("Bot-confirmed claims today: 1", message)
+        self.assertIn("Final verification: 1 already claimed", message)
         self.assertNotIn("Daily balance movement:", message)
         self.assertIn("Not attempted / monitoring: 1", message)
         for unwanted in ("12-MONTH CALENDAR", "NEXT MONTH", "probation", "break-even", "earning rate"):
