@@ -1707,6 +1707,33 @@ def send_manager_issue_alerts(
     return False
 
 
+def daily_points_snapshot(
+    account_state: dict[str, Any], today: date
+) -> tuple[int | None, int | None, int | None]:
+    """Return yesterday's balance, today's balance, and the one-day net change."""
+    raw_history = account_state.get("points_history", [])
+    if not isinstance(raw_history, list) or not raw_history:
+        raw_history = account_state.get("balance_history", [])
+    by_day: dict[date, int] = {}
+    for item in raw_history if isinstance(raw_history, list) else []:
+        if not isinstance(item, dict):
+            continue
+        observed_day = _state_date(item.get("date"))
+        try:
+            points = int(item.get("points"))
+        except (TypeError, ValueError):
+            continue
+        if observed_day is not None and points >= 0:
+            by_day[observed_day] = points
+    current = by_day.get(today)
+    previous = by_day.get(today - timedelta(days=1))
+    if current is None:
+        return None, None, None
+    if previous is None:
+        return None, current, None
+    return previous, current, current - previous
+
+
 def format_manager_telegram_summary(
     results: list[dict[str, Any]],
     state: dict[str, Any],
@@ -1717,20 +1744,15 @@ def format_manager_telegram_summary(
     next_month_plan: dict[str, Any],
     failures: int,
 ) -> str:
-    """Create a concise operational summary; planning detail stays in saved state/artifacts."""
+    """Create a useful daily report from the whole day's persisted account state."""
     configured = [item for item in results if item.get("configured")]
     checked_count = len(configured)
-    claim_results = {
-        "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
-        "DAILY_CLAIM_UI_CONFIRMED",
-    }
     already_results = {
         "ALREADY_CLAIMED_NO_ACTION",
         "ALREADY_CLAIMED",
         "CLAIM_ALREADY_DONE",
     }
-    claimed = sum(str(item.get("result")) in claim_results for item in configured)
-    already = sum(str(item.get("result")) in already_results for item in configured)
+    final_already = sum(str(item.get("result")) in already_results for item in configured)
     issues = collect_manager_issues(results, state)
     monitoring = sum(
         str(item.get("result")) in {
@@ -1738,28 +1760,112 @@ def format_manager_telegram_summary(
         }
         for item in configured
     )
-    verified_points = sum(
-        max(0, int(item.get("after_points") or 0) - int(item.get("before_points") or 0))
-        for item in configured
-        if str(item.get("result")) == "DAILY_CLAIM_VERIFIED_POINTS_INCREASED"
+
+    accounts = state.get("accounts", {}) if isinstance(state, dict) else {}
+    today_key = today.isoformat()
+    daily_successful = 0
+    daily_automated = 0
+    has_daily_probation_data = False
+    for account_id in ROTATION_ACCOUNT_IDS:
+        account_state = accounts.get(str(account_id), {})
+        trial = account_state.get("claim_probation", {})
+        if not isinstance(trial, dict):
+            continue
+        successful_days = trial.get("successful_days", [])
+        automated_days = trial.get("automated_claim_days", [])
+        if not isinstance(successful_days, list):
+            successful_days = []
+        if not isinstance(automated_days, list):
+            automated_days = []
+        if today_key in successful_days or today_key in automated_days:
+            has_daily_probation_data = True
+        daily_successful += today_key in successful_days
+        daily_automated += today_key in automated_days
+
+    # Older state files may not yet contain daily probation records. In that
+    # case preserve the previous current-run interpretation rather than guessing.
+    if not has_daily_probation_data:
+        claim_results = {
+            "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            "DAILY_CLAIM_UI_CONFIRMED",
+        }
+        daily_automated = sum(
+            str(item.get("result")) in claim_results for item in configured
+        )
+        daily_successful = daily_automated + final_already
+
+    snapshots: dict[int, tuple[int | None, int | None, int | None]] = {}
+    measured_changes: list[int] = []
+    for account_id in ROTATION_ACCOUNT_IDS:
+        account_state = accounts.get(str(account_id), {})
+        snapshot = daily_points_snapshot(account_state, today)
+        snapshots[account_id] = snapshot
+        if snapshot[2] is not None:
+            measured_changes.append(snapshot[2])
+
+    healthy_sessions = sum(
+        accounts.get(str(account_id), {}).get("session_health") == "healthy"
+        for account_id in ROTATION_ACCOUNT_IDS
     )
-    mode_label = "Diagnostic" if mode == "diagnostic" else "Claim run"
+    mode_label = "Final daily report" if mode == "claim" else "Diagnostic report"
     lines = [
-        "🔥 XIAOMI DAILY",
-        f"{today.strftime('%d %b %Y')} · {mode_label}",
-        "",
-        f"Accounts checked: {checked_count}/{len(ROTATION_ACCOUNT_IDS)}",
-        f"Claims completed: {claimed}",
-        f"Already completed: {already}",
+        "🔥 XIAOMI DAILY OPERATIONS",
+        f"📅 {today.strftime('%A · %d %b %Y')}  |  {mode_label}",
+        "━━━━━━━━━━━━━━━━━━",
+        f"✅ Check-ins complete: {daily_successful}/{len(ROTATION_ACCOUNT_IDS)}",
+        f"🤖 Bot-confirmed claims today: {daily_automated}",
     ]
-    if verified_points:
-        lines.append(f"Points verified: +{verified_points:,}")
+    if final_already:
+        lines.append(f"🔁 Final verification: {final_already} already claimed")
+    if measured_changes:
+        net_change = sum(measured_changes)
+        sign = "+" if net_change > 0 else ""
+        lines.append(
+            f"💰 Daily balance movement: {sign}{net_change:,} Mi Points "
+            f"({len(measured_changes)}/{len(ROTATION_ACCOUNT_IDS)} balances compared)"
+        )
+    lines.extend([
+        "",
+        "📊 ACCOUNT-BY-ACCOUNT",
+    ])
+
+    result_by_id = {
+        int(item.get("account_id", 0)): item
+        for item in results
+        if item.get("account_id") is not None
+    }
+    for account_id in ROTATION_ACCOUNT_IDS:
+        label = account_display_name(account_id)
+        previous, current, change = snapshots[account_id]
+        if current is None:
+            record = result_by_id.get(account_id, {})
+            current = record.get("after_points")
+            if current is None:
+                current = record.get("before_points")
+            if current is None:
+                current = accounts.get(str(account_id), {}).get("last_known_points")
+        if current is None:
+            lines.append(f"• {label} (A{account_id}) — balance not verified")
+        elif change is not None and previous is not None:
+            sign = "+" if change > 0 else ""
+            lines.append(
+                f"• {label} (A{account_id})  {previous:,} → {current:,}  ({sign}{change:,})"
+            )
+        else:
+            lines.append(f"• {label} (A{account_id})  balance: {int(current):,}  (daily change unavailable)")
+
+    lines.extend([
+        "━━━━━━━━━━━━━━━━━━",
+        f"🛡️ Healthy sessions: {healthy_sessions}/{len(ROTATION_ACCOUNT_IDS)}",
+    ])
     if monitoring:
-        lines.append(f"Not attempted / monitoring: {monitoring}")
+        lines.append(f"⏸️ Not attempted / monitoring: {monitoring}")
     if issues:
-        lines.append(f"⚠️ Issues: {len(issues)} — details sent separately")
+        lines.append(f"⚠️ Accounts needing attention: {len(issues)} — details sent separately")
+    elif daily_successful == len(ROTATION_ACCOUNT_IDS):
+        lines.append("✅ All active accounts completed today's check-in. No account errors.")
     else:
-        lines.append("Status: No account errors detected")
+        lines.append("ℹ️ Review required: not all active check-ins are confirmed.")
     return "\n".join(lines)
 
 def main() -> int:
