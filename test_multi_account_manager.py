@@ -847,10 +847,10 @@ class MultiAccountManagerTests(unittest.TestCase):
             results, {"accounts": {}}, {}, date(2026, 11, 28),
             "claim", 5000, {}, 5,
         )
-        self.assertIn("Accounts checked: 3/8", message)
-        self.assertIn("Claims completed: 1", message)
-        self.assertIn("Already completed: 1", message)
-        self.assertIn("⚠️ Issues: 5", message)
+        self.assertIn("Check-ins complete: 2/8", message)
+        self.assertIn("Bot-confirmed claims today: 1", message)
+        self.assertIn("Final verification: 1 already claimed", message)
+        self.assertIn("Accounts needing attention: 5", message)
         self.assertNotIn("12-MONTH CALENDAR", message)
         self.assertNotIn("NEXT MONTH", message)
     def test_daily_telegram_summary_aggregates_claims_across_retries(self):
@@ -905,7 +905,7 @@ class MultiAccountManagerTests(unittest.TestCase):
             "diagnostic", 5000, {}, 0,
         )
         self.assertIn("🔥 XIAOMI DAILY", message)
-        self.assertIn("Accounts checked: 2/8", message)
+        self.assertIn("Check-ins complete: 1/8", message)
         self.assertIn("Already completed: 1", message)
         for internal_code in ("ALREADY_CLAIMED_NO_ACTION", "DIAGNOSTIC_ONLY", "UNVERIFIED", "143.7", "INCOMPLETE_"):
             self.assertNotIn(internal_code, message)
@@ -954,10 +954,10 @@ class MultiAccountManagerTests(unittest.TestCase):
         message = manager.format_manager_telegram_summary(
             results, state, {}, date(2026, 12, 3), "claim", 5000, {}, 0
         )
-        self.assertIn("Accounts checked: 3/8", message)
+        self.assertIn("Check-ins complete: 2/8", message)
         self.assertIn("Claims completed: 1", message)
         self.assertIn("Already completed: 1", message)
-        self.assertIn("Points verified: +10", message)
+        self.assertNotIn("Daily balance movement:", message)
         self.assertIn("Not attempted / monitoring: 1", message)
         for unwanted in ("12-MONTH CALENDAR", "NEXT MONTH", "probation", "break-even", "earning rate"):
             self.assertNotIn(unwanted, message)
