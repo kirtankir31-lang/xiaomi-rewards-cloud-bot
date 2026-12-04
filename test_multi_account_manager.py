@@ -853,6 +853,48 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertIn("⚠️ Issues: 5", message)
         self.assertNotIn("12-MONTH CALENDAR", message)
         self.assertNotIn("NEXT MONTH", message)
+    def test_daily_telegram_summary_aggregates_claims_across_retries(self):
+        today = date(2026, 12, 4)
+        previous = today - timedelta(days=1)
+        results = []
+        accounts = {}
+        changes = {2: 110, 1: 10, 3: 10, 4: 10, 5: 10, 7: 10, 8: 10, 9: 10}
+        starting = {2: 570, 1: 250, 3: 150, 4: 230, 5: 140, 7: 110, 8: 110, 9: 110}
+        for account_id in manager.ROTATION_ACCOUNT_IDS:
+            end = starting[account_id] + changes[account_id]
+            accounts[str(account_id)] = {
+                "label": manager.account_display_name(account_id),
+                "last_known_points": end,
+                "session_health": "healthy",
+                "claim_probation": {
+                    "successful_days": [today.isoformat()],
+                    "automated_claim_days": [today.isoformat()],
+                },
+                "points_history": [
+                    {"date": previous.isoformat(), "points": starting[account_id]},
+                    {"date": today.isoformat(), "points": end},
+                ],
+            }
+            results.append({
+                "account_id": account_id,
+                "configured": True,
+                "enabled": True,
+                "result": "ALREADY_CLAIMED_NO_ACTION",
+                "exit_code": 0,
+            })
+        message = manager.format_manager_telegram_summary(
+            results, {"accounts": accounts}, {}, today,
+            "claim", 5000, {}, 0,
+        )
+        self.assertIn("Check-ins complete: 8/8", message)
+        self.assertIn("Bot-confirmed claims today: 8", message)
+        self.assertIn("Final verification: 8 already claimed", message)
+        self.assertIn("Daily balance movement: +180 Mi Points (8/8 balances compared)", message)
+        self.assertIn("KIRTAN (A2)  570 → 680  (+110)", message)
+        self.assertIn("Healthy sessions: 8/8", message)
+        self.assertIn("All active accounts completed today's check-in", message)
+        self.assertNotIn("Claims completed: 0", message)
+
     def test_telegram_manager_summary_is_clean_and_hides_internal_codes(self):
         results = [
             {"account_id": 2, "configured": True, "enabled": True, "result": "ALREADY_CLAIMED_NO_ACTION"},
