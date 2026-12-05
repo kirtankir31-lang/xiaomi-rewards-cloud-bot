@@ -35,12 +35,12 @@ try:
 except ZoneInfoNotFoundError:
     # Windows fallback when the optional IANA timezone database is unavailable.
     IST = timezone(timedelta(hours=5, minutes=30), name="IST")
-# Eight active accounts claim daily and share the monthly rotation.
-# HIRAL (A6) remains parked outside the active rotation until deliberately activated.
-CORE_ACCOUNT_IDS = (2, 1, 3, 4, 5, 7, 8, 9)
+# Nine active accounts claim daily and share the monthly rotation.
+# HIRAL (A6) joins the established order between MAHENDRA and VIMAL.
+CORE_ACCOUNT_IDS = (2, 1, 3, 4, 5, 6, 7, 8, 9)
 ACCOUNT_IDS = CORE_ACCOUNT_IDS
 ROTATION_ACCOUNT_IDS = CORE_ACCOUNT_IDS
-PARKED_ACCOUNT_IDS = (6,)
+PARKED_ACCOUNT_IDS = ()
 ACCOUNT_DISPLAY_NAMES = {2: "KIRTAN", 1: "PANAK", 3: "MAYUR", 4: "DEV", 5: "MAHENDRA", 6: "HIRAL", 7: "VIMAL", 8: "VIKAS", 9: "DHAVAL"}
 
 
@@ -971,7 +971,7 @@ def add_months(first_day: date, months: int) -> date:
 
 
 def next_rotation_target_month(account_id: int, today: date) -> date:
-    """Return this active account's next monthly slot in the repeating eight-account cycle."""
+    """Return this active account's next monthly slot in the repeating active-account cycle."""
     offset = ROTATION_ACCOUNT_IDS.index(account_id)
     target_month = add_months(ROTATION_ANCHOR_MONTH, offset)
     window_end = target_month + timedelta(days=TARGET_WINDOW_DAYS - 1)
@@ -984,7 +984,7 @@ def next_rotation_target_month(account_id: int, today: date) -> date:
 def initialize_account_schedule(
     state: dict[str, Any], today: date, fallback_points_per_week: int = 170
 ) -> dict[str, Any]:
-    """Create the eight-active-account calendar once, then preserve its dynamic assignments."""
+    """Create the active-account calendar once, then preserve its dynamic assignments."""
     schedule = state.get("account_schedule")
     if not isinstance(schedule, dict):
         schedule = {}
@@ -1109,7 +1109,7 @@ def update_dynamic_monthly_calendar(
     target_points: int,
     fallback_points_per_week: int,
 ) -> dict[str, Any]:
-    """Keep the current slot fixed and rank the eight active accounts by readiness."""
+    """Keep the current slot fixed and rank the nine active accounts by readiness."""
     schedule = state.setdefault("account_schedule", {})
     today_month = date(today.year, today.month, 1)
     if today < ROTATION_ANCHOR_MONTH:
@@ -1425,7 +1425,7 @@ def monthly_setup_reminder(state: dict[str, Any], today: date) -> tuple[int, str
         f"{setup_deadline.isoformat()} so the manager has time to verify the session. "
         f"Target: 5,000 points by {target_date.isoformat()}, with the readiness window "
         f"{target_month.strftime('%B %Y')} days 1-14. "
-        f"The eight active rotation accounts are enabled by default when their session secret is present; set ENABLE_DAILY_CLAIM_ACCOUNT{next_id}=false to pause one. "
+        f"The nine active rotation accounts are enabled by default when their session secret is present; set ENABLE_DAILY_CLAIM_ACCOUNT{next_id}=false to pause one. "
         "The daily claim probation checks seven successful claim-days across at least seven elapsed days and requires at least one bot-confirmed click. "
         "These days need not be consecutive and do not prove Xiaomi's seven-day streak bonus. "
         "A measured earning rate requires 28 elapsed days of this account's own balance history. "
@@ -1902,7 +1902,7 @@ def main() -> int:
         state, schedule, today, target_points, fallback_points_per_week
     )
 
-    print(f"Xiaomi eight-account manager | {now_ist.isoformat()} | mode={mode}")
+    print(f"Xiaomi nine-account manager | {now_ist.isoformat()} | mode={mode}")
     print(
         f"Monthly goal: {target_points} points by the 7th, with a valid readiness window "
         f"on days 1-14. Each account needs seven successful active-claim days across at least "
@@ -1931,7 +1931,7 @@ def main() -> int:
     rotation_text = " -> ".join(
         f"{account_display_name(account_id)} (A{account_id})" for account_id in ROTATION_ACCOUNT_IDS
     )
-    print(f"Monthly rotation: {rotation_text} (eight active slots; HIRAL A6 parked).")
+    print(f"Monthly rotation: {rotation_text} (nine active slots; HIRAL A6 active).")
     print("Claims are delayed before each account's calculated start; once started, daily attempts continue.")
     print("Reaching 5,000 does not stop future daily attempts.")
 

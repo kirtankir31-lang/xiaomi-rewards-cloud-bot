@@ -90,12 +90,12 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertEqual(state["accounts"]["6"]["label"], "HIRAL")
         self.assertEqual(state["accounts"]["8"]["label"], "VIKAS")
 
-    def test_vimal_is_account7_and_uses_november_2027_in_eight_account_cycle(self):
+    def test_vimal_is_account7_and_uses_december_2027_in_nine_account_cycle(self):
         state = {}
         schedule = manager.initialize_account_schedule(state, date(2026, 12, 2))
         self.assertEqual(manager.account_display_name(7), "VIMAL")
-        self.assertEqual(schedule["7"]["target_ready_month"], "2027-11")
-        self.assertEqual(manager.ROTATION_ACCOUNT_IDS, (2, 1, 3, 4, 5, 7, 8, 9))
+        self.assertEqual(schedule["7"]["target_ready_month"], "2027-12")
+        self.assertEqual(manager.ROTATION_ACCOUNT_IDS, (2, 1, 3, 4, 5, 6, 7, 8, 9))
 
     def test_first_cycle_rate_uses_remaining_balance_and_inclusive_deadline(self):
         self.assertEqual(
@@ -118,13 +118,14 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertEqual(pace, 170.0)
         self.assertIsNone(measured)
 
-    def test_eight_active_accounts_share_rotation_and_hiral_is_parked(self):
-        expected = (2, 1, 3, 4, 5, 7, 8, 9)
+    def test_nine_active_accounts_share_rotation_and_include_hiral(self):
+        expected = (2, 1, 3, 4, 5, 6, 7, 8, 9)
         self.assertEqual(manager.ROTATION_ACCOUNT_IDS, expected)
         self.assertEqual(manager.CORE_ACCOUNT_IDS, expected)
         self.assertEqual(manager.ACCOUNT_IDS, expected)
-        self.assertEqual(len(manager.ROTATION_ACCOUNT_IDS), 8)
-        self.assertNotIn(6, manager.ACCOUNT_IDS)
+        self.assertEqual(len(manager.ROTATION_ACCOUNT_IDS), 9)
+        self.assertIn(6, manager.ACCOUNT_IDS)
+        self.assertEqual(manager.PARKED_ACCOUNT_IDS, ())
         self.assertEqual(manager.account_display_name(6), "HIRAL")
         self.assertEqual(manager.account_display_name(9), "DHAVAL")
         self.assertNotIn(10, manager.ACCOUNT_IDS)
@@ -138,18 +139,18 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertNotIn("MI_STORAGE_STATE_ACCOUNT2_B64", child)
         self.assertEqual(child["TELEGRAM_BOT_TOKEN"], "")
         self.assertEqual(child["TELEGRAM_CHAT_ID"], "")
-    def test_workflow_defaults_enable_vimal_vikas_and_dhaval_but_not_hiral(self):
+    def test_workflow_defaults_enable_all_nine_accounts_including_hiral(self):
         workflow_path = Path(__file__).parent / ".github" / "workflows" / "multi-account-manager.yml"
         workflow = workflow_path.read_text(encoding="utf-8")
-        for account_id in (3, 4, 5, 7, 9):
+        for account_id in (3, 4, 5, 6, 7, 9):
             self.assertIn(
                 f"ENABLE_DAILY_CLAIM_ACCOUNT{account_id}: ${{{{ vars.ENABLE_DAILY_CLAIM_ACCOUNT{account_id} || 'true' }}}}",
                 workflow,
             )
         # VIKAS is deliberately forced on; an old repository variable must not pause A8.
         self.assertIn("ENABLE_DAILY_CLAIM_ACCOUNT8: 'true'", workflow)
-        self.assertNotIn("MI_STORAGE_STATE_ACCOUNT6_B64:", workflow)
-        self.assertNotIn("ENABLE_DAILY_CLAIM_ACCOUNT6:", workflow)
+        self.assertIn("MI_STORAGE_STATE_ACCOUNT6_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT6_B64 }}", workflow)
+        self.assertIn("ENABLE_DAILY_CLAIM_ACCOUNT6: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT6 || 'true' }}", workflow)
 
     def test_new_sessions_default_to_read_only_until_explicitly_enabled(self):
         for account_id in (3, 5, 6, 7, 8, 9):
@@ -192,13 +193,19 @@ class MultiAccountManagerTests(unittest.TestCase):
         os.environ["MI_STORAGE_STATE_ACCOUNT4_B64"] = ""
         self.assertEqual(manager.account_configuration(4), ("", False))
 
+    def test_hiral_account6_uses_normal_session_and_claim_switch(self):
+        os.environ["MI_STORAGE_STATE_ACCOUNT6_B64"] = "HIRAL_SESSION"
+        os.environ["ENABLE_DAILY_CLAIM_ACCOUNT6"] = "true"
+        self.assertEqual(manager.account_configuration(6), ("HIRAL_SESSION", True))
+        self.assertTrue(manager.account_is_rotation_eligible(6, {"accounts": {}}))
+
     def test_dhaval_account9_uses_normal_session_and_claim_switch(self):
         os.environ["MI_STORAGE_STATE_ACCOUNT9_B64"] = "DHAVAL_SESSION"
         os.environ["ENABLE_DAILY_CLAIM_ACCOUNT9"] = "true"
         self.assertEqual(manager.account_configuration(9), ("DHAVAL_SESSION", True))
         self.assertTrue(manager.account_is_rotation_eligible(9, {"accounts": {}}))
 
-    def test_monthly_schedule_uses_eight_active_slots_from_june_2027(self):
+    def test_monthly_schedule_uses_nine_active_slots_from_june_2027(self):
         state = {
             "accounts": {
                 "1": {"last_known_points": 100, "claim_started_on": "2026-11-28"},
@@ -212,9 +219,10 @@ class MultiAccountManagerTests(unittest.TestCase):
             "3": ("2027-08", "2027-08-07", "2027-08-01", "2027-08-14"),
             "4": ("2027-09", "2027-09-07", "2027-09-01", "2027-09-14"),
             "5": ("2027-10", "2027-10-07", "2027-10-01", "2027-10-14"),
-            "7": ("2027-11", "2027-11-07", "2027-11-01", "2027-11-14"),
-            "8": ("2027-12", "2027-12-07", "2027-12-01", "2027-12-14"),
-            "9": ("2028-01", "2028-01-07", "2028-01-01", "2028-01-14"),
+            "6": ("2027-11", "2027-11-07", "2027-11-01", "2027-11-14"),
+            "7": ("2027-12", "2027-12-07", "2027-12-01", "2027-12-14"),
+            "8": ("2028-01", "2028-01-07", "2028-01-01", "2028-01-14"),
+            "9": ("2028-02", "2028-02-07", "2028-02-01", "2028-02-14"),
         }
         for account_id, values in expected.items():
             entry = schedule[account_id]
@@ -224,10 +232,10 @@ class MultiAccountManagerTests(unittest.TestCase):
             )
         self.assertEqual(schedule["2"]["planned_activation_date"], "2026-11-28")
         self.assertEqual(schedule["1"]["planned_activation_date"], "2026-11-28")
-        self.assertEqual(schedule["9"]["target_ready_month"], "2028-01")
+        self.assertEqual(schedule["9"]["target_ready_month"], "2028-02")
         self.assertEqual(state["calendar_version"], 5)
 
-    def test_legacy_nine_slot_calendar_migrates_to_eight_active_accounts(self):
+    def test_legacy_eight_account_calendar_migrates_to_nine_active_accounts(self):
         def entry(month):
             month_date = date.fromisoformat(month + "-01")
             return {
@@ -247,12 +255,12 @@ class MultiAccountManagerTests(unittest.TestCase):
             },
         }
         schedule = manager.initialize_account_schedule(legacy, date(2026, 11, 28))
-        expected = {"1", "2", "3", "4", "5", "7", "8", "9"}
+        expected = {"1", "2", "3", "4", "5", "6", "7", "8", "9"}
         self.assertEqual(set(schedule), expected)
-        self.assertNotIn("6", schedule)
-        self.assertEqual(schedule["7"]["target_ready_month"], "2027-11")
-        self.assertEqual(schedule["8"]["target_ready_month"], "2027-12")
-        self.assertEqual(schedule["9"]["target_ready_month"], "2028-01")
+        self.assertEqual(schedule["6"]["target_ready_month"], "2027-11")
+        self.assertEqual(schedule["7"]["target_ready_month"], "2027-12")
+        self.assertEqual(schedule["8"]["target_ready_month"], "2028-01")
+        self.assertEqual(schedule["9"]["target_ready_month"], "2028-02")
         self.assertEqual(legacy["calendar_version"], 5)
 
     def test_schedule_is_persistent_and_not_rebased_each_run(self):
@@ -262,12 +270,12 @@ class MultiAccountManagerTests(unittest.TestCase):
         second = manager.initialize_account_schedule(state, date(2027, 3, 21))
         self.assertEqual(second, original)
 
-    def test_rotation_targets_repeat_every_eight_months_and_keep_window_through_day_14(self):
+    def test_rotation_targets_repeat_every_nine_months_and_keep_window_through_day_14(self):
         schedule = manager.initialize_account_schedule({}, date(2026, 11, 20))
         self.assertEqual(schedule["2"]["target_ready_month"], "2027-06")
         self.assertEqual(schedule["1"]["target_ready_month"], "2027-07")
-        self.assertEqual(manager.next_rotation_target_month(2, date(2028, 3, 14)), date(2028, 10, 1))
-        self.assertEqual(manager.next_rotation_target_month(2, date(2028, 3, 15)), date(2028, 10, 1))
+        self.assertEqual(manager.next_rotation_target_month(2, date(2028, 3, 14)), date(2028, 3, 1))
+        self.assertEqual(manager.next_rotation_target_month(2, date(2028, 3, 15)), date(2028, 12, 1))
 
     def test_monthly_reminder_only_runs_between_20th_and_26th(self):
         self.set_empty_account_env()
@@ -285,7 +293,7 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertNotIn("calculated claim start", message)
         self.assertIn("daily claim probation", message)
         self.assertIn("seven successful", message)
-        self.assertIn("eight active rotation accounts are enabled by default", message)
+        self.assertIn("nine active rotation accounts are enabled by default", message)
         self.assertIn("set ENABLE_DAILY_CLAIM_ACCOUNT4=false to pause one", message)
         self.assertIn("replacement session restarts", message)
 
@@ -744,7 +752,7 @@ class MultiAccountManagerTests(unittest.TestCase):
             )
         )
 
-    def test_rolling_calendar_covers_twelve_months_and_repeats_eight_account_cycle(self):
+    def test_rolling_calendar_covers_twelve_months_and_repeats_nine_account_cycle(self):
         self.set_empty_account_env()
         state = {"accounts": {}}
         for account_id in manager.ROTATION_ACCOUNT_IDS:
@@ -757,7 +765,7 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertEqual(len(calendar), 12)
         self.assertEqual(calendar[0]["month"], "2027-06")
         self.assertEqual(calendar[-1]["month"], "2028-05")
-        self.assertEqual(calendar[0]["account_id"], calendar[8]["account_id"])
+        self.assertEqual(calendar[0]["account_id"], calendar[9]["account_id"])
         self.assertEqual(calendar[0]["window_start"], "2027-06-01")
         self.assertEqual(calendar[0]["window_end"], "2027-06-14")
         self.assertEqual(schedule["2"]["target_ready_month"], "2027-06")
@@ -792,17 +800,17 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertNotIn("2", schedule)
         self.assertEqual(schedule["1"]["target_ready_month"], "2027-06")
 
-    def test_dhaval_has_a_regular_eighth_monthly_slot(self):
+    def test_dhaval_has_a_regular_ninth_monthly_slot(self):
         self.set_empty_account_env()
         os.environ["MI_STORAGE_STATE_ACCOUNT9_B64"] = "DHAVAL_SESSION"
         os.environ["ENABLE_DAILY_CLAIM_ACCOUNT9"] = "true"
         state = {"accounts": {}}
         schedule = manager.initialize_account_schedule(state, date(2026, 11, 28))
         self.assertTrue(manager.account_is_rotation_eligible(9, state))
-        self.assertEqual(schedule["9"]["target_ready_month"], "2028-01")
+        self.assertEqual(schedule["9"]["target_ready_month"], "2028-02")
         self.assertEqual(len(schedule), 8)
 
-    def test_dhaval_appears_in_the_eight_account_annual_calendar(self):
+    def test_hiral_and_dhaval_appear_in_the_nine_account_annual_calendar(self):
         self.set_empty_account_env()
         state = {"accounts": {}}
         for account_id in manager.ROTATION_ACCOUNT_IDS:
@@ -811,15 +819,19 @@ class MultiAccountManagerTests(unittest.TestCase):
             self.mark_calendar_ready(state, account_id, 1000 + 10 * account_id)
         manager.initialize_account_schedule(state, date(2026, 11, 28))
         manager.update_dynamic_monthly_calendar(state, date(2026, 11, 28), 5000, 170)
-        self.assertEqual(len(state["account_schedule"]), 8)
+        self.assertEqual(len(state["account_schedule"]), 9)
         self.assertEqual(len(state["annual_calendar"]), 12)
-        self.assertIn(9, [item["account_id"] for item in state["annual_calendar"]])
-        self.assertIn("DHAVAL", [item["label"] for item in state["annual_calendar"]])
+        annual_ids = [item["account_id"] for item in state["annual_calendar"]]
+        annual_labels = [item["label"] for item in state["annual_calendar"]]
+        self.assertIn(6, annual_ids)
+        self.assertIn(9, annual_ids)
+        self.assertIn("HIRAL", annual_labels)
+        self.assertIn("DHAVAL", annual_labels)
 
-    def test_eight_account_break_even_rate_and_measured_capacity_warning(self):
-        required = manager.minimum_weekly_rate_for_rotation(5000, 8)
-        self.assertGreater(required, 143.0)
-        self.assertLess(required, 145.0)
+    def test_nine_account_break_even_rate_and_measured_capacity_warning(self):
+        required = manager.minimum_weekly_rate_for_rotation(5000, 9)
+        self.assertGreater(required, 127.0)
+        self.assertLess(required, 129.0)
         state = {
             "accounts": {
                 "3": {"points_history": [
@@ -841,13 +853,13 @@ class MultiAccountManagerTests(unittest.TestCase):
             {"account_id": 3, "configured": True, "enabled": True, "result": "DIAGNOSTIC_ONLY"},
         ] + [
             {"account_id": account_id, "configured": False, "enabled": False, "result": "SKIPPED_MISSING_SESSION_SECRET"}
-            for account_id in (4, 5, 7, 8, 9)
+            for account_id in (4, 5, 6, 7, 8, 9)
         ]
         message = manager.format_manager_telegram_summary(
             results, {"accounts": {}}, {}, date(2026, 11, 28),
-            "claim", 5000, {}, 5,
+            "claim", 5000, {}, 6,
         )
-        self.assertIn("Check-ins complete: 2/8", message)
+        self.assertIn("Check-ins complete: 2/9", message)
         self.assertIn("Bot-confirmed claims today: 1", message)
         self.assertIn("Final verification: 1 already claimed", message)
         self.assertIn("Accounts needing attention: 5", message)
@@ -858,8 +870,8 @@ class MultiAccountManagerTests(unittest.TestCase):
         previous = today - timedelta(days=1)
         results = []
         accounts = {}
-        changes = {2: 110, 1: 10, 3: 10, 4: 10, 5: 10, 7: 10, 8: 10, 9: 10}
-        starting = {2: 570, 1: 250, 3: 150, 4: 230, 5: 140, 7: 110, 8: 110, 9: 110}
+        changes = {2: 110, 1: 10, 3: 10, 4: 10, 5: 10, 6: 10, 7: 10, 8: 10, 9: 10}
+        starting = {2: 570, 1: 250, 3: 150, 4: 230, 5: 140, 6: 100, 7: 110, 8: 110, 9: 110}
         for account_id in manager.ROTATION_ACCOUNT_IDS:
             end = starting[account_id] + changes[account_id]
             accounts[str(account_id)] = {
@@ -886,12 +898,12 @@ class MultiAccountManagerTests(unittest.TestCase):
             results, {"accounts": accounts}, {}, today,
             "claim", 5000, {}, 0,
         )
-        self.assertIn("Check-ins complete: 8/8", message)
-        self.assertIn("Bot-confirmed claims today: 8", message)
-        self.assertIn("Final verification: 8 already claimed", message)
-        self.assertIn("Daily balance movement: +180 Mi Points (8/8 balances compared)", message)
+        self.assertIn("Check-ins complete: 9/9", message)
+        self.assertIn("Bot-confirmed claims today: 9", message)
+        self.assertIn("Final verification: 9 already claimed", message)
+        self.assertIn("Daily balance movement: +190 Mi Points (9/9 balances compared)", message)
         self.assertIn("KIRTAN (A2)  570 → 680  (+110)", message)
-        self.assertIn("Healthy sessions: 8/8", message)
+        self.assertIn("Healthy sessions: 9/9", message)
         self.assertIn("All active accounts completed today's check-in", message)
         self.assertNotIn("Claims completed: 0", message)
 
@@ -905,9 +917,9 @@ class MultiAccountManagerTests(unittest.TestCase):
             "diagnostic", 5000, {}, 0,
         )
         self.assertIn("🔥 XIAOMI DAILY", message)
-        self.assertIn("Check-ins complete: 1/8", message)
+        self.assertIn("Check-ins complete: 1/9", message)
         self.assertIn("Final verification: 1 already claimed", message)
-        for internal_code in ("ALREADY_CLAIMED_NO_ACTION", "DIAGNOSTIC_ONLY", "UNVERIFIED", "143.7", "INCOMPLETE_"):
+        for internal_code in ("ALREADY_CLAIMED_NO_ACTION", "DIAGNOSTIC_ONLY", "UNVERIFIED", "127.8", "INCOMPLETE_"):
             self.assertNotIn(internal_code, message)
         for dashboard_section in ("12-MONTH CALENDAR", "NEXT MONTH", "break-even"):
             self.assertNotIn(dashboard_section, message)
@@ -954,7 +966,7 @@ class MultiAccountManagerTests(unittest.TestCase):
         message = manager.format_manager_telegram_summary(
             results, state, {}, date(2026, 12, 3), "claim", 5000, {}, 0
         )
-        self.assertIn("Check-ins complete: 2/8", message)
+        self.assertIn("Check-ins complete: 2/9", message)
         self.assertIn("Bot-confirmed claims today: 1", message)
         self.assertIn("Final verification: 1 already claimed", message)
         self.assertNotIn("Daily balance movement:", message)
