@@ -808,7 +808,7 @@ class MultiAccountManagerTests(unittest.TestCase):
         schedule = manager.initialize_account_schedule(state, date(2026, 11, 28))
         self.assertTrue(manager.account_is_rotation_eligible(9, state))
         self.assertEqual(schedule["9"]["target_ready_month"], "2028-02")
-        self.assertEqual(len(schedule), 8)
+        self.assertEqual(len(schedule), 9)
 
     def test_hiral_and_dhaval_appear_in_the_nine_account_annual_calendar(self):
         self.set_empty_account_env()
@@ -862,7 +862,7 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertIn("Check-ins complete: 2/9", message)
         self.assertIn("Bot-confirmed claims today: 1", message)
         self.assertIn("Final verification: 1 already claimed", message)
-        self.assertIn("Accounts needing attention: 5", message)
+        self.assertIn("Accounts needing attention: 6", message)
         self.assertNotIn("12-MONTH CALENDAR", message)
         self.assertNotIn("NEXT MONTH", message)
     def test_daily_telegram_summary_aggregates_claims_across_retries(self):
