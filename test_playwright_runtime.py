@@ -18,7 +18,13 @@ class PlaywrightRuntimeSmokeTests(unittest.TestCase):
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(headless=True)
             try:
+                # claim.py uses this exact production device profile.
+                self.assertIn("Pixel 7", playwright.devices)
+                pixel7 = playwright.devices["Pixel 7"]
+                self.assertTrue(pixel7.get("is_mobile"))
+                self.assertTrue(pixel7.get("has_touch"))
                 context = browser.new_context(
+                    **pixel7,
                     locale="en-IN",
                     timezone_id="Asia/Kolkata",
                 )
@@ -41,6 +47,7 @@ class PlaywrightRuntimeSmokeTests(unittest.TestCase):
                         self.assertEqual(saved_state.get("origins"), [])
 
                         restored_context = browser.new_context(
+                            **pixel7,
                             storage_state=saved_state,
                             locale="en-IN",
                             timezone_id="Asia/Kolkata",
