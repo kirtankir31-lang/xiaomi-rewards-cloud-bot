@@ -331,6 +331,9 @@ def file_signature(path: Path) -> tuple[int, int] | None:
 PACE_HISTORY_DAYS = 35
 CLAIM_PROBATION_REQUIRED_SUCCESS_DAYS = 7
 CLAIM_PROBATION_MIN_ELAPSED_DAYS = 7
+# Owner decision: do not delay account activation for multi-day probation.
+# Keep the historical counters for diagnostics, but never use them as a release gate.
+CLAIM_PROBATION_REQUIRED_FOR_ACTIVATION = False
 AUTOMATED_CLAIM_RESULTS = {
     "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
     "DAILY_CLAIM_UI_CONFIRMED",
@@ -936,6 +939,21 @@ def account_claim_probation_progress(
     }
 
 
+def claim_probation_gate_satisfied(
+    state: dict[str, Any], account_id: int, today: date
+) -> bool:
+    """Return whether claim activation may proceed under the current owner policy.
+
+    Historical probation counters remain available for reporting, but the
+    multi-day probation is disabled as an activation gate. Initial-session
+    diagnostics, login quarantine, and degraded-session guards remain separate.
+    """
+    return (
+        not CLAIM_PROBATION_REQUIRED_FOR_ACTIVATION
+        or account_claim_probation_progress(state, account_id, today)["complete"]
+    )
+
+
 def probation_observation_result(record: dict[str, Any]) -> str | None:
     """Translate a verified read-only API observation into a probation success day.
 
@@ -968,9 +986,10 @@ def probation_monitoring_required(
     probation_complete: bool,
     scheduled_claim: bool,
 ) -> bool:
-    """Use diagnostics, not forced daily claims, on unscheduled probation days."""
+    """Return true only when an enabled probation policy requires monitoring."""
     return (
-        manager_mode == "claim"
+        CLAIM_PROBATION_REQUIRED_FOR_ACTIVATION
+        and manager_mode == "claim"
         and configured
         and enabled
         and not probation_complete
@@ -1181,7 +1200,10 @@ def account_can_fill_monthly_slot(
     """Check whether maximum permitted tiers can meet this slot by day 14."""
     if not account_is_rotation_eligible(account_id, state):
         return False
-    if not account_claim_probation_progress(state, account_id, today)["complete"]:
+    if (
+        CLAIM_PROBATION_REQUIRED_FOR_ACTIVATION
+        and not account_claim_probation_progress(state, account_id, today)["complete"]
+    ):
         return False
     account = state.get("accounts", {}).get(str(account_id), {})
     try:
@@ -2701,7 +2723,7 @@ def update_dynamic_monthly_calendar(
             status = "LOGIN_REQUIRED"
         elif not enabled:
             status = "CLAIMS_PAUSED"
-        elif not probation["complete"]:
+        elif CLAIM_PROBATION_REQUIRED_FOR_ACTIVATION and not probation["complete"]:
             status = "PROBATION_PENDING"
         elif not month_balance_projection.get("verified"):
             status = "EXPIRY_LEDGER_HOLD"
@@ -2755,6 +2777,7 @@ def update_dynamic_monthly_calendar(
             ),
             "successful_claim_days": probation["successful_days"],
             "probation_complete": probation["complete"],
+            "probation_required_for_activation": CLAIM_PROBATION_REQUIRED_FOR_ACTIVATION,
         })
 
     configured_active_count = sum(
@@ -2858,6 +2881,7 @@ def update_dynamic_monthly_calendar(
         "ready_for_monthly_slot_accounts": healthy_assigned_count,
         "configured_active_accounts": configured_active_count,
         "probation_complete_accounts": probation_complete_count,
+        "claim_probation_required_for_activation": CLAIM_PROBATION_REQUIRED_FOR_ACTIVATION,
         "annual_ledger_approved_accounts": ledger_approved_count,
         "required_accounts": len(ROTATION_ACCOUNT_IDS),
         "configuration_status": configuration_status,
@@ -2912,11 +2936,9 @@ def monthly_setup_reminder(state: dict[str, Any], today: date) -> tuple[int, str
         f"Target: 5,000 points by {target_date.isoformat()}, with the readiness window "
         f"{target_month.strftime('%B %Y')} days 1-14. "
         f"The nine active rotation accounts are enabled by default when their session secret is present; set ENABLE_DAILY_CLAIM_ACCOUNT{next_id}=false to pause one. "
-        "The daily claim probation checks seven successful claim-days across at least seven elapsed days and requires at least one bot-confirmed click. "
-        "These days need not be consecutive and do not prove Xiaomi's seven-day streak bonus. "
-        "A measured earning rate requires 28 elapsed days of this account's own balance history. "
-        "After verification it uses this account's measured earning rate to rank monthly slots; daily claims continue. "
-        "A login failure or replacement session restarts the seven-day probation. "
+        "No multi-day claim-probation wait is required. The first automated click still requires a successful read-only cloud diagnostic of the new or replaced session. "
+        "A measured earning rate requires 28 elapsed days of this account's own balance history; that is a forecasting measurement, not an activation hold. "
+        "A login failure still quarantines the session until manual reauthentication succeeds. "
         "Never send session JSON or cookies in Telegram or chat."
     )
     return next_id, message
@@ -3221,7 +3243,7 @@ def collect_manager_issues(
             "account_id": 0,
             "label": "FLEET",
             "title": "No verified account can currently cover the monthly slot",
-            "action": f"Monthly slot {month} is uncovered. {reason} Check account sessions, probation, and balances immediately.",
+            "action": f"Monthly slot {month} is uncovered. {reason} Check account sessions, login status, balances, and earning forecasts immediately.",
             "fingerprint": f"MONTHLY_SLOT_UNCOVERED|{month}|{reason}",
         })
 
@@ -3623,11 +3645,10 @@ def main() -> int:
     print(f"Xiaomi nine-account manager | {now_ist.isoformat()} | mode={mode}")
     print(
         f"Monthly goal: {target_points} points by the 7th, with a valid readiness window "
-        f"on days 1-14. Each account needs seven successful active-claim days across at least "
-        f"seven elapsed days, including a bot-confirmed click, before monthly ranking. "
+        f"on days 1-14. No multi-day claim-probation period is required for activation. "
+        f"New or replaced sessions still need one successful read-only diagnostic before the first click. "
         f"{fallback_points_per_week}/week is a planning fallback, not proof of earning capacity. "
-        f"A measured rate requires {MIN_PACE_OBSERVATION_DAYS} elapsed days of the account's own balance history. "
-        "The seven-day claim-verification trial is not a consecutive-streak or streak-bonus test."
+        f"A measured rate requires {MIN_PACE_OBSERVATION_DAYS} elapsed days of the account's own balance history."
     )
     print(
         f"Active monthly rotation: {len(ROTATION_ACCOUNT_IDS)} accounts; "
@@ -3677,7 +3698,7 @@ def main() -> int:
         needs_reauth = account_requires_manual_reauth(state, account_id)
         is_degraded = account_state.get("session_health") == "degraded"
         has_schedule = str(account_id) in schedule
-        probation_complete = account_claim_probation_progress(state, account_id, today)["complete"]
+        probation_complete = claim_probation_gate_satisfied(state, account_id, today)
         scheduled_claim, decision_reason, selected_tier = adaptive_daily_claim_decision(
             account_state, today
         )
