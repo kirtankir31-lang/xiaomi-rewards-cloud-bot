@@ -22,101 +22,37 @@ Before reintroducing cloud automation, obtain written Xiaomi confirmation addres
 
 ---
 
-## Safety Switches & Execution Modes
+## Current production status
 
-The workflow operates under two layers of safety switches:
+Cloud access is paused. The scheduled workflow was removed from `main` while the exact Playwright + Reward Center endpoint access method is checked against Xiaomi India's [User Agreement](https://www.mi.com/in/about/agreement/). The account credentials and persisted state remain in place, but they are not used by an active cloud workflow. The only GitHub Actions workflow remaining on `main` runs tests.
 
-1. **`BOT_MODE` (`diagnostic` vs `claim`)**:
-   - `diagnostic` (Default): Loads the authenticated page, checks for login status, inspects the DOM, records candidate interactive elements, captures a diagnostic screenshot, and writes `artifacts/diagnostic.txt`. **Never clicks.**
-   - `claim`: Attempts to click the single validated daily fire toggle.
-2. **Per-account `ENABLE_DAILY_CLAIM_...` variables**:
-   - The active daily-claim and monthly rotation uses nine accounts in this order: KIRTAN (A2), PANAK (A1), MAYUR (A3), DEV (A4), MAHENDRA (A5), HIRAL (A6), VIMAL (A7), VIKAS (A8), and DHAVAL (A9). HIRAL (A6) is now part of the active rotation. A1-A9 default to claims enabled; missing session secrets are skipped safely, and an explicit matching enable variable set to `false` pauses that account. New or replaced sessions receive a read-only cloud diagnostic before their first automated click. PANAK and KIRTAN retain their legacy fallback variable names.
-3. **`CLAIM_BUTTON_SELECTOR` (Repository Variable)**:
-   - Unattended claim mode strictly requires this variable to be configured and to match **exactly one** visible, enabled element. If empty or matching multiple elements, the bot aborts with `DAILY_FIRE_CONTROL_NOT_CONFIRMED` or `AMBIGUOUS_SELECTOR` and refuses to click.
+The previous code had two modes:
+- `diagnostic`: opened a Xiaomi page and inspected its contents without clicking.
+- `claim`: attempted the single Daily Fire action after checks.
 
----
+Both modes use automated access to Xiaomi content. A "read-only" diagnostic is not proof that such automation is permitted by the User Agreement. Do not run or re-enable either mode until Xiaomi has confirmed in writing that the precise access method is allowed.
 
-## Setup & Deployment Guide
+## Historical account roster (reference only)
 
-### 1. Export Your Authenticated Session Locally
+The nine account labels configured in the saved manager state are KIRTAN (A2), PANAK (A1), MAYUR (A3), DEV (A4), MAHENDRA (A5), HIRAL (A6), VIMAL (A7), VIKAS (A8), and DHAVAL (A9). This is a roster reference, not an active cloud rotation.
 
-Run the included session saver on your local PC:
+## Reactivation requirements
 
-```bash
-pip install -r requirements.txt
-playwright install chromium
-python save_session.py --account-id 7 --output auth_vimal.json
-```
+Do not restore the scheduled workflow or switch automated access back on unless all of the following are complete:
 
-1. Log into your Xiaomi account manually in the opened browser window.
-2. Complete any required OTP, SMS, or security verification yourself.
-3. Ensure you have navigated to `https://m.store.mi.com/in/user/points-center` and the daily fire toggle is visible.
-4. Return to the terminal and press `Enter` to generate `auth_vimal.json` for VIMAL (A7). Omit the arguments to retain the default `auth.json` output.
+1. Xiaomi confirms in writing that Playwright page inspection, the Reward Center endpoint access, and the intended account arrangement are permitted.
+2. Xiaomi confirms Daily Fire's treatment under the 5,000-point annual accumulation limit.
+3. Every account has an owner-verified calendar-year credit baseline and an expiry-dated point-lot inventory taken from Xiaomi records.
+4. A read-only acceptance plan is approved and the owner deliberately authorizes a reviewed deployment.
+5. Repository branch protection and required checks are configured.
 
-> [!CAUTION]
-> **Never commit `auth.json`, upload it as a public artifact, or paste it into chat.** It contains sensitive session authentication cookies.
-
-### 2. Base64 Encode `auth.json`
-
-Encode the account-specific session file (for VIMAL, `auth_vimal.json`) to a single Base64 string:
-
-- **Windows PowerShell**:
-  ```powershell
-  [Convert]::ToBase64String([IO.File]::ReadAllBytes("auth.json"))
-  ```
-- **Linux / macOS**:
-  ```bash
-  base64 -w 0 auth.json
-  ```
-  *(or `base64 auth.json | tr -d '\n'` if `-w` is unsupported)*
-
-### 3. Configure GitHub Secrets
-
-In your private GitHub repository, navigate to **Settings → Secrets and variables → Actions → Secrets**:
-
-| Secret Name | Description |
-| :--- | :--- |
-| `MI_STORAGE_STATE_PANAK_B64` | PANAK's single-line Base64 string from `auth.json` (preferred). |
-| `MI_STORAGE_STATE_B64` | Legacy fallback for PANAK while migrating existing configuration. |
-| `MI_STORAGE_STATE_ACCOUNT7_B64` | VIMAL (A7) session; A7 is enabled by default once this session secret is present. Set `ENABLE_DAILY_CLAIM_ACCOUNT7=false` to pause it. |
-| `TELEGRAM_BOT_TOKEN` | Your Telegram bot API token from `@BotFather`. |
-| `TELEGRAM_CHAT_ID` | Your numeric Telegram chat ID. |
-
-### 4. Run Initial Diagnostic Inspection
-
-1. Navigate to **Actions → Xiaomi Nine-Account Active Manager**.
-2. Click **Run workflow**, selecting `mode: diagnostic`.
-3. Check the Telegram manager summary and artifact `xiaomi-multi-account-diagnostics-<run_id>`.
-4. Verify the nine active accounts in order: KIRTAN (A2), PANAK (A1), MAYUR (A3), DEV (A4), MAHENDRA (A5), HIRAL (A6), VIMAL (A7), VIKAS (A8), and DHAVAL (A9). Open the per-account diagnostic files. Diagnostic mode never clicks.
-
-### 5. Configure the Exact Unique Selector
-
-From your diagnostic run or your local browser DevTools:
-1. Identify the exact unique selector for the daily fire toggle (e.g. `#fire-checkin-btn` or a specific data attribute).
-2. Verify uniqueness in DevTools console:
-   ```javascript
-   document.querySelectorAll('YOUR_SELECTOR').length === 1
-   ```
-3. In GitHub, go to **Settings → Secrets and variables → Actions → Variables**:
-   - Create Variable: `CLAIM_BUTTON_SELECTOR`
-   - Value: `YOUR_SELECTOR`
-4. Re-run in `diagnostic` mode to confirm the log outputs:
-   `Single daily fire control identified via configured selector.`
-
-### 6. Enable Automatic Daily Claiming
-
-1. Keep PANAK and KIRTAN's current session secrets and enable variables unchanged; the unified manager maps their preferred and legacy names automatically.
-2. HIRAL (A6), VIMAL (A7), VIKAS (A8), and DHAVAL (A9) are enabled by default like A3-A5 when their matching session secrets are present. A missing session secret is skipped safely; set an account's matching enable variable to `false` to pause it.
-3. Test manually with `mode: claim` only for an account that is ready and explicitly enabled.
-4. The unified manager is the only scheduled workflow. It runs the nine active accounts in sequence at 00:15, 01:15, and 02:15 IST. DHAVAL (A9) uses `MI_STORAGE_STATE_ACCOUNT9_B64`; A6-A9 default to enabled, and a new or replaced session is checked read-only before its first automated claim. Keep session secrets private and inspect account diagnostics for login or claim failures.
+The adaptive development branch additionally requires both `XIAOMI_ADAPTIVE_CLAIMS_RELEASED=true` and `XIAOMI_AUTOMATION_TERMS_CONFIRMED=true`; both default to `false`. The terms flag is an owner attestation, not evidence of Xiaomi permission. Do not create or use additional IDs to work around point limits, and only use accounts whose registered holders have authorized the intended use.
 
 ---
 
 ## 5,000-point balance milestones and redemption tracking
 
-The unified manager checks configured account balances daily, including read-only checks while an account is waiting for its calculated claim start or its claim switch is disabled. It never clicks in diagnostic mode.
-
-When an observed balance first reaches 5,000 Mi Points, the manager sends a separate one-time Telegram milestone alert for that ready cycle. It continues monitoring the balance while the owner decides when to redeem. A later downward change is recorded as a possible redemption or Xiaomi adjustment, with the previous balance, latest balance, and difference. The manager then recalculates which enabled account is projected to be ready for the next month.
+The source code contains milestone, balance-decrease, and Telegram alert logic, but **none of these checks currently runs in GitHub Actions** because the production workflow is paused. The last persisted account balances remain in `data/multi_account_state.json`; they are historical observations, not a live Xiaomi query. No current cloud workflow sends balance or redemption alerts.
 
 The current month's assigned account is held fixed and its dynamically selected schedule is persisted between daily runs. The active rotation has nine monthly slots: KIRTAN (A2), PANAK (A1), MAYUR (A3), DEV (A4), MAHENDRA (A5), HIRAL (A6), VIMAL (A7), VIKAS (A8), and DHAVAL (A9). Each active account gets approximately nine months to rebuild 5,000 points. At a constant net earning rate this requires about 128 net points per week per account from a zero balance; the planning model uses 170 points per week until an account has at least 28 elapsed days of its own balance observations for a measured 35-day rate. The manager also reports a first-cycle deadline pace using the remaining balance, planned activation date and day-14 cutoff. The nine-account target is conditional on all nine accounts sustaining the required net pace and Xiaomi's rules permitting the earnings; it is not guaranteed. A partial redemption that leaves 5,000 or more points still leaves the account ready. A drop below 5,000 closes that ready cycle. The manager cannot guarantee Xiaomi reward amounts or infer the reason for every balance adjustment.
 
