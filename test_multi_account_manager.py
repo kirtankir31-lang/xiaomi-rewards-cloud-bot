@@ -139,18 +139,15 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertNotIn("MI_STORAGE_STATE_ACCOUNT2_B64", child)
         self.assertEqual(child["TELEGRAM_BOT_TOKEN"], "")
         self.assertEqual(child["TELEGRAM_CHAT_ID"], "")
-    def test_workflow_defaults_enable_all_nine_accounts_including_hiral(self):
+    def test_scheduled_cloud_automation_is_paused_pending_terms_clearance(self):
         workflow_path = Path(__file__).parent / ".github" / "workflows" / "multi-account-manager.yml"
-        workflow = workflow_path.read_text(encoding="utf-8")
-        for account_id in (3, 4, 5, 6, 7, 9):
-            self.assertIn(
-                f"ENABLE_DAILY_CLAIM_ACCOUNT{account_id}: ${{{{ vars.ENABLE_DAILY_CLAIM_ACCOUNT{account_id} || 'true' }}}}",
-                workflow,
-            )
-        # VIKAS is deliberately forced on; an old repository variable must not pause A8.
-        self.assertIn("ENABLE_DAILY_CLAIM_ACCOUNT8: 'true'", workflow)
-        self.assertIn("MI_STORAGE_STATE_ACCOUNT6_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT6_B64 }}", workflow)
-        self.assertIn("ENABLE_DAILY_CLAIM_ACCOUNT6: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT6 || 'true' }}", workflow)
+        self.assertFalse(
+            workflow_path.exists(),
+            "Do not restore scheduled browser automation until Xiaomi terms clearance is documented.",
+        )
+        workflows_dir = Path(__file__).parent / ".github" / "workflows"
+        active_workflows = [p.name for p in workflows_dir.glob("*.yml")]
+        self.assertEqual(active_workflows, ["multi-account-manager-tests.yml"])
 
     def test_new_sessions_default_to_read_only_until_explicitly_enabled(self):
         for account_id in (3, 5, 6, 7, 8, 9):
