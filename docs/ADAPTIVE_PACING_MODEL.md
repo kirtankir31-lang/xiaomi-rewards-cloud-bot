@@ -103,9 +103,11 @@ Daily decision rules:
 
 The browser still uses the existing strict three-state DOM gate and unique selector checks. The streak guard does not replace login, availability, or selector validation. No hidden API is synthesized; the manager listens to the reward-center request made by Xiaomi's own page.
 
-## 6. Session probation is not an earning sprint
+## 6. Session verification and immediate activation
 
-New or replaced sessions receive a read-only cloud diagnostic before an automated click. The session verification period requires at least seven elapsed days and seven successful observations, including at least one bot-confirmed claim. Read-only typed Xiaomi diagnostics count as observations, not claims or points. Unscheduled probation days use read-only checks; the discrete claim calendar determines when a reward click is due. This prevents the setup test itself from forcing seven consecutive claims and 170 points.
+The multi-day claim-probation wait has been retired by owner decision. Historical probation observations and bot-confirmed claim counters remain in state for audit continuity, but they do not block an account from the active rotation or force extra read-only monitoring days.
+
+New or replaced sessions still receive one read-only cloud diagnostic before an automated click. That diagnostic must establish a healthy session and current typed Xiaomi streak state; login-required and degraded sessions remain quarantined, and manual reauthentication remains required for a logged-out account. Once those independent session safeguards pass, the account follows the normal adaptive weekly calendar immediately. The planner still decides which days are claim days, and the seventh-day streak guard is unchanged.
 
 A manual claim during setup is recorded as already completed for that date. The bot does not click twice.
 
@@ -245,7 +247,7 @@ CI currently checks:
 - 5,000-point refill interval arithmetic across leap/common years.
 - Ten-year monthly rotation recurrence tests through 2036.
 - Fresh/stale live-streak decisions, sixth-day commitments, seventh-day override cancellation, and no duplicate click.
-- Read-only probation versus actual claim accounting.
+- Historical probation telemetry versus immediate activation, with initial-session diagnostic and login-quarantine safeguards retained.
 - Policy-cap arithmetic and early fleet alerts.
 - State persistence race tests and claim fail-closed safety tests.
 
