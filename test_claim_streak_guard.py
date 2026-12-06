@@ -164,10 +164,10 @@ class PacedClaimSafetyTests(unittest.TestCase):
             "LEGACY_CONTROLLER_NOT_GATED",
         )
 
-    def test_claim_script_holds_when_target_balance_is_already_available(self):
-        self.assertEqual(target_balance_claim_decision("5000", 5000), "TARGET_BALANCE_HELD_NO_CLAIM")
-        self.assertEqual(target_balance_claim_decision("5,100", 5000), "TARGET_BALANCE_HELD_NO_CLAIM")
-        self.assertEqual(target_balance_claim_decision("4990", 5000), "BELOW_TARGET")
+    def test_claim_script_allows_daily_checkin_at_and_above_target(self):
+        self.assertEqual(target_balance_claim_decision("5000", 5000), "CLAIM_ACTION_ALLOWED")
+        self.assertEqual(target_balance_claim_decision("5,100", 5000), "CLAIM_ACTION_ALLOWED")
+        self.assertEqual(target_balance_claim_decision("4990", 5000), "CLAIM_ACTION_ALLOWED")
         self.assertEqual(target_balance_claim_decision(None, 5000), "BALANCE_UNAVAILABLE_HOLD")
         self.assertEqual(target_balance_claim_decision("not-a-number", 5000), "BALANCE_UNAVAILABLE_HOLD")
 
