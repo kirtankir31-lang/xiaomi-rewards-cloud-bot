@@ -32,10 +32,10 @@ jobs:
     timeout-minutes: 15
     steps:
       - name: Check out repository
-        uses: actions/checkout@v7.0.1
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Python
-        uses: actions/setup-python@v7.1.0
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.11"
           cache: "pip"
@@ -47,15 +47,24 @@ jobs:
 
       - name: Compile source and test files
         run: |
-          python -m py_compile claim.py multi_account_manager.py save_session.py
-          python -m py_compile test_daily_fire_mocked.py test_multi_account_manager.py test_state_persistence.py
+          python -m py_compile claim.py multi_account_manager.py save_session.py adaptive_streak_planner.py mi_points_ledger.py scripts/reconcile_mi_points_ledger.py
+          python -m py_compile test_daily_fire_mocked.py test_multi_account_manager.py test_state_persistence.py test_adaptive_streak_planner.py test_claim_streak_guard.py test_mi_points_ledger.py
           bash -n scripts/persist_manager_state.sh
 
       - name: Run multi-account manager unit tests
         run: python -m unittest -v test_multi_account_manager
+
+      - name: Run adaptive streak planner regression tests
+        run: python -m unittest -v test_adaptive_streak_planner
+
+      - name: Run live Xiaomi streak guard tests
+        run: python -m unittest -v test_claim_streak_guard
 
       - name: Run manager-state Git persistence race tests
         run: python -m unittest -v test_state_persistence
 
       - name: Run claim fail-closed safety regression tests
         run: python test_daily_fire_mocked.py
+
+      - name: Run annual-credit and expiry-ledger tests
+        run: python -m unittest -v test_mi_points_ledger

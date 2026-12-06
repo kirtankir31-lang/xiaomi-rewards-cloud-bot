@@ -228,9 +228,8 @@ class MockPlaywrightCM:
 
 async def run_tests():
     original_test_env = dict(os.environ)
-    # The legacy mocked browser scenarios deliberately exercise the pre-existing
-    # browser/claim logic. Open the test-only runtime gate in this isolated
-    # process; dedicated lock cases below verify the default-deny behavior.
+    # Permit mocked browser scenarios only inside this isolated test process.
+    # Dedicated cases below verify that production defaults deny all browser access.
     os.environ["XIAOMI_AUTOMATION_ENABLED"] = "true"
     os.environ["XIAOMI_AUTOMATION_TERMS_CONFIRMED"] = "true"
     original_bot_mode = claim.BOT_MODE
@@ -273,6 +272,63 @@ async def run_tests():
     s2, c2, r2 = await inspect_daily_fire_state(page_2)
     passed_2 = (s2 == "AVAILABLE" and c2 is fire_2)
     log_result(2, "AVAILABLE with streak 1/7", passed_2, f"state={s2}, reason={r2}")
+
+    # Case 2a: adaptive claim refuses if the live wallet differs from the manager ledger.
+    wallet_mismatch_fire = MockElement(visible=True, enabled=True)
+    wallet_mismatch_page = MockPage({
+        SIGNIN_WIDGET_SELECTOR: MockLocator([MockElement(text="0/7", visible=True)]),
+        AVAILABILITY_LABEL_SELECTOR: MockLocator([MockElement(text="Tap to collet", visible=True)]),
+        VERIFIED_DAILY_FIRE_SELECTOR: MockLocator([wallet_mismatch_fire]),
+        SIGNIN_STREAK_SELECTOR: MockLocator([MockElement(text="0/7", visible=True)]),
+        POINTS_BALANCE_SELECTOR: MockLocator([MockElement(text="90", visible=True)]),
+    })
+    mismatch_result, _, mismatch_clicks = await dispatch_claim_gate(
+        page=wallet_mismatch_page,
+        claim_state="AVAILABLE",
+        target_control=wallet_mismatch_fire,
+        bot_mode="claim",
+        enable_claim=True,
+        selector=VERIFIED_DAILY_FIRE_SELECTOR,
+        expected_live_balance=100,
+    )
+    passed_2a = (
+        mismatch_result == "BALANCE_SNAPSHOT_CHANGED_BEFORE_CLICK_HOLD"
+        and mismatch_clicks == 0
+        and wallet_mismatch_fire.clicked_count == 0
+        and getattr(wallet_mismatch_page, "_adaptive_last_balance_check", None) == 90
+    )
+    log_result(
+        "2a", "Adaptive click held when wallet changed after initial observation",
+        passed_2a, f"gate={mismatch_result}, clicks={mismatch_clicks}",
+    )
+
+    # Case 2b: adaptive claim can proceed only when the final live wallet still matches.
+    wallet_match_fire = MockElement(visible=True, enabled=True)
+    wallet_match_page = MockPage({
+        SIGNIN_WIDGET_SELECTOR: MockLocator([MockElement(text="0/7", visible=True)]),
+        AVAILABILITY_LABEL_SELECTOR: MockLocator([MockElement(text="Tap to collet", visible=True)]),
+        VERIFIED_DAILY_FIRE_SELECTOR: MockLocator([wallet_match_fire]),
+        SIGNIN_STREAK_SELECTOR: MockLocator([MockElement(text="0/7", visible=True)]),
+        POINTS_BALANCE_SELECTOR: MockLocator([MockElement(text="100", visible=True)]),
+    })
+    match_result, _, match_clicks = await dispatch_claim_gate(
+        page=wallet_match_page,
+        claim_state="AVAILABLE",
+        target_control=wallet_match_fire,
+        bot_mode="claim",
+        enable_claim=True,
+        selector=VERIFIED_DAILY_FIRE_SELECTOR,
+        expected_live_balance=100,
+    )
+    passed_2b = (
+        match_result == "CLICK_DISPATCHED"
+        and match_clicks == 1
+        and wallet_match_fire.clicked_count == 1
+    )
+    log_result(
+        "2b", "Adaptive click proceeds when final wallet still matches ledger",
+        passed_2b, f"gate={match_result}, clicks={match_clicks}",
+    )
 
     # Case 3: AVAILABLE with missing streak counter -> UNKNOWN
     page_3 = MockPage({
@@ -996,33 +1052,214 @@ async def run_tests():
         os.environ.clear()
         os.environ.update(saved_env)
 
-    # Case 31: Runtime release lock blocks diagnostic and claim before Playwright starts.
-    claim.BOT_MODE = "diagnostic"
+    # ==========================================
+    # 7. Live Xiaomi streak-aware paced-click guard
+    # ==========================================
+    def rewardcenter_status(has_signed, streak):
+        return {
+            "http": 200,
+            "errno": 0,
+            "errmsg": "",
+            "userSign": {
+                "hasSignedToday": has_signed,
+                "signContinuousDay": streak,
+            },
+        }
+
+    safety_32 = claim.paced_claim_safety_decision(
+        rewardcenter_status(False, 6),
+        allow_sixth_consecutive_claim=False,
+        require_live_status=True,
+    )
+    log_result(
+        32, "Live six-day streak forces seventh-day bonus even on slow tier",
+        safety_32 == "PROTECT_SEVENTH_DAY_BONUS", f"decision={safety_32}",
+    )
+
+    safety_33 = claim.paced_claim_safety_decision(
+        rewardcenter_status(True, 6),
+        allow_sixth_consecutive_claim=False,
+        require_live_status=True,
+    )
+    log_result(
+        33, "Live already-signed state prevents duplicate paced click",
+        safety_33 == "XIAOMI_ALREADY_SIGNED_TODAY", f"decision={safety_33}",
+    )
+
+    safety_34 = claim.paced_claim_safety_decision(
+        rewardcenter_status(False, 5),
+        allow_sixth_consecutive_claim=False,
+        require_live_status=True,
+    )
+    log_result(
+        34, "Slow plan refuses to create an unplanned sixth consecutive claim",
+        safety_34 == "SIXTH_CONSECUTIVE_CLAIM_HELD_FOR_SLOW_PACE",
+        f"decision={safety_34}",
+    )
+
+    safety_35 = claim.paced_claim_safety_decision(
+        rewardcenter_status(False, 5),
+        allow_sixth_consecutive_claim=True,
+        require_live_status=True,
+    )
+    log_result(
+        35, "Intentional 170-point streak plan may take its sixth consecutive day",
+        safety_35 == "STREAK_SAFE_FOR_SCHEDULED_CLAIM", f"decision={safety_35}",
+    )
+
+    safety_36 = claim.paced_claim_safety_decision(
+        None,
+        allow_sixth_consecutive_claim=False,
+        require_live_status=True,
+    )
+    log_result(
+        36, "Slow plan fails closed when live Xiaomi streak API is unavailable",
+        safety_36 == "LIVE_STREAK_STATUS_UNAVAILABLE_HOLD",
+        f"decision={safety_36}",
+    )
+
+    safety_37 = claim.paced_claim_safety_decision(
+        None,
+        allow_sixth_consecutive_claim=True,
+        require_live_status=True,
+    )
+    log_result(
+        37, "Maximum-streak plan may rely on Xiaomi UI idempotency if API is absent",
+        safety_37 == "ALLOW_UNKNOWN_STREAK_FOR_MAXIMUM_PLAN",
+        f"decision={safety_37}",
+    )
+
+    safety_38 = claim.paced_claim_safety_decision(
+        rewardcenter_status(False, 8),
+        allow_sixth_consecutive_claim=False,
+        require_live_status=True,
+    )
+    log_result(
+        38, "Invalid Xiaomi streak payload fails closed for slow plan",
+        safety_38 == "LIVE_STREAK_STATUS_UNAVAILABLE_HOLD",
+        f"decision={safety_38}",
+    )
+
+    # ==========================================
+    # 8. Xiaomi 5,000-point wallet-capacity reservation
+    # ==========================================
+    wallet_39 = claim.adaptive_wallet_capacity_claim_gate(
+        controller_enabled=True, observed_balance=4890,
+        wallet_reserve_points="110", expected_credit_points=10,
+    )
+    log_result(39, "A 110-point reservation fits exactly at the 5,000-point wallet ceiling",
+               wallet_39 == "WALLET_CAPACITY_AVAILABLE", f"decision={wallet_39}")
+
+    wallet_40 = claim.adaptive_wallet_capacity_claim_gate(
+        controller_enabled=True, observed_balance=4891,
+        wallet_reserve_points="110", expected_credit_points=10,
+    )
+    log_result(40, "A wallet one point above the 110-point headroom boundary is held",
+               wallet_40 == "WALLET_CAPACITY_INSUFFICIENT_HOLD", f"decision={wallet_40}")
+
+    wallet_41 = claim.adaptive_wallet_capacity_claim_gate(
+        controller_enabled=True, observed_balance=4830,
+        wallet_reserve_points="170", expected_credit_points=10,
+    )
+    log_result(41, "A full remaining 170-point segment fits exactly below the wallet ceiling",
+               wallet_41 == "WALLET_CAPACITY_AVAILABLE", f"decision={wallet_41}")
+
+    wallet_42 = claim.adaptive_wallet_capacity_claim_gate(
+        controller_enabled=True, observed_balance=4831,
+        wallet_reserve_points="170", expected_credit_points=10,
+    )
+    log_result(42, "A full 170-point segment is held when it would exceed the wallet ceiling",
+               wallet_42 == "WALLET_CAPACITY_INSUFFICIENT_HOLD", f"decision={wallet_42}")
+
+    wallet_43 = claim.adaptive_wallet_capacity_claim_gate(
+        controller_enabled=True, observed_balance=4891,
+        wallet_reserve_points="10", expected_credit_points=None,
+    )
+    log_result(43, "Unknown live reward status reserves the maximum 110-point daily award",
+               wallet_43 == "WALLET_CAPACITY_INSUFFICIENT_HOLD", f"decision={wallet_43}")
+
+    wallet_44 = claim.adaptive_wallet_capacity_claim_gate(
+        controller_enabled=True, observed_balance=4000,
+        wallet_reserve_points=None, expected_credit_points=10,
+    )
+    log_result(44, "Missing manager credit reservation fails closed",
+               wallet_44 == "WALLET_CAPACITY_BUDGET_UNAVAILABLE_HOLD", f"decision={wallet_44}")
+
+    wallet_45 = claim.adaptive_wallet_capacity_claim_gate(
+        controller_enabled=True, observed_balance=None,
+        wallet_reserve_points="110", expected_credit_points=10,
+    )
+    log_result(45, "Missing live wallet balance fails closed",
+               wallet_45 == "WALLET_CAPACITY_UNAVAILABLE_HOLD", f"decision={wallet_45}")
+
+    wallet_46 = claim.adaptive_wallet_capacity_claim_gate(
+        controller_enabled=True, observed_balance=4000,
+        wallet_reserve_points="110", expected_credit_points=50,
+    )
+    log_result(46, "Unexpected daily-credit value fails closed",
+               wallet_46 == "WALLET_CAPACITY_UNAVAILABLE_HOLD", f"decision={wallet_46}")
+
+    wallet_47 = claim.adaptive_wallet_capacity_claim_gate(
+        controller_enabled=True, observed_balance=4990,
+        wallet_reserve_points="10", expected_credit_points=10,
+    )
+    log_result(47, "An exact ten-point reward may fill the wallet to 5,000 but not exceed it",
+               wallet_47 == "WALLET_CAPACITY_AVAILABLE", f"decision={wallet_47}")
+
+    wallet_49 = claim.adaptive_wallet_capacity_claim_gate(
+        controller_enabled=True, observed_balance=4991,
+        wallet_reserve_points="10", expected_credit_points=10,
+    )
+    log_result(49, "An ordinary +10 claim is held at 4,991 because it would exceed the cap",
+               wallet_49 == "WALLET_CAPACITY_INSUFFICIENT_HOLD", f"decision={wallet_49}")
+
+    wallet_50 = claim.adaptive_wallet_capacity_claim_gate(
+        controller_enabled=True, observed_balance=4900,
+        wallet_reserve_points="10", expected_credit_points=10,
+    )
+    log_result(50, "Ordinary +10 capacity is independent of a larger annual credit reserve",
+               wallet_50 == "WALLET_CAPACITY_AVAILABLE", f"decision={wallet_50}")
+
+    wallet_51 = claim.adaptive_wallet_capacity_claim_gate(
+        controller_enabled=True, observed_balance=4891,
+        wallet_reserve_points="10", expected_credit_points=110,
+    )
+    log_result(51, "A fresh seventh-day +110 award still reserves its full wallet headroom",
+               wallet_51 == "WALLET_CAPACITY_INSUFFICIENT_HOLD", f"decision={wallet_51}")
+
+    wallet_48 = claim.adaptive_wallet_capacity_claim_gate(
+        controller_enabled=False, observed_balance=4999,
+        wallet_reserve_points="110", expected_credit_points=10,
+    )
+    log_result(48, "Non-adaptive legacy path is not accidentally put behind adaptive wallet gate",
+               wallet_48 == "LEGACY_CONTROLLER_NOT_GATED", f"decision={wallet_48}")
+
+    # Case 52: Default deny blocks diagnostics before any browser is created.
     saved_env = dict(os.environ)
     original_async_playwright = claim.async_playwright
     browser_factory_calls = []
     try:
         os.environ.pop("XIAOMI_AUTOMATION_ENABLED", None)
         os.environ.pop("XIAOMI_AUTOMATION_TERMS_CONFIRMED", None)
-        os.environ["BOT_MODE"] = "diagnostic"
+        claim.BOT_MODE = "diagnostic"
         claim.async_playwright = lambda: browser_factory_calls.append("called")
-        exit_code_31 = await main(exit_on_finish=False)
-        passed_31 = exit_code_31 == 2 and browser_factory_calls == []
-        log_result(31, "Default runtime lock blocks diagnostic before Playwright starts", passed_31, f"exit_code={exit_code_31}, browser_factory_calls={len(browser_factory_calls)}")
+        exit_code_52 = await main(exit_on_finish=False)
+        passed_52 = exit_code_52 == 2 and browser_factory_calls == []
+        log_result(52, "Default runtime lock blocks diagnostic before Playwright starts", passed_52, f"exit_code={exit_code_52}, browser_factory_calls={len(browser_factory_calls)}")
 
-        claim.BOT_MODE = "claim"
-        os.environ["BOT_MODE"] = "claim"
+        # Case 53: One affirmative flag is not sufficient to unlock direct claim.py execution.
         os.environ["XIAOMI_AUTOMATION_ENABLED"] = "true"
         os.environ["XIAOMI_AUTOMATION_TERMS_CONFIRMED"] = "false"
-        exit_code_32 = await main(exit_on_finish=False)
-        passed_32 = exit_code_32 == 2 and browser_factory_calls == []
-        log_result(32, "Owner enable flag alone cannot open browser access without terms confirmation", passed_32, f"exit_code={exit_code_32}, browser_factory_calls={len(browser_factory_calls)}")
+        claim.BOT_MODE = "claim"
+        exit_code_53 = await main(exit_on_finish=False)
+        passed_53 = exit_code_53 == 2 and browser_factory_calls == []
+        log_result(53, "Single runtime flag cannot unlock claim mode", passed_53, f"exit_code={exit_code_53}, browser_factory_calls={len(browser_factory_calls)}")
     finally:
         claim.async_playwright = original_async_playwright
         os.environ.clear()
         os.environ.update(saved_env)
+        claim.BOT_MODE = original_bot_mode
 
-    claim.BOT_MODE = original_bot_mode
     os.environ.clear()
     os.environ.update(original_test_env)
 

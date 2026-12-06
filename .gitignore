@@ -12,3 +12,11 @@ diagnostic.txt
 *.png
 .DS_Store
 Thumbs.db
+
+# Local Mi Points reconciliation inputs; never commit account-history exports.
+point-lots*.json
+mi-points-ledger-reconciliation*.json
+
+# Local state backups and atomic-write temporary files.
+*.pre-reconcile.*.bak
+*.tmp
