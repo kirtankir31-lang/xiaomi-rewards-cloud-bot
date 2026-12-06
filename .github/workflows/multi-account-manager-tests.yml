@@ -47,11 +47,19 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt
 
+      # Mirror the production workflow's browser setup so CI verifies the
+      # real Chromium binary and OS dependencies, not only the Python package.
+      - name: Install Chromium runtime
+        run: python -m playwright install --with-deps chromium
+
       - name: Compile source and test files
         run: |
           python -m py_compile claim.py multi_account_manager.py save_session.py adaptive_streak_planner.py mi_points_ledger.py scripts/reconcile_mi_points_ledger.py
-          python -m py_compile test_daily_fire_mocked.py test_multi_account_manager.py test_state_persistence.py test_adaptive_streak_planner.py test_claim_streak_guard.py test_mi_points_ledger.py test_save_session.py
+          python -m py_compile test_daily_fire_mocked.py test_multi_account_manager.py test_state_persistence.py test_adaptive_streak_planner.py test_claim_streak_guard.py test_mi_points_ledger.py test_save_session.py test_playwright_runtime.py
           bash -n scripts/persist_manager_state.sh
+
+      - name: Run Playwright Chromium and storage-state smoke test
+        run: python -m unittest -v test_playwright_runtime
 
       - name: Run session-saver account mapping tests
         run: python -m unittest -v test_save_session
