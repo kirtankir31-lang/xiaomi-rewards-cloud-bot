@@ -2162,6 +2162,7 @@ def main() -> int:
             mode == "claim"
             and account_mode == "diagnostic"
             and enabled
+            and result.get("result") == "DIAGNOSTIC_ONLY"
             and result.get("has_signed_today") is False
             and result.get("xiaomi_streak") == 6
             and not account_requires_manual_reauth(state, account_id)
