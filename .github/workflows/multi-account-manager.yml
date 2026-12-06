@@ -30,7 +30,7 @@ concurrency:
 
 jobs:
   manage-nine-active-accounts:
-    runs-on: ubuntu-22.04
+    runs-on: ubuntu-24.04
     timeout-minutes: 300
     steps:
       - name: Check out repository
