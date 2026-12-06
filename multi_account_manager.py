@@ -56,6 +56,13 @@ def env_bool(name: str, default: bool = False) -> bool:
     return raw.strip().lower() in {"1", "true", "yes", "on"}
 
 
+def automation_runtime_authorized() -> bool:
+    """Require explicit operator release and Xiaomi terms clearance before any child run."""
+    enabled = os.getenv("XIAOMI_AUTOMATION_ENABLED", "false").strip().lower()
+    terms_confirmed = os.getenv("XIAOMI_AUTOMATION_TERMS_CONFIRMED", "false").strip().lower()
+    return enabled == "true" and terms_confirmed == "true"
+
+
 def positive_int_env(name: str, default: int, minimum: int = 1) -> int:
     try:
         value = int(os.getenv(name, str(default)).strip())
@@ -1870,6 +1877,14 @@ def format_manager_telegram_summary(
     return "\n".join(lines)
 
 def main() -> int:
+    if not automation_runtime_authorized():
+        print(
+            "AUTOMATION_PAUSED_TERMS_CLEARANCE_REQUIRED: manager stopped before loading "
+            "account state or launching any Xiaomi browser child. Both XIAOMI_AUTOMATION_ENABLED "
+            "and XIAOMI_AUTOMATION_TERMS_CONFIRMED must be explicitly true only after written "
+            "Xiaomi clearance and a reviewed release."
+        )
+        return 2
     mode = os.getenv("MANAGER_MODE", "claim").strip().lower()
     if mode not in {"claim", "diagnostic"}:
         print("MANAGER_MODE must be 'claim' or 'diagnostic'.")
