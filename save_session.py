@@ -8,11 +8,18 @@ The account ID is used only to print the matching GitHub Actions secret/variable
 Login and any OTP/security challenges must be completed manually.
 """
 import argparse
+import os
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
 TARGET_URL = "https://m.store.mi.com/in/user/points-center"
+
+
+def automation_runtime_authorized() -> bool:
+    enabled = os.getenv("XIAOMI_AUTOMATION_ENABLED", "false").strip().lower()
+    terms_confirmed = os.getenv("XIAOMI_AUTOMATION_TERMS_CONFIRMED", "false").strip().lower()
+    return enabled == "true" and terms_confirmed == "true"
 
 
 def parse_args():
@@ -33,7 +40,15 @@ def parse_args():
     return parser.parse_args()
 
 
-def main():
+def main() -> int:
+    if not automation_runtime_authorized():
+        print(
+            "AUTOMATION_PAUSED_TERMS_CLEARANCE_REQUIRED: refusing to open the Xiaomi "
+            "session browser. Both XIAOMI_AUTOMATION_ENABLED and "
+            "XIAOMI_AUTOMATION_TERMS_CONFIRMED must be explicitly true only after "
+            "written Xiaomi clearance and a reviewed release."
+        )
+        return 2
     args = parse_args()
     auth_file = Path(args.output).expanduser().resolve()
     print("=" * 60)
@@ -80,4 +95,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())
