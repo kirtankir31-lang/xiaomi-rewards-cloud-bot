@@ -212,14 +212,12 @@ def diagnostic_preflight_release_allowed(
     global_release: bool,
     required_credit_points: int = mi_points_ledger.MAX_DAILY_FIRE_CREDIT,
 ) -> bool:
-    """Re-evaluate both release switches after a read-only preflight updates account state."""
-    if not global_release:
-        return False
-    return bool(
-        account_annual_credit_budget(
-            account_state, today, required_credit_points=required_credit_points
-        ).get("allowed")
-    )
+    """Only the explicit global release controls whether a fresh diagnostic may lead to a click.
+
+    The annual-credit and point-lot ledgers govern point accounting and forecasts;
+    they do not suppress a user-authorized Daily Fire check-in attempt.
+    """
+    return bool(global_release)
 
 
 def positive_int_env(name: str, default: int, minimum: int = 1) -> int:
@@ -464,25 +462,25 @@ def fresh_diagnostic_claim_decision(
     target_balance_held: bool = False,
     target_points: int = 5000,
 ) -> str | None:
-    """Convert a fresh read-only Xiaomi observation into a safe same-run action.
+    """Authorize a scheduled click from fresh read-only Xiaomi streak evidence.
 
-    This handles first-session diagnostics and probation/pacing diagnostics.
-    Day seven always overrides a slow calendar. A planned slow claim is only
-    released when the genuine Xiaomi API confirms today's check-in is still
-    available and the claim will not create an unplanned sixth consecutive day.
+    A full wallet or a closed annual-credit budget does not cancel the daily
+    check-in action. It only means an expected reward may not be credited.
     """
     if record.get("result") != "DIAGNOSTIC_ONLY":
         return None
-    if target_balance_held:
-        return None
+    balance_verified = False
     for balance_key in ("before_points", "after_points"):
         try:
             observed_balance = int(record.get(balance_key))
         except (TypeError, ValueError):
             continue
-        if observed_balance >= target_points:
+        if observed_balance < 0:
             return None
+        balance_verified = True
         break
+    if not balance_verified:
+        return None
     if record.get("xiaomi_streak_source") != "rewardcenter_api":
         return None
     if _state_date(record.get("xiaomi_streak_observed_at")) != today:
@@ -506,8 +504,6 @@ def fresh_diagnostic_claim_decision(
     if streak == 5 and weekly_tier < adaptive_planner.MAX_WEEKLY_POINTS:
         return "BREAK_STREAK_BEFORE_UNPLANNED_SEVENTH_DAY_BONUS"
     if streak == 5 and weekly_tier == adaptive_planner.MAX_WEEKLY_POINTS:
-        # This claim is Xiaomi's sixth consecutive day. Persist a commitment
-        # to day seven even if the post-click API refresh later fails.
         return "SIXTH_DAY_CLAIM_COMMIT_TO_SEVENTH_DAY"
     if weekly_tier == adaptive_planner.MAX_WEEKLY_POINTS:
         return "FOLLOW_WEEKLY_TIER_170_CALENDAR"
@@ -661,16 +657,12 @@ def account_state_int(account_state: dict[str, Any], key: str) -> int | None:
 def adaptive_daily_claim_decision(
     account_state: dict[str, Any], today: date
 ) -> tuple[bool, str, int | None]:
-    """Return today's scheduled click decision, respecting balance, streak and weekly quota."""
+    """Return today's scheduled click decision, including post-target streak maintenance."""
     target_points = positive_int_env("TARGET_POINTS", 5000)
     try:
         current_balance = max(0, int(account_state.get("last_known_points") or 0))
     except (TypeError, ValueError):
         current_balance = 0
-    if current_balance >= target_points:
-        # The target balance is already available. Continue read-only monitoring;
-        # do not earn points that may lapse above Xiaomi's balance ceiling.
-        return False, "TARGET_BALANCE_HELD_NO_CLAIM", None
 
     observed_on = _state_date(account_state.get("xiaomi_streak_observed_at"))
     if (
@@ -681,6 +673,11 @@ def adaptive_daily_claim_decision(
 
     if should_force_seventh_day_claim(account_state, today):
         return True, "PROTECT_SEVENTH_DAY_BONUS", 170
+
+    if current_balance >= target_points:
+        # Continue the Daily Fire streak after the wallet reaches 5,000.
+        # The point ledger records only credits that Xiaomi actually adds.
+        return True, "MAINTAIN_DAILY_FIRE_STREAK_AT_OR_ABOVE_TARGET", 170
 
     adaptive = account_state.get("adaptive_pacing", {})
     calendar = adaptive.get("calendar", {}) if isinstance(adaptive, dict) else {}
@@ -710,8 +707,6 @@ def adaptive_daily_claim_decision(
         str(value) for value in planned_dates if str(value) >= today_key
     ]
     scheduled_today = today_key in future_planned
-    # Catch up a missed planned day rather than letting a weekly claim quota
-    # silently expire. Claims remain idempotent because claim.py checks Xiaomi.
     catch_up_today = len(future_planned) < needed
     observed_streak = account_state_int(account_state, "xiaomi_streak_days")
     streak_observation_date = _state_date(
@@ -739,8 +734,6 @@ def adaptive_daily_claim_decision(
             streak_five_is_continuous
             and tier < adaptive_planner.MAX_WEEKLY_POINTS
         ):
-            # A slow tier must not turn one scheduled claim into an unplanned
-            # six-day streak. Break the run; the next calendar will be rebuilt.
             return False, "BREAK_STREAK_BEFORE_UNPLANNED_SEVENTH_DAY_BONUS", tier
         if streak_five_is_continuous:
             return True, "SIXTH_DAY_CLAIM_COMMIT_TO_SEVENTH_DAY", tier
@@ -1513,7 +1506,7 @@ def child_environment(
     # 170-point segment (including a possible +100 seventh-day bonus). The child
     # rechecks the fresh Xiaomi streak against this same reservation.
     child_env["XIAOMI_ACCOUNT_SEVENTH_DAY_COMMITMENT_BUDGET_ALLOWED"] = (
-        "true" if annual_budget_allowed else "false"
+        "true" if (allow_sixth_consecutive_claim or force_seventh_day_claim) else "false"
     )
     child_env["ALLOW_SIXTH_CONSECUTIVE_CLAIM"] = (
         "true" if allow_sixth_consecutive_claim else "false"
@@ -1821,6 +1814,7 @@ def run_one_account(
         decision_reason == "DEADLINE_REQUIRES_MAXIMUM_STREAK"
         or decision_reason == "SIXTH_DAY_CLAIM_COMMIT_TO_SEVENTH_DAY"
         or decision_reason == "FOLLOW_WEEKLY_TIER_170_CALENDAR"
+        or decision_reason == "MAINTAIN_DAILY_FIRE_STREAK_AT_OR_ABOVE_TARGET"
     )
     force_seventh_day_claim = (
         decision_reason == "PROTECT_SEVENTH_DAY_BONUS"
@@ -2008,6 +2002,21 @@ def run_one_account(
                     delta_points=observed_balance_delta - run_points_delta,
                     reason="Saved-balance change differed from the verified claim-window delta",
                 )
+        elif (
+            str(record.get("result")) == "DAILY_CLAIM_UI_CONFIRMED"
+            and run_points_delta == 0
+            and record.get("before_points") is not None
+            and record.get("after_points") is not None
+        ):
+            mi_points_ledger.record_uncredited_daily_fire_observation(
+                previous,
+                credited_on=ledger_day,
+                before_points=int(record["before_points"]),
+                after_points=int(record["after_points"]),
+                expected_credit_points=record.get("expected_daily_fire_credit_points"),
+            )
+            record["credit_status"] = "NO_NET_CREDIT_OBSERVED"
+            previous["last_daily_fire_credit_status"] = "NO_NET_CREDIT_OBSERVED"
         else:
             mi_points_ledger.mark_year_reconciliation_required(
                 previous,
@@ -3682,13 +3691,6 @@ def main() -> int:
                     f"[{account_display_name(account_id)}] Adaptive claims held: "
                     "release gate is closed; performing read-only monitoring only."
                 )
-        elif not annual_budget_allowed:
-            account_mode = "diagnostic"
-            if storage:
-                print(
-                    f"[{account_display_name(account_id)}] Annual credit/expiry ledger hold: "
-                    f"{annual_budget.get('status', 'UNVERIFIED')}; read-only monitoring only."
-                )
         elif needs_reauth:
             account_mode = "diagnostic"
             if storage:
@@ -3723,7 +3725,7 @@ def main() -> int:
         diagnostic_preflight_eligible = (
             mode == "claim"
             and release_gate_open
-            and annual_budget_allowed
+            and not probation_monitoring
             and account_mode == "diagnostic"
             and bool(storage)
             and enabled
@@ -3815,8 +3817,7 @@ def main() -> int:
                 ):
                     print(
                         f"[{account_display_name(account_id)}] Same-run claim held: "
-                        f"annual ledger status {refreshed_annual_budget.get('status')} "
-                        f"for {refreshed_required_credit_points} required points."
+                        "global release gate is closed."
                     )
                     fresh_reason = None
                 else:
