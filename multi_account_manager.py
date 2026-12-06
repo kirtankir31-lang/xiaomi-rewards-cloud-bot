@@ -3286,6 +3286,14 @@ def manager_run_url() -> str:
     return ""
 
 
+def telegram_issue_state_key(issue: dict[str, Any]) -> str:
+    """Give each fleet-level issue its own stable key; account issues keep their numeric key."""
+    account_id = str(issue.get("account_id", "0"))
+    if account_id == "0":
+        return f"fleet:{issue.get('fingerprint', 'UNKNOWN')}"
+    return account_id
+
+
 def send_manager_issue_alerts(
     results: list[dict[str, Any]], state: dict[str, Any]
 ) -> bool:
@@ -3293,14 +3301,25 @@ def send_manager_issue_alerts(
     previous = state.get("telegram_issue_state", {})
     if not isinstance(previous, dict):
         previous = {}
+    previous = dict(previous)
     current_issues = collect_manager_issues(results, state)
     current = {
-        str(issue["account_id"]): issue["fingerprint"]
+        telegram_issue_state_key(issue): issue["fingerprint"]
         for issue in current_issues
     }
+
+    # Migrate the former single fleet key ("0") without re-alerting the one
+    # currently active fleet issue it represented. Older state could not retain
+    # more than one fleet warning because all of them collided on that key.
+    legacy_fleet_fingerprint = previous.pop("0", None)
+    if isinstance(legacy_fleet_fingerprint, str):
+        legacy_key = f"fleet:{legacy_fleet_fingerprint}"
+        if current.get(legacy_key) == legacy_fingerprint:
+            previous[legacy_key] = legacy_fleet_fingerprint
+
     new_issues = [
         issue for issue in current_issues
-        if previous.get(str(issue["account_id"])) != issue["fingerprint"]
+        if previous.get(telegram_issue_state_key(issue)) != issue["fingerprint"]
     ]
 
     if not new_issues:
@@ -3312,12 +3331,12 @@ def send_manager_issue_alerts(
         state["telegram_issue_state"] = current
         return True
 
-    # Keep unresolved issues that were already notified, but do not mark a new
-    # alert as sent when Telegram rejected it; the next retry can try again.
+    # Keep already-delivered active issues, but do not mark new/changed alerts
+    # as sent when Telegram rejects the notification; the next retry can try again.
     state["telegram_issue_state"] = {
-        account_id: fingerprint
-        for account_id, fingerprint in previous.items()
-        if account_id in current
+        issue_key: fingerprint
+        for issue_key, fingerprint in previous.items()
+        if current.get(issue_key) == fingerprint
     }
     return False
 
