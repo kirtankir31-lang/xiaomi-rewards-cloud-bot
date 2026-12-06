@@ -301,6 +301,7 @@ class MultiAccountManagerTests(unittest.TestCase):
         def record(streak, signed=False, observed="2026-12-06T00:15:00+05:30"):
             return {
                 "result": "DIAGNOSTIC_ONLY",
+                "before_points": 5000,
                 "xiaomi_streak_source": "rewardcenter_api",
                 "xiaomi_streak_observed_at": observed,
                 "xiaomi_has_signed_today": signed,
@@ -313,22 +314,24 @@ class MultiAccountManagerTests(unittest.TestCase):
             ),
             "PROTECT_SEVENTH_DAY_BONUS",
         )
-        self.assertIsNone(
+        self.assertEqual(
             manager.fresh_diagnostic_claim_decision(
                 dict(record(6), before_points=5000),
                 today,
                 scheduled_claim=False,
                 weekly_tier=None,
-            )
+            ),
+            "PROTECT_SEVENTH_DAY_BONUS",
         )
-        self.assertIsNone(
+        self.assertEqual(
             manager.fresh_diagnostic_claim_decision(
                 record(6),
                 today,
                 scheduled_claim=False,
                 weekly_tier=None,
                 target_balance_held=True,
-            )
+            ),
+            "PROTECT_SEVENTH_DAY_BONUS",
         )
         self.assertEqual(
             manager.fresh_diagnostic_claim_decision(
@@ -734,6 +737,7 @@ class MultiAccountManagerTests(unittest.TestCase):
             expected_balance_points=3200,
             required_credit_points=170,
             wallet_reserve_points=10,
+            allow_sixth_consecutive_claim=True,
         )
         self.assertEqual(approved["XIAOMI_ADAPTIVE_CONTROLLER"], "true")
         self.assertEqual(approved["XIAOMI_ACCOUNT_ANNUAL_BUDGET_ALLOWED"], "true")
