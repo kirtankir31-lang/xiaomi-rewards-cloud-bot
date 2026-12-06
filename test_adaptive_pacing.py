@@ -258,6 +258,26 @@ class AdaptivePacingTests(unittest.TestCase):
         self.assertEqual(updated["tier"], 170)
         self.assertIn(date(2026, 12, 8).isoformat(), updated["planned_claim_dates"])
 
+    def test_balance_crossing_below_5000_recalculates_maintenance_plan_immediately(self):
+        today = date(2026, 12, 8)
+        account = self.account(balance=4990, history=[
+            {"date": "2026-12-07", "has_signed_today": True, "streak": 1, "source": "api"}
+        ])
+        account["adaptive_week_plan"] = {
+            "week_start": "2026-12-07",
+            "deadline": "2026-12-20",
+            "tier": 10,
+            "planned_claim_days": 1,
+            "planned_claim_dates": ["2026-12-10"],
+            "created_on": "2026-12-07",
+            "balance_at_last_replan": 5000,
+            "last_reward_event_date_at_replan": None,
+            "reason": "target balance already held; maintenance claim",
+        }
+        plan = pacing.make_weekly_plan(account, today, date(2026, 12, 20), 5000)
+        self.assertEqual(plan["created_on"], today.isoformat())
+        self.assertEqual(plan["tier"], 10)
+
     def test_slow_schedule_keeps_one_claim_as_weekly_minimum(self):
         today = date(2026, 12, 13)  # Sunday
         account = self.account(history=[
