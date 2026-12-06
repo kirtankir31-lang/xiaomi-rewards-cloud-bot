@@ -1091,7 +1091,7 @@ class MultiAccountManagerTests(unittest.TestCase):
                     "source": "api",
                 }],
             }
-            month = date(2027, 6 + len(schedule), 1)
+            month = manager.add_months(date(2027, 6, 1), len(schedule))
             schedule[str(account_id)] = {
                 "target_window_start": month.isoformat(),
                 "target_window_end": (month + timedelta(days=13)).isoformat(),
