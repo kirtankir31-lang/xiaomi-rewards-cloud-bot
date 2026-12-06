@@ -39,7 +39,8 @@ The current persisted manager state contains nine account records, but it does *
 - The scheduled production workflow file `.github/workflows/multi-account-manager.yml` was removed from `main` in safety-pause commit `102aae5b2439f4bfd2e2185a902515ee7e872ef0`.
 - The account-state file and the nine existing session secrets were not edited by that pause.
 - The remaining `.github/workflows/multi-account-manager-tests.yml` workflow runs tests only; it does not log in to Xiaomi or interact with user accounts.
-- PR #23 remains a draft development proposal. Its adaptive workflow has two independent default-false flags: `XIAOMI_ADAPTIVE_CLAIMS_RELEASED` and `XIAOMI_AUTOMATION_TERMS_CONFIRMED`. Both manager and claim child enforce them. The second flag is only an owner attestation and is not Xiaomi permission.
+- Runtime hard stop: `multi_account_manager.py`, `claim.py`, and `save_session.py` all refuse to start a Xiaomi browser unless `XIAOMI_AUTOMATION_ENABLED=true` and `XIAOMI_AUTOMATION_TERMS_CONFIRMED=true` are explicitly set. Both default to `false`; the terms flag is only an owner attestation, not Xiaomi permission.
+- PR #23 remains a draft development proposal. Adaptive claim mode additionally requires `XIAOMI_ADAPTIVE_CLAIMS_RELEASED=true`, also defaulting to `false`. All three controls must remain closed until Xiaomi's written clearance and the separate accounting/release gates are complete.
 - `main` is currently unprotected. The repository's rulesets API is unavailable for this private repository under the current GitHub plan. Do not make the repository public to bypass that limitation.
 
 Reactivation requires written Xiaomi approval, verified per-account annual credit baselines, verified point-lot expiries, a reviewed read-only acceptance run, branch protection, and a separate explicit owner decision. Until then, use Xiaomi's own official site/app interface directly; do not run the automated session/diagnostic scripts.
