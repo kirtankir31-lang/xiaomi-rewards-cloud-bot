@@ -144,9 +144,10 @@ def make_weekly_plan(
         and (
             buffered_rate >= 150.0
             or (days_left <= 21 and balance < target_points)
-            or material_balance_drop
+            or (material_balance_drop and balance < target_points)
         )
     )
+    reached_target_midweek = balance >= target_points and current_tier not in (0, MIN_WEEKLY_POINTS)
 
     # Keep the week's allocation stable across the three daily retry runs.
     # Replan only on a new ISO week, material deadline change, explicit reset,
@@ -157,11 +158,20 @@ def make_weekly_plan(
         and previous_deadline == deadline
         and current_tier in WEEKLY_PATTERNS
         and not emergency
+        and not reached_target_midweek
     )
     if reusable:
         plan = dict(previous)
         plan["raw_required_points_per_week"] = raw_rate
         plan["buffered_required_points_per_week"] = buffered_rate
+        plan["shortfall_points_per_week"] = round(
+            max(0.0, buffered_rate - FASTEST_WEEKLY_POINTS), 1
+        )
+        plan["capacity_status"] = (
+            "MAXIMUM_INSUFFICIENT" if buffered_rate > FASTEST_WEEKLY_POINTS
+            else "AT_MAXIMUM" if current_tier == FASTEST_WEEKLY_POINTS
+            else "BUFFERED_PACE_FEASIBLE"
+        )
         plan["balance_at_last_replan"] = balance
         account_state["adaptive_week_plan"] = plan
         return plan
@@ -404,11 +414,17 @@ def record_streak_observation(
             item["source"] = previous.get("source", item["source"])
         history[existing_index] = item
     history.sort(key=lambda value: str(value.get("date", "")) if isinstance(value, dict) else "")
-    account_state["xiaomi_streak_history"] = history[-HISTORY_LIMIT:]
-    account_state["xiaomi_has_signed_today"] = bool(has_signed_today)
-    account_state["xiaomi_streak"] = int(streak)
+    history = history[-HISTORY_LIMIT:]
+    account_state["xiaomi_streak_history"] = history
+    saved_today = next(
+        (value for value in history
+         if isinstance(value, dict) and value.get("date") == today.isoformat()),
+        item,
+    )
+    account_state["xiaomi_has_signed_today"] = bool(saved_today.get("has_signed_today"))
+    account_state["xiaomi_streak"] = int(saved_today.get("streak", streak))
     account_state["xiaomi_streak_observed_on"] = today.isoformat()
-    account_state["xiaomi_streak_source"] = source or "unknown"
+    account_state["xiaomi_streak_source"] = saved_today.get("source", source or "unknown")
 
 
 def record_claim_reward(
