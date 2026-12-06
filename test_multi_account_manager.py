@@ -139,6 +139,26 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertNotIn("MI_STORAGE_STATE_ACCOUNT2_B64", child)
         self.assertEqual(child["TELEGRAM_BOT_TOKEN"], "")
         self.assertEqual(child["TELEGRAM_CHAT_ID"], "")
+    def test_manager_runtime_lock_blocks_claim_and_diagnostic_before_state_or_children(self):
+        with patch.dict(os.environ, {}, clear=True):
+            with patch.object(manager, "load_state", side_effect=AssertionError("state must not load while paused")):
+                self.assertEqual(manager.main(), 2)
+                os.environ["MANAGER_MODE"] = "diagnostic"
+                self.assertEqual(manager.main(), 2)
+
+        for values in (
+            {"XIAOMI_AUTOMATION_ENABLED": "true"},
+            {"XIAOMI_AUTOMATION_TERMS_CONFIRMED": "true"},
+            {"XIAOMI_AUTOMATION_ENABLED": "true", "XIAOMI_AUTOMATION_TERMS_CONFIRMED": "false"},
+        ):
+            with patch.dict(os.environ, values, clear=True):
+                self.assertFalse(manager.automation_runtime_authorized())
+        with patch.dict(os.environ, {
+            "XIAOMI_AUTOMATION_ENABLED": "true",
+            "XIAOMI_AUTOMATION_TERMS_CONFIRMED": "true",
+        }, clear=True):
+            self.assertTrue(manager.automation_runtime_authorized())
+
     def test_scheduled_cloud_automation_is_paused_pending_terms_clearance(self):
         workflow_path = Path(__file__).parent / ".github" / "workflows" / "multi-account-manager.yml"
         self.assertFalse(
