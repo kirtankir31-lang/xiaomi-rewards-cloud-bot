@@ -1,85 +1,73 @@
 # Xiaomi India Daily Fire Check-in Bot
 
-**STATUS — PAUSED (6 December 2026):** The production GitHub Actions browser-automation workflow has been removed pending written Xiaomi confirmation that this exact automated access method is permitted. The account-state file and existing session secrets were left unchanged. Only the repository's test workflow remains active; it does not log in to Xiaomi or perform account actions.
+**Operational scope (6 December 2026):** The owner reports Xiaomi has cleared the intended nine-account arrangement and the Daily Fire check-in automation method. This is an owner-provided attestation; this repository does not independently verify or store Xiaomi's correspondence. The production workflow in `.github/workflows/multi-account-manager.yml` runs the sequential nine-account manager at **00:15, 01:15, and 02:15 IST**. Manual dispatch defaults to diagnostic mode. The scheduled workflow explicitly opens the three runtime switches for this reported scope.
 
-The source code historically targeted the single daily fire toggle on:
+The bot targets only the Daily Fire check-in control on:
 
 `https://m.store.mi.com/in/user/points-center`
 
-Before reintroducing cloud automation, obtain written Xiaomi confirmation addressing the current [India User Agreement](https://www.mi.com/in/about/agreement/) restrictions on scraping/extracting Site data and accessing Site content outside Xiaomi's provided interface. The current Playwright page inspection and Reward Center endpoint use have not been confirmed as permitted.
+## Exact scope
 
-## Exact Scope
+- **One action:** press the same visible, enabled Daily Fire/check-in toggle once when Xiaomi reports that today's check-in is available.
+- **Streak bonus:** Xiaomi controls the seventh-day bonus as part of its normal reward behaviour. No separate bonus button or task is automated.
+- **Idempotency:** if Xiaomi already reports today's check-in complete, no duplicate click is sent.
+- **Not automated:** monthly sharing, referral, social, invitation, weekly chest, or other reward tasks; no OTP/CAPTCHA/geolocation/anti-bot bypass; no positional or ambiguous clicks.
 
-- **Single Daily Reward Action**: The bot's only action is to press the exact same daily fire/check-in toggle once when Xiaomi shows it as available.
-- **Streak Bonus Behavior**: Per verified account behavior, Xiaomi automatically credits the daily reward and the 7th-day streak bonus upon pressing this same daily fire toggle. No special 7th-day branch or button exists or is automated.
-- **Strictly Prohibited**:
-  - No monthly sharing, referral, social, or invitation tasks.
-  - No separate weekly chest action.
-  - No hidden/private APIs or signature reverse engineering.
-  - No bypass of login, OTP, CAPTCHA, geolocation, or anti-bot protections.
-- **Idempotency**: If today's check-in is already complete (`ALREADY_CLAIMED_NO_ACTION`), the bot does nothing.
-- **Safety First**: No positional clicks, no blind clicking of first buttons, and zero unattended clicking on ambiguous or unverified elements.
+## Daily schedule and account order
 
----
+The scheduled workflow starts at 00:15 IST and retries at 01:15 and 02:15 IST. One concurrency group serializes the runs, and the state persistence step fetches/rebases before pushing manager state to `main`.
 
-## Runtime hard stop
+The configured run order is:
 
-The local manager, claim child, and local session saver all refuse to start any Xiaomi browser session unless **both** `XIAOMI_AUTOMATION_ENABLED=true` and `XIAOMI_AUTOMATION_TERMS_CONFIRMED=true` are explicitly supplied. Both default to false. This blocks diagnostic as well as claim mode, including direct execution of `claim.py`. The variables are operator release controls only; setting them is not Xiaomi permission. Do not set either to true until Xiaomi has confirmed the exact access method and account arrangement in writing, the accounting/reconciliation gates are complete, and a separately reviewed release is approved. The GitHub production workflow remains absent.
+1. KIRTAN (A2)
+2. PANAK (A1)
+3. MAYUR (A3)
+4. DEV (A4)
+5. MAHENDRA (A5)
+6. HIRAL (A6)
+7. VIMAL (A7)
+8. VIKAS (A8)
+9. DHAVAL (A9)
 
-## Current production status
+Account enable variables remain individually configurable, with VIKAS (A8) explicitly enabled as previously requested. Missing secrets, manual reauthentication, degraded sessions, initial diagnostics, and probation can still keep an individual account in monitoring mode; the manager must not bypass those safeguards.
 
-Cloud access is paused. The scheduled workflow was removed from `main` while the exact Playwright + Reward Center endpoint access method is checked against Xiaomi India's [User Agreement](https://www.mi.com/in/about/agreement/). The account credentials and persisted state remain in place, but they are not used by an active cloud workflow. The only GitHub Actions workflow remaining on `main` runs tests.
+## Post-5,000 check-in behaviour
 
-The previous code had two modes:
-- `diagnostic`: opened a Xiaomi page and inspected its contents without clicking.
-- `claim`: attempted the single Daily Fire action after checks.
+**Daily check-in actions continue when the wallet reaches or exceeds 5,000 points, and they are not stopped solely because the annual credit ledger is closed or unreconciled.** The wallet ceiling and annual credit ledger affect whether Xiaomi credits points, not whether an otherwise eligible daily check-in action may be attempted.
 
-Both modes use automated access to Xiaomi content. A "read-only" diagnostic is not proof that such automation is permitted by the User Agreement. Do not run or re-enable either mode until Xiaomi has confirmed in writing that the precise access method is allowed.
+- When the wallet cannot accept the expected +10 or +110 reward, the manager records that the reward may lapse but still permits the eligible check-in action.
+- If Xiaomi confirms the check-in and the wallet has no net increase, the event is recorded as an **uncredited check-in observation**. It is never added to credited-point totals or expiry lots.
+- Only a verified expected wallet delta is recorded as a credited Daily Fire event.
+- The annual-credit ledger remains conservative for now. A redemption or other balance decrease does not automatically restore annual headroom; the bot does not infer the cause from a balance alone.
+- When the first account reaches 5,000, compare the actual Xiaomi wallet/history behaviour with the account's subsequent check-in and redemption records. Revisit the annual-credit accounting rule only after that observation.
 
-## Historical account roster (reference only)
+Missing annual baselines and point-lot reconciliation can make future refill forecasts unavailable or conservative. They do **not** independently suppress an otherwise eligible Daily Fire check-in action.
 
-The nine account labels configured in the saved manager state are KIRTAN (A2), PANAK (A1), MAYUR (A3), DEV (A4), MAHENDRA (A5), HIRAL (A6), VIMAL (A7), VIKAS (A8), and DHAVAL (A9). This is a roster reference, not an active cloud rotation.
+## Runtime controls and safeguards
 
-## Reactivation requirements
+The production workflow explicitly sets:
 
-Do not restore the scheduled workflow or switch automated access back on unless all of the following are complete:
+- `XIAOMI_AUTOMATION_ENABLED=true`
+- `XIAOMI_AUTOMATION_TERMS_CONFIRMED=true`
+- `XIAOMI_ADAPTIVE_CLAIMS_RELEASED=true`
 
-1. Xiaomi confirms in writing that Playwright page inspection, the Reward Center endpoint access, and the intended account arrangement are permitted.
-2. Xiaomi confirms Daily Fire's treatment under the 5,000-point annual accumulation limit.
-3. Every account has an owner-verified calendar-year credit baseline and an expiry-dated point-lot inventory taken from Xiaomi records.
-4. A read-only acceptance plan is approved and the owner deliberately authorizes a reviewed deployment.
-5. Repository branch protection and required checks are configured.
+Local scripts default these controls to false when run outside the production workflow. The terms-confirmation switch represents the owner's attestation; it is not itself proof of permission and must not be used to extend the automation beyond the owner's reported scope.
 
-Adaptive claim mode additionally requires `XIAOMI_ADAPTIVE_CLAIMS_RELEASED=true` on top of the two general runtime flags above; all three flags default to `false`. The terms flag is an owner attestation, not evidence of Xiaomi permission. Do not create or use additional IDs to work around point limits, and only use accounts whose registered holders have authorized the intended use.
+The manager refreshes Xiaomi's live check-in/streak state before a click, compares the live wallet with the manager's same-day snapshot, enforces the streak planner, and refuses ambiguous or unverifiable interactions. Session recovery remains manual. Never commit session JSON, cookies, encoded storage states, or Telegram credentials.
 
----
+## 5,000-point readiness planner
 
-## Historical 5,000-point planner and status codes
+The planner aims to identify one eligible account with a verified 5,000-point wallet during days 1–14 of a monthly slot. Projections depend on account-specific observations, verified point lots, expiry dates, and annual-credit accounting. A target date is a planning estimate, not a promise that Xiaomi will award points.
 
-The source code retains the previous balance milestone, redemption-detection, Telegram alert, rotation, and login-recovery logic for audit. **These functions are not currently running in GitHub Actions** because the production workflow is paused. The last persisted account balances in `data/multi_account_state.json` are historical observations, not live Xiaomi data. No cloud balance refresh, daily claim, Telegram alert, or redemption monitor is active.
+A balance decrease triggers a fresh proportional refill estimate, but the manager does not label that decrease as a redemption without supporting Xiaomi history. Exact point lots must add up to the current wallet balance; estimates are marked separately from exact expiry dates.
 
-The previous planning model aimed to keep one eligible account ready at 5,000 points during days 1–14 of each month, using a nine-account rotation. That schedule was a conditional mathematical plan, not a guaranteed earning entitlement. Xiaomi's annual accumulation cap, wallet cap, point expiry, account eligibility, and the unresolved automation terms take precedence over any forecast. A partial redemption must be calculated from the actual observed remaining balance; a balance decrease alone does not prove the reason was redemption.
+## Telegram status and operations
 
-### Historical Telegram status codes
+The daily Telegram summary separates:
+- whether the global check-in release switch is open;
+- how many annual-credit/expiry ledgers are ready for reliable forecasts;
+- confirmed check-ins, balance changes, session health, and accounts needing attention.
 
-These are status strings retained in the source code and tests; no current cloud process emits them.
+An unreconciled annual ledger must not be reported as though it disables daily check-in actions.
 
-| Status Code | Historical meaning |
-| :--- | :--- |
-| `DAILY_CLAIM_VERIFIED_POINTS_INCREASED` | The previous bot detected a positive balance increase after a claim attempt. |
-| `DAILY_CLAIM_UI_CONFIRMED` | The previous bot detected a checked-in page state. |
-| `ALREADY_CLAIMED_NO_ACTION` | The previous bot detected today's claim was already complete. |
-| `DIAGNOSTIC_ONLY` | The previous bot inspected a page without attempting a click. |
-| `AMBIGUOUS_SELECTOR` | More than one candidate element matched; a click was refused. |
-| `DAILY_FIRE_CONTROL_NOT_CONFIRMED` | No matching visible/enabled control was confirmed. |
-| `LOGIN_REQUIRED` | The previous bot detected an expired or unauthenticated session. |
-| `CLICK_NOT_VERIFIED` | A click was attempted but completion was not confirmed. |
-| `ERROR` | Runtime exception or network failure. |
-
-## Security & privacy
-
-- **Cloud access pause:** only the test workflow remains on `main`; it does not log in to Xiaomi.
-- **Credentials:** the existing account session secrets and persisted state were not changed by the pause. Never commit session JSON, cookies, encoded storage states, or Telegram credentials.
-- **No account sharing:** use only accounts whose registered holders have authorized the intended activity.
-- **No bypass:** do not automate or bypass OTP, CAPTCHA, geolocation, or anti-bot controls.
-- **Reactivation:** require written Xiaomi clearance for the exact automated access method and account setup, completed annual-credit/expiry reconciliation, and a separately reviewed deployment. A private repository and safe-click logic do not override Xiaomi's terms.
+GitHub branch protection is not currently configured for this private repository under the available plan. The production workflow needs write access to persist manager state; protect the repository through an eligible plan before broadening contributor access or changing the deployment model.

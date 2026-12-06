@@ -1,46 +1,57 @@
-# Xiaomi Nine-Account Manager — Current Status
+# Xiaomi Nine-Account Manager — Setup and Operating Rules
 
-**Cloud automation paused (6 December 2026).** The production scheduled browser workflow was removed from `main` pending written Xiaomi confirmation that Playwright page inspection and Reward Center endpoint access are allowed under the current [Xiaomi India User Agreement](https://www.mi.com/in/about/agreement/). The account-state JSON and existing GitHub session secrets have not been changed. The only GitHub Actions workflow on `main` is the test workflow.
+**Owner-reported clearance (6 December 2026):** The owner reports that Xiaomi cleared the intended nine accounts and the Daily Fire check-in automation method. This is an owner-provided operational attestation. The repository does not independently verify or store Xiaomi correspondence. Keep the automation within the reported account/method scope.
 
-The source code and account mapping are retained for audit and future review. **No scheduled claims, cloud diagnostics, account balance refreshes, or Telegram monitoring are currently running.** The table below is a reference to the existing account configuration, not an instruction to create or update secrets while the pause is active.
+## Scheduled manager
 
-## Account mapping (reference only)
+The production workflow `.github/workflows/multi-account-manager.yml` runs the ordered nine-account manager at **00:15, 01:15, and 02:15 IST**. Runs are serialized. The manual workflow-dispatch default is `diagnostic`; scheduled runs use `claim`. A final Telegram summary is sent on the last scheduled retry, while actionable issue alerts are deduplicated.
 
-| Account | Stable account ID | Historical session secret name | Historical enable-variable name |
-|---|---:|---|---|
-| KIRTAN | 2 | `MI_STORAGE_STATE_KIRTAN_B64` (legacy fallback `MI_STORAGE_STATE_ACCOUNT2_B64`) | `ENABLE_DAILY_CLAIM_KIRTAN` |
-| PANAK | 1 | `MI_STORAGE_STATE_PANAK_B64` (legacy fallback `MI_STORAGE_STATE_B64`) | `ENABLE_DAILY_CLAIM_PANAK` |
-| MAYUR | 3 | `MI_STORAGE_STATE_ACCOUNT3_B64` | `ENABLE_DAILY_CLAIM_ACCOUNT3` |
-| DEV | 4 | `MI_STORAGE_STATE_ACCOUNT4_B64` | `ENABLE_DAILY_CLAIM_ACCOUNT4` |
-| MAHENDRA | 5 | `MI_STORAGE_STATE_ACCOUNT5_B64` | `ENABLE_DAILY_CLAIM_ACCOUNT5` |
-| HIRAL | 6 | `MI_STORAGE_STATE_ACCOUNT6_B64` | `ENABLE_DAILY_CLAIM_ACCOUNT6` |
-| VIMAL | 7 | `MI_STORAGE_STATE_ACCOUNT7_B64` | `ENABLE_DAILY_CLAIM_ACCOUNT7` |
-| VIKAS | 8 | `MI_STORAGE_STATE_ACCOUNT8_B64` | `ENABLE_DAILY_CLAIM_ACCOUNT8` |
-| DHAVAL | 9 | `MI_STORAGE_STATE_ACCOUNT9_B64` | `ENABLE_DAILY_CLAIM_ACCOUNT9` |
+The production workflow explicitly sets `XIAOMI_AUTOMATION_ENABLED`, `XIAOMI_AUTOMATION_TERMS_CONFIRMED`, and `XIAOMI_ADAPTIVE_CLAIMS_RELEASED` to true for the owner-reported scope. Local scripts retain a default-deny posture when those controls are not supplied.
 
-## Why automation is paused
+## Stable account and secret mapping
 
-The current Xiaomi India User Agreement includes restrictions on scraping/extracting Site data and accessing Site content through methods other than the interface provided by Xiaomi. This repository's historical bot used Playwright to inspect page content and also queried a Reward Center endpoint. Whether that exact implementation is permitted is not established. The agreement also limits Mi Account use to the registered account holder; do not use credentials for accounts whose registered holders have not authorized the activity.
+| Account | ID | Session secret |
+|---|---:|---|
+| KIRTAN | 2 | `MI_STORAGE_STATE_KIRTAN_B64` (fallback `MI_STORAGE_STATE_ACCOUNT2_B64`) |
+| PANAK | 1 | `MI_STORAGE_STATE_PANAK_B64` (fallback `MI_STORAGE_STATE_B64`) |
+| MAYUR | 3 | `MI_STORAGE_STATE_ACCOUNT3_B64` |
+| DEV | 4 | `MI_STORAGE_STATE_ACCOUNT4_B64` |
+| MAHENDRA | 5 | `MI_STORAGE_STATE_ACCOUNT5_B64` |
+| HIRAL | 6 | `MI_STORAGE_STATE_ACCOUNT6_B64` |
+| VIMAL | 7 | `MI_STORAGE_STATE_ACCOUNT7_B64` |
+| VIKAS | 8 | `MI_STORAGE_STATE_ACCOUNT8_B64` |
+| DHAVAL | 9 | `MI_STORAGE_STATE_ACCOUNT9_B64` |
 
-Before any automation is restored, obtain written Xiaomi confirmation addressing:
+Individual enable variables are `ENABLE_DAILY_CLAIM_ACCOUNT1` through `ENABLE_DAILY_CLAIM_ACCOUNT9`, with named aliases for KIRTAN and PANAK. The workflow defaults the account enable settings to true when no disabling variable is set, and explicitly sets VIKAS (A8) to true. Only accounts whose registered holders have authorized their use may be configured.
 
-1. The precise Playwright browser interaction and Reward Center endpoint access.
-2. Whether the intended nine-account arrangement is permitted and what account ownership/authorization is required.
-3. Whether Daily Fire and seventh-day rewards count toward the 5,000-point calendar-year accumulation limit.
+Telegram configuration uses `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`. Never commit any secret or storage-state data.
 
-## Mi Points accounting blockers
+## Post-5,000 rule — check-ins continue
 
-Xiaomi's published India Mi Points terms specify a maximum of 5,000 points accumulated per calendar year, a maximum wallet balance of 5,000, and one-year validity. The public wording does not clearly establish whether Daily Fire rewards are exempt. Do not assume redemption resets the calendar-year accumulation cap.
+An eligible daily check-in is not blocked just because:
+- the wallet is at or above 5,000;
+- the expected +10 or +110 credit may not fit below the wallet ceiling; or
+- the annual-credit ledger is closed or unreconciled.
 
-The current persisted manager state contains nine account records, but it does **not** contain an owner-verified annual credit baseline or a reconciled expiry-dated point-lot inventory for any account. A wallet balance alone cannot reconstruct historical points credited, manual adjustments, redemption history, or point expiries. Do not invent or infer those records.
+If the wallet does not increase after Xiaomi confirms the check-in, the manager records an uncredited observation, not a point-credit event. Only verified wallet increases are counted as credits. The annual-credit ledger continues to use the conservative calendar-year accounting model until the first account reaches 5,000 and its real Xiaomi credit/redemption behaviour can be checked against transaction history. Do not assume a redemption resets the annual allowance.
 
-## Production pause and repository state
+## Session and streak safeguards
 
-- The scheduled production workflow file `.github/workflows/multi-account-manager.yml` was removed from `main` in safety-pause commit `102aae5b2439f4bfd2e2185a902515ee7e872ef0`.
-- The account-state file and the nine existing session secrets were not edited by that pause.
-- The remaining `.github/workflows/multi-account-manager-tests.yml` workflow runs tests only; it does not log in to Xiaomi or interact with user accounts.
-- Runtime hard stop: `multi_account_manager.py`, `claim.py`, and `save_session.py` all refuse to start a Xiaomi browser unless `XIAOMI_AUTOMATION_ENABLED=true` and `XIAOMI_AUTOMATION_TERMS_CONFIRMED=true` are explicitly set. Both default to `false`; the terms flag is only an owner attestation, not Xiaomi permission.
-- PR #23 remains a draft development proposal. Adaptive claim mode additionally requires `XIAOMI_ADAPTIVE_CLAIMS_RELEASED=true`, also defaulting to `false`. All three controls must remain closed until Xiaomi's written clearance and the separate accounting/release gates are complete.
-- `main` is currently unprotected. The repository's rulesets API is unavailable for this private repository under the current GitHub plan. Do not make the repository public to bypass that limitation.
+- Fresh Xiaomi `hasSignedToday` and streak status are checked before an action.
+- Accounts in initial-session diagnostic or claim probation remain monitored until their configured verification conditions are satisfied.
+- Logged-out, manually reauthentication-required, or degraded sessions are not clicked; resolve those account-side issues manually.
+- A streak-six observation protects the seventh-day reward. A planned sixth consecutive claim commits the manager to the next-day seventh-day action.
+- An already-completed check-in is not repeated during retries.
+- No OTP, CAPTCHA, geolocation, anti-bot, or access-control bypass is permitted.
 
-Reactivation requires written Xiaomi approval, verified per-account annual credit baselines, verified point-lot expiries, a reviewed read-only acceptance run, branch protection, and a separate explicit owner decision. Until then, use Xiaomi's own official site/app interface directly; do not run the automated session/diagnostic scripts.
+## Annual credit and expiry ledger
+
+The annual credit ledger counts only observed, verified Daily Fire credits. A wallet balance is not a substitute for annual credit history. The point-lot inventory must sum exactly to the current wallet balance and identify each lot's credit date and expiry. Exact Xiaomi expiry dates take precedence over FAQ-based estimates.
+
+The reconciliation utility `scripts/reconcile_mi_points_ledger.py` is a dry run by default. Use it only with account-history data checked against Xiaomi's own records; `--apply` is required to write the validated reconciliation and a timestamped backup is created.
+
+Unreconciled ledger data affects refill forecasts and annual credit calculations. It does not block otherwise eligible Daily Fire check-in actions.
+
+## Deployment and repository
+
+The test workflow validates the manager, planner, claim guards, persistence race handling, mocked browser safety, and points ledger. The production manager workflow uses `contents: write` to persist its account state. GitHub reports that branch protection is not configured for this private repository under the current plan; do not make the repository public as a workaround. Restrict repository access to trusted collaborators.

@@ -25,6 +25,10 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+import adaptive_streak_planner as adaptive_planner
+
+import mi_points_ledger
+
 ROOT = Path(__file__).resolve().parent
 CLAIM_SCRIPT = ROOT / "claim.py"
 STATE_FILE = ROOT / "data" / "multi_account_state.json"
@@ -56,11 +60,164 @@ def env_bool(name: str, default: bool = False) -> bool:
     return raw.strip().lower() in {"1", "true", "yes", "on"}
 
 
-def automation_runtime_authorized() -> bool:
-    """Require explicit operator release and Xiaomi terms clearance before any child run."""
-    enabled = os.getenv("XIAOMI_AUTOMATION_ENABLED", "false").strip().lower()
-    terms_confirmed = os.getenv("XIAOMI_AUTOMATION_TERMS_CONFIRMED", "false").strip().lower()
-    return enabled == "true" and terms_confirmed == "true"
+def adaptive_claims_release_authorized() -> bool:
+    """Require explicit owner release AND written Xiaomi permission for automated use."""
+    return (
+        env_bool("XIAOMI_ADAPTIVE_CLAIMS_RELEASED", False)
+        and env_bool("XIAOMI_AUTOMATION_TERMS_CONFIRMED", False)
+    )
+
+
+def account_annual_credit_budget(
+    account_state: dict[str, Any],
+    today: date,
+    required_credit_points: int = mi_points_ledger.MAX_DAILY_FIRE_CREDIT,
+) -> dict[str, Any]:
+    """Return the annual-cap budget for the exact required points."""
+    if required_credit_points > mi_points_ledger.ANNUAL_ACCUMULATION_CAP:
+        return {
+            "allowed": False,
+            "status": "CROSS_YEAR_STREAK_COMMITMENT_UNVERIFIED",
+            "required_credit_points": required_credit_points,
+        }
+    mi_points_ledger.ensure_account_ledger(account_state, today)
+    return mi_points_ledger.annual_claim_budget(
+        account_state,
+        today=today,
+        required_credit_points=required_credit_points,
+    )
+
+
+def account_refill_budget_available(
+    account_state: dict[str, Any], today: date, target_points: int
+) -> bool:
+    """A ready balance needs no new credits; a below-target balance needs its full refill gap."""
+    try:
+        balance = max(0, int(account_state.get("last_known_points") or 0))
+    except (TypeError, ValueError):
+        balance = 0
+    if balance >= target_points:
+        return True
+    required = max(1, int(target_points) - balance)
+    return bool(
+        account_annual_credit_budget(
+            account_state, today, required_credit_points=required
+        ).get("allowed")
+    )
+
+
+def account_projected_balance_at_month_start(
+    account_state: dict[str, Any], today: date, target_month: date,
+    target_points: int,
+) -> dict[str, Any]:
+    """Project valid wallet lots across the full 1–14 target window."""
+    try:
+        current_balance = max(0, int(account_state.get("last_known_points") or 0))
+    except (TypeError, ValueError):
+        current_balance = 0
+
+    observed_on = points_balance_observed_on(account_state)
+    if observed_on != today:
+        return {
+            "verified": False,
+            "status": "BALANCE_SNAPSHOT_STALE",
+            "observed_on": observed_on.isoformat() if observed_on else None,
+            "projected_valid_points": None,
+            "projected_valid_points_at_window_end": None,
+            "points_expired_before_window": None,
+            "points_expiring_during_window": None,
+            "window_projection_verified": False,
+        }
+
+    current_month = date(today.year, today.month, 1)
+    target_month_start = date(target_month.year, target_month.month, 1)
+    target_window_end = target_month_start + timedelta(days=TARGET_WINDOW_DAYS - 1)
+
+    if (
+        target_month_start == current_month
+        and today <= target_window_end
+        and current_balance >= target_points
+        and points_balance_observed_on(account_state) == today
+    ):
+        # The live wallet itself proves the account is ready today. It does not
+        # promise the same balance will survive through day 14.
+        return {
+            "verified": True,
+            "status": "LIVE_BALANCE_OBSERVED_IN_ACTIVE_WINDOW",
+            "projected_valid_points": current_balance,
+            "projected_valid_points_at_window_end": None,
+            "points_expired_before_window": 0,
+            "points_expiring_during_window": None,
+            "expiry_confidence": "LIVE_XIAOMI_BALANCE",
+            "projection_date": today.isoformat(),
+            "window_end_date": target_window_end.isoformat(),
+            "window_projection_verified": False,
+        }
+
+    projection_start = max(today, target_month_start)
+    start_projection = mi_points_ledger.projected_valid_point_balance(
+        account_state, as_of=projection_start
+    )
+    end_projection = mi_points_ledger.projected_valid_point_balance(
+        account_state, as_of=target_window_end
+    )
+    if not start_projection.get("verified") or not end_projection.get("verified"):
+        failed = start_projection if not start_projection.get("verified") else end_projection
+        return {
+            **failed,
+            "verified": False,
+            "projected_valid_points": None,
+            "projected_valid_points_at_window_end": None,
+            "points_expired_before_window": None,
+            "points_expiring_during_window": None,
+            "projection_date": projection_start.isoformat(),
+            "window_end_date": target_window_end.isoformat(),
+            "window_projection_verified": False,
+        }
+
+    start_balance = max(0, int(start_projection.get("projected_valid_points") or 0))
+    end_balance = max(0, int(end_projection.get("projected_valid_points") or 0))
+    confidence_values = {
+        str(start_projection.get("expiry_confidence") or "UNKNOWN"),
+        str(end_projection.get("expiry_confidence") or "UNKNOWN"),
+    }
+    confidence = (
+        "EXACT_OWNER_RECONCILED"
+        if confidence_values == {"EXACT_OWNER_RECONCILED"}
+        else "ESTIMATED"
+        if confidence_values == {"ESTIMATED"}
+        else "MIXED_EXACT_AND_ESTIMATED"
+        if confidence_values <= {
+            "EXACT_OWNER_RECONCILED", "ESTIMATED", "MIXED_EXACT_AND_ESTIMATED"
+        }
+        else "UNKNOWN"
+    )
+    return {
+        "verified": True,
+        "status": "EXPIRY_ADJUSTED_WINDOW_PROJECTION",
+        "projected_valid_points": start_balance,
+        "projected_valid_points_at_window_end": end_balance,
+        "points_expired_before_window": start_projection.get("points_expired_by_date", 0),
+        "points_expiring_during_window": max(0, start_balance - end_balance),
+        "expiry_confidence": confidence,
+        "projection_date": projection_start.isoformat(),
+        "window_end_date": target_window_end.isoformat(),
+        "window_projection_verified": True,
+    }
+
+
+def diagnostic_preflight_release_allowed(
+    account_state: dict[str, Any],
+    today: date,
+    global_release: bool,
+    required_credit_points: int = mi_points_ledger.MAX_DAILY_FIRE_CREDIT,
+) -> bool:
+    """Only the explicit global release controls whether a fresh diagnostic may lead to a click.
+
+    The annual-credit and point-lot ledgers govern point accounting and forecasts;
+    they do not suppress a user-authorized Daily Fire check-in attempt.
+    """
+    return bool(global_release)
 
 
 def positive_int_env(name: str, default: int, minimum: int = 1) -> int:
@@ -125,14 +282,39 @@ def parse_diagnostic(path: Path) -> dict[str, str]:
     return parsed
 
 
-def parse_points(value: str | None) -> int | None:
-    if value is None:
+def parse_points(value: str | int | None) -> int | None:
+    """Parse a complete non-negative wallet integer, never a number embedded in error text."""
+    if type(value) is int:
+        return value if value >= 0 else None
+    if not isinstance(value, str):
         return None
-    match = re.search(r"\d+", value.replace(",", ""))
-    if not match:
+    text_value = value.strip()
+    if not re.fullmatch(r"(?:\d+|\d{1,3}(?:,\d{3})+)", text_value):
         return None
     try:
-        return int(match.group(0))
+        return int(text_value.replace(",", ""))
+    except ValueError:
+        return None
+
+
+def parse_diagnostic_bool(value: str | None) -> bool | None:
+    """Parse only the explicit lowercase/uppercase boolean spellings."""
+    if value is None:
+        return None
+    normalized = value.strip().lower()
+    if normalized == "true":
+        return True
+    if normalized == "false":
+        return False
+    return None
+
+
+def parse_diagnostic_int(value: str | None) -> int | None:
+    """Parse a complete integer token, not the first number in arbitrary text."""
+    if value is None or not re.fullmatch(r"-?\d+", value.strip()):
+        return None
+    try:
+        return int(value.strip())
     except ValueError:
         return None
 
@@ -168,6 +350,462 @@ def _state_date(value: Any) -> date | None:
         return date.fromisoformat(str(value)[:10]) if value else None
     except (TypeError, ValueError):
         return None
+
+
+def points_balance_observed_on(account_state: dict[str, Any]) -> date | None:
+    """Return the local India date of a timestamped Xiaomi wallet observation."""
+    raw = account_state.get("points_updated_utc")
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    try:
+        observed_at = datetime.fromisoformat(raw.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if observed_at.tzinfo is None:
+        observed_at = observed_at.replace(tzinfo=timezone.utc)
+    return observed_at.astimezone(IST).date()
+
+
+def should_force_seventh_day_claim(account_state: dict[str, Any], today: date) -> bool:
+    """Return true only when the last verified Xiaomi observation proves day seven is due.
+
+    A same-day API observation of streak 6 + hasSignedToday false is direct
+    evidence. A previous-day observation of streak 6 + hasSignedToday true
+    means today's next consecutive claim is day seven. Older/ambiguous data
+    is never guessed; a read-only diagnostic refreshes it first.
+    """
+    try:
+        streak = int(account_state.get("xiaomi_streak_days"))
+    except (TypeError, ValueError):
+        return False
+    if streak != 6:
+        return False
+
+    commitment = _state_date(account_state.get("xiaomi_seventh_day_commitment_date"))
+    if commitment == today:
+        return True
+
+    observed_on = _state_date(
+        account_state.get("xiaomi_streak_observed_at")
+        or account_state.get("xiaomi_streak_observed_date")
+    )
+    signed = account_state.get("xiaomi_has_signed_today")
+    if observed_on == today:
+        return signed is False
+    if observed_on == today - timedelta(days=1):
+        return signed is True
+    return False
+
+
+def fresh_diagnostic_proves_seventh_day_due(
+    record: dict[str, Any], today: date
+) -> bool:
+    """Require today's fresh Xiaomi API observation before same-run override.
+
+    This closes a timing hole: a pacing-wait diagnostic can discover a live
+    six-day streak after the initial daily decision was made. The manager must
+    re-evaluate and claim in the same workflow run, not wait for a later retry.
+    """
+    if record.get("result") != "DIAGNOSTIC_ONLY":
+        return False
+    if record.get("xiaomi_streak_source") != "rewardcenter_api":
+        return False
+    observed_on = _state_date(record.get("xiaomi_streak_observed_at"))
+    return (
+        observed_on == today
+        and record.get("xiaomi_has_signed_today") is False
+        and type(record.get("xiaomi_streak_days")) is int
+        and record.get("xiaomi_streak_days") == 6
+    )
+
+
+def fresh_diagnostic_streak_unavailable(
+    record: dict[str, Any], today: date
+) -> bool:
+    """Detect diagnostics that cannot authorize an imminent scheduled slow claim."""
+    if record.get("result") != "DIAGNOSTIC_ONLY":
+        return False
+    observed_on = _state_date(record.get("xiaomi_streak_observed_at"))
+    return not (
+        record.get("xiaomi_streak_source") == "rewardcenter_api"
+        and observed_on == today
+        and type(record.get("xiaomi_has_signed_today")) is bool
+        and type(record.get("xiaomi_streak_days")) is int
+        and 0 <= record.get("xiaomi_streak_days") <= 7
+    )
+
+
+def verified_claim_created_day_six(
+    *,
+    streak_source: str | None,
+    observed_at: str | None,
+    streak_days: int | None,
+    has_signed_today_before_click: bool | None,
+    today: date,
+) -> bool:
+    """Confirm that today's successful click advanced a live five-day streak."""
+    return (
+        streak_source == "rewardcenter_api"
+        and _state_date(observed_at) == today
+        and type(streak_days) is int
+        and streak_days == 5
+        and has_signed_today_before_click is False
+    )
+
+
+def fresh_diagnostic_claim_decision(
+    record: dict[str, Any],
+    today: date,
+    *,
+    scheduled_claim: bool,
+    weekly_tier: int | None,
+    target_points: int = 5000,
+) -> str | None:
+    """Authorize a scheduled click from fresh read-only Xiaomi streak evidence.
+
+    A full wallet or a closed annual-credit budget does not cancel the daily
+    check-in action. It only means an expected reward may not be credited.
+    """
+    if record.get("result") != "DIAGNOSTIC_ONLY":
+        return None
+    balance_verified = False
+    for balance_key in ("before_points", "after_points"):
+        try:
+            observed_balance = int(record.get(balance_key))
+        except (TypeError, ValueError):
+            continue
+        if observed_balance < 0:
+            return None
+        balance_verified = True
+        break
+    if not balance_verified:
+        return None
+    if record.get("xiaomi_streak_source") != "rewardcenter_api":
+        return None
+    if _state_date(record.get("xiaomi_streak_observed_at")) != today:
+        return None
+    if type(record.get("xiaomi_has_signed_today")) is not bool:
+        return None
+    if type(record.get("xiaomi_streak_days")) is not int:
+        return None
+
+    if record["xiaomi_has_signed_today"]:
+        return None
+    streak = record["xiaomi_streak_days"]
+    if not 0 <= streak <= 7:
+        return None
+    if streak == 6:
+        return "PROTECT_SEVENTH_DAY_BONUS"
+    if not scheduled_claim:
+        return None
+    if weekly_tier not in adaptive_planner.WEEKLY_POINT_TIERS:
+        return None
+    if streak == 5 and weekly_tier < adaptive_planner.MAX_WEEKLY_POINTS:
+        return "BREAK_STREAK_BEFORE_UNPLANNED_SEVENTH_DAY_BONUS"
+    if streak == 5 and weekly_tier == adaptive_planner.MAX_WEEKLY_POINTS:
+        return "SIXTH_DAY_CLAIM_COMMIT_TO_SEVENTH_DAY"
+    if weekly_tier == adaptive_planner.MAX_WEEKLY_POINTS:
+        return "FOLLOW_WEEKLY_TIER_170_CALENDAR"
+    return f"FOLLOW_WEEKLY_TIER_{weekly_tier}_CALENDAR"
+
+
+def account_adaptive_deadline(
+    account_id: int, schedule: dict[str, Any], today: date
+) -> tuple[date, date, date]:
+    """Return (slot aim day, 14th-day window end, active planning deadline)."""
+    plan = schedule.get(str(account_id), {}) if isinstance(schedule, dict) else {}
+    slot_day = _state_date(plan.get("target_ready_date"))
+    window_end = _state_date(plan.get("target_window_end"))
+    if slot_day is None:
+        target_month = next_rotation_target_month(account_id, today)
+        slot_day = date(target_month.year, target_month.month, TARGET_AIM_DAY)
+        window_end = target_month + timedelta(days=TARGET_WINDOW_DAYS - 1)
+    if window_end is None:
+        window_end = date(slot_day.year, slot_day.month, 1) + timedelta(days=TARGET_WINDOW_DAYS - 1)
+
+    if today <= slot_day:
+        deadline = slot_day
+    elif today <= window_end:
+        deadline = window_end
+    else:
+        target_month = next_rotation_target_month(account_id, today)
+        slot_day = date(target_month.year, target_month.month, TARGET_AIM_DAY)
+        window_end = target_month + timedelta(days=TARGET_WINDOW_DAYS - 1)
+        deadline = slot_day
+    return slot_day, window_end, deadline
+
+
+def ensure_account_adaptive_plan(
+    state: dict[str, Any], account_id: int, today: date, target_points: int
+) -> dict[str, Any]:
+    """Create or retain one account's explicit weekly-tier/daily-date calendar."""
+    accounts = state.setdefault("accounts", {})
+    account = accounts.setdefault(str(account_id), {})
+    schedule = state.get("account_schedule", {})
+    slot_day, window_end, preferred_deadline = account_adaptive_deadline(
+        account_id, schedule, today
+    )
+
+    current_balance = account.get("last_known_points")
+    try:
+        balance = max(0, int(current_balance)) if current_balance is not None else 0
+    except (TypeError, ValueError):
+        balance = 0
+
+    current_status_date = _state_date(account.get("xiaomi_streak_observed_at"))
+    already_signed_today = (
+        current_status_date == today
+        and account.get("xiaomi_has_signed_today") is True
+    )
+    planning_start = today + timedelta(days=1) if already_signed_today else today
+    existing = account.get("adaptive_pacing")
+    if not isinstance(existing, dict):
+        existing = {}
+
+    segment = adaptive_planner.weekly_segment_for_date(
+        existing.get("calendar", {}) if isinstance(existing.get("calendar"), dict) else {},
+        planning_start,
+    )
+    baseline = existing.get("starting_balance")
+    try:
+        baseline_balance = int(baseline)
+    except (TypeError, ValueError):
+        baseline_balance = balance
+
+    replan_after = _state_date(account.get("adaptive_replan_after"))
+    replan_due = replan_after is not None and today >= replan_after
+    existing_deadline = _state_date(existing.get("calendar_deadline"))
+    plan_valid = (
+        existing.get("planner_version") == adaptive_planner.PLANNER_VERSION
+        and existing.get("slot_day") == slot_day.isoformat()
+        and existing_deadline is not None
+        and segment is not None
+        and balance >= baseline_balance
+        and not replan_due
+        and planning_start <= existing_deadline
+    )
+    if plan_valid:
+        return existing
+
+    aim_calendar = adaptive_planner.build_weekly_calendar(
+        start_date=planning_start,
+        deadline=max(planning_start, preferred_deadline),
+        balance=balance,
+        target=target_points,
+    )
+    aim_feasible = bool(aim_calendar.get("feasible"))
+    selected_calendar = aim_calendar
+    selected_deadline = max(planning_start, preferred_deadline)
+    if not aim_feasible and today <= window_end and window_end > preferred_deadline:
+        recovery_calendar = adaptive_planner.build_weekly_calendar(
+            start_date=planning_start,
+            deadline=window_end,
+            balance=balance,
+            target=target_points,
+        )
+        if recovery_calendar.get("feasible"):
+            selected_calendar = recovery_calendar
+            selected_deadline = window_end
+
+    # The hard feasibility flag is based on the complete 1st-14th window,
+    # not just the preferred 7th-day aim.
+    hard_calendar = adaptive_planner.build_weekly_calendar(
+        start_date=planning_start,
+        deadline=max(planning_start, window_end),
+        balance=balance,
+        target=target_points,
+    )
+    adaptive = {
+        "planner_version": adaptive_planner.PLANNER_VERSION,
+        "slot_day": slot_day.isoformat(),
+        "window_end": window_end.isoformat(),
+        "calendar_deadline": selected_deadline.isoformat(),
+        "generated_on": today.isoformat(),
+        "starting_balance": balance,
+        "required_points": max(0, target_points - balance),
+        "planned_points": int(selected_calendar.get("planned_points", 0)),
+        "aim_day_feasible": aim_feasible,
+        "window_feasible": bool(hard_calendar.get("feasible")),
+        "window_shortfall_points": int(hard_calendar.get("shortfall_points", 0)),
+        "calendar": selected_calendar,
+        "forced_seventh_day_overrides": int(existing.get("forced_seventh_day_overrides", 0)),
+        "last_replanned_on": today.isoformat(),
+    }
+    account["adaptive_pacing"] = adaptive
+    account.pop("adaptive_replan_after", None)
+    return adaptive
+
+
+def prepare_all_adaptive_plans(
+    state: dict[str, Any], today: date, target_points: int
+) -> dict[int, dict[str, Any]]:
+    """Prepare the same deterministic controller for every account in the fleet."""
+    plans: dict[int, dict[str, Any]] = {}
+    for account_id in ACCOUNT_IDS:
+        plans[account_id] = ensure_account_adaptive_plan(
+            state, account_id, today, target_points
+        )
+    return plans
+
+
+def account_state_int(account_state: dict[str, Any], key: str) -> int | None:
+    value = account_state.get(key)
+    return value if type(value) is int else None
+
+
+def adaptive_daily_claim_decision(
+    account_state: dict[str, Any], today: date
+) -> tuple[bool, str, int | None]:
+    """Return today's scheduled click decision, including post-target streak maintenance."""
+    target_points = positive_int_env("TARGET_POINTS", 5000)
+    try:
+        current_balance = max(0, int(account_state.get("last_known_points") or 0))
+    except (TypeError, ValueError):
+        current_balance = 0
+
+    observed_on = _state_date(account_state.get("xiaomi_streak_observed_at"))
+    if (
+        observed_on == today
+        and account_state.get("xiaomi_has_signed_today") is True
+    ):
+        return False, "XIAOMI_ALREADY_SIGNED_TODAY", None
+
+    if should_force_seventh_day_claim(account_state, today):
+        return True, "PROTECT_SEVENTH_DAY_BONUS", 170
+
+    if current_balance >= target_points:
+        # Continue the Daily Fire streak after the wallet reaches 5,000.
+        # The point ledger records only credits that Xiaomi actually adds.
+        return True, "MAINTAIN_DAILY_FIRE_STREAK_AT_OR_ABOVE_TARGET", 170
+
+    adaptive = account_state.get("adaptive_pacing", {})
+    calendar = adaptive.get("calendar", {}) if isinstance(adaptive, dict) else {}
+    segment = adaptive_planner.weekly_segment_for_date(calendar, today)
+    if segment is None:
+        return False, "NO_CURRENT_WEEKLY_SEGMENT_READ_DIAGNOSTIC", None
+
+    tier = int(segment.get("tier", 10))
+    planned_dates = segment.get("planned_claim_dates", [])
+    planned_dates = planned_dates if isinstance(planned_dates, list) else []
+    start_key = str(segment.get("start_date", ""))
+    end_key = str(segment.get("end_date", ""))
+
+    signed_dates = account_state.get("xiaomi_signed_dates", [])
+    if not isinstance(signed_dates, list):
+        signed_dates = []
+    actual_count = sum(
+        1 for value in signed_dates
+        if start_key <= str(value) <= end_key
+    )
+    needed = max(0, len(planned_dates) - actual_count)
+    if needed == 0:
+        return False, f"WEEKLY_TIER_{tier}_ALREADY_SATISFIED", tier
+
+    today_key = today.isoformat()
+    future_planned = [
+        str(value) for value in planned_dates if str(value) >= today_key
+    ]
+    scheduled_today = today_key in future_planned
+    catch_up_today = len(future_planned) < needed
+    observed_streak = account_state_int(account_state, "xiaomi_streak_days")
+    streak_observation_date = _state_date(
+        account_state.get("xiaomi_streak_observed_at")
+        or account_state.get("xiaomi_streak_observed_date")
+    )
+    streak_is_fresh = (
+        streak_observation_date == today
+        or streak_observation_date == today - timedelta(days=1)
+    )
+    streak_five_is_continuous = (
+        streak_is_fresh
+        and observed_streak == 5
+        and (
+            (streak_observation_date == today
+             and account_state.get("xiaomi_has_signed_today") is False)
+            or
+            (streak_observation_date == today - timedelta(days=1)
+             and account_state.get("xiaomi_has_signed_today") is True)
+        )
+    )
+
+    if scheduled_today or catch_up_today:
+        if (
+            streak_five_is_continuous
+            and tier < adaptive_planner.MAX_WEEKLY_POINTS
+        ):
+            return False, "BREAK_STREAK_BEFORE_UNPLANNED_SEVENTH_DAY_BONUS", tier
+        if streak_five_is_continuous:
+            return True, "SIXTH_DAY_CLAIM_COMMIT_TO_SEVENTH_DAY", tier
+        return True, f"FOLLOW_WEEKLY_TIER_{tier}_CALENDAR", tier
+    return False, f"WAIT_FOR_WEEKLY_TIER_{tier}_DATE", tier
+
+
+def required_credit_points_for_daily_decision(
+    account_state: dict[str, Any],
+    today: date,
+    decision_reason: str,
+    weekly_tier: int | None,
+) -> int:
+    """Reserve enough annual headroom to finish a 170-point streak segment safely."""
+    if decision_reason == "PROTECT_SEVENTH_DAY_BONUS":
+        return 110
+    if weekly_tier != adaptive_planner.MAX_WEEKLY_POINTS:
+        # A fresh live-streak check may force a 110-point seventh-day reward.
+        return mi_points_ledger.MAX_DAILY_FIRE_CREDIT
+
+    adaptive = account_state.get("adaptive_pacing", {})
+    calendar = adaptive.get("calendar", {}) if isinstance(adaptive, dict) else {}
+    segment = adaptive_planner.weekly_segment_for_date(calendar, today)
+    if not isinstance(segment, dict):
+        return adaptive_planner.MAX_WEEKLY_POINTS
+    planned_dates = segment.get("planned_claim_dates", [])
+    if not isinstance(planned_dates, list) or not planned_dates:
+        return adaptive_planner.MAX_WEEKLY_POINTS
+
+    try:
+        parsed_dates = [date.fromisoformat(str(value)) for value in planned_dates]
+    except ValueError:
+        return adaptive_planner.MAX_WEEKLY_POINTS
+    signed_dates = account_state.get("xiaomi_signed_dates", [])
+    if not isinstance(signed_dates, list):
+        signed_dates = []
+    signed = {str(value) for value in signed_dates}
+    remaining_dates = [value for value in parsed_dates if value.isoformat() not in signed]
+    if not remaining_dates:
+        return mi_points_ledger.MAX_DAILY_FIRE_CREDIT
+
+    # A seven-day streak that crosses 31 December depends on two separate
+    # annual ledgers. Do not begin it until both years can be verified.
+    if any(value.year != today.year for value in remaining_dates):
+        return mi_points_ledger.ANNUAL_ACCUMULATION_CAP + 1
+
+    required = len(remaining_dates) * 10
+    seventh_day = max(parsed_dates)
+    if seventh_day.isoformat() not in signed and seventh_day >= today:
+        required += 100
+    return max(mi_points_ledger.MAX_DAILY_FIRE_CREDIT, required)
+
+
+def wallet_reserve_points_for_daily_decision(
+    decision_reason: str | None,
+    weekly_tier: int | None,
+    required_credit_points: int | None,
+) -> int | None:
+    """Return wallet headroom separately from the annual earning-cap reserve.
+
+    Ordinary paced check-ins need room for +10 only. A live seventh-day reward
+    needs +110. A 170-point segment reserves all remaining segment credits,
+    including its possible +100 bonus, so day six cannot strand day seven.
+    """
+    if decision_reason == "PROTECT_SEVENTH_DAY_BONUS":
+        return 110
+    if type(weekly_tier) is int and weekly_tier == adaptive_planner.MAX_WEEKLY_POINTS:
+        if type(required_credit_points) is int and 1 <= required_credit_points <= 5000:
+            return required_credit_points
+        return None
+    if type(weekly_tier) is int and weekly_tier in {10, 20, 30, 40, 50, 60}:
+        return 10
+    return None
 
 
 def _empty_claim_probation(fingerprint: str, reason: str | None = None) -> dict[str, Any]:
@@ -221,6 +859,39 @@ def initialize_account_claim_probation(state: dict[str, Any]) -> None:
                 probation["session_fingerprint"] = fingerprint
 
 
+def account_signed_today_from_state(account_state: dict[str, Any], today: date) -> bool:
+    """Use only same-day persisted Xiaomi/verified-claim evidence to avoid retrying completed accounts."""
+    if (
+        account_state.get("xiaomi_has_signed_today") is True
+        and _state_date(account_state.get("xiaomi_streak_observed_date")) == today
+    ):
+        return True
+    signed_dates = account_state.get("xiaomi_signed_dates", [])
+    return isinstance(signed_dates, list) and today.isoformat() in {
+        str(value) for value in signed_dates
+    }
+
+
+def should_skip_repeat_account_run(
+    *,
+    mode: str,
+    account_state: dict[str, Any],
+    today: date,
+    probation_complete: bool,
+    needs_reauth: bool = False,
+    is_degraded: bool = False,
+) -> bool:
+    """Skip redundant scheduled retries only after a healthy, fully-probated account signed today."""
+    return bool(
+        mode == "claim"
+        and probation_complete
+        and account_signed_today_from_state(account_state, today)
+        and not needs_reauth
+        and not is_degraded
+        and not account_requires_initial_diagnostic(account_state)
+    )
+
+
 def account_claim_probation_progress(
     state: dict[str, Any], account_id: int, today: date
 ) -> dict[str, Any]:
@@ -265,6 +936,48 @@ def account_claim_probation_progress(
     }
 
 
+def probation_observation_result(record: dict[str, Any]) -> str | None:
+    """Translate a verified read-only API observation into a probation success day.
+
+    A diagnostic counts as a successful observation only when Xiaomi's genuine
+    reward-center API supplied typed streak state. It never counts as the
+    required automated claim; only the existing automated-claim result codes
+    can satisfy that separate probation condition.
+    """
+    result_name = str(record.get("result", "UNKNOWN"))
+    if result_name in {
+        "DIAGNOSTIC_ONLY",
+        "SIXTH_CONSECUTIVE_CLAIM_HELD_FOR_SLOW_PACE",
+    }:
+        if (
+            record.get("xiaomi_streak_source") == "rewardcenter_api"
+            and type(record.get("xiaomi_has_signed_today")) is bool
+            and type(record.get("xiaomi_streak_days")) is int
+            and 0 <= record.get("xiaomi_streak_days") <= 7
+        ):
+            return "PROBATION_DIAGNOSTIC_SUCCESS"
+        return None
+    return result_name
+
+
+def probation_monitoring_required(
+    *,
+    manager_mode: str,
+    configured: bool,
+    enabled: bool,
+    probation_complete: bool,
+    scheduled_claim: bool,
+) -> bool:
+    """Use diagnostics, not forced daily claims, on unscheduled probation days."""
+    return (
+        manager_mode == "claim"
+        and configured
+        and enabled
+        and not probation_complete
+        and not scheduled_claim
+    )
+
+
 def record_account_claim_probation_result(
     account: dict[str, Any], result_name: str, observed_on: str
 ) -> None:
@@ -295,7 +1008,7 @@ def record_account_claim_probation_result(
         trial[field] = sorted(days)[-PACE_HISTORY_DAYS:]
 
     add_day("attempt_days")
-    if result_name in SUCCESS_RESULTS:
+    if result_name in SUCCESS_RESULTS or result_name == "PROBATION_DIAGNOSTIC_SUCCESS":
         add_day("successful_days")
         if result_name in AUTOMATED_CLAIM_RESULTS:
             add_day("automated_claim_days")
@@ -386,8 +1099,19 @@ def minimum_weekly_rate_for_rotation(target_points: int, rotation_size: int) -> 
 def minimum_weekly_rate_for_account_cycle(
     target_points: int, target_day: date, rotation_size: int
 ) -> float:
-    """Exact per-account refill rate for its scheduled target-day anniversary."""
-    next_target_day = add_months(target_day, max(1, int(rotation_size)))
+    """Exact per-account refill rate through the same-day monthly anniversary.
+
+    add_months intentionally returns the first of a month for slot arithmetic.
+    Build the anniversary from that month start, then restore the original
+    day-of-month (clamped only when the destination month is shorter).
+    """
+    months = max(1, int(rotation_size))
+    next_month = add_months(date(target_day.year, target_day.month, 1), months)
+    following_month = add_months(next_month, 1)
+    last_day = (following_month - timedelta(days=1)).day
+    next_target_day = date(
+        next_month.year, next_month.month, min(target_day.day, last_day)
+    )
     cycle_days = (next_target_day - target_day).days
     if cycle_days <= 0:
         return minimum_weekly_rate_for_rotation(target_points, rotation_size)
@@ -443,6 +1167,18 @@ def account_is_calendar_ready(
     account_id: int, state: dict[str, Any], today: date,
     target_points: int
 ) -> bool:
+    """Report readiness using the same expiry- and cap-aware monthly-slot test."""
+    current_month = date(today.year, today.month, 1)
+    return account_can_fill_monthly_slot(
+        account_id, state, today, current_month, target_points
+    )
+
+
+def account_can_fill_monthly_slot(
+    account_id: int, state: dict[str, Any], today: date, target_month: date,
+    target_points: int,
+) -> bool:
+    """Check whether maximum permitted tiers can meet this slot by day 14."""
     if not account_is_rotation_eligible(account_id, state):
         return False
     if not account_claim_probation_progress(state, account_id, today)["complete"]:
@@ -452,33 +1188,81 @@ def account_is_calendar_ready(
         balance = max(0, int(account.get("last_known_points") or 0))
     except (TypeError, ValueError):
         balance = 0
-    if balance >= target_points:
-        return True
-    measured_rate = estimate_account_weekly_rate(account, today)
-    rotation_size = len(state.get("account_schedule", {})) or len(ROTATION_ACCOUNT_IDS)
-    plan = state.get("account_schedule", {}).get(str(account_id), {})
-    target_day = _state_date(plan.get("target_ready_date"))
-    required_rate = (
-        minimum_weekly_rate_for_account_cycle(target_points, target_day, rotation_size)
-        if target_day else minimum_weekly_rate_for_rotation(target_points, rotation_size)
-    )
-    return measured_rate is not None and measured_rate >= required_rate
-
-
-def account_can_fill_monthly_slot(
-    account_id: int, state: dict[str, Any], today: date, target_month: date,
-    target_points: int,
-) -> bool:
-    if not account_is_calendar_ready(
-        account_id, state, today, target_points
-    ):
+    window_end = target_month + timedelta(days=TARGET_WINDOW_DAYS - 1)
+    if window_end < today:
         return False
-    estimated_date, _, _, _ = _estimated_ready_date(
+
+    # The observed wallet is authoritative. Never let a stale point-lot
+    # projection make a below-target wallet appear ready without a verified
+    # annual-credit budget for the missing points.
+    annual_budget = None
+    if target_month.year == today.year and balance < target_points:
+        annual_budget = account_annual_credit_budget(
+            account, today, required_credit_points=target_points - balance
+        )
+        if not annual_budget.get("allowed"):
+            return False
+
+    month_balance = account_projected_balance_at_month_start(
+        account, today, target_month, target_points
+    )
+    if not month_balance.get("verified"):
+        return False
+    projected_start_balance = max(
+        0, int(month_balance.get("projected_valid_points") or 0)
+    )
+    if projected_start_balance >= target_points:
+        return True
+    if not month_balance.get("window_projection_verified"):
+        return False
+    projected_balance = month_balance.get("projected_valid_points_at_window_end")
+    if type(projected_balance) is not int:
+        return False
+    projected_balance = max(0, projected_balance)
+
+    # For a slot in the current calendar year, the current annual ledger can
+    # authorize or block the claim budget. For a future calendar year, its
+    # annual allowance is unknowable today: keep mathematical capacity separate
+    # from policy readiness, and let the persisted calendar mark that future
+    # slot LEDGER_HOLD until that year's records are reconciled.
+    if annual_budget is None and target_month.year == today.year:
+        annual_budget = account_annual_credit_budget(
+            account, max(today, target_month),
+            required_credit_points=max(1, target_points - balance),
+        )
+        if not annual_budget.get("allowed"):
+            return False
+
+    # Maximum-tier feasibility is a hard upper bound, not proof that the
+    # account's measured earning rate can meet the window.
+    estimated_ready, planning_pace, _, measured_rate = _estimated_ready_date(
         state, account_id, today, target_points,
         positive_int_env("POINTS_PER_WEEK", 170),
     )
-    window_end = target_month + timedelta(days=TARGET_WINDOW_DAYS - 1)
-    return estimated_date <= window_end
+    expiry_adjusted_days = math.ceil(
+        max(0, target_points - projected_balance) * 7
+        / max(measured_rate or planning_pace, 1.0)
+    )
+    expiry_adjusted_ready = today + timedelta(days=expiry_adjusted_days)
+    estimated_ready = max(estimated_ready, expiry_adjusted_ready)
+    if estimated_ready > window_end:
+        return False
+    max_calendar = adaptive_planner.build_weekly_calendar(
+        start_date=today,
+        deadline=window_end,
+        balance=projected_balance,
+        target=target_points,
+    )
+    if not max_calendar.get("feasible"):
+        return False
+
+    # A future-year result is a mathematical forecast only; it is not a claim
+    # release. The calendar's separate annual_ledger_status remains authoritative.
+    if annual_budget is None:
+        return True
+    planned_credits = max(0, int(max_calendar.get("planned_points", 0)))
+    remaining_cap = int(annual_budget.get("remaining_annual_headroom", 0))
+    return remaining_cap >= max(planned_credits, mi_points_ledger.MAX_DAILY_FIRE_CREDIT)
 
 
 def update_account_session_health(
@@ -499,6 +1283,19 @@ def update_account_session_health(
         account_state["login_required_since"] = None
         account_state["consecutive_failures"] = 0
         account_state["last_session_verified_at"] = observed_at
+        return
+
+    if result_name == "LIVE_STREAK_STATUS_UNAVAILABLE_HOLD":
+        # This is a reward-center API visibility problem, not proof that the
+        # authenticated session is unhealthy. Alert and retry without
+        # quarantining a valid account after three transient API misses.
+        account_state["last_rewardcenter_api_unavailable_at"] = observed_at
+        return
+
+    if result_name == "BALANCE_UNAVAILABLE_HOLD":
+        # A missing points value is a safe claim hold, not proof that the
+        # authenticated session itself has failed.
+        account_state["last_points_balance_unavailable_at"] = observed_at
         return
 
     if result_name in FAILURE_RESULTS or str(result_name).startswith("ERROR"):
@@ -674,7 +1471,19 @@ def copy_run_artifacts(
     return copied_diag
 
 
-def child_environment(account_id: int, storage_state_b64: str, enabled: bool, mode: str) -> dict[str, str]:
+def child_environment(
+    account_id: int,
+    storage_state_b64: str,
+    enabled: bool,
+    mode: str,
+    *,
+    allow_sixth_consecutive_claim: bool = False,
+    force_seventh_day_claim: bool = False,
+    annual_budget_allowed: bool = False,
+    expected_balance_points: int | None = None,
+    required_credit_points: int | None = None,
+    wallet_reserve_points: int | None = None,
+) -> dict[str, str]:
     child_env = os.environ.copy()
     # Remove all account-specific credentials from the child process. It receives
     # exactly one account session via the generic variable claim.py already reads.
@@ -684,6 +1493,40 @@ def child_environment(account_id: int, storage_state_b64: str, enabled: bool, mo
     child_env["MI_STORAGE_STATE_B64"] = storage_state_b64
     child_env["ENABLE_DAILY_CLAIM"] = "true" if enabled else "false"
     child_env["BOT_MODE"] = mode
+    child_env["XIAOMI_ADAPTIVE_CONTROLLER"] = "true"
+    child_env["XIAOMI_ACCOUNT_ANNUAL_BUDGET_ALLOWED"] = (
+        "true" if annual_budget_allowed else "false"
+    )
+    child_env["XIAOMI_ACCOUNT_EXPECTED_BALANCE_POINTS"] = (
+        str(expected_balance_points)
+        if type(expected_balance_points) is int and expected_balance_points >= 0
+        else ""
+    )
+    child_env["XIAOMI_ACCOUNT_REQUIRED_CREDIT_POINTS"] = (
+        str(required_credit_points)
+        if type(required_credit_points) is int and 1 <= required_credit_points <= 5000
+        else ""
+    )
+    child_env["XIAOMI_ACCOUNT_WALLET_RESERVE_POINTS"] = (
+        str(wallet_reserve_points)
+        if type(wallet_reserve_points) is int and 1 <= wallet_reserve_points <= 5000
+        else ""
+    )
+    # The manager's required-credit calculation reserves the entire remaining
+    # 170-point segment (including a possible +100 seventh-day bonus). The child
+    # rechecks the fresh Xiaomi streak against this same reservation.
+    child_env["XIAOMI_ACCOUNT_SEVENTH_DAY_COMMITMENT_BUDGET_ALLOWED"] = (
+        "true" if (allow_sixth_consecutive_claim or force_seventh_day_claim) else "false"
+    )
+    child_env["ALLOW_SIXTH_CONSECUTIVE_CLAIM"] = (
+        "true" if allow_sixth_consecutive_claim else "false"
+    )
+    child_env["REQUIRE_LIVE_REWARDCENTER_STATUS_FOR_PACED_CLAIM"] = (
+        "false" if allow_sixth_consecutive_claim else "true"
+    )
+    child_env["FORCE_SEVENTH_DAY_CLAIM"] = (
+        "true" if force_seventh_day_claim else "false"
+    )
     child_env["ACCOUNT_LABEL"] = account_display_name(account_id, prefix="Xiaomi Account")
     # Telegram is managed centrally so one concise summary and deduplicated
     # issue alerts are sent instead of one noisy message per account.
@@ -691,6 +1534,24 @@ def child_environment(account_id: int, storage_state_b64: str, enabled: bool, mo
     child_env["TELEGRAM_CHAT_ID"] = ""
     child_env.pop("CLAIM_ENABLED", None)
     return child_env
+
+
+def proportional_recovery_target_date(
+    anchor_date: date, current_balance: int, target_points: int,
+    full_cycle_months: int = ROTATION_CYCLE_MONTHS,
+) -> tuple[date, int]:
+    """Scale the next refill date to the real balance gap after a ready-cycle decrease."""
+    if target_points <= 0 or full_cycle_months <= 0:
+        raise ValueError("target_points and full_cycle_months must be positive")
+    next_month = add_months(date(anchor_date.year, anchor_date.month, 1), full_cycle_months)
+    month_after = add_months(next_month, 1)
+    last_day = (month_after - timedelta(days=1)).day
+    anniversary = date(next_month.year, next_month.month, min(anchor_date.day, last_day))
+    full_cycle_days = (anniversary - anchor_date).days
+    due_date = adaptive_planner.proportional_refill_due_date(
+        anchor_date, current_balance, target_points, full_cycle_days
+    )
+    return due_date, full_cycle_days
 
 
 def observe_balance_change(
@@ -712,7 +1573,59 @@ def observe_balance_change(
         previous_points = None
 
     events: dict[str, Any] = {}
-    if previous_points is not None and current < previous_points:
+
+    balance_decreased = (
+        previous_points is not None and current < previous_points
+    )
+
+    # The refill clock starts when a below-target balance decrease is actually
+    # observed, not when the account originally reached 5,000. Only a new
+    # decrease resets that clock; ordinary +10/+110 earning must not move the
+    # proportional due date backwards every day.
+    if current >= target_points:
+        for key in (
+            "recovery_anchor_date", "recovery_target_date",
+            "recovery_target_month", "recovery_gap_points",
+            "recovery_full_cycle_days", "recovery_planning_basis",
+        ):
+            account_state.pop(key, None)
+    else:
+        recovery_anchor = _state_date(account_state.get("recovery_anchor_date"))
+        ready_balance_decreased = (
+            (previous_points is not None and previous_points >= target_points)
+            or bool(account_state.get("ready_cycle_open"))
+        )
+        if recovery_anchor is None and balance_decreased and ready_balance_decreased:
+            # Anchor the first observed below-target decrease, not the older
+            # date when the account originally crossed 5,000.
+            recovery_anchor = date.fromisoformat(observed_at[:10])
+
+        if recovery_anchor is not None:
+            full_cycle_days = account_state.get("recovery_full_cycle_days")
+            try:
+                full_cycle_days = int(full_cycle_days)
+            except (TypeError, ValueError):
+                full_cycle_days = 0
+            if full_cycle_days <= 0:
+                _, full_cycle_days = proportional_recovery_target_date(
+                    recovery_anchor, current, target_points
+                )
+            due_date = adaptive_planner.proportional_refill_due_date(
+                recovery_anchor, current, target_points, full_cycle_days
+            )
+            account_state.update({
+                "recovery_anchor_date": recovery_anchor.isoformat(),
+                "recovery_target_date": due_date.isoformat(),
+                "recovery_target_month": due_date.strftime("%Y-%m"),
+                "recovery_gap_points": max(0, target_points - current),
+                "recovery_full_cycle_days": full_cycle_days,
+                "recovery_planning_basis": (
+                    "balance_gap_proportional_to_nine_calendar_month_cycle;"
+                    "anchor_is_first_observed_decrease_date;decrease_cause_not_inferred"
+                ),
+            })
+
+    if balance_decreased:
         decrease = previous_points - current
         event = {
             "from_points": previous_points,
@@ -804,9 +1717,72 @@ def observe_balance_change(
     return events
 
 
-def run_one_account(account_id: int, state: dict[str, Any], mode: str, timeout_seconds: int) -> dict[str, Any]:
+def successful_claim_requires_adaptive_replan(
+    *,
+    result_name: str,
+    decision_reason: str | None,
+    claim_guard_decision: str | None,
+    run_points_delta: int | None,
+    observed_balance_delta: int | None,
+    balance_decreased: bool,
+    crossed_ready_threshold: bool,
+    seventh_day_committed: bool,
+) -> bool:
+    """Replan only for deviations, not after each expected ordinary +10 claim.
+
+    Keeping the original seven-day segment anchor prevents repeated daily
+    replanning from moving a 20/30/40/50/60 schedule forward and accidentally
+    increasing its effective pace. Day-seven bonuses, missing/unexpected
+    credits, redemptions, and target attainment do require a fresh plan.
+    """
+    if balance_decreased or crossed_ready_threshold:
+        return True
+    if (
+        decision_reason == "PROTECT_SEVENTH_DAY_BONUS"
+        or claim_guard_decision == "PROTECT_SEVENTH_DAY_BONUS"
+    ):
+        return True
+    if decision_reason == "SIXTH_DAY_CLAIM_COMMIT_TO_SEVENTH_DAY":
+        return False
+    if seventh_day_committed:
+        return False
+
+    if result_name == "DAILY_CLAIM_VERIFIED_POINTS_INCREASED":
+        return (
+            run_points_delta != 10
+            or observed_balance_delta not in (None, 0, 10)
+        )
+    if result_name == "DAILY_CLAIM_UI_CONFIRMED":
+        # Xiaomi confirmed the check-in. If the balance observation is missing,
+        # flat, or +10, keep the planned calendar anchor; changing it every day
+        # would make a slow weekly tier drift faster. Replan only on an unusual
+        # observed net movement (bonus, adjustment, or spending).
+        return observed_balance_delta not in (None, 0, 10)
+    if result_name in {
+        "ALREADY_CLAIMED_NO_ACTION",
+        "ALREADY_CLAIMED",
+        "CLAIM_ALREADY_DONE",
+    }:
+        return observed_balance_delta not in (None, 0, 10)
+    return False
+
+
+def run_one_account(
+    account_id: int,
+    state: dict[str, Any],
+    mode: str,
+    timeout_seconds: int,
+    decision_reason: str | None = None,
+    track_probation: bool = False,
+    annual_budget_allowed: bool = False,
+    required_credit_points: int | None = None,
+    wallet_reserve_points: int | None = None,
+) -> dict[str, Any]:
     storage_state_b64, enabled = account_configuration(account_id)
     label = account_display_name(account_id)
+    account_state = state.get("accounts", {}).get(str(account_id), {})
+    if not isinstance(account_state, dict):
+        account_state = {}
     record: dict[str, Any] = {
         "account_id": account_id,
         "label": label,
@@ -816,9 +1792,13 @@ def run_one_account(account_id: int, state: dict[str, Any], mode: str, timeout_s
         "started_utc": datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
         "exit_code": None,
         "result": "SKIPPED",
+        "browser_launched": False,
         "before_points": None,
         "after_points": None,
         "known_points": None,
+        "expected_balance_points": parse_points(account_state.get("last_known_points")),
+        "balance_snapshot_gate": None,
+        "decision_reason": decision_reason,
     }
 
     if not storage_state_b64:
@@ -840,10 +1820,34 @@ def run_one_account(account_id: int, state: dict[str, Any], mode: str, timeout_s
     previous_screenshots = set(ARTIFACTS_DIR.glob("points-center-*.png"))
     previous_diag_signature = file_signature(ARTIFACTS_DIR / "diagnostic.txt")
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-    run_env = child_environment(account_id, storage_state_b64, enabled, mode)
+    allow_sixth_consecutive_claim = bool(
+        decision_reason == "DEADLINE_REQUIRES_MAXIMUM_STREAK"
+        or decision_reason == "SIXTH_DAY_CLAIM_COMMIT_TO_SEVENTH_DAY"
+        or decision_reason == "FOLLOW_WEEKLY_TIER_170_CALENDAR"
+        or decision_reason == "MAINTAIN_DAILY_FIRE_STREAK_AT_OR_ABOVE_TARGET"
+    )
+    force_seventh_day_claim = (
+        decision_reason == "PROTECT_SEVENTH_DAY_BONUS"
+    )
+    run_env = child_environment(
+        account_id,
+        storage_state_b64,
+        enabled,
+        mode,
+        allow_sixth_consecutive_claim=allow_sixth_consecutive_claim,
+        force_seventh_day_claim=force_seventh_day_claim,
+        annual_budget_allowed=annual_budget_allowed,
+        expected_balance_points=(
+            parse_points(account_state.get("last_known_points"))
+            if isinstance(account_state, dict) else None
+        ),
+        required_credit_points=required_credit_points,
+        wallet_reserve_points=wallet_reserve_points,
+    )
     print(f"[{label}] Starting {mode} run. Claims enabled: {enabled}.")
 
     try:
+        record["browser_launched"] = True
         completed = subprocess.run(
             [sys.executable, str(CLAIM_SCRIPT)],
             cwd=str(ROOT),
@@ -880,6 +1884,25 @@ def run_one_account(account_id: int, state: dict[str, Any], mode: str, timeout_s
         record["result"] = diagnostic.get("result", record["result"])
         record["before_points"] = parse_points(diagnostic.get("before_points"))
         record["after_points"] = parse_points(diagnostic.get("after_points"))
+        record["xiaomi_has_signed_today"] = parse_diagnostic_bool(
+            diagnostic.get("xiaomi_has_signed_today")
+        )
+        record["xiaomi_streak_days"] = parse_diagnostic_int(
+            diagnostic.get("xiaomi_streak_days")
+        )
+        record["xiaomi_streak_source"] = diagnostic.get("xiaomi_streak_source")
+        record["xiaomi_streak_observed_at"] = diagnostic.get(
+            "xiaomi_streak_observed_at"
+        )
+        record["paced_claim_safety_decision"] = diagnostic.get(
+            "paced_claim_safety_decision"
+        )
+        record["balance_snapshot_gate"] = diagnostic.get(
+            "balance_snapshot_gate"
+        )
+        record["expected_daily_fire_credit_points"] = parse_diagnostic_int(
+            diagnostic.get("expected_daily_fire_credit_points")
+        )
         record["diagnostic_artifact"] = str(copied_diag.relative_to(ROOT)).replace("\\", "/")
     elif record["result"] == "SKIPPED":
         record["result"] = "ERROR_DIAGNOSTIC_NOT_CREATED"
@@ -897,11 +1920,127 @@ def run_one_account(account_id: int, state: dict[str, Any], mode: str, timeout_s
     previous["last_exit_code"] = record["exit_code"]
     previous["claims_enabled"] = enabled
     health_observed_at = datetime.now(IST).isoformat(timespec="seconds")
+
+    # Persist only typed fields captured from Xiaomi's real reward-center API.
+    api_has_signed = record.get("xiaomi_has_signed_today")
+    api_streak = record.get("xiaomi_streak_days")
+    api_observed_at = str(record.get("xiaomi_streak_observed_at") or "")
+    api_observed_date = _state_date(api_observed_at)
+    if (
+        record.get("xiaomi_streak_source") == "rewardcenter_api"
+        and type(api_has_signed) is bool
+        and type(api_streak) is int
+        and 0 <= api_streak <= 7
+        and api_observed_date is not None
+    ):
+        previous["xiaomi_has_signed_today"] = api_has_signed
+        previous["xiaomi_streak_days"] = api_streak
+        previous["xiaomi_streak_observed_at"] = api_observed_at
+        previous["xiaomi_streak_source"] = "rewardcenter_api"
+        previous["xiaomi_streak_observed_date"] = api_observed_date.isoformat()
+        if api_has_signed:
+            signed_dates = previous.get("xiaomi_signed_dates", [])
+            if not isinstance(signed_dates, list):
+                signed_dates = []
+            signed_set = {
+                str(value) for value in signed_dates
+                if _state_date(value) is not None
+                and _state_date(value) >= api_observed_date - timedelta(days=400)
+            }
+            signed_set.add(api_observed_date.isoformat())
+            previous["xiaomi_signed_dates"] = sorted(signed_set)[-400:]
+
     update_account_session_health(previous, str(record["result"]), health_observed_at)
-    if mode == "claim" and enabled and str(record["result"]) != "LOGIN_REQUIRED":
-        record_account_claim_probation_result(
-            previous, str(record["result"]), datetime.now(IST).date().isoformat()
+    if record["result"] in {
+        "SIXTH_CONSECUTIVE_CLAIM_HELD_FOR_SLOW_PACE",
+        "LIVE_STREAK_STATUS_UNAVAILABLE_HOLD",
+        "STALE_SEVENTH_DAY_OVERRIDE_CANCELLED",
+    }:
+        previous["adaptive_replan_after"] = (
+            datetime.now(IST).date() + timedelta(days=1)
+        ).isoformat()
+        previous["last_streak_guard_hold_date"] = datetime.now(IST).date().isoformat()
+        if record["result"] == "STALE_SEVENTH_DAY_OVERRIDE_CANCELLED":
+            previous.pop("xiaomi_seventh_day_commitment_date", None)
+    if track_probation and enabled and str(record["result"]) != "LOGIN_REQUIRED":
+        probation_result = probation_observation_result(record)
+        if probation_result:
+            record_account_claim_probation_result(
+                previous, probation_result, datetime.now(IST).date().isoformat()
+            )
+    prior_balance = previous.get("last_known_points")
+    observed_balance_delta = None
+    if known_points is not None and prior_balance is not None:
+        try:
+            observed_balance_delta = int(known_points) - int(prior_balance)
+        except (TypeError, ValueError):
+            observed_balance_delta = None
+    record["observed_balance_delta"] = observed_balance_delta
+
+    run_points_delta = None
+    if record.get("before_points") is not None and record.get("after_points") is not None:
+        try:
+            run_points_delta = int(record["after_points"]) - int(record["before_points"])
+        except (TypeError, ValueError):
+            run_points_delta = None
+    record["run_points_delta"] = run_points_delta
+
+    # Preserve only verified claim-window credit deltas. Other positive or
+    # negative balance movements are explicitly unattributed and close the
+    # per-account release budget until the owner reconciles the account history.
+    ledger_day = datetime.now(IST).date()
+    mi_points_ledger.ensure_account_ledger(previous, ledger_day)
+    if str(record.get("result")) in mi_points_ledger.VERIFIED_CLAIM_RESULTS:
+        if (
+            run_points_delta is not None
+            and run_points_delta > 0
+            and record.get("before_points") is not None
+            and record.get("after_points") is not None
+        ):
+            mi_points_ledger.record_verified_daily_fire_credit(
+                previous,
+                credited_on=ledger_day,
+                before_points=int(record["before_points"]),
+                after_points=int(record["after_points"]),
+                result_name=str(record["result"]),
+                expected_credit_points=record.get("expected_daily_fire_credit_points"),
+            )
+            if observed_balance_delta is not None and observed_balance_delta != run_points_delta:
+                mi_points_ledger.record_unattributed_balance_change(
+                    previous,
+                    observed_on=ledger_day,
+                    delta_points=observed_balance_delta - run_points_delta,
+                    reason="Saved-balance change differed from the verified claim-window delta",
+                )
+        elif (
+            str(record.get("result")) == "DAILY_CLAIM_UI_CONFIRMED"
+            and run_points_delta == 0
+            and record.get("before_points") is not None
+            and record.get("after_points") is not None
+        ):
+            mi_points_ledger.record_uncredited_daily_fire_observation(
+                previous,
+                credited_on=ledger_day,
+                before_points=int(record["before_points"]),
+                after_points=int(record["after_points"]),
+                expected_credit_points=record.get("expected_daily_fire_credit_points"),
+            )
+            record["credit_status"] = "NO_NET_CREDIT_OBSERVED"
+            previous["last_daily_fire_credit_status"] = "NO_NET_CREDIT_OBSERVED"
+        else:
+            mi_points_ledger.mark_year_reconciliation_required(
+                previous,
+                observed_on=ledger_day,
+                reason="Automated Daily Fire claim was confirmed but its credited balance delta was unavailable",
+            )
+    elif observed_balance_delta not in (None, 0):
+        mi_points_ledger.record_unattributed_balance_change(
+            previous,
+            observed_on=ledger_day,
+            delta_points=observed_balance_delta,
+            reason="Balance changed outside a verified automated Daily Fire credit window",
         )
+
     if known_points is not None:
         observed_at = datetime.now(IST).isoformat(timespec="seconds")
         balance_events = observe_balance_change(
@@ -911,7 +2050,105 @@ def run_one_account(account_id: int, state: dict[str, Any], mode: str, timeout_s
             observed_at,
         )
         record.update(balance_events)
+        try:
+            balance_decreased = (
+                prior_balance is not None and int(known_points) < int(prior_balance)
+            )
+        except (TypeError, ValueError):
+            balance_decreased = False
+        record["balance_decreased"] = balance_decreased
+        if balance_decreased:
+            previous["adaptive_replan_after"] = datetime.now(IST).date().isoformat()
+    else:
+        record["balance_decreased"] = False
     record["known_points"] = previous.get("last_known_points")
+
+    # Successful UI/API verification is enough to prevent a duplicate retry
+    # even if the post-click API refresh was unavailable.
+    if mode == "claim" and is_success_record(record):
+        observed_on_ist = datetime.now(IST).date()
+        signed_dates = previous.get("xiaomi_signed_dates", [])
+        if not isinstance(signed_dates, list):
+            signed_dates = []
+        signed_set = {
+            str(value) for value in signed_dates if _state_date(value) is not None
+        }
+        signed_set.add(observed_on_ist.isoformat())
+        previous["xiaomi_signed_dates"] = sorted(signed_set)[-400:]
+        previous["xiaomi_has_signed_today"] = True
+        previous["xiaomi_streak_observed_date"] = observed_on_ist.isoformat()
+        previous["xiaomi_streak_observed_at"] = datetime.now(IST).isoformat(timespec="seconds")
+        if previous.get("xiaomi_streak_source") != "rewardcenter_api":
+            previous["xiaomi_streak_source"] = "verified_claim_result"
+
+        # The live pre-click API observation may reveal a five-day streak
+        # even when persisted manager state was stale. If this successful click
+        # is day six, commit to day seven regardless of which layer noticed it.
+        if verified_claim_created_day_six(
+            streak_source=record.get("xiaomi_streak_source"),
+            observed_at=api_observed_at,
+            streak_days=api_streak,
+            has_signed_today_before_click=api_has_signed,
+            today=observed_on_ist,
+        ):
+            previous["xiaomi_seventh_day_commitment_date"] = (
+                observed_on_ist + timedelta(days=1)
+            ).isoformat()
+
+        if decision_reason == "SIXTH_DAY_CLAIM_COMMIT_TO_SEVENTH_DAY":
+            previous["xiaomi_seventh_day_commitment_date"] = (
+                observed_on_ist + timedelta(days=1)
+            ).isoformat()
+
+        claim_guard_decision = record.get("paced_claim_safety_decision")
+        guard_forced_seventh_day = (
+            claim_guard_decision == "PROTECT_SEVENTH_DAY_BONUS"
+        )
+        manager_forced_seventh_day = (
+            decision_reason == "PROTECT_SEVENTH_DAY_BONUS"
+        )
+        if manager_forced_seventh_day or guard_forced_seventh_day:
+            previous.pop("xiaomi_seventh_day_commitment_date", None)
+            adaptive = previous.get("adaptive_pacing")
+            if isinstance(adaptive, dict):
+                adaptive["forced_seventh_day_overrides"] = int(
+                    adaptive.get("forced_seventh_day_overrides", 0)
+                ) + 1
+
+        try:
+            target_balance = positive_int_env("TARGET_POINTS", 5000)
+            prior_numeric = int(prior_balance) if prior_balance is not None else None
+            current_numeric = int(known_points) if known_points is not None else None
+            crossed_ready_threshold = (
+                prior_numeric is not None
+                and prior_numeric < target_balance
+                and current_numeric is not None
+                and current_numeric >= target_balance
+            )
+        except (TypeError, ValueError):
+            crossed_ready_threshold = False
+
+        seventh_day_committed = (
+            previous.get("xiaomi_seventh_day_commitment_date")
+            == (observed_on_ist + timedelta(days=1)).isoformat()
+        )
+        should_replan = successful_claim_requires_adaptive_replan(
+            result_name=str(record["result"]),
+            decision_reason=decision_reason,
+            claim_guard_decision=(
+                str(claim_guard_decision) if claim_guard_decision is not None else None
+            ),
+            run_points_delta=run_points_delta,
+            observed_balance_delta=observed_balance_delta,
+            balance_decreased=bool(record.get("balance_decreased")),
+            crossed_ready_threshold=crossed_ready_threshold,
+            seventh_day_committed=seventh_day_committed,
+        )
+        if should_replan:
+            previous["adaptive_replan_after"] = (
+                observed_on_ist + timedelta(days=1)
+            ).isoformat()
+
     if mode == "claim" and is_success_record(record):
         # The readiness calendar is India-local, so store dates in IST rather
         # than slicing the UTC audit timestamp (which falls on the prior date).
@@ -1098,16 +2335,41 @@ def _estimated_ready_date(
         (max(0, target_points - balance) * 7 + max(pace, 1.0) - 1)
         // max(pace, 1.0)
     )
+    # A balance snapshot captured after today's check-in already includes
+    # today's reward. Do not count that date as another future earning day.
+    streak_observed_on = _state_date(account_state.get("xiaomi_streak_observed_at"))
+    signed_today = (
+        streak_observed_on == today
+        and account_state.get("xiaomi_has_signed_today") is True
+    )
     # Deferred accounts cannot earn before their planned activation date.
-    # Once claims start, they continue daily and are not re-paused.
+    plan = state.get("account_schedule", {}).get(str(account_id), {})
+    planned_start = _state_date(plan.get("planned_activation_date"))
     if account_state.get("claim_started_on"):
-        earning_start = today
+        earning_start = today + timedelta(days=1) if signed_today else today
     else:
-        plan = state.get("account_schedule", {}).get(str(account_id), {})
-        planned_start = _state_date(plan.get("planned_activation_date"))
         earning_start = max(today, planned_start) if planned_start else today
+        if signed_today:
+            earning_start = max(earning_start, today + timedelta(days=1))
     measured = estimate_account_weekly_rate(account_state, today)
-    return earning_start + timedelta(days=days), pace, source, measured
+    recovery_due = _state_date(account_state.get("recovery_target_date"))
+    rate_ready_date = earning_start + timedelta(days=days)
+    if balance < target_points and recovery_due is not None:
+        return (
+            max(today, recovery_due, rate_ready_date),
+            pace,
+            "proportional refill target constrained by measured/assumed earning pace",
+            measured,
+        )
+    return rate_ready_date, pace, source, measured
+
+
+def first_monthly_window_month(ready_date: date) -> date:
+    """Return the first month whose 1st–14th window includes ready_date."""
+    month = date(ready_date.year, ready_date.month, 1)
+    if ready_date.day > TARGET_WINDOW_DAYS:
+        month = add_months(month, 1)
+    return month
 
 
 def update_dynamic_monthly_calendar(
@@ -1191,57 +2453,67 @@ def update_dynamic_monthly_calendar(
     state.pop("backup_reason", None)
     state.pop("backup_activated_on", None)
 
-    next_slot_month = add_months(first_slot_month, 1)
-    candidates: list[tuple[date, int, int, float, float | None]] = []
-    for order_index, account_id in enumerate(ROTATION_ACCOUNT_IDS):
-        if account_id == current_id:
-            continue
-        if not account_can_fill_monthly_slot(
-            account_id, state, today, next_slot_month, target_points
-        ):
-            continue
-        ready, pace, source, measured = _estimated_ready_date(
-            state, account_id, today, target_points, fallback_points_per_week
-        )
-        candidates.append((ready, order_index, account_id, pace, measured))
-
-    candidates.sort(key=lambda item: (item[0], item[1]))
-    if candidates:
-        estimated_ready, _, next_id, next_pace, next_measured_rate = candidates[0]
-        selected_from_enabled_account = True
-    else:
-        current_index = ROTATION_ACCOUNT_IDS.index(current_id)
-        next_id = ROTATION_ACCOUNT_IDS[(current_index + 1) % len(ROTATION_ACCOUNT_IDS)]
-        estimated_ready, next_pace, _, next_measured_rate = _estimated_ready_date(
-            state, next_id, today, target_points, fallback_points_per_week
-        )
-        selected_from_enabled_account = False
-
     excluded_ids = {
         account_id for account_id in ROTATION_ACCOUNT_IDS
         if account_requires_manual_reauth(state, account_id)
     }
-    if displaced_id in ROTATION_ACCOUNT_IDS:
-        excluded_ids.add(int(displaced_id))
+    # A displaced account is not retired from the rotation. Its current balance
+    # and proportional recovery date determine its place in the next queue.
     current_index = ROTATION_ACCOUNT_IDS.index(current_id)
     rotated = [
         ROTATION_ACCOUNT_IDS[(current_index + offset) % len(ROTATION_ACCOUNT_IDS)]
         for offset in range(1, len(ROTATION_ACCOUNT_IDS))
     ]
-    ranked_verified_ids = [item[2] for item in candidates]
-    tail = [item for item in ranked_verified_ids if item not in excluded_ids and item != current_id]
+
+    projected_candidates: list[tuple[bool, date, int, int, float, float | None]] = []
+    for order_index, account_id in enumerate(ROTATION_ACCOUNT_IDS):
+        if account_id == current_id or account_id in excluded_ids:
+            continue
+        ready, pace, source, measured = _estimated_ready_date(
+            state, account_id, today, target_points, fallback_points_per_week
+        )
+        # A projected date cannot make an account usable when its session is
+        # missing, its claim switch is paused, or its session is degraded.
+        # Keep those accounts as later setup placeholders, behind every active
+        # account that the manager can actually operate.
+        account_state = state.get("accounts", {}).get(str(account_id), {})
+        current_year_ledger_block = (
+            first_slot_month.year == today.year
+            and not account_refill_budget_available(
+                account_state, today, target_points
+            )
+        )
+        ineligible = (
+            not account_is_rotation_eligible(account_id, state)
+            or current_year_ledger_block
+        )
+        projected_candidates.append(
+            (ineligible, ready, order_index, account_id, pace, measured)
+        )
+    projected_candidates.sort(key=lambda item: (item[0], item[1], item[2]))
+
+    tail = [item[3] for item in projected_candidates]
     tail.extend(
         item for item in rotated
         if item not in excluded_ids and item != current_id and item not in tail
     )
-    if next_id in tail:
-        tail.remove(next_id)
-    tail.insert(0, next_id)
     order = [current_id] + tail
 
+    # Do not allocate a partial-balance account to a month before its own
+    # estimated recovery date can fit inside that month's 1st–14th window.
+    # A genuine uncovered month is safer than a fictitious ready balance.
     schedule.clear()
-    for offset, account_id in enumerate(order):
-        month = add_months(first_slot_month, offset)
+    cursor_month = first_slot_month
+    for index, account_id in enumerate(order):
+        account_state = state.get("accounts", {}).get(str(account_id), {})
+        if index == 0:
+            month = first_slot_month  # Preserve the already-active monthly slot.
+        else:
+            ready_date, _, _, _ = _estimated_ready_date(
+                state, account_id, today, target_points, fallback_points_per_week
+            )
+            earliest_month = first_monthly_window_month(ready_date)
+            month = max(cursor_month, earliest_month)
         schedule[str(account_id)] = {
             "target_ready_month": month.strftime("%Y-%m"),
             "target_ready_date": date(month.year, month.month, TARGET_AIM_DAY).isoformat(),
@@ -1250,6 +2522,33 @@ def update_dynamic_monthly_calendar(
                 month + timedelta(days=TARGET_WINDOW_DAYS - 1)
             ).isoformat(),
         }
+        cursor_month = add_months(month, 1)
+
+    next_entries = sorted(
+        (
+            date.fromisoformat(plan["target_ready_date"]),
+            int(account_id),
+        )
+        for account_id, plan in schedule.items()
+        if int(account_id) != current_id
+    )
+    if next_entries:
+        next_target_date, next_id = next_entries[0]
+        next_slot_month = date(next_target_date.year, next_target_date.month, 1)
+        estimated_ready, next_pace, _, next_measured_rate = _estimated_ready_date(
+            state, next_id, today, target_points, fallback_points_per_week
+        )
+        selected_from_enabled_account = account_can_fill_monthly_slot(
+            next_id, state, today, next_slot_month, target_points
+        )
+    else:
+        next_slot_month = add_months(first_slot_month, 1)
+        current_index = ROTATION_ACCOUNT_IDS.index(current_id)
+        next_id = ROTATION_ACCOUNT_IDS[(current_index + 1) % len(ROTATION_ACCOUNT_IDS)]
+        estimated_ready, next_pace, _, next_measured_rate = _estimated_ready_date(
+            state, next_id, today, target_points, fallback_points_per_week
+        )
+        selected_from_enabled_account = False
 
     rotation_size = max(1, len(order))
     required_rate = minimum_weekly_rate_for_rotation(target_points, rotation_size)
@@ -1258,59 +2557,143 @@ def update_dynamic_monthly_calendar(
         if account_is_calendar_ready(account_id, state, today, target_points)
     )
 
+    # First-use slots come from each account's own projected recovery month.
+    # The long-range forecast only adds a hypothetical nine-month repeat after
+    # that first slot; real balance observations will replace the assumption.
+    direct_month_accounts: dict[str, int] = {}
+    for account_key, account_plan in schedule.items():
+        month_key = str(account_plan.get("target_ready_month") or "")
+        if re.fullmatch(r"\d{4}-\d{2}", month_key):
+            direct_month_accounts[month_key] = int(account_key)
+
+    repeat_month_accounts: dict[str, int] = {}
+    forecast_end = add_months(first_slot_month, 12)
+    for month_key, account_id in direct_month_accounts.items():
+        first_month = date.fromisoformat(f"{month_key}-01")
+        repeat_month = add_months(first_month, ROTATION_CYCLE_MONTHS)
+        while repeat_month < forecast_end:
+            repeat_key = repeat_month.strftime("%Y-%m")
+            repeat_month_accounts.setdefault(repeat_key, account_id)
+            repeat_month = add_months(repeat_month, ROTATION_CYCLE_MONTHS)
+
     annual_calendar: list[dict[str, Any]] = []
     for month_offset in range(12):
         month = add_months(first_slot_month, month_offset)
-        account_id = order[month_offset % len(order)]
-        account_state = state.get("accounts", {}).get(str(account_id), {})
-        storage, enabled = account_configuration(account_id)
-        probation = account_claim_probation_progress(state, account_id, today)
-        try:
-            balance = max(0, int(account_state.get("last_known_points") or 0))
-        except (TypeError, ValueError):
-            balance = 0
-        measured_rate = estimate_account_weekly_rate(account_state, today)
-        if month_offset < len(order):
-            estimated_date, planning_pace, _, _ = _estimated_ready_date(
-                state, account_id, today, target_points, fallback_points_per_week
-            )
-        elif measured_rate is not None:
-            previous_slot = add_months(month, -len(order))
-            previous_target_day = date(previous_slot.year, previous_slot.month, TARGET_AIM_DAY)
-            days_to_rebuild = math.ceil(target_points * 7 / max(measured_rate, 1.0))
-            estimated_date = previous_target_day + timedelta(days=days_to_rebuild)
-            planning_pace = measured_rate
-        else:
-            estimated_date = None
-            planning_pace = fallback_points_per_week
+        month_key = month.strftime("%Y-%m")
+        is_repeat = month_key not in direct_month_accounts and month_key in repeat_month_accounts
+        account_id = direct_month_accounts.get(month_key)
+        if account_id is None:
+            account_id = repeat_month_accounts.get(month_key)
 
         window_end = month + timedelta(days=TARGET_WINDOW_DAYS - 1)
         current_target_day = date(month.year, month.month, TARGET_AIM_DAY)
         steady_required_rate = minimum_weekly_rate_for_account_cycle(
-            target_points, current_target_day, len(order)
+            target_points, current_target_day, ROTATION_CYCLE_MONTHS
         )
-        if month_offset < len(order):
-            pace_start_date, projection_start_date = first_cycle_pace_dates(
-                account_state, today,
-                date(month.year, month.month, TARGET_AIM_DAY),
-                target_points, planning_pace,
+
+        if account_id is None:
+            annual_calendar.append({
+                "month": month_key,
+                "account_id": None,
+                "label": "UNCOVERED",
+                "target_day": current_target_day.isoformat(),
+                "window_start": month.isoformat(),
+                "window_end": window_end.isoformat(),
+                "pace_start_date": None,
+                "estimated_ready_date": None,
+                "planning_rate_points_per_week": None,
+                "measured_weekly_rate_points": None,
+                "required_weekly_rate_points": None,
+                "steady_state_required_weekly_rate_points": steady_required_rate,
+                "slot_status": "UNCOVERED",
+                "successful_claim_days": 0,
+                "probation_complete": False,
+            })
+            continue
+
+        account_state = state.get("accounts", {}).get(str(account_id), {})
+        storage, enabled = account_configuration(account_id)
+        probation = account_claim_probation_progress(state, account_id, today)
+        month_balance_projection = account_projected_balance_at_month_start(
+            account_state, today, month, target_points
+        )
+        try:
+            balance = max(0, int(account_state.get("last_known_points") or 0))
+        except (TypeError, ValueError):
+            balance = 0
+        projected_start_balance = (
+            max(0, int(month_balance_projection.get("projected_valid_points") or 0))
+            if month_balance_projection.get("verified")
+            else balance
+        )
+        projected_end_value = month_balance_projection.get(
+            "projected_valid_points_at_window_end"
+        )
+        projected_balance = (
+            max(0, int(projected_end_value))
+            if projected_start_balance < target_points and type(projected_end_value) is int
+            else projected_start_balance
+        )
+        # Each forecast month uses that calendar year's ledger and the full
+        # projected refill gap, not merely one 110-point claim reserve.
+        annual_budget = account_annual_credit_budget(
+            account_state,
+            max(today, month),
+            required_credit_points=max(1, target_points - projected_balance),
+        )
+        measured_rate = estimate_account_weekly_rate(account_state, today)
+
+        if is_repeat:
+            previous_slot = add_months(month, -ROTATION_CYCLE_MONTHS)
+            previous_target_day = date(
+                previous_slot.year, previous_slot.month, TARGET_AIM_DAY
             )
-            remaining = max(0, target_points - balance)
-            days_to_target = math.ceil(remaining * 7 / max(planning_pace, 1.0))
-            estimated_date = projection_start_date + timedelta(days=days_to_target)
-            slot_required_rate = required_weekly_rate_for_window(
-                balance, target_points, pace_start_date, window_end,
-            )
-        else:
-            previous_slot = add_months(month, -len(order))
-            previous_target_day = date(previous_slot.year, previous_slot.month, TARGET_AIM_DAY)
             pace_start_date = previous_target_day
+            planning_pace = (
+                measured_rate if measured_rate is not None
+                else float(fallback_points_per_week)
+            )
             slot_required_rate = steady_required_rate
             if measured_rate is not None:
-                days_to_target = math.ceil(target_points * 7 / max(measured_rate, 1.0))
+                days_to_target = math.ceil(
+                    max(0, target_points - projected_balance) * 7
+                    / max(measured_rate, 1.0)
+                )
                 estimated_date = previous_target_day + timedelta(days=days_to_target)
             else:
                 estimated_date = None
+        else:
+            estimated_date, planning_pace, _, _ = _estimated_ready_date(
+                state, account_id, today, target_points, fallback_points_per_week
+            )
+            recovery_anchor = _state_date(account_state.get("recovery_anchor_date"))
+            recovery_target = _state_date(account_state.get("recovery_target_date"))
+            if recovery_target is not None:
+                pace_start_date = recovery_anchor or today
+                slot_required_rate = required_weekly_rate_for_window(
+                    projected_balance, target_points, pace_start_date, window_end
+                )
+                expiry_adjusted_days = math.ceil(
+                    max(0, target_points - projected_balance) * 7
+                    / max(planning_pace, 1.0)
+                )
+                estimated_date = max(
+                    recovery_target,
+                    today + timedelta(days=expiry_adjusted_days),
+                )
+            else:
+                pace_start_date, projection_start_date = first_cycle_pace_dates(
+                    account_state, today, current_target_day,
+                    target_points, planning_pace,
+                )
+                remaining = max(0, target_points - projected_balance)
+                days_to_target = math.ceil(
+                    remaining * 7 / max(planning_pace, 1.0)
+                )
+                estimated_date = projection_start_date + timedelta(days=days_to_target)
+                slot_required_rate = required_weekly_rate_for_window(
+                    projected_balance, target_points, pace_start_date, window_end,
+                )
 
         if not storage:
             status = "SETUP_PENDING"
@@ -1320,12 +2703,16 @@ def update_dynamic_monthly_calendar(
             status = "CLAIMS_PAUSED"
         elif not probation["complete"]:
             status = "PROBATION_PENDING"
-        elif month_offset < len(order) and balance >= target_points:
+        elif not month_balance_projection.get("verified"):
+            status = "EXPIRY_LEDGER_HOLD"
+        elif projected_balance >= target_points:
             status = "ON_TRACK"
+        elif not annual_budget.get("allowed"):
+            status = "LEDGER_HOLD"
         elif measured_rate is None:
             status = "RATE_PENDING"
         elif slot_required_rate is None or measured_rate < slot_required_rate:
-            status = "FIRST_CYCLE_PACE_SHORT" if month_offset < len(order) else "LATE"
+            status = "FIRST_CYCLE_PACE_SHORT" if not is_repeat else "LATE"
         elif measured_rate < steady_required_rate:
             status = "BELOW_BREAK_EVEN"
         elif estimated_date is not None and estimated_date > window_end:
@@ -1334,32 +2721,111 @@ def update_dynamic_monthly_calendar(
             status = "ON_TRACK"
 
         annual_calendar.append({
-            "month": month.strftime("%Y-%m"),
+            "month": month_key,
             "account_id": account_id,
             "label": account_display_name(account_id),
-            "target_day": date(month.year, month.month, TARGET_AIM_DAY).isoformat(),
+            "target_day": current_target_day.isoformat(),
             "window_start": month.isoformat(),
             "window_end": window_end.isoformat(),
             "pace_start_date": pace_start_date.isoformat(),
             "estimated_ready_date": estimated_date.isoformat() if estimated_date else None,
+            "projected_balance_at_window_start": projected_start_balance,
+            "projected_balance_at_window_end": projected_end_value,
+            "points_expiring_during_window": month_balance_projection.get(
+                "points_expiring_during_window"
+            ),
+            "expiry_confidence": month_balance_projection.get("expiry_confidence"),
             "planning_rate_points_per_week": planning_pace,
             "measured_weekly_rate_points": measured_rate,
             "required_weekly_rate_points": slot_required_rate,
             "steady_state_required_weekly_rate_points": steady_required_rate,
             "slot_status": status,
+            "annual_ledger_status": annual_budget.get("status"),
+            "annual_points_remaining": annual_budget.get("remaining_annual_headroom"),
+            "observed_wallet_balance": balance,
+            "projected_balance_at_window_start": (
+                projected_balance if month_balance_projection.get("verified") else None
+            ),
+            "points_expiring_before_window": month_balance_projection.get(
+                "points_expired_before_window"
+            ),
+            "expiry_projection_status": month_balance_projection.get("status"),
+            "expiry_projection_confidence": month_balance_projection.get(
+                "expiry_confidence"
+            ),
             "successful_claim_days": probation["successful_days"],
             "probation_complete": probation["complete"],
         })
-    state["annual_calendar"] = annual_calendar
 
+    configured_active_count = sum(
+        1 for account_id in ROTATION_ACCOUNT_IDS
+        if account_is_rotation_eligible(account_id, state)
+    )
+    probation_complete_count = sum(
+        1 for account_id in ROTATION_ACCOUNT_IDS
+        if account_claim_probation_progress(state, account_id, today)["complete"]
+    )
+    ledger_approved_count = sum(
+        1 for account_id in ROTATION_ACCOUNT_IDS
+        if account_refill_budget_available(
+            state.get("accounts", {}).get(str(account_id), {}), today, target_points
+        )
+    )
     configuration_status = (
-        f"READY_{healthy_assigned_count}_OF_{len(ROTATION_ACCOUNT_IDS)}"
-        if healthy_assigned_count == len(ROTATION_ACCOUNT_IDS)
-        else f"INCOMPLETE_{healthy_assigned_count}_OF_{len(ROTATION_ACCOUNT_IDS)}"
+        f"CONFIGURED_{configured_active_count}_OF_{len(ROTATION_ACCOUNT_IDS)}"
     )
     next_target_day = date(next_slot_month.year, next_slot_month.month, TARGET_AIM_DAY)
     next_required_rate = minimum_weekly_rate_for_account_cycle(
         target_points, next_target_day, rotation_size
+    )
+    next_account_state = state.get("accounts", {}).get(str(next_id), {})
+    next_projection = account_projected_balance_at_month_start(
+        next_account_state, today, next_slot_month, target_points
+    )
+    try:
+        next_balance = max(0, int(next_account_state.get("last_known_points") or 0))
+    except (TypeError, ValueError):
+        next_balance = 0
+    next_projected_balance = (
+        int(next_projection.get("projected_valid_points") or 0)
+        if next_projection.get("verified") else next_balance
+    )
+    next_budget = account_annual_credit_budget(
+        next_account_state,
+        max(today, next_slot_month),
+        required_credit_points=max(1, target_points - next_projected_balance),
+    )
+    next_policy_ready = bool(
+        next_projection.get("verified")
+        and (
+            next_projected_balance >= target_points
+            or next_budget.get("allowed")
+        )
+    )
+
+    current_account_state = state.get("accounts", {}).get(str(current_id), {})
+    current_projection = account_projected_balance_at_month_start(
+        current_account_state, today, first_slot_month, target_points
+    )
+    try:
+        current_balance = max(0, int(current_account_state.get("last_known_points") or 0))
+    except (TypeError, ValueError):
+        current_balance = 0
+    current_projected_balance = (
+        int(current_projection.get("projected_valid_points") or 0)
+        if current_projection.get("verified") else current_balance
+    )
+    current_budget = account_annual_credit_budget(
+        current_account_state,
+        max(today, first_slot_month),
+        required_credit_points=max(1, target_points - current_projected_balance),
+    )
+    current_policy_ready = bool(
+        current_projection.get("verified")
+        and (
+            current_projected_balance >= target_points
+            or current_budget.get("allowed")
+        )
     )
     next_plan = {
         "month": next_slot_month.strftime("%Y-%m"),
@@ -1376,16 +2842,29 @@ def update_dynamic_monthly_calendar(
             else "BELOW_BREAK_EVEN"
         ),
         "selected_from_enabled_account": selected_from_enabled_account,
+        "annual_ledger_status": next_budget.get("status"),
+        "annual_points_remaining": next_budget.get("remaining_annual_headroom"),
+        "policy_ready_for_target_year": next_policy_ready,
         "recalculated_on": today.isoformat(),
         "current_slot_account_id": current_id,
+        "current_slot_month": first_slot_key,
         "current_slot_available": slot_available,
+        "current_slot_policy_ready": current_policy_ready,
+        "current_slot_annual_ledger_status": current_budget.get("status"),
         "slot_replacement_reason": replacement_details,
         "rotation_size": rotation_size,
         "required_weekly_rate_points": next_required_rate,
         "healthy_assigned_accounts": healthy_assigned_count,
+        "ready_for_monthly_slot_accounts": healthy_assigned_count,
+        "configured_active_accounts": configured_active_count,
+        "probation_complete_accounts": probation_complete_count,
+        "annual_ledger_approved_accounts": ledger_approved_count,
         "required_accounts": len(ROTATION_ACCOUNT_IDS),
         "configuration_status": configuration_status,
     }
+    # Persist the full rolling forecast as well as the immediate next candidate.
+    # Without this, reports/tests cannot inspect the 12-month account allocation.
+    state["annual_calendar"] = annual_calendar
     state["next_month_candidate"] = next_plan
     state["calendar_last_recalculated_on"] = today.isoformat()
     return next_plan
@@ -1555,6 +3034,8 @@ FAILURE_RESULTS = {
     "CLAIM_STATE_UNCERTAIN",
     "UNVERIFIED_SELECTOR_REJECTED",
     "ERROR_DIAGNOSTIC_NOT_CREATED",
+    "LIVE_STREAK_STATUS_UNAVAILABLE_HOLD",
+    "BALANCE_UNAVAILABLE_HOLD",
 }
 
 
@@ -1596,6 +3077,12 @@ def friendly_account_status(record: dict[str, Any], account_state: dict[str, Any
         return "Balance monitoring only — claims are disabled" if not record.get("enabled") else "Read-only check — no claim attempted"
     if result_name == "SKIPPED_PACING_WAIT":
         return "Monitoring balance — scheduled start has not arrived"
+    if result_name == "TARGET_BALANCE_HELD_NO_CLAIM":
+        return "Ready balance held — read-only monitoring; reward claims paused"
+    if result_name == "LIVE_STREAK_STATUS_UNAVAILABLE_HOLD":
+        return "Safe hold — Xiaomi streak data unavailable; retrying"
+    if result_name == "BALANCE_UNAVAILABLE_HOLD":
+        return "Safe hold — points balance unavailable; no claim attempted"
     if result_name == "SKIPPED_CLAIMS_DISABLED":
         return "Claims are disabled"
     if result_name == "ERROR_ACCOUNT_TIMEOUT":
@@ -1626,6 +3113,24 @@ def collect_manager_issues(
         ):
             title = "Session logged out"
             action = "Sign in to Xiaomi again, save a fresh session, and replace this account's GitHub secret."
+        elif result_name == "LIVE_STREAK_STATUS_UNAVAILABLE_HOLD":
+            title = "Xiaomi streak status could not be verified"
+            action = (
+                "The account was not clicked because a slow pace requires a fresh "
+                "Xiaomi streak reading. Check the Actions retry runs; do not change "
+                "the session unless the diagnostic also reports a login problem."
+            )
+        elif result_name in {
+            "BALANCE_SNAPSHOT_MISMATCH_REQUIRES_RECONCILIATION",
+            "BALANCE_EXPECTATION_UNAVAILABLE_HOLD",
+            "BALANCE_SNAPSHOT_CHANGED_BEFORE_CLICK_HOLD",
+        }:
+            title = "Live wallet differs from the reconciled balance snapshot"
+            action = (
+                "No claim click was sent. The manager has recorded the latest visible "
+                "wallet balance, but the point-lot/annual ledger is held until you "
+                "reconcile Xiaomi's actual credit, redemption and expiry history."
+            )
         elif is_failure_record(record):
             title = "Claim or session check failed"
             if result_name == "ERROR_ACCOUNT_TIMEOUT":
@@ -1645,6 +3150,109 @@ def collect_manager_issues(
             "title": title,
             "action": action,
             "fingerprint": f"{result_name}|{title}",
+        })
+
+    # A forecast that cannot reach 5,000 by the end of the assigned 1st-14th
+    # window is a planning incident, even if every browser session is healthy.
+    # Alert once per account/slot/shortfall and re-arm when the plan changes.
+    for account_id in ROTATION_ACCOUNT_IDS:
+        account_state = accounts.get(str(account_id), {})
+        adaptive = account_state.get("adaptive_pacing", {})
+        if not isinstance(adaptive, dict) or adaptive.get("window_feasible") is not False:
+            continue
+        month = str(adaptive.get("slot_day") or adaptive.get("window_end") or "unknown")
+        shortfall = int(adaptive.get("window_shortfall_points", 0) or 0)
+        issues.append({
+            "account_id": account_id,
+            "label": account_display_name(account_id),
+            "title": "5,000-point readiness window is mathematically at risk",
+            "action": (
+                f"The current discrete calendar is short by {shortfall:,} points "
+                f"for the assigned slot ({month}). The manager must prioritize "
+                "this account or select a verified replacement; do not silently "
+                "keep a slower pace."
+            ),
+            "fingerprint": f"WINDOW_INFEASIBLE|{month}|{shortfall}",
+        })
+
+    # Xiaomi India's published Mi Points terms state a 5,000-point
+    # per-account calendar-year accumulation cap and a 5,000-point balance
+    # cap. Until the Daily Fire treatment and account eligibility are clarified
+    # with Xiaomi, surface the arithmetic limit rather than presenting a
+    # nine-month refill calendar as an assured monthly-redemption supply.
+    policy_capacity = adaptive_planner.validate_fresh_monthly_target_capacity(
+        monthly_target=5000,
+        fresh_targets_per_year=12,
+        account_count=len(ROTATION_ACCOUNT_IDS),
+        annual_cap_per_account=5000,
+    )
+    if not policy_capacity["mathematically_feasible"]:
+        issues.append({
+            "account_id": 0,
+            "label": "FLEET",
+            "title": "Fresh monthly 5,000-point cycles exceed the published annual cap ceiling",
+            "action": (
+                f"Twelve fresh monthly targets require {policy_capacity['annual_required_points']:,} "
+                f"points/year. The theoretical ceiling for {len(ROTATION_ACCOUNT_IDS)} "
+                f"separately eligible accounts at 5,000 points/account/year is "
+                f"{policy_capacity['annual_cap_ceiling_points']:,}, a shortfall of "
+                f"{policy_capacity['shortfall_points']:,} points ({policy_capacity['shortfall_cycles']} "
+                "full 5,000-point cycles). This assumes each account is independently "
+                "eligible; it is not authorization to pool or multiply accounts. "
+                "A balance carried forward is not a fresh monthly earning cycle. "
+                "Xiaomi's India terms do not expressly clarify Daily Fire's treatment "
+                "in the annual cap, so do not treat this calendar as policy-cleared "
+                "until Xiaomi confirms the rule in writing."
+            ),
+            "fingerprint": (
+                "XIAOMI_ANNUAL_CAP|"
+                f"{policy_capacity['annual_required_points']}|"
+                f"{policy_capacity['annual_cap_ceiling_points']}"
+            ),
+        })
+
+    # A backup is useful only if it is actually eligible to cover the current
+    # monthly slot. Surface the absence of a verified replacement immediately.
+    candidate = state.get("next_month_candidate", {})
+    if isinstance(candidate, dict) and candidate.get("current_slot_available") is False:
+        month = str(candidate.get("current_slot_month") or candidate.get("month") or "current")
+        reason = str(candidate.get("slot_replacement_reason") or "No eligible account can cover the slot.")
+        issues.append({
+            "account_id": 0,
+            "label": "FLEET",
+            "title": "No verified account can currently cover the monthly slot",
+            "action": f"Monthly slot {month} is uncovered. {reason} Check account sessions, probation, and balances immediately.",
+            "fingerprint": f"MONTHLY_SLOT_UNCOVERED|{month}|{reason}",
+        })
+
+    if (
+        isinstance(candidate, dict)
+        and candidate.get("current_slot_available") is True
+        and (
+            candidate.get("current_slot_policy_ready") is False
+            or candidate.get("policy_ready_for_target_year") is False
+        )
+    ):
+        month = str(candidate.get("current_slot_month") or "current")
+        ledger_status = str(
+            candidate.get("current_slot_annual_ledger_status") or "UNVERIFIED"
+        )
+        next_month = str(candidate.get("month") or "next")
+        next_status = str(candidate.get("annual_ledger_status") or "UNVERIFIED")
+        issues.append({
+            "account_id": 0,
+            "label": "FLEET",
+            "title": "Monthly slot is mathematically feasible but not policy-cleared",
+            "action": (
+                f"Current slot {month} has an annual-ledger hold ({ledger_status}); "
+                f"next slot {next_month} reports {next_status}. Future-year capacity "
+                "is only a forecast until that calendar year's baseline and point lots "
+                "are reconciled. No adaptive claim is released by this forecast."
+            ),
+            "fingerprint": (
+                f"ANNUAL_LEDGER_HOLD|{month}|{ledger_status}|"
+                f"{next_month}|{next_status}"
+            ),
         })
     return issues
 
@@ -1761,9 +3369,18 @@ def format_manager_telegram_summary(
     }
     final_already = sum(str(item.get("result")) in already_results for item in configured)
     issues = collect_manager_issues(results, state)
+    account_issues = [
+        item for item in issues
+        if int(item.get("account_id", 0)) in ROTATION_ACCOUNT_IDS
+    ]
+    fleet_issues = [
+        item for item in issues
+        if int(item.get("account_id", 0)) not in ROTATION_ACCOUNT_IDS
+    ]
     monitoring = sum(
         str(item.get("result")) in {
-            "DIAGNOSTIC_ONLY", "SKIPPED_PACING_WAIT", "SKIPPED_CLAIMS_DISABLED"
+            "DIAGNOSTIC_ONLY", "SKIPPED_PACING_WAIT", "SKIPPED_CLAIMS_DISABLED",
+            "LIVE_STREAK_STATUS_UNAVAILABLE_HOLD"
         }
         for item in configured
     )
@@ -1772,34 +3389,50 @@ def format_manager_telegram_summary(
     today_key = today.isoformat()
     daily_successful = 0
     daily_automated = 0
-    has_daily_probation_data = False
+    current_results = {
+        int(item.get("account_id", 0)): item
+        for item in configured
+        if item.get("account_id") is not None
+    }
+    completed_claim_results = {
+        "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+        "DAILY_CLAIM_UI_CONFIRMED",
+        "ALREADY_CLAIMED_NO_ACTION",
+        "ALREADY_CLAIMED",
+        "CLAIM_ALREADY_DONE",
+    }
+    automated_claim_results = {
+        "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+        "DAILY_CLAIM_UI_CONFIRMED",
+    }
     for account_id in ROTATION_ACCOUNT_IDS:
         account_state = accounts.get(str(account_id), {})
+        signed_dates = account_state.get("xiaomi_signed_dates", [])
         trial = account_state.get("claim_probation", {})
-        if not isinstance(trial, dict):
-            continue
-        successful_days = trial.get("successful_days", [])
-        automated_days = trial.get("automated_claim_days", [])
-        if not isinstance(successful_days, list):
-            successful_days = []
+        automated_days = (
+            trial.get("automated_claim_days", [])
+            if isinstance(trial, dict) else []
+        )
+        if not isinstance(signed_dates, list):
+            signed_dates = []
         if not isinstance(automated_days, list):
             automated_days = []
-        if today_key in successful_days or today_key in automated_days:
-            has_daily_probation_data = True
-        daily_successful += today_key in successful_days
-        daily_automated += today_key in automated_days
-
-    # Older state files may not yet contain daily probation records. In that
-    # case preserve the previous current-run interpretation rather than guessing.
-    if not has_daily_probation_data:
-        claim_results = {
-            "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
-            "DAILY_CLAIM_UI_CONFIRMED",
-        }
-        daily_automated = sum(
-            str(item.get("result")) in claim_results for item in configured
+        run_result = str(
+            current_results.get(account_id, {}).get("result", "UNKNOWN")
         )
-        daily_successful = daily_automated + final_already
+        if signed_dates:
+            # Once an account has a signed-date history, trust it rather than
+            # inferring a claim from a read-only diagnostic or probation record.
+            daily_successful += today_key in signed_dates
+        else:
+            # Legacy accounts without typed streak history use only explicit
+            # check-in result codes from this run as a compatibility fallback.
+            daily_successful += run_result in completed_claim_results
+        daily_automated += (
+            today_key in automated_days
+            or run_result in automated_claim_results
+        )
+
 
     snapshots: dict[int, tuple[int | None, int | None, int | None]] = {}
     measured_changes: list[int] = []
@@ -1832,6 +3465,20 @@ def format_manager_telegram_summary(
             f"💰 Daily balance movement: {sign}{net_change:,} Mi Points "
             f"({len(measured_changes)}/{len(ROTATION_ACCOUNT_IDS)} balances compared)"
         )
+    ledger_ready_count = 0
+    for account_id in ROTATION_ACCOUNT_IDS:
+        account_state = accounts.setdefault(str(account_id), {})
+        ledger_ready_count += bool(
+            account_annual_credit_budget(account_state, today).get("allowed")
+        )
+    global_release_open = adaptive_claims_release_authorized()
+    # The annual credit/expiry ledger controls point-credit forecasting, not
+    # whether an otherwise eligible Daily Fire check-in may be attempted.
+    lines.append(
+        f"🧮 Daily check-in actions: {'RELEASED' if global_release_open else 'HOLD'} "
+        f"(credit-ledger forecasts ready {ledger_ready_count}/{len(ROTATION_ACCOUNT_IDS)}; "
+        f"global switch {'ON' if global_release_open else 'OFF'})"
+    )
     lines.extend([
         "",
         "📊 ACCOUNT-BY-ACCOUNT",
@@ -1868,13 +3515,26 @@ def format_manager_telegram_summary(
     ])
     if monitoring:
         lines.append(f"⏸️ Not attempted / monitoring: {monitoring}")
-    if issues:
-        lines.append(f"⚠️ Accounts needing attention: {len(issues)} — details sent separately")
+    if account_issues:
+        lines.append(
+            f"⚠️ Accounts needing attention: {len(account_issues)} — details sent separately"
+        )
     elif daily_successful == len(ROTATION_ACCOUNT_IDS):
         lines.append("✅ All active accounts completed today's check-in. No account errors.")
     else:
         lines.append("ℹ️ Review required: not all active check-ins are confirmed.")
+    if fleet_issues:
+        lines.append(
+            f"⚠️ Fleet-level policy or calendar warnings: {len(fleet_issues)} — details sent separately"
+        )
     return "\n".join(lines)
+
+def automation_runtime_authorized() -> bool:
+    """Require explicit operator release and Xiaomi terms clearance before any child run."""
+    enabled = os.getenv("XIAOMI_AUTOMATION_ENABLED", "false").strip().lower()
+    terms_confirmed = os.getenv("XIAOMI_AUTOMATION_TERMS_CONFIRMED", "false").strip().lower()
+    return enabled == "true" and terms_confirmed == "true"
+
 
 def main() -> int:
     if not automation_runtime_authorized():
@@ -1889,6 +3549,14 @@ def main() -> int:
     if mode not in {"claim", "diagnostic"}:
         print("MANAGER_MODE must be 'claim' or 'diagnostic'.")
         return 2
+
+    release_gate_open = adaptive_claims_release_authorized()
+    if mode == "claim" and not release_gate_open:
+        print(
+            "ADAPTIVE CLAIM RELEASE GATE CLOSED: read-only diagnostics only. "
+            "Do not enable automated adaptive claims until Xiaomi policy treatment "
+            "is confirmed and the annual-credit/expiry ledger has passed acceptance."
+        )
 
     target_points = positive_int_env("TARGET_POINTS", 5000)
     fallback_points_per_week = positive_int_env("POINTS_PER_WEEK", 170)
@@ -1912,10 +3580,16 @@ def main() -> int:
     now_ist = datetime.now(IST)
     today = now_ist.date()
     initialize_account_claim_probation(state)
+    for ledger_account_id in ACCOUNT_IDS:
+        ledger_account = state.setdefault("accounts", {}).setdefault(
+            str(ledger_account_id), {"label": account_display_name(ledger_account_id)}
+        )
+        mi_points_ledger.ensure_account_ledger(ledger_account, today)
     schedule = initialize_account_schedule(state, today, fallback_points_per_week)
     refresh_pacing_schedule(
         state, schedule, today, target_points, fallback_points_per_week
     )
+    adaptive_plans = prepare_all_adaptive_plans(state, today, target_points)
 
     print(f"Xiaomi nine-account manager | {now_ist.isoformat()} | mode={mode}")
     print(
@@ -1947,8 +3621,23 @@ def main() -> int:
         f"{account_display_name(account_id)} (A{account_id})" for account_id in ROTATION_ACCOUNT_IDS
     )
     print(f"Monthly rotation: {rotation_text} (nine active slots; HIRAL A6 active).")
-    print("Claims are delayed before each account's calculated start; once started, daily attempts continue.")
-    print("Reaching 5,000 does not stop future daily attempts.")
+    print(
+        "Adaptive pacing uses only 10/20/30/40/50/60/170 points per seven-day segment. "
+        "Every segment schedules at least one check-in; 170 means seven consecutive claims."
+    )
+    for account_id in ACCOUNT_IDS:
+        account_plan = adaptive_plans[account_id]
+        account_state = state.get("accounts", {}).get(str(account_id), {})
+        decision, reason, tier = adaptive_daily_claim_decision(account_state, today)
+        calendar = account_plan.get("calendar", {})
+        segment = adaptive_planner.weekly_segment_for_date(calendar, today)
+        segment_tier = segment.get("tier") if segment else None
+        print(
+            f"  {account_display_name(account_id)} adaptive pace={segment_tier} "
+            f"today={'CLAIM' if decision else 'MONITOR/WAIT'} ({reason}); "
+            f"day-14-feasible={account_plan.get('window_feasible')} "
+            f"shortfall={account_plan.get('window_shortfall_points', 0)}"
+        )
 
     results: list[dict[str, Any]] = []
     eligible_count = 0
@@ -1960,17 +3649,59 @@ def main() -> int:
         is_degraded = account_state.get("session_health") == "degraded"
         has_schedule = str(account_id) in schedule
         probation_complete = account_claim_probation_progress(state, account_id, today)["complete"]
+        scheduled_claim, decision_reason, selected_tier = adaptive_daily_claim_decision(
+            account_state, today
+        )
+        required_credit_points = required_credit_points_for_daily_decision(
+            account_state, today, decision_reason, selected_tier
+        )
+        wallet_reserve_points = wallet_reserve_points_for_daily_decision(
+            decision_reason, selected_tier, required_credit_points
+        )
+        annual_budget = account_annual_credit_budget(
+            account_state, today, required_credit_points=required_credit_points
+        )
+        annual_budget_allowed = bool(annual_budget.get("allowed"))
+        probation_monitoring = probation_monitoring_required(
+            manager_mode=mode,
+            configured=bool(storage),
+            enabled=enabled,
+            probation_complete=probation_complete,
+            scheduled_claim=scheduled_claim,
+        )
+
         waiting_for_pacing = (
             mode == "claim"
             and bool(storage)
             and enabled
             and probation_complete
             and has_schedule
-            and account_waiting_for_pacing(account_id, state, schedule, today, target_points)
+            and not scheduled_claim
         )
 
-        if mode == "diagnostic":
+        skip_repeat = should_skip_repeat_account_run(
+            mode=mode,
+            account_state=account_state,
+            today=today,
+            probation_complete=probation_complete,
+            needs_reauth=needs_reauth,
+            is_degraded=is_degraded,
+        )
+        if skip_repeat:
+            account_mode = "skip"
+            print(
+                f"[{account_display_name(account_id)}] Already verified signed today; "
+                "skipping a redundant scheduled retry."
+            )
+        elif mode == "diagnostic":
             account_mode = "diagnostic"
+        elif not release_gate_open:
+            account_mode = "diagnostic"
+            if storage:
+                print(
+                    f"[{account_display_name(account_id)}] Adaptive claims held: "
+                    "release gate is closed; performing read-only monitoring only."
+                )
         elif needs_reauth:
             account_mode = "diagnostic"
             if storage:
@@ -1985,26 +3716,170 @@ def main() -> int:
         elif storage and account_requires_initial_diagnostic(account_state):
             account_mode = "diagnostic"
             print(f"[{account_display_name(account_id)}] New or replaced session: read-only cloud diagnostic required before its first automated claim.")
+        elif probation_monitoring:
+            account_mode = "diagnostic"
+            print(
+                f"[{account_display_name(account_id)}] Session probation observation: "
+                "read-only health check today; the discrete weekly calendar controls "
+                "whether a reward claim is due."
+            )
         elif waiting_for_pacing:
             account_mode = "diagnostic"
             pacing_wait_count += 1
             print(
-                f"[{account_display_name(account_id)}] Pacing wait: no claim click; running a read-only balance check. "
-                f"Calculated claim start {schedule[str(account_id)]['planned_activation_date']}."
+                f"[{account_display_name(account_id)}] Adaptive pacing wait: no claim click; "
+                f"read-only check. Today decision={decision_reason}; planned tier={selected_tier}."
             )
         else:
             account_mode = "claim"
 
-        result = run_one_account(account_id, state, account_mode, timeout_seconds)
+        diagnostic_preflight_eligible = (
+            mode == "claim"
+            and release_gate_open
+            and not probation_monitoring
+            and account_mode == "diagnostic"
+            and bool(storage)
+            and enabled
+            and not needs_reauth
+            and not is_degraded
+        )
+        if account_mode == "skip":
+            known_balance = account_state.get("last_known_points")
+            result = {
+                "account_id": account_id,
+                "label": account_display_name(account_id),
+                "configured": bool(storage),
+                "enabled": enabled,
+                "mode": "skip",
+                "exit_code": 0,
+                "result": "ALREADY_CLAIMED_NO_ACTION",
+                "browser_launched": False,
+                "before_points": known_balance,
+                "after_points": known_balance,
+                "known_points": known_balance,
+                "decision_reason": "FRESH_SIGNED_TODAY_STATE_REUSED",
+            }
+        else:
+            result = run_one_account(
+                account_id, state, account_mode, timeout_seconds,
+                decision_reason=decision_reason,
+                track_probation=(mode == "claim"),
+                annual_budget_allowed=annual_budget_allowed,
+                required_credit_points=required_credit_points,
+                wallet_reserve_points=wallet_reserve_points,
+            )
+
+        # The diagnostic is a preflight for every scheduled click that was
+        # held back by first-session verification, probation, or slow pacing.
+        # Use its fresh Xiaomi API result immediately; do not wait for a later
+        # scheduled retry to capture a mandatory seventh-day bonus or a due
+        # calendar claim.
+        if diagnostic_preflight_eligible:
+            fresh_reason = fresh_diagnostic_claim_decision(
+                result,
+                today,
+                scheduled_claim=scheduled_claim,
+                weekly_tier=selected_tier,
+                target_points=target_points,
+            )
+            if fresh_reason == "BREAK_STREAK_BEFORE_UNPLANNED_SEVENTH_DAY_BONUS":
+                account_state["adaptive_replan_after"] = (
+                    today + timedelta(days=1)
+                ).isoformat()
+                print(
+                    f"[{account_display_name(account_id)}] Fresh Xiaomi status "
+                    "shows a five-day streak. Holding this slow-tier claim to "
+                    "avoid an unplanned 170-point week; the plan will recalculate tomorrow."
+                )
+            elif fresh_reason:
+                _, refreshed_decision_reason, refreshed_tier = adaptive_daily_claim_decision(
+                    account_state, today
+                )
+                if fresh_reason == "PROTECT_SEVENTH_DAY_BONUS":
+                    refreshed_decision_reason = fresh_reason
+                refreshed_required_credit_points = required_credit_points_for_daily_decision(
+                    account_state,
+                    today,
+                    refreshed_decision_reason or fresh_reason,
+                    refreshed_tier if refreshed_tier is not None else selected_tier,
+                )
+                refreshed_annual_budget = account_annual_credit_budget(
+                    account_state,
+                    today,
+                    required_credit_points=refreshed_required_credit_points,
+                )
+                refreshed_wallet_reserve_points = wallet_reserve_points_for_daily_decision(
+                    refreshed_decision_reason or fresh_reason,
+                    refreshed_tier if refreshed_tier is not None else selected_tier,
+                    refreshed_required_credit_points,
+                )
+                if not diagnostic_preflight_release_allowed(
+                    account_state,
+                    today,
+                    release_gate_open,
+                    required_credit_points=refreshed_required_credit_points,
+                ):
+                    print(
+                        f"[{account_display_name(account_id)}] Same-run claim held: "
+                        "global release gate is closed."
+                    )
+                    fresh_reason = None
+                else:
+                    print(
+                        f"[{account_display_name(account_id)}] Fresh Xiaomi diagnostic "
+                        f"authorizes same-run action: {fresh_reason}."
+                    )
+                    result = run_one_account(
+                        account_id, state, "claim", timeout_seconds,
+                        decision_reason=fresh_reason,
+                        track_probation=(mode == "claim"),
+                        annual_budget_allowed=bool(refreshed_annual_budget.get("allowed")),
+                        required_credit_points=refreshed_required_credit_points,
+                        wallet_reserve_points=refreshed_wallet_reserve_points,
+                    )
+                if waiting_for_pacing:
+                    pacing_wait_count = max(0, pacing_wait_count - 1)
+            elif scheduled_claim and fresh_diagnostic_streak_unavailable(result, today):
+                # A due slow-tier click is not safe without a fresh typed streak
+                # observation. Make the hold actionable so it cannot be
+                # mistaken for a successful diagnostic or a completed claim.
+                result["result"] = "LIVE_STREAK_STATUS_UNAVAILABLE_HOLD"
+                result["exit_code"] = 0
+                account_state["last_result"] = "LIVE_STREAK_STATUS_UNAVAILABLE_HOLD"
+                account_state["adaptive_replan_after"] = (
+                    today + timedelta(days=1)
+                ).isoformat()
+                print(
+                    f"[{account_display_name(account_id)}] Scheduled claim held: "
+                    "Xiaomi streak state was not verifiable; the manager will retry "
+                    "after a fresh next-day diagnostic."
+                )
+
         results.append(result)
 
-        launched = bool(storage)
-        if launched:
+        launched = bool(result.get("browser_launched"))
+        if storage:
             eligible_count += 1
+        if launched:
             remaining_due = False
             for next_id in ACCOUNT_IDS[index + 1:]:
                 next_storage, _ = account_configuration(next_id)
                 if not next_storage:
+                    continue
+                next_state = state.get("accounts", {}).get(str(next_id), {})
+                next_probation_complete = account_claim_probation_progress(
+                    state, next_id, today
+                )["complete"]
+                next_needs_reauth = account_requires_manual_reauth(state, next_id)
+                next_is_degraded = next_state.get("session_health") == "degraded"
+                if should_skip_repeat_account_run(
+                    mode=mode,
+                    account_state=next_state,
+                    today=today,
+                    probation_complete=next_probation_complete,
+                    needs_reauth=next_needs_reauth,
+                    is_degraded=next_is_degraded,
+                ):
                     continue
                 remaining_due = True
                 break
@@ -2020,6 +3895,7 @@ def main() -> int:
     refresh_pacing_schedule(
         state, schedule, today, target_points, fallback_points_per_week
     )
+    adaptive_plans = prepare_all_adaptive_plans(state, today, target_points)
 
     reminder = monthly_setup_reminder(state, today)
     summary_message = format_manager_telegram_summary(
@@ -2035,6 +3911,12 @@ def main() -> int:
     if reminder:
         _, reminder_text = reminder
         summary_message += "\n\n" + reminder_text
+    if mode == "claim" and not release_gate_open:
+        summary_message += (
+            "\n\n⛔ ADAPTIVE CLAIMS HELD — read-only monitoring only. "
+            "Enable XIAOMI_ADAPTIVE_CLAIMS_RELEASED only after written Xiaomi policy "
+            "clarification and annual-credit/expiry ledger acceptance."
+        )
     print(summary_message)
 
     state["last_manager_run_ist"] = now_ist.isoformat()
@@ -2047,6 +3929,28 @@ def main() -> int:
         "pacing_wait_count": pacing_wait_count,
         "claim_result_count": successes,
         "error_count": failures,
+        "adaptive_claim_release_gate_open": release_gate_open,
+        "annual_credit_ledger": {
+            str(account_id): account_annual_credit_budget(
+                state.get("accounts", {}).get(str(account_id), {}), today
+            )
+            for account_id in ACCOUNT_IDS
+        },
+        "adaptive_pacing": {
+            str(account_id): {
+                "weekly_tier": (
+                    (segment := adaptive_planner.weekly_segment_for_date(
+                        adaptive_plans[account_id].get("calendar", {}), today
+                    ) or {}).get("tier")
+                ),
+                "today_claim_scheduled": adaptive_daily_claim_decision(
+                    state.get("accounts", {}).get(str(account_id), {}), today
+                )[0],
+                "window_feasible": adaptive_plans[account_id].get("window_feasible"),
+                "window_shortfall_points": adaptive_plans[account_id].get("window_shortfall_points", 0),
+            }
+            for account_id in ACCOUNT_IDS
+        },
     }
     try:
         save_state(state)

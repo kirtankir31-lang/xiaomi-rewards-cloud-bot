@@ -27,12 +27,147 @@ ACCOUNT_LABEL = os.getenv("ACCOUNT_LABEL", "Xiaomi Account").strip() or "Xiaomi 
 def automation_runtime_authorized() -> bool:
     """Deny all Xiaomi page access unless both explicit release flags are true.
 
-    The flags are operator controls, not proof of Xiaomi permission. They must
-    remain false until written clearance for this exact access method exists.
+    These flags are operator controls, not proof of Xiaomi permission. Keep them
+    false until written clearance for this exact access method exists.
     """
     enabled = os.getenv("XIAOMI_AUTOMATION_ENABLED", "false").strip().lower()
     terms_confirmed = os.getenv("XIAOMI_AUTOMATION_TERMS_CONFIRMED", "false").strip().lower()
     return enabled == "true" and terms_confirmed == "true"
+ALLOW_SIXTH_CONSECUTIVE_CLAIM = (
+    os.getenv("ALLOW_SIXTH_CONSECUTIVE_CLAIM", "false").strip().lower() == "true"
+)
+REQUIRE_LIVE_REWARDCENTER_STATUS_FOR_PACED_CLAIM = (
+    os.getenv("REQUIRE_LIVE_REWARDCENTER_STATUS_FOR_PACED_CLAIM", "false").strip().lower() == "true"
+)
+FORCE_SEVENTH_DAY_CLAIM = (
+    os.getenv("FORCE_SEVENTH_DAY_CLAIM", "false").strip().lower() == "true"
+)
+
+
+def adaptive_claims_release_authorized(
+    value: str | None = None, terms_confirmed: str | None = None
+) -> bool:
+    """Require both owner release and explicit Xiaomi automation-terms clearance."""
+    raw_release = (
+        os.getenv("XIAOMI_ADAPTIVE_CLAIMS_RELEASED", "false")
+        if value is None else value
+    )
+    raw_terms = (
+        os.getenv("XIAOMI_AUTOMATION_TERMS_CONFIRMED", "false")
+        if terms_confirmed is None else terms_confirmed
+    )
+    return (
+        str(raw_release).strip().lower() == "true"
+        and str(raw_terms).strip().lower() == "true"
+    )
+
+def adaptive_controller_enabled(value: str | None = None) -> bool:
+    """Only the adaptive manager opts into the new release and ledger gates."""
+    raw = os.getenv("XIAOMI_ADAPTIVE_CONTROLLER", "false") if value is None else value
+    return str(raw).strip().lower() == "true"
+
+
+MAX_MI_POINTS_WALLET_BALANCE = 5000
+
+
+def adaptive_wallet_capacity_claim_gate(
+    *,
+    controller_enabled: bool,
+    observed_balance,
+    wallet_reserve_points,
+    expected_credit_points=None,
+    max_wallet_balance: int = MAX_MI_POINTS_WALLET_BALANCE,
+) -> str:
+    """Report whether the expected reward may fit; never suppress an eligible check-in.
+
+    The wallet ceiling affects whether Xiaomi credits the points, not whether
+    the user may perform the available daily check-in. A full wallet can cause
+    the reward to lapse; the manager records a zero-delta completed check-in
+    separately and never invents a point credit.
+    """
+    if not controller_enabled:
+        return "LEGACY_CONTROLLER_NOT_GATED"
+
+    def parse_nonnegative(value):
+        if isinstance(value, bool) or value is None:
+            return None
+        try:
+            parsed = int(str(value).replace(",", "").strip())
+        except (TypeError, ValueError):
+            return None
+        return parsed if parsed >= 0 else None
+
+    if type(max_wallet_balance) is not int or max_wallet_balance <= 0:
+        return "WALLET_CAPACITY_UNAVAILABLE_HOLD"
+    balance = parse_nonnegative(observed_balance)
+    if balance is None:
+        return "WALLET_CAPACITY_UNAVAILABLE_HOLD"
+
+    expected = 110 if expected_credit_points is None else parse_nonnegative(expected_credit_points)
+    if expected not in {10, 110}:
+        return "WALLET_CAPACITY_UNAVAILABLE_HOLD"
+
+    reserve = parse_nonnegative(wallet_reserve_points)
+    # Missing/closed credit reservations are not a reason to miss the daily
+    # action. Fall back to the validated expected daily award for status only.
+    reserved = max(expected, reserve if reserve is not None else expected)
+    if balance > max_wallet_balance or balance + reserved > max_wallet_balance:
+        return "WALLET_CREDIT_MAY_LAPSE"
+    return "WALLET_CAPACITY_AVAILABLE"
+
+
+def adaptive_account_claim_gate(
+    *,
+    controller_enabled: bool,
+    global_release: bool,
+    annual_budget_allowed: bool,
+    observed_balance,
+    target_points: int = 5000,
+) -> str:
+    """Authorize the check-in action independently of point-credit headroom.
+
+    Annual ledgers and the 5,000-point wallet target remain accounting/planning
+    inputs. They do not turn an available daily check-in into a no-click state.
+    """
+    if not controller_enabled:
+        return "LEGACY_CONTROLLER_NOT_GATED"
+    if not global_release:
+        return "ADAPTIVE_CLAIMS_RELEASE_GATE_CLOSED"
+    return target_balance_claim_decision(observed_balance, target_points)
+
+
+def adaptive_expected_balance_gate(
+    *,
+    controller_enabled: bool,
+    expected_balance,
+    observed_balance,
+) -> str:
+    """Reject a click if the live wallet differs from the manager's ledger snapshot."""
+    if not controller_enabled:
+        return "LEGACY_CONTROLLER_NOT_GATED"
+    try:
+        expected = int(str(expected_balance).replace(",", "").strip())
+        observed = int(str(observed_balance).replace(",", "").strip())
+    except (TypeError, ValueError):
+        return "BALANCE_EXPECTATION_UNAVAILABLE_HOLD"
+    if expected < 0 or observed < 0:
+        return "BALANCE_EXPECTATION_UNAVAILABLE_HOLD"
+    if observed != expected:
+        return "BALANCE_SNAPSHOT_MISMATCH_REQUIRES_RECONCILIATION"
+    return "BALANCE_SNAPSHOT_MATCH"
+
+
+def target_balance_claim_decision(balance, target_points: int = 5000) -> str:
+    """Validate the live wallet observation without stopping check-ins at target."""
+    try:
+        points = int(str(balance).replace(",", "").strip())
+        target = int(target_points)
+    except (TypeError, ValueError):
+        return "BALANCE_UNAVAILABLE_HOLD"
+    if points < 0 or target <= 0:
+        return "BALANCE_UNAVAILABLE_HOLD"
+    return "CLAIM_ACTION_ALLOWED"
+
 
 # Forensically verified DOM selectors for Xiaomi India Points Center
 SIGNIN_WIDGET_SELECTOR = ".points-center__signin"
@@ -187,6 +322,17 @@ def should_send_telegram_notification(result=None, startup_failure=False):
 
     status = str(result or "UNKNOWN")
 
+    if status in {
+        "TARGET_BALANCE_HELD_NO_CLAIM",
+        "ADAPTIVE_CLAIMS_RELEASE_GATE_CLOSED",
+        "ANNUAL_CREDIT_LEDGER_CLOSED",
+        "SEVENTH_DAY_COMMITMENT_BUDGET_UNAVAILABLE_HOLD",
+        "WALLET_CAPACITY_INSUFFICIENT_HOLD",
+        "WALLET_CAPACITY_BUDGET_UNAVAILABLE_HOLD",
+        "WALLET_CAPACITY_UNAVAILABLE_HOLD",
+    }:
+        return False
+
     if status == "ALREADY_CLAIMED_NO_ACTION":
         return enabled("TELEGRAM_NOTIFY_ALREADY_CLAIMED")
 
@@ -199,6 +345,7 @@ def should_send_telegram_notification(result=None, startup_failure=False):
         "CLICK_NOT_VERIFIED",
         "CLAIM_STATE_UNCERTAIN",
         "UNVERIFIED_SELECTOR_REJECTED",
+        "LIVE_STREAK_STATUS_UNAVAILABLE_HOLD",
     }
 
     if status in failure_states:
@@ -236,6 +383,14 @@ def format_telegram_notification(
 
     if startup_failure or status in failure_states:
         heading = "\u26A0\uFE0F ACTION REQUIRED"
+    elif status in {
+        "WALLET_CAPACITY_INSUFFICIENT_HOLD",
+        "WALLET_CAPACITY_BUDGET_UNAVAILABLE_HOLD",
+        "WALLET_CAPACITY_UNAVAILABLE_HOLD",
+    }:
+        heading = "\U0001F512 WALLET CAPACITY RESERVED"
+    elif status == "TARGET_BALANCE_HELD_NO_CLAIM":
+        heading = "\u2705 READY BALANCE HELD"
     elif status == "ALREADY_CLAIMED_NO_ACTION":
         heading = "\u2705 ALREADY COLLECTED TODAY"
     elif status == "DAILY_CLAIM_VERIFIED_POINTS_INCREASED":
@@ -288,6 +443,12 @@ def format_telegram_notification(
                 "Xiaomi's page confirmed the check-in.",
                 "The points increase has not yet been independently confirmed.",
             ])
+        elif status in {
+            "WALLET_CAPACITY_INSUFFICIENT_HOLD",
+            "WALLET_CAPACITY_BUDGET_UNAVAILABLE_HOLD",
+            "WALLET_CAPACITY_UNAVAILABLE_HOLD",
+        }:
+            lines.append("No click was sent: the planned reward could exceed the 5,000-point wallet ceiling or its headroom could not be verified.")
         elif status in failure_states or heading == "\u26A0\uFE0F CHECK-IN NEEDS ATTENTION":
             readable_status = status.replace("_", " ").title()
             lines.extend([
@@ -376,6 +537,73 @@ def validate_rewardcenter_api_status(api_status):
         return None
 
     return {"has_signed_today": has_signed_today, "streak": streak}
+
+
+def expected_daily_fire_credit_from_validated_status(status):
+    """Return the known Daily Fire award from a fresh validated pre-click status."""
+    if not isinstance(status, dict):
+        return None
+    has_signed_today = status.get("has_signed_today")
+    streak = status.get("streak")
+    if type(has_signed_today) is not bool or type(streak) is not int:
+        return None
+    if has_signed_today or not 0 <= streak <= 7:
+        return None
+    return 110 if streak == 6 else 10
+
+
+def paced_claim_safety_decision(
+    api_status,
+    *,
+    allow_sixth_consecutive_claim: bool,
+    require_live_status: bool,
+    force_seventh_day_claim: bool = False,
+    seventh_day_commitment_budget_allowed: bool = True,
+) -> str:
+    """Guard a paced click against duplicate claims and accidental bonus streaks.
+
+    The validated Xiaomi API is authoritative. A streak of six requires a
+    seventh-day claim regardless of pace. A streak of five means that today's
+    click would create a six-day run; that is allowed only for an intentional
+    170-point full-streak segment. Unknown live streak state fails closed for
+    slow plans, while an intentional 170 plan may proceed.
+    """
+    status = validate_rewardcenter_api_status(api_status)
+    if status is None:
+        if (
+            allow_sixth_consecutive_claim
+            and not force_seventh_day_claim
+            and not seventh_day_commitment_budget_allowed
+        ):
+            return "SEVENTH_DAY_COMMITMENT_BUDGET_UNAVAILABLE_HOLD"
+        return (
+            "LIVE_STREAK_STATUS_UNAVAILABLE_HOLD"
+            if force_seventh_day_claim or (
+                require_live_status and not allow_sixth_consecutive_claim
+            )
+            else "ALLOW_UNKNOWN_STREAK_FOR_MAXIMUM_PLAN"
+        )
+    if status["has_signed_today"]:
+        return "XIAOMI_ALREADY_SIGNED_TODAY"
+    if force_seventh_day_claim:
+        # A persisted override can become stale between the previous run and
+        # this live check. Only click when Xiaomi still says six completed days.
+        return (
+            "PROTECT_SEVENTH_DAY_BONUS"
+            if status["streak"] == 6
+            else "STALE_SEVENTH_DAY_OVERRIDE_CANCELLED"
+        )
+    if status["streak"] == 6:
+        return "PROTECT_SEVENTH_DAY_BONUS"
+    if (
+        status["streak"] == 5
+        and allow_sixth_consecutive_claim
+        and not seventh_day_commitment_budget_allowed
+    ):
+        return "SEVENTH_DAY_COMMITMENT_BUDGET_UNAVAILABLE_HOLD"
+    if status["streak"] == 5 and not allow_sixth_consecutive_claim:
+        return "SIXTH_CONSECUTIVE_CLAIM_HELD_FOR_SLOW_PACE"
+    return "STREAK_SAFE_FOR_SCHEDULED_CLAIM"
 
 
 def install_rewardcenter_api_capture(page):
@@ -706,7 +934,10 @@ async def find_daily_control(page):
     )
 
 
-async def dispatch_claim_gate(page, claim_state, target_control, bot_mode=None, enable_claim=None, selector=None):
+async def dispatch_claim_gate(
+    page, claim_state, target_control, bot_mode=None, enable_claim=None,
+    selector=None, expected_live_balance=None,
+):
     """
     Enforces the fail-closed claim click gate.
     All 5 conditions must be strictly satisfied before any click:
@@ -901,6 +1132,26 @@ async def dispatch_claim_gate(page, claim_state, target_control, bot_mode=None, 
             )
             return ("DAILY_FIRE_CONTROL_NOT_CONFIRMED", gate_details, 0)
 
+        # For adaptive claims, re-read the wallet after every other pre-click
+        # check. If it changed since the manager's reconciled snapshot, stop.
+        if expected_live_balance is not None:
+            latest_balance = await get_points_balance(page)
+            try:
+                expected_number = int(str(expected_live_balance).replace(",", "").strip())
+                latest_number = int(str(latest_balance).replace(",", "").strip())
+            except (TypeError, ValueError):
+                gate_details.append(
+                    "Final pre-click balance recheck failed: expected or live balance was unavailable; refusing to click."
+                )
+                return ("BALANCE_SNAPSHOT_CHANGED_BEFORE_CLICK_HOLD", gate_details, 0)
+            page._adaptive_last_balance_check = latest_number
+            if latest_number != expected_number:
+                gate_details.append(
+                    f"Final pre-click balance recheck failed: wallet changed from "
+                    f"{expected_number} to {latest_number}; refusing to click and requiring ledger reconciliation."
+                )
+                return ("BALANCE_SNAPSHOT_CHANGED_BEFORE_CLICK_HOLD", gate_details, 0)
+
         # Dispatch exactly one ordinary Playwright click. Do not use force=True.
         await fresh_target.click(timeout=10000)
         return ("CLICK_DISPATCHED", gate_details, 1)
@@ -959,7 +1210,7 @@ async def main(exit_on_finish=True):
         message = (
             "AUTOMATION_PAUSED_TERMS_CLEARANCE_REQUIRED: refusing all Xiaomi browser access. "
             "Both XIAOMI_AUTOMATION_ENABLED and XIAOMI_AUTOMATION_TERMS_CONFIRMED "
-            "must be explicitly true after written Xiaomi clearance and a reviewed release."
+            "must be explicitly true only after written Xiaomi clearance and a reviewed release."
         )
         print(message)
         try:
@@ -978,6 +1229,13 @@ async def main(exit_on_finish=True):
     details = []
     before_points = None
     after_points = None
+    xiaomi_has_signed_today = None
+    xiaomi_streak_days = None
+    xiaomi_streak_source = "unavailable"
+    xiaomi_streak_observed_at = None
+    paced_claim_safety_result = "NOT_APPLICABLE"
+    balance_snapshot_gate = "NOT_APPLICABLE"
+    expected_daily_fire_credit_points = None
     page_location = TARGET_URL
     candidate_elements = []
     claim_state = "UNKNOWN"
@@ -1032,6 +1290,19 @@ async def main(exit_on_finish=True):
             f"{'yes (' + before_points + ')' if before_points is not None else 'not detected'}"
         )
 
+        # Capture only the genuine Xiaomi response initiated by the Points Center page.
+        # A DOM counter alone is not promoted into a typed API observation.
+        live_rewardcenter = validate_rewardcenter_api_status(
+            await fetch_rewardcenter_api_status(page)
+        )
+        if live_rewardcenter is not None:
+            xiaomi_has_signed_today = live_rewardcenter["has_signed_today"]
+            xiaomi_streak_days = live_rewardcenter["streak"]
+            xiaomi_streak_source = "rewardcenter_api"
+            xiaomi_streak_observed_at = datetime.now(
+                timezone(timedelta(hours=5, minutes=30))
+            ).isoformat(timespec="seconds")
+
         # 3.2 Collect client environment and mobile emulation diagnostics
         client_ua = await page.evaluate("() => navigator.userAgent")
         client_viewport = await page.evaluate(
@@ -1085,17 +1356,134 @@ async def main(exit_on_finish=True):
             control = target_control
             details.append(state_reason)
 
-            gate_result, gate_details, clicks = await dispatch_claim_gate(
-                page=page,
-                claim_state=claim_state,
-                target_control=target_control,
-                bot_mode=BOT_MODE,
-                enable_claim=ENABLE_DAILY_CLAIM,
-                selector=CLAIM_BUTTON_SELECTOR,
-            )
+            safety_decision = "STREAK_GUARD_NOT_APPLICABLE"
+            if BOT_MODE == "claim" and ENABLE_DAILY_CLAIM:
+                if adaptive_controller_enabled():
+                    # Capture the expected reward from fresh Xiaomi status before any click.
+                    expected_daily_fire_credit_points = (
+                        expected_daily_fire_credit_from_validated_status(live_rewardcenter)
+                    )
+                    balance_snapshot_gate = adaptive_expected_balance_gate(
+                        controller_enabled=True,
+                        expected_balance=os.getenv(
+                            "XIAOMI_ACCOUNT_EXPECTED_BALANCE_POINTS"
+                        ),
+                        observed_balance=before_points,
+                    )
+                    if balance_snapshot_gate != "BALANCE_SNAPSHOT_MATCH":
+                        safety_decision = balance_snapshot_gate
+                    else:
+                        target_gate = adaptive_account_claim_gate(
+                            controller_enabled=True,
+                            global_release=adaptive_claims_release_authorized(),
+                            annual_budget_allowed=(
+                                os.getenv("XIAOMI_ACCOUNT_ANNUAL_BUDGET_ALLOWED", "false")
+                                .strip().lower() == "true"
+                            ),
+                            observed_balance=before_points,
+                            target_points=int(os.getenv("TARGET_POINTS", "5000")),
+                        )
+                        if target_gate != "CLAIM_ACTION_ALLOWED":
+                            safety_decision = target_gate
+                        else:
+                            pace_decision = paced_claim_safety_decision(
+                                live_rewardcenter,
+                                allow_sixth_consecutive_claim=ALLOW_SIXTH_CONSECUTIVE_CLAIM,
+                                require_live_status=REQUIRE_LIVE_REWARDCENTER_STATUS_FOR_PACED_CLAIM,
+                                force_seventh_day_claim=FORCE_SEVENTH_DAY_CLAIM,
+                                seventh_day_commitment_budget_allowed=(
+                                    os.getenv(
+                                        "XIAOMI_ACCOUNT_SEVENTH_DAY_COMMITMENT_BUDGET_ALLOWED",
+                                        "false",
+                                    ).strip().lower() == "true"
+                                ),
+                            )
+                            if pace_decision not in {
+                                "STREAK_SAFE_FOR_SCHEDULED_CLAIM",
+                                "ALLOW_UNKNOWN_STREAK_FOR_MAXIMUM_PLAN",
+                                "PROTECT_SEVENTH_DAY_BONUS",
+                            }:
+                                safety_decision = pace_decision
+                            else:
+                                wallet_capacity_gate = adaptive_wallet_capacity_claim_gate(
+                                    controller_enabled=True,
+                                    observed_balance=before_points,
+                                    wallet_reserve_points=os.getenv(
+                                        "XIAOMI_ACCOUNT_WALLET_RESERVE_POINTS"
+                                    ),
+                                    expected_credit_points=expected_daily_fire_credit_points,
+                                    max_wallet_balance=MAX_MI_POINTS_WALLET_BALANCE,
+                                )
+                                if wallet_capacity_gate in {
+                                    "WALLET_CAPACITY_AVAILABLE",
+                                    "WALLET_CREDIT_MAY_LAPSE",
+                                }:
+                                    safety_decision = pace_decision
+                                    if wallet_capacity_gate == "WALLET_CREDIT_MAY_LAPSE":
+                                        details.append(
+                                            "Daily check-in remains allowed; the expected points may not be credited "
+                                            "because wallet headroom is insufficient."
+                                        )
+                                else:
+                                    safety_decision = wallet_capacity_gate
+                else:
+                    # Compatibility for workflows that have not opted into the
+                    # adaptive manager: keep their pre-existing claim behavior.
+                    safety_decision = "STREAK_GUARD_NOT_APPLICABLE"
+                paced_claim_safety_result = safety_decision
+                details.append(f"Paced-claim safety decision: {safety_decision}")
+
+            if safety_decision == "XIAOMI_ALREADY_SIGNED_TODAY":
+                gate_result, gate_details, clicks = (
+                    "ALREADY_CLAIMED_NO_ACTION",
+                    ["Xiaomi reward-center API already records today's check-in; no click was sent."],
+                    0,
+                )
+            elif safety_decision in {
+                "SIXTH_CONSECUTIVE_CLAIM_HELD_FOR_SLOW_PACE",
+                "LIVE_STREAK_STATUS_UNAVAILABLE_HOLD",
+                "STALE_SEVENTH_DAY_OVERRIDE_CANCELLED",
+                "ADAPTIVE_CLAIMS_RELEASE_GATE_CLOSED",
+                "ANNUAL_CREDIT_LEDGER_CLOSED",
+                "SEVENTH_DAY_COMMITMENT_BUDGET_UNAVAILABLE_HOLD",
+                "BALANCE_SNAPSHOT_MISMATCH_REQUIRES_RECONCILIATION",
+                "BALANCE_EXPECTATION_UNAVAILABLE_HOLD",
+                "BALANCE_SNAPSHOT_CHANGED_BEFORE_CLICK_HOLD",
+                "TARGET_BALANCE_HELD_NO_CLAIM",
+                "BALANCE_UNAVAILABLE_HOLD",
+                "WALLET_CAPACITY_INSUFFICIENT_HOLD",
+                "WALLET_CAPACITY_BUDGET_UNAVAILABLE_HOLD",
+                "WALLET_CAPACITY_UNAVAILABLE_HOLD",
+            }:
+                gate_result, gate_details, clicks = (
+                    safety_decision,
+                    ["No click sent: a slow-pace claim requires verified live streak state and must not create an unplanned seventh-day commitment."],
+                    0,
+                )
+            else:
+                gate_result, gate_details, clicks = await dispatch_claim_gate(
+                    page=page,
+                    claim_state=claim_state,
+                    target_control=target_control,
+                    bot_mode=BOT_MODE,
+                    enable_claim=ENABLE_DAILY_CLAIM,
+                    selector=CLAIM_BUTTON_SELECTOR,
+                    expected_live_balance=(
+                        before_points if adaptive_controller_enabled() else None
+                    ),
+                )
+                if gate_result == "BALANCE_SNAPSHOT_CHANGED_BEFORE_CLICK_HOLD":
+                    balance_snapshot_gate = gate_result
+                    final_observed_balance = getattr(
+                        page, "_adaptive_last_balance_check", None
+                    )
+                    if type(final_observed_balance) is int:
+                        after_points = str(final_observed_balance)
             details.extend(gate_details)
 
             if gate_result == "CLICK_DISPATCHED":
+                # The expected award was captured from fresh pre-click streak status above.
+                # The wallet delta is a cross-check, not proof of gross credit.
                 await page.wait_for_timeout(5000)
                 after_points = await get_points_balance(page)
                 updated_text = await page.locator("body").inner_text(timeout=15000)
@@ -1114,6 +1502,19 @@ async def main(exit_on_finish=True):
                 else:
                     result = "CLICK_NOT_VERIFIED"
                     details.append("Click was sent, but no confirmed points increase or completion state was detected.")
+
+                # Re-read Xiaomi's own status after the click. This is an observation
+                # only; if the response is absent or invalid, retain the prior value.
+                post_rewardcenter = validate_rewardcenter_api_status(
+                    await fetch_rewardcenter_api_status(page, refresh=True)
+                )
+                if post_rewardcenter is not None:
+                    xiaomi_has_signed_today = post_rewardcenter["has_signed_today"]
+                    xiaomi_streak_days = post_rewardcenter["streak"]
+                    xiaomi_streak_source = "rewardcenter_api"
+                    xiaomi_streak_observed_at = datetime.now(
+                        timezone(timedelta(hours=5, minutes=30))
+                    ).isoformat(timespec="seconds")
             else:
                 result = gate_result
 
@@ -1158,6 +1559,14 @@ async def main(exit_on_finish=True):
             f"daily_fire_state={claim_state}",
             f"before_points={before_points}",
             f"after_points={after_points}",
+            f"xiaomi_has_signed_today={str(xiaomi_has_signed_today).lower() if xiaomi_has_signed_today is not None else 'unknown'}",
+            f"xiaomi_streak_days={xiaomi_streak_days if xiaomi_streak_days is not None else 'unknown'}",
+            f"xiaomi_streak_source={xiaomi_streak_source}",
+            f"xiaomi_streak_observed_at={xiaomi_streak_observed_at or 'unknown'}",
+            f"paced_claim_safety_decision={paced_claim_safety_result}",
+            f"balance_snapshot_gate={balance_snapshot_gate}",
+            f"expected_balance_points={os.getenv('XIAOMI_ACCOUNT_EXPECTED_BALANCE_POINTS') or 'unknown'}",
+            f"expected_daily_fire_credit_points={expected_daily_fire_credit_points if expected_daily_fire_credit_points is not None else 'unknown'}",
             "streak_bonus=handled_by_xiaomi_site_no_extra_bot_action",
             *details,
         ]

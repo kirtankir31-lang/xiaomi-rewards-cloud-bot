@@ -1,0 +1,250 @@
+# Xiaomi Nine-Account Adaptive Pacing Model
+
+**Status:** development PR; not deployed to `main`. The controller is deterministic and test-backed, but it is not a guarantee of Xiaomi credits or GitHub schedule execution.
+
+## 1. Product objective
+
+Maintain at least one eligible account with a verified balance of 5,000 Mi Points during days 1–14 of each monthly slot. The monthly calendar aims for the 7th day so there is recovery time through the 14th. The nine active slots rotate through KIRTAN (A2), PANAK (A1), MAYUR (A3), DEV (A4), MAHENDRA (A5), HIRAL (A6), VIMAL (A7), VIKAS (A8), and DHAVAL (A9).
+
+The calendar distinguishes three different outcomes:
+
+1. **A balance is ready:** Xiaomi has freshly shown at least 5,000 points.
+2. **A future slot is forecast feasible:** the discrete planner can mathematically reach 5,000 by the deadline under its reward assumptions.
+3. **A fresh earning/redemption cycle is feasible under Xiaomi's rules:** this needs policy-cap, account-eligibility, expiry, and reward-credit evidence. A green mathematical forecast alone does not prove this.
+
+A balance carried forward can satisfy readiness in later months without earning another 5,000 points. It is not a fresh monthly accumulation or a new redemption cycle.
+
+## 2. The only supported weekly outcomes
+
+The planner accepts exactly:
+
+| Planned points per seven-day segment | Daily claim pattern | Meaning |
+|---:|---:|---|
+| 10 | 1 claim | One ordinary daily reward |
+| 20 | 2 claims | Two ordinary daily rewards |
+| 30 | 3 claims | Three ordinary daily rewards |
+| 40 | 4 claims | Four ordinary daily rewards |
+| 50 | 5 claims | Five ordinary daily rewards |
+| 60 | 6 claims | Six ordinary daily rewards; no seventh-day bonus |
+| 170 | 7 consecutive claims | 7 × 10 daily points + 100 seventh-day bonus |
+
+The set is enforced by `validate_weekly_tier`. An interpolated rate such as 55, 90, 100, or 157 is invalid. A mathematical break-even value may be fractional, but the calendar must choose an allowed discrete outcome and may round the required total upward.
+
+## 3. Daily pattern, not just weekly arithmetic
+
+A seven-day segment is anchored to the plan's start date, not an ISO calendar week. The default slow-tier patterns spread claims and leave breaks:
+
+| Tier | Zero-based claim offsets in a full seven-day segment |
+|---:|---|
+| 10 | 6 |
+| 20 | 2, 6 |
+| 30 | 1, 3, 6 |
+| 40 | 0, 2, 4, 6 |
+| 50 | 0, 1, 3, 4, 6 |
+| 60 | 0, 1, 2, 4, 5, 6 |
+| 170 | 0, 1, 2, 3, 4, 5, 6 |
+
+This is important because a nominal 60-point plan must not accidentally become six consecutive claims followed by an unplanned seventh-day bonus. Full segments end with a scheduled claim, so partial final segments are deliberately more conservative:
+
+- A 1- or 2-day tail may use all available days; the previous full segment's final run plus at most two claims remains below six.
+- A 3-day tail allows at most two claims.
+- A 4-day tail allows at most three claims.
+- A 5-day tail allows at most four claims.
+- A 6-day tail allows at most five claims, using offsets `(0, 1, 3, 4, 5)` for that five-claim pattern so it starts with only two consecutive claims.
+- A 170-point outcome is permitted only when seven consecutive claim days fit inside a full seven-day segment.
+
+The partial-period caps account for the previous full segment's possible three-claim trailing run, not just its final single check-in. The date-pattern helper independently rejects any tier that is unsafe for a given partial-period length, so callers cannot bypass the allocator and build an unsafe tail. Every complete seven-day segment still includes at least one planned claim, so an account is not parked for multiple weeks.
+
+## 4. Allocation algorithm and just-in-time objective
+
+`allocate_weekly_tiers` uses dynamic programming over the number of available seven-day/partial periods. It considers only the outcomes physically reachable in each period.
+
+The optimization order is:
+
+1. Meet or exceed the points gap by the target date, if possible.
+2. Minimize total planned points above the gap.
+3. Among equal totals, put lower tiers earlier and higher tiers later, subject to streak-safe transitions.
+
+**Cross-week streak constraint:** two 60-point segments may not be adjacent. The full-week 60 pattern ends with three claims and begins the next 60 pattern with three claims; placing those segments together would create six consecutive daily claims across the segment boundary. Xiaomi would then require a seventh-day claim and convert the supposed slow pair into an unexpected bonus event. The allocator tracks the previous tier as part of its dynamic-programming state and prohibits adjacent 60s. A 60 may be followed by another slow tier or a planned 170 tier; in the latter case, any day-seven bonus that occurs early in the 170 segment is still part of that planned 170 outcome.
+
+This delays unnecessary acceleration and premature readiness, while preserving the deadline under the reward model. If no allocation can reach the target, the calendar returns `feasible=false` and reports the maximum reachable total and shortfall; it must not describe an impossible deadline as safe.
+
+### Exact nine-month refill examples
+
+For a new 5,000-point accumulation starting from zero, exact calendar-month anniversaries can create 273-, 274-, or 275-day intervals. The current allocator produces these exact discrete compositions:
+
+| Available days | 10-point segments | 20 | 30 | 40 | 50 | 60 | 170 | Total |
+|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 273 | 8 | 0 | 0 | 1 | 0 | 2 | 28 | 5,000 |
+| 274 | 9 | 0 | 1 | 0 | 0 | 2 | 28 | 5,000 |
+| 275 | 8 | 2 | 0 | 0 | 0 | 2 | 28 | 5,000 |
+
+For example, the 273-day case is:
+
+`8×10 + 1×40 + 2×60 + 28×170 = 5,000`.
+
+This is a critical practical result: a nine-month refill from zero needs 28 maximum-speed seven-day segments out of 39–40 periods under the stated reward model. The other 11–12 segments are slower. The optimizer places them first, then uses maximum speed later. It is not mathematically possible to refill 5,000 from zero every nine months while keeping most weeks at 10–60.
+
+The exact day count is calculated using calendar-month anniversaries, not a fixed 274-day estimate. Tests cover common and leap years and the repeating nine-account monthly rotation through 2036.
+
+## 5. Live streak guard and claim idempotency
+
+The Points Center's genuine reward-center response is the source of typed streak state. A response is accepted only when its HTTP status, Xiaomi error code, `userSign`, boolean `hasSignedToday`, and integer `signContinuousDay` pass validation.
+
+Daily decision rules:
+
+- If Xiaomi already reports `hasSignedToday=true`, do not click again.
+- If a fresh status reports six completed consecutive days and `hasSignedToday=false`, claim the seventh day even if the slow calendar wanted a pause. This protects the 100-point bonus.
+- If a slow plan's scheduled claim would create a six-day streak (live streak is five), pause instead of accidentally committing to an unplanned seventh-day bonus.
+- A planned 170 segment may continue a streak of five because day six is part of the intended maximum-speed sequence; the manager persists a commitment to claim day seven.
+- If a diagnostic finds a due claim, the manager re-evaluates the fresh Xiaomi status and can execute the scheduled claim in the same workflow run instead of waiting for another scheduled retry.
+- A persisted seventh-day override is revalidated against a fresh live Xiaomi response before the click. A stale override is cancelled.
+- For slow tiers, unavailable or malformed live streak status fails closed: do not guess from stale state and do not send an unverified click.
+
+The browser still uses the existing strict three-state DOM gate and unique selector checks. The streak guard does not replace login, availability, or selector validation. No hidden API is synthesized; the manager listens to the reward-center request made by Xiaomi's own page.
+
+## 6. Session probation is not an earning sprint
+
+New or replaced sessions receive a read-only cloud diagnostic before an automated click. The session verification period requires at least seven elapsed days and seven successful observations, including at least one bot-confirmed claim. Read-only typed Xiaomi diagnostics count as observations, not claims or points. Unscheduled probation days use read-only checks; the discrete claim calendar determines when a reward click is due. This prevents the setup test itself from forcing seven consecutive claims and 170 points.
+
+A manual claim during setup is recorded as already completed for that date. The bot does not click twice.
+
+## 7. Live balance, spending, and recovery
+
+The manager stores verified balances, date-stamped balance history, verified Xiaomi streak observations, and the per-account adaptive calendar. Once the observed balance reaches the 5,000-point target, reward claims are held and the account remains in read-only monitoring until a later balance observation shows it below target. A balance decrease starts a new balance-history earning epoch and raises a notification; the balance difference alone does not identify whether the cause was redemption, expiry, or another Xiaomi adjustment.
+
+### Balance-sensitive next-turn timing
+
+The next allocation is not a blind nine-month wait after every use. When Xiaomi's observed balance falls below 5,000 after an account has reached the ready threshold, the manager records the remaining gap and assigns a proportional recovery date. It uses the ready-cycle opening date as the anchor and the real calendar interval to that account's nine-month anniversary.
+
+\[
+\text{recovery days}
+=
+\left\lceil
+\frac{5{,}000-\text{observed balance}}{5{,}000}
+\times
+\text{full nine-month cycle days}
+\right\rceil
+\]
+
+For a ready cycle opened on **7 August 2027**, the exact nine-month anniversary is **7 May 2028** (274 days later). These example balances produce:
+
+| Balance after the decrease | Points still needed | Proportional recovery date | First 1–14 monthly window |
+|---:|---:|---|---|
+| 0 | 5,000 | 7 May 2028 | May 2028 |
+| 3,200 | 1,800 | 14 November 2027 | November 2027 |
+| 3,800 | 1,200 | 12 October 2027 | October 2027 |
+| 2,500 | 2,500 | 22 December 2027 | January 2028 |
+| 2,200 | 2,800 | 8 January 2028 | January 2028 |
+
+This is the core human-logic adjustment: after a full 5,000-point use, the account receives the full refill runway; after a smaller use, it returns sooner in proportion to the balance gap. The planner still works only with the permitted weekly outcomes **10, 20, 30, 40, 50, 60, and 170**, explicit streak-safe dates, and the 1st–14th readiness window. It does not invent an intermediate earning rate.
+
+Future account ranking uses the calculated recovery date for *all* accounts, not only accounts able to cover the immediately following month. A displaced account stays in the queue and is ranked again from its latest observed balance. The already-active monthly slot is not casually moved mid-window. Additional decreases below 5,000 recalculate the same recovery cycle from its first observed decrease anchor; reaching 5,000 again closes the recovery countdown and opens a new ready cycle.
+
+A balance decrease is not proof of redemption: the code labels it as an observed decrease and does not infer whether it came from spending, expiry, or another Xiaomi adjustment. If the observed balance remains at or above 5,000, the account remains ready and no refill countdown is started. The proportional date is a planning target, not a promise of Xiaomi credits. The discrete calendar still checks whether the required points are physically reachable under its reward assumptions and sends a feasibility warning when they are not.
+
+
+Expected ordinary +10-point claims do not re-anchor the calendar every day. The manager preserves the original seven-day segment boundaries so a planned 20-, 30-, 40-, 50-, or 60-point week cannot silently accelerate because each successful claim moved the next planning start date forward. Replanning is triggered by a forced seventh-day bonus, an unexpected or unverified points delta, a balance decrease, reaching the 5,000-point target, a streak-safety hold, or the natural end of a segment. A day-six claim commitment is preserved through the next day's seventh-day claim; after that bonus, the plan is rebuilt from the following day.
+
+After a balance decrease, a forced seventh-day bonus, a missed schedule, or a changed deadline, the calendar must be rebuilt from the latest known balance and live streak. The manager checks all nine accounts and can select a verified replacement when the current monthly account is not eligible or cannot meet the slot. If no replacement is eligible, the manager raises a fleet alert.
+
+A forecast is only as reliable as its input: stale balances, missed daily runs, session expiry, reward-rule changes, and unobserved redemptions can make a previously feasible slot infeasible. GitHub Actions schedules can also be delayed or dropped. The workflow has retries and state persistence, but no unattended system can promise a Xiaomi credit will be granted.
+
+## Annual accumulation and point-expiry ledger
+
+The manager uses `mi_points_ledger.py` as a conservative per-account accounting guard:
+
+- A Daily Fire credit is recorded once per local date only when Xiaomi's fresh pre-click streak status predicts exactly 10 ordinary points or 110 seventh-day points and the observed wallet delta matches that amount. A missing streak reading or any mismatched delta is not guessed; it closes the annual-credit budget until reconciliation.
+- Duplicate or conflicting observations are not silently added.
+- Each annual baseline stores the exact Daily Fire event IDs already included through its reconciliation date. A verified check-in recorded later on that same calendar date is counted once; a check-in already included in the baseline is not counted again. Missing or malformed event snapshots fail closed and require owner reconciliation.
+- Positive balance movement outside a verified automated claim window is treated as an unattributed credit and blocks the annual-cap budget until an owner reconciles it.
+- Negative balance movement is not automatically called a redemption. It marks point lots unreconciled because the manager cannot distinguish redemption, expiry, or another Xiaomi adjustment. Before an adaptive click, the child compares the live wallet with the manager's same-day reconciled snapshot and repeats the balance read immediately before interaction; any mismatch aborts the click, stores the latest observed value and raises a reconciliation alert.
+- The per-calendar-year baseline must be explicitly reconciled from the account's own credit records. The ledger also requires an owner-confirmed point-lot reconciliation before claims can be released. The forecast evaluates each monthly slot against that slot's own calendar year; an unverified future-year baseline is shown as a policy hold, not confused with current-year earning capacity. For expiry safety, it projects reconciled lots at both the first and fourteenth day of the window; if the wallet is below target on day one, the conservative refill calculation uses the day-fourteen balance. This may produce a false negative when points could be used earlier, but avoids promising a balance that expires before the window ends.
+- The manager reserves the full remaining credit requirement for an active 170-point segment: each remaining daily +10 claim plus the +100 seventh-day bonus. For example, when only day six and day seven remain, it requires 120 points of annual headroom before clicking day six (10 today + 110 tomorrow). After day six is credited, the remaining 110-point headroom is still available for day seven. If live streak status is unavailable during a 170-point plan, the child claim process fails closed unless the manager has reserved the full remaining segment budget. A forced day-seven claim uses a 110-point reserve; ordinary slower-plan claims also retain a conservative 110-point upper bound because a fresh live streak may reveal that a seventh-day bonus is due. A 170-point segment that crosses 31 December is held until both calendar-year ledgers can be verified.
+- Before every adaptive click, the child also enforces the 5,000-point wallet ceiling using the live wallet balance. It requires `balance + max(wallet_reserve_points, expected_live_daily_fire_award) <= 5,000`. The wallet reserve is separate from annual-credit headroom: ordinary scheduled claims reserve +10, a fresh seventh-day award reserves +110, and a 170-point segment reserves all remaining credits including its bonus. Missing reserve or balance data fails closed; an unavailable live streak reserves 110 points. Thus a 4,891-point wallet cannot start a 110-point reserve, while 4,890 + 110 is allowed exactly. For an active 170-point segment, the full remaining segment reserve is used, not just today's ordinary +10 award. This protects against earning points that Xiaomi would lapse above the wallet cap.
+
+The expiry date stored for a new verified claim uses the end of the month one year after credit, matching the FAQ's 5 March 2025 → 31 March 2026 example. It remains labelled as an estimate because the actual expiry shown in the Xiaomi account is authoritative. During owner reconciliation, an exact expiry date from Xiaomi can be supplied for each remaining lot. The bot does not invent historical credit lots or infer redemption order. Expired lots, mismatched lot sums, unknown positive movements, or negative balance movements close the account's claim budget until the owner reconciles the remaining balance and lots.
+
+**Fail-closed behavior:** missing annual baseline, unexplained positive credit, or unreconciled point lots means that account stays in read-only monitoring even when the global release variable is true. A manual reconciliation must be based on Xiaomi's account records, not the bot's balance history alone.
+
+### Owner reconciliation utility
+
+The state file is not reconciled by changing a boolean. Use the helper only after Xiaomi's credit/expiry records have been reviewed for that account:
+
+```powershell
+$AccountId = [int](Read-Host "Account ID (1-9)")
+$Year = [int](Read-Host "Calendar year being reconciled")
+$ReconciledThrough = Read-Host "Completed previous day (YYYY-MM-DD)"
+$CreditedPoints = [int](Read-Host "Total points credited in that calendar year through the date")
+$CurrentBalance = [int](Read-Host "Fresh Xiaomi wallet balance, matching saved manager state")
+$PointLotsPath = Read-Host "Path to the local point-lots JSON file"
+$Source = Read-Host "Xiaomi records reviewed (brief description)"
+$ReconcileArgs = @(
+    ".\scripts\reconcile_mi_points_ledger.py",
+    "--account-id", "$AccountId",
+    "--year", "$Year",
+    "--credited-points-through-date", "$CreditedPoints",
+    "--reconciled-through", "$ReconciledThrough",
+    "--current-balance", "$CurrentBalance",
+    "--point-lots-json", "$PointLotsPath",
+    "--source", "$Source",
+    "--confirm-point-lots-reconciled"
+)
+# First run is a dry run; it validates the values but does not modify manager state.
+python @ReconcileArgs
+if ($LASTEXITCODE -ne 0) { throw "Dry-run validation failed; manager state was not changed." }
+$ApplyNow = Read-Host "Type APPLY only after checking the dry-run output"
+if ($ApplyNow -ceq "APPLY") {
+    python @ReconcileArgs --apply
+    if ($LASTEXITCODE -ne 0) { throw "Apply failed; inspect the backup and error before retrying." }
+} else {
+    Write-Host "No state changes made."
+}
+```
+
+The following point-lots JSON is **illustrative only**. Replace the dates, exact expiry dates, and amounts with the current account's actual Xiaomi records; the remaining amounts must sum exactly to that account's fresh wallet balance. The exact `expires_on` is optional; when supplied it is treated as the date shown by Xiaomi, otherwise the FAQ-based month-end estimate is used:
+
+```json
+[
+  {"credited_on": "2026-06-01", "expires_on": "2027-06-30", "remaining_points": 300},
+  {"credited_on": "2026-11-29", "remaining_points": 120}
+]
+```
+
+The lot amounts must sum exactly to the fresh wallet balance and the `--current-balance` value must match the manager's saved observation. There are deliberately two dates: the annual-credit baseline is cut off at a completed previous day (not today), while the point-lot inventory is reconciled against the fresh wallet observation today. A current-day remaining lot is accepted only when it is covered by a verified Daily Fire event already recorded in the manager ledger; unknown current-day purchase/manual credits or unattributed positive balance movements are rejected until they can be included in a completed-day baseline. This prevents a same-day credit from being hidden outside the annual cap. `--credited-points-through-date` is the total points credited in the selected calendar year through the annual reconciliation date, including points subsequently spent or expired; it is **not** the wallet balance. Do not guess these values. If Xiaomi does not provide the necessary records, leave the ledger unreconciled and keep claims disabled. Keep the local point-lots JSON out of Git; it is a reconciliation input, not a repository artifact. The reconciliation command also requires the manager's saved wallet observation timestamp to resolve to the current `Asia/Kolkata` date; run a fresh read-only diagnostic first when it is stale. The CLI is **dry-run by default** and does not change state unless `--apply` is supplied after reviewing the validation output. An applied reconciliation writes a timestamped pre-reconciliation backup beside the state file; those backups and temporary files are ignored by Git.
+
+## 8. Xiaomi India published caps and policy blocker
+
+The official Xiaomi India Rewards Club terms currently state that:
+
+- Mi Points have a one-year validity period.
+- A participant may accumulate a maximum of 5,000 Mi Points during a calendar year.
+- The balance in an account cannot exceed 5,000 Mi Points; subsequent receivable points above the limit lapse.
+
+Official reference: https://www.mi.com/in/support/terms/mi-points/ (checked 6 December 2026). The Xiaomi India FAQ also describes a 5,000-point earning limit: https://www.mi.com/in/support/guidance/xiaomi-rewards-faqs/.
+
+The public India wording does not clearly state whether Daily Fire check-ins or their streak bonuses are exempt from the annual accumulation cap. Until Xiaomi confirms this in writing, the conservative engineering assumption is that all Mi Points credited through the program count toward the published cap. The policy alert in the manager is an arithmetic warning, not a legal determination or a claim that all nine accounts may be combined. Each account must be independently eligible and used by its legitimate account holder; this project must not be used to evade account or program limits.
+
+If the goal means **twelve fresh 5,000-point accumulations/redemptions in one year**, the requirement is 60,000 points. Even the theoretical ceiling for nine separately eligible accounts, each with a 5,000-point annual allowance, would be 45,000 points. That is a 15,000-point (three full-cycle) shortfall before considering whether the account holders or Daily Fire credits are eligible. This arithmetic is not a permission to pool accounts.
+
+If the goal only means **one balance of at least 5,000 remains available during every monthly window**, the same unredeemed balance can carry forward and the 60,000-point fresh-earning calculation does not apply. However, points expire and the manager must preserve per-lot expiry dates. The new ledger records verified automated Daily Fire deltas and requires owner reconciliation for historical credits, purchases, manual rewards, redemptions, expiries, and other adjustments. Carry-forward readiness must still be confirmed from live Xiaomi balances, not assumed from old history.
+
+A nine-month refill of 5,000 points from zero annualizes to approximately 6,667 points per account per year. That average is not compatible with a 5,000 annual accumulation allowance over a long steady-state horizon if the full 5,000 must be freshly earned every nine months. In addition, a yearly cap is calendar-year based, so a proper per-account forecast must track credited points by calendar year; a simple average-rate forecast is not sufficient.
+
+**Deployment blocker and fail-closed guard:** the annual credit/expiry ledger is implemented and tested, but historical per-account baselines and remaining lots must be reconciled against Xiaomi records, and Daily Fire's treatment under the annual cap remains unconfirmed in writing. In addition, Xiaomi India's current [User Agreement](https://www.mi.com/in/about/agreement/) says users must not scrape/extract Site data or access Site content through means other than Xiaomi's provided interface (clauses 117–120). This bot uses Playwright page inspection and a Reward Center endpoint, so its compatibility with those restrictions is not established; the account-ownership clauses also mean an account may only be used by its registered holder. Obtain written Xiaomi confirmation that this precise automation method and the intended account setup are permitted before enabling any automated claims. Every browser entrypoint first requires the two general runtime controls `XIAOMI_AUTOMATION_ENABLED=true` and `XIAOMI_AUTOMATION_TERMS_CONFIRMED=true`; both default to `false` and block diagnostics as well as claims. Adaptive claim mode additionally requires `XIAOMI_ADAPTIVE_CLAIMS_RELEASED=true`, also defaulting to `false`. The terms flag is an owner attestation to written clearance; it does not prove Xiaomi permission by itself. Each child also requires an explicit per-account annual-budget approval; an unreconciled or expired lot blocks that account even if both global flags are accidentally enabled. The scheduled browser workflow has now been removed from both `main` and this draft branch, so no cloud account checks or claims run. Only the mocked/unit-test workflow remains. If invoked locally or through an explicitly reviewed future runner, `multi_account_manager.py`, `claim.py`, and `save_session.py` all refuse browser access unless both general runtime flags are true. Adaptive claims additionally require the adaptive release flag and per-account annual-budget approval. A read-only diagnostic still accesses Xiaomi content through automation and must not be treated as permitted by default. Do not restore a runner or enable either flag until Xiaomi has confirmed the exact automation/interface and account arrangement in writing, Daily Fire's annual-cap treatment is clarified, every account's annual baseline and remaining point lots are reconciled, and a reviewed acceptance run passes. These flags do not override Xiaomi limits or terms.
+
+## 9. Test and rollout gates
+
+CI currently checks:
+
+- Existing manager and account-isolation regression tests.
+- Discrete tier validation and exact DP allocations.
+- Partial-period streak safety.
+- 5,000-point refill interval arithmetic across leap/common years.
+- Ten-year monthly rotation recurrence tests through 2036.
+- Fresh/stale live-streak decisions, sixth-day commitments, seventh-day override cancellation, and no duplicate click.
+- Read-only probation versus actual claim accounting.
+- Policy-cap arithmetic and early fleet alerts.
+- State persistence race tests and claim fail-closed safety tests.
+
+The development branch leaves `main` and the scheduled production workflow unchanged. Passing CI proves the tested program logic, not that Xiaomi will credit a reward, that every session remains valid, or that the monthly earning plan is allowed under Xiaomi's terms.
