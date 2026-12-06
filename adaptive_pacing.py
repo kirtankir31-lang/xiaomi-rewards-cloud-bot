@@ -230,6 +230,12 @@ def make_weekly_plan(
         reason = "emergency acceleration: projected deadline risk"
 
     claim_dates = _remaining_week_dates(today, WEEKLY_PATTERNS[tier])
+    valid_reward_dates = [
+        parse_day(item.get("date"))
+        for item in reward_history
+        if isinstance(item, dict) and parse_day(item.get("date")) is not None
+    ] if isinstance(reward_history, list) else []
+    latest_reward_event_day = max(valid_reward_dates, default=None)
     plan = {
         "week_start": start.isoformat(),
         "deadline": deadline.isoformat(),
@@ -242,12 +248,7 @@ def make_weekly_plan(
         "balance_at_last_replan": balance,
         "created_on": today.isoformat(),
         "last_reward_event_date_at_replan": (
-            max(
-                (parse_day(item.get("date")) for item in reward_history
-                 if isinstance(item, dict) and parse_day(item.get("date")) is not None),
-                default=None,
-            ).isoformat()
-            if isinstance(reward_history, list) else None
+            latest_reward_event_day.isoformat() if latest_reward_event_day else None
         ),
         "reason": (
             f"{reason}; recalculated after seventh-day reward on {seventh_day_bonus_replan}"
