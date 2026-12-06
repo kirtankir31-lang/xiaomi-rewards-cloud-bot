@@ -104,6 +104,9 @@ def parse_args():
 
 
 def main() -> int:
+    # Parse first so standard CLI requests such as --help work without opening
+    # a browser or requiring the runtime automation release switches.
+    args = parse_args()
     if not automation_runtime_authorized():
         print(
             "AUTOMATION_PAUSED_TERMS_CLEARANCE_REQUIRED: refusing to open the Xiaomi "
@@ -112,7 +115,6 @@ def main() -> int:
             "written Xiaomi clearance and a reviewed release."
         )
         return 2
-    args = parse_args()
     auth_file = Path(args.output).expanduser().resolve()
     print("=" * 60)
     print("Xiaomi Session Saver")
