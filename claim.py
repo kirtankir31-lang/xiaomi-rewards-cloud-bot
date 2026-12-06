@@ -23,6 +23,17 @@ CLAIM_BUTTON_SELECTOR = os.getenv("CLAIM_BUTTON_SELECTOR", "").strip()
 BOT_MODE = os.getenv("BOT_MODE", "diagnostic").strip().lower()
 ACCOUNT_LABEL = os.getenv("ACCOUNT_LABEL", "Xiaomi Account").strip() or "Xiaomi Account"
 
+
+def automation_runtime_authorized() -> bool:
+    """Deny all Xiaomi page access unless both explicit release flags are true.
+
+    The flags are operator controls, not proof of Xiaomi permission. They must
+    remain false until written clearance for this exact access method exists.
+    """
+    enabled = os.getenv("XIAOMI_AUTOMATION_ENABLED", "false").strip().lower()
+    terms_confirmed = os.getenv("XIAOMI_AUTOMATION_TERMS_CONFIRMED", "false").strip().lower()
+    return enabled == "true" and terms_confirmed == "true"
+
 # Forensically verified DOM selectors for Xiaomi India Points Center
 SIGNIN_WIDGET_SELECTOR = ".points-center__signin"
 SIGNIN_STREAK_SELECTOR = ".points-center__signin-num-value"
@@ -944,6 +955,23 @@ async def handle_startup_failure(error_msg: str, details: list = None):
 
 
 async def main(exit_on_finish=True):
+    if not automation_runtime_authorized():
+        message = (
+            "AUTOMATION_PAUSED_TERMS_CLEARANCE_REQUIRED: refusing all Xiaomi browser access. "
+            "Both XIAOMI_AUTOMATION_ENABLED and XIAOMI_AUTOMATION_TERMS_CONFIRMED "
+            "must be explicitly true after written Xiaomi clearance and a reviewed release."
+        )
+        print(message)
+        try:
+            (ARTIFACTS / "diagnostic.txt").write_text(
+                "result=AUTOMATION_PAUSED_TERMS_CLEARANCE_REQUIRED\\n" + message + "\\n",
+                encoding="utf-8",
+            )
+        except Exception:
+            pass
+        if exit_on_finish:
+            sys.exit(2)
+        return 2
     timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     screenshot_path = ARTIFACTS / f"points-center-{timestamp}.png"
     result = "UNKNOWN"
