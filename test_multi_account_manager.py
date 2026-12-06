@@ -148,8 +148,8 @@ class MultiAccountManagerTests(unittest.TestCase):
             "PROBATION_DIAGNOSTIC_SUCCESS",
         )
 
-    def test_probation_observations_do_not_force_daily_reward_claims(self):
-        self.assertTrue(manager.probation_monitoring_required(
+    def test_probation_never_forces_extra_monitoring_days_when_disabled(self):
+        self.assertFalse(manager.probation_monitoring_required(
             manager_mode="claim", configured=True, enabled=True,
             probation_complete=False, scheduled_claim=False,
         ))
@@ -590,8 +590,31 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertEqual(progress["automated_claim_days"], 0)
         self.assertFalse(progress["complete"])
 
-    def test_probation_monitoring_uses_read_only_checks_on_unscheduled_days(self):
-        self.assertTrue(manager.probation_monitoring_required(
+    def test_probation_is_telemetry_only_and_does_not_delay_activation(self):
+        self.assertFalse(manager.CLAIM_PROBATION_REQUIRED_FOR_ACTIVATION)
+        state = {
+            "accounts": {
+                "3": {
+                    "session_fingerprint": "fingerprint",
+                    "claim_probation": {
+                        "session_fingerprint": "fingerprint",
+                        "started_on": "2027-01-01",
+                        "successful_days": ["2027-01-01"],
+                        "automated_claim_days": [],
+                    },
+                }
+            }
+        }
+        # Historical progress remains truthful, but it is no longer an activation gate.
+        self.assertFalse(
+            manager.account_claim_probation_progress(
+                state, 3, date(2027, 1, 1)
+            )["complete"]
+        )
+        self.assertTrue(
+            manager.claim_probation_gate_satisfied(state, 3, date(2027, 1, 1))
+        )
+        self.assertFalse(manager.probation_monitoring_required(
             manager_mode="claim", configured=True, enabled=True,
             probation_complete=False, scheduled_claim=False,
         ))
@@ -603,6 +626,28 @@ class MultiAccountManagerTests(unittest.TestCase):
             manager_mode="diagnostic", configured=True, enabled=True,
             probation_complete=False, scheduled_claim=False,
         ))
+
+    def test_monthly_slot_eligibility_does_not_wait_for_probation_days(self):
+        self.set_empty_account_env()
+        os.environ["MI_STORAGE_STATE_ACCOUNT3_B64"] = "SESSION_3"
+        os.environ["ENABLE_DAILY_CLAIM_ACCOUNT3"] = "true"
+        state = {"accounts": {}}
+        self.mark_calendar_ready(
+            state, 3, 5000, start_on="2026-10-30", observed_on="2026-11-27"
+        )
+        account = state["accounts"]["3"]
+        account["claim_probation"]["successful_days"] = []
+        account["claim_probation"]["automated_claim_days"] = []
+        self.assertFalse(
+            manager.account_claim_probation_progress(
+                state, 3, date(2026, 11, 27)
+            )["complete"]
+        )
+        self.assertTrue(
+            manager.account_can_fill_monthly_slot(
+                3, state, date(2026, 11, 27), date(2026, 12, 1), 5000
+            )
+        )
 
     def test_read_only_probation_diagnostics_are_not_reported_as_checkins(self):
         today = date(2026, 12, 6)
@@ -1039,14 +1084,15 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertIsNotNone(reminder)
         account_id, message = reminder
         self.assertEqual(account_id, 4)
-        self.assertIn("by 2027-02-06", message)
+        self.assertIn("by 2027-02-12", message)
         self.assertIn("September 2027 days 1-14", message)
         self.assertNotIn("calculated claim start", message)
-        self.assertIn("daily claim probation", message)
-        self.assertIn("seven successful", message)
+        self.assertIn("No multi-day claim-probation wait is required", message)
+        self.assertIn("successful read-only cloud diagnostic", message)
+        self.assertIn("28 elapsed days", message)
         self.assertIn("nine active rotation accounts are enabled by default", message)
         self.assertIn("set ENABLE_DAILY_CLAIM_ACCOUNT4=false to pause one", message)
-        self.assertIn("replacement session restarts", message)
+        self.assertIn("manual reauthentication succeeds", message)
 
     def test_reminder_moves_to_next_scheduled_account_when_secret_exists(self):
         self.set_empty_account_env()
