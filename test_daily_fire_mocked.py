@@ -989,6 +989,30 @@ async def run_tests():
         os.environ.clear()
         os.environ.update(saved_env)
 
+    # Case 31: Runtime release lock blocks diagnostic and claim before Playwright starts.
+    saved_env = dict(os.environ)
+    original_async_playwright = claim.async_playwright
+    browser_factory_calls = []
+    try:
+        os.environ.pop("XIAOMI_AUTOMATION_ENABLED", None)
+        os.environ.pop("XIAOMI_AUTOMATION_TERMS_CONFIRMED", None)
+        os.environ["BOT_MODE"] = "diagnostic"
+        claim.async_playwright = lambda: browser_factory_calls.append("called")
+        exit_code_31 = await main(exit_on_finish=False)
+        passed_31 = exit_code_31 == 2 and browser_factory_calls == []
+        log_result(31, "Default runtime lock blocks diagnostic before Playwright starts", passed_31, f"exit_code={exit_code_31}, browser_factory_calls={len(browser_factory_calls)}")
+
+        os.environ["BOT_MODE"] = "claim"
+        os.environ["XIAOMI_AUTOMATION_ENABLED"] = "true"
+        os.environ["XIAOMI_AUTOMATION_TERMS_CONFIRMED"] = "false"
+        exit_code_32 = await main(exit_on_finish=False)
+        passed_32 = exit_code_32 == 2 and browser_factory_calls == []
+        log_result(32, "Owner enable flag alone cannot open browser access without terms confirmation", passed_32, f"exit_code={exit_code_32}, browser_factory_calls={len(browser_factory_calls)}")
+    finally:
+        claim.async_playwright = original_async_playwright
+        os.environ.clear()
+        os.environ.update(saved_env)
+
     # Summary
     all_passed = all(r[2] == "PASSED" for r in test_results)
     print("\n--- Summary ---")
