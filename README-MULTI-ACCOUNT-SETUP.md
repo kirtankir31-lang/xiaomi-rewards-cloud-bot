@@ -38,7 +38,7 @@ If the wallet does not increase after Xiaomi confirms the check-in, the manager 
 ## Session and streak safeguards
 
 - Fresh Xiaomi `hasSignedToday` and streak status are checked before an action.
-- Accounts in initial-session diagnostic or claim probation remain monitored until their configured verification conditions are satisfied.
+- No multi-day claim-probation wait is required; historical probation counters are non-blocking telemetry. A new or replaced session still needs one successful read-only cloud diagnostic before its first automated click.
 - Logged-out, manually reauthentication-required, or degraded sessions are not clicked; resolve those account-side issues manually.
 - A streak-six observation protects the seventh-day reward. A planned sixth consecutive claim commits the manager to the next-day seventh-day action.
 - An already-completed check-in is not repeated during retries.
