@@ -1,19 +1,10 @@
-# Xiaomi Nine-Account Active Rotation Manager
-## One workflow and one strict order
-Nine accounts form the active daily-claim and monthly rotation. HIRAL (A6) is now active between MAHENDRA and VIMAL. One scheduled workflow and one sequential Python manager check the active accounts in this order:
-1. **KIRTAN** — Account 2
-2. **PANAK** — Account 1
-3. **MAYUR** — Account 3
-4. **DEV** — Account 4
-5. **MAHENDRA** — Account 5
-6. **HIRAL** — Account 6
-7. **VIMAL** — Account 7
-8. **VIKAS** — Account 8
-9. **DHAVAL** — Account 9
-The manager completes each active account subprocess before moving to the next configured account. It does not launch accounts in parallel. After a configured account run, it waits for a randomly selected 5, 10, or 15 minutes before starting the next configured account; it does not wait after the final configured account. Missing sessions, disabled claim switches, or accounts waiting for their calculated start are safely handled without blocking later accounts. Each retry starts again at KIRTAN and follows the core order.
-The old separate PANAK/KIRTAN scheduled workflow is removed in the same deployment so that a single account cannot be claimed concurrently by two scheduled workflows. The unified manager is the only scheduled workflow. It runs at **00:15, 01:15, and 02:15 India time** as three ordered retry slots. It uses the same `claim.py` code, session storage, and account-specific enable switches as before.
-## Account credentials and enable switches
-Open **Settings > Secrets and variables > Actions** in the private repository.
+# Xiaomi Nine-Account Rotation Manager
+
+**Status — cloud browser automation paused (6 December 2026).** The production scheduled workflow has been removed from main pending written Xiaomi confirmation that Playwright page inspection and Reward Center endpoint access are permitted under the current [India User Agreement](https://www.mi.com/in/about/agreement/). The account state and existing GitHub session secrets have not been changed. The remaining GitHub Actions workflow runs tests only.
+
+The repository retains the nine-account manager and its account mapping for audit and future work. No scheduled claims or cloud diagnostics run while the production workflow is paused.
+
+## Account credentials and enable switches (reference only)
 | Account | Session secret used by the manager | Enable variable used by the manager |
 |---|---|---|
 | PANAK (1) | `MI_STORAGE_STATE_PANAK_B64` (falls back to legacy `MI_STORAGE_STATE_B64`) | `ENABLE_DAILY_CLAIM_PANAK` (falls back to `ENABLE_DAILY_CLAIM`) |
