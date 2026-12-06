@@ -459,7 +459,6 @@ def fresh_diagnostic_claim_decision(
     *,
     scheduled_claim: bool,
     weekly_tier: int | None,
-    target_balance_held: bool = False,
     target_points: int = 5000,
 ) -> str | None:
     """Authorize a scheduled click from fresh read-only Xiaomi streak evidence.
@@ -3764,18 +3763,11 @@ def main() -> int:
         # scheduled retry to capture a mandatory seventh-day bonus or a due
         # calendar claim.
         if diagnostic_preflight_eligible:
-            try:
-                stored_balance_at_target = (
-                    int(account_state.get("last_known_points") or 0) >= target_points
-                )
-            except (TypeError, ValueError):
-                stored_balance_at_target = False
             fresh_reason = fresh_diagnostic_claim_decision(
                 result,
                 today,
                 scheduled_claim=scheduled_claim,
                 weekly_tier=selected_tier,
-                target_balance_held=stored_balance_at_target,
                 target_points=target_points,
             )
             if fresh_reason == "BREAK_STREAK_BEFORE_UNPLANNED_SEVENTH_DAY_BONUS":
