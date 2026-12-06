@@ -22,6 +22,10 @@ Before reintroducing cloud automation, obtain written Xiaomi confirmation addres
 
 ---
 
+## Runtime hard stop
+
+The local manager and claim child both refuse to start any Xiaomi browser session unless **both** `XIAOMI_AUTOMATION_ENABLED=true` and `XIAOMI_AUTOMATION_TERMS_CONFIRMED=true` are explicitly supplied. Both default to false. This blocks diagnostic as well as claim mode, including direct execution of `claim.py`. The variables are operator release controls only; setting them is not Xiaomi permission. Do not set either to true until Xiaomi has confirmed the exact access method and account arrangement in writing, the accounting/reconciliation gates are complete, and a separately reviewed release is approved. The GitHub production workflow remains absent.
+
 ## Current production status
 
 Cloud access is paused. The scheduled workflow was removed from `main` while the exact Playwright + Reward Center endpoint access method is checked against Xiaomi India's [User Agreement](https://www.mi.com/in/about/agreement/). The account credentials and persisted state remain in place, but they are not used by an active cloud workflow. The only GitHub Actions workflow remaining on `main` runs tests.
