@@ -859,6 +859,14 @@ class MultiAccountManagerTests(unittest.TestCase):
         )
 
         workflow = workflow_path.read_text(encoding="utf-8")
+        self.assertIn("runs-on: ubuntu-24.04", workflow)
+        self.assertNotIn("runs-on: ubuntu-22.04", workflow)
+
+        tests_workflow_path = workflows_dir / "multi-account-manager-tests.yml"
+        tests_workflow = tests_workflow_path.read_text(encoding="utf-8")
+        self.assertIn("runs-on: ubuntu-24.04", tests_workflow)
+        self.assertNotIn("runs-on: ubuntu-22.04", tests_workflow)
+
         for cron in ('"45 18 * * *"', '"45 19 * * *"', '"45 20 * * *"'):
             self.assertIn(cron, workflow)
         self.assertIn("default: diagnostic", workflow)
