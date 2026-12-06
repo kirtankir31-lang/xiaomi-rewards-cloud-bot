@@ -29,7 +29,7 @@ The configured run order is:
 8. VIKAS (A8)
 9. DHAVAL (A9)
 
-Account enable variables remain individually configurable, with VIKAS (A8) explicitly enabled as previously requested. Missing secrets, manual reauthentication, degraded sessions, initial diagnostics, and probation can still keep an individual account in monitoring mode; the manager must not bypass those safeguards.
+Account enable variables remain individually configurable. VIKAS (A8) defaults to enabled as previously requested, and can now also be paused through `ENABLE_DAILY_CLAIM_ACCOUNT8` during setup or diagnostics. Missing secrets, manual reauthentication, degraded sessions, initial diagnostics, and probation can still keep an individual account in monitoring mode; the manager must not bypass those safeguards.
 
 ## Post-5,000 check-in behaviour
 
