@@ -848,15 +848,26 @@ class MultiAccountManagerTests(unittest.TestCase):
         }, clear=True):
             self.assertTrue(manager.automation_runtime_authorized())
 
-    def test_scheduled_cloud_automation_is_absent_until_xiaomi_terms_clearance(self):
-        workflow_path = Path(__file__).parent / ".github" / "workflows" / "multi-account-manager.yml"
-        self.assertFalse(
-            workflow_path.exists(),
-            "Do not restore scheduled browser automation until Xiaomi confirms the exact access method in writing.",
-        )
+    def test_scheduled_cloud_automation_is_configured_for_owner_cleared_scope(self):
         workflows_dir = Path(__file__).parent / ".github" / "workflows"
+        workflow_path = workflows_dir / "multi-account-manager.yml"
+        self.assertTrue(workflow_path.is_file())
         active_workflows = [p.name for p in workflows_dir.glob("*.yml")]
-        self.assertEqual(active_workflows, ["multi-account-manager-tests.yml"])
+        self.assertCountEqual(
+            active_workflows,
+            ["multi-account-manager-tests.yml", "multi-account-manager.yml"],
+        )
+
+        workflow = workflow_path.read_text(encoding="utf-8")
+        for cron in ('"45 18 * * *"', '"45 19 * * *"', '"45 20 * * *"'):
+            self.assertIn(cron, workflow)
+        self.assertIn("default: diagnostic", workflow)
+        self.assertIn("XIAOMI_AUTOMATION_ENABLED: \"true\"", workflow)
+        self.assertIn("XIAOMI_AUTOMATION_TERMS_CONFIRMED: \"true\"", workflow)
+        self.assertIn("XIAOMI_ADAPTIVE_CLAIMS_RELEASED: \"true\"", workflow)
+        for account_id in range(1, 10):
+            self.assertIn(f"MI_STORAGE_STATE_ACCOUNT{account_id}_B64:", workflow)
+            self.assertIn(f"ENABLE_DAILY_CLAIM_ACCOUNT{account_id}:", workflow)
 
     def test_new_sessions_default_to_read_only_until_explicitly_enabled(self):
         for account_id in (3, 5, 6, 7, 8, 9):
