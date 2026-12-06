@@ -393,40 +393,35 @@ class MultiAccountManagerTests(unittest.TestCase):
             (True, "SIXTH_DAY_CLAIM_COMMIT_TO_SEVENTH_DAY", 170),
         )
 
-    def test_full_target_balance_holds_claims_even_when_seventh_day_bonus_is_due(self):
+    def test_full_target_balance_continues_daily_fire_streak_claims(self):
         account = {
             "last_known_points": 5000,
             "xiaomi_streak_observed_at": "2026-12-06T00:15:00+05:30",
             "xiaomi_streak_days": 6,
             "xiaomi_has_signed_today": False,
             "xiaomi_signed_dates": [],
-            "adaptive_pacing": {
-                "calendar": {
-                    "segments": [{
-                        "start_date": "2026-12-06",
-                        "end_date": "2026-12-12",
-                        "tier": 170,
-                        "planned_claim_dates": [
-                            "2026-12-06", "2026-12-07", "2026-12-08",
-                            "2026-12-09", "2026-12-10", "2026-12-11",
-                            "2026-12-12",
-                        ],
-                    }]
-                }
-            },
         }
-        self.assertEqual(
-            manager.adaptive_daily_claim_decision(account, date(2026, 12, 6)),
-            (False, "TARGET_BALANCE_HELD_NO_CLAIM", None),
-        )
-
-        # Once the balance drops below the target, the seventh-day protection
-        # becomes active again and must override the slower earning schedule.
-        account["last_known_points"] = 4990
         self.assertEqual(
             manager.adaptive_daily_claim_decision(account, date(2026, 12, 6)),
             (True, "PROTECT_SEVENTH_DAY_BONUS", 170),
         )
+
+        account.update({
+            "xiaomi_streak_days": 2,
+            "xiaomi_has_signed_today": False,
+        })
+        self.assertEqual(
+            manager.adaptive_daily_claim_decision(account, date(2026, 12, 6)),
+            (True, "MAINTAIN_DAILY_FIRE_STREAK_AT_OR_ABOVE_TARGET", 170),
+        )
+
+        # A same-day completed check-in is still idempotent at the full wallet.
+        account["xiaomi_has_signed_today"] = True
+        self.assertEqual(
+            manager.adaptive_daily_claim_decision(account, date(2026, 12, 6)),
+            (False, "XIAOMI_ALREADY_SIGNED_TODAY", None),
+        )
+
 
     def test_old_streak_five_observation_does_not_block_current_slow_claim(self):
         account = {
