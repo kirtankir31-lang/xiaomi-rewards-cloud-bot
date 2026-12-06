@@ -47,12 +47,15 @@ jobs:
 
       - name: Compile source and test files
         run: |
-          python -m py_compile claim.py multi_account_manager.py save_session.py
-          python -m py_compile test_daily_fire_mocked.py test_multi_account_manager.py test_state_persistence.py
+          python -m py_compile claim.py multi_account_manager.py adaptive_pacing.py save_session.py
+          python -m py_compile test_daily_fire_mocked.py test_multi_account_manager.py test_state_persistence.py test_adaptive_pacing.py
           bash -n scripts/persist_manager_state.sh
 
       - name: Run multi-account manager unit tests
         run: python -m unittest -v test_multi_account_manager
+
+      - name: Run adaptive streak-pacing tests
+        run: python -m unittest -v test_adaptive_pacing
 
       - name: Run manager-state Git persistence race tests
         run: python -m unittest -v test_state_persistence
