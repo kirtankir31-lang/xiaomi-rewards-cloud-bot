@@ -133,12 +133,18 @@ def make_weekly_plan(
     previous_start = parse_day(previous.get("week_start"))
     previous_deadline = parse_day(previous.get("deadline"))
     current_tier = int(previous.get("tier", 0) or 0)
+    try:
+        last_planned_balance = int(previous.get("balance_at_last_replan", balance))
+    except (TypeError, ValueError):
+        last_planned_balance = balance
+    material_balance_drop = balance <= last_planned_balance - 100
     emergency = (
         current_tier in WEEKLY_PATTERNS
         and current_tier < FASTEST_WEEKLY_POINTS
         and (
             buffered_rate >= 150.0
             or (days_left <= 21 and balance < target_points)
+            or material_balance_drop
         )
     )
 
