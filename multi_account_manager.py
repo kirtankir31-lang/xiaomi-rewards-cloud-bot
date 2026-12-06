@@ -2895,7 +2895,7 @@ def update_dynamic_monthly_calendar(
 
 
 def monthly_setup_reminder(state: dict[str, Any], today: date) -> tuple[int, str] | None:
-    """Remind on days 20-26 to integrate the next session early enough for claim probation."""
+    """Remind on days 20-26 to integrate the next session before its first diagnostic."""
     if not 20 <= today.day <= 26:
         return None
 
@@ -2928,11 +2928,11 @@ def monthly_setup_reminder(state: dict[str, Any], today: date) -> tuple[int, str
     activation = date.fromisoformat(plan["planned_activation_date"])
     target_date = date.fromisoformat(plan["target_ready_date"])
     target_month = date.fromisoformat(f"{plan['target_ready_month']}-01")
-    setup_deadline = activation - timedelta(days=7)
+    setup_deadline = activation - timedelta(days=1)
     message = (
         f"Xiaomi monthly account setup reminder ({today.strftime('%B %Y')}): prepare {account_display_name(next_id)} (A{next_id}). "
         f"Add its session as GitHub secret MI_STORAGE_STATE_ACCOUNT{next_id}_B64 by "
-        f"{setup_deadline.isoformat()} so the manager has time to verify the session. "
+        f"{setup_deadline.isoformat()} so the manager can complete the first read-only session diagnostic. "
         f"Target: 5,000 points by {target_date.isoformat()}, with the readiness window "
         f"{target_month.strftime('%B %Y')} days 1-14. "
         f"The nine active rotation accounts are enabled by default when their session secret is present; set ENABLE_DAILY_CLAIM_ACCOUNT{next_id}=false to pause one. "
