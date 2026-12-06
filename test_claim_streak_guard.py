@@ -2,7 +2,7 @@ import os
 import unittest
 from unittest.mock import patch
 
-from claim import adaptive_account_claim_gate, adaptive_claims_release_authorized, adaptive_controller_enabled, adaptive_expected_balance_gate, expected_daily_fire_credit_from_validated_status, paced_claim_safety_decision, should_send_telegram_notification, target_balance_claim_decision
+from claim import adaptive_account_claim_gate, adaptive_claims_release_authorized, adaptive_controller_enabled, adaptive_expected_balance_gate, adaptive_wallet_capacity_claim_gate, expected_daily_fire_credit_from_validated_status, paced_claim_safety_decision, should_send_telegram_notification, target_balance_claim_decision
 
 
 def status(*, streak, has_signed_today=False, http=200):
@@ -77,7 +77,7 @@ class PacedClaimSafetyTests(unittest.TestCase):
         self.assertFalse(adaptive_claims_release_authorized("true", "false"))
         self.assertFalse(adaptive_claims_release_authorized("false", "true"))
         self.assertTrue(adaptive_claims_release_authorized("true", "true"))
-    def test_adaptive_controller_child_requires_global_release_and_annual_budget(self):
+    def test_adaptive_controller_release_gate_is_independent_of_point_credit_budget(self):
         self.assertEqual(
             adaptive_account_claim_gate(
                 controller_enabled=True,
@@ -92,9 +92,9 @@ class PacedClaimSafetyTests(unittest.TestCase):
                 controller_enabled=True,
                 global_release=True,
                 annual_budget_allowed=False,
-                observed_balance=100,
+                observed_balance=5000,
             ),
-            "ANNUAL_CREDIT_LEDGER_CLOSED",
+            "CLAIM_ACTION_ALLOWED",
         )
         self.assertEqual(
             adaptive_account_claim_gate(
@@ -103,8 +103,53 @@ class PacedClaimSafetyTests(unittest.TestCase):
                 annual_budget_allowed=True,
                 observed_balance=100,
             ),
-            "BELOW_TARGET",
+            "CLAIM_ACTION_ALLOWED",
         )
+
+    def test_full_wallet_does_not_suppress_daily_claim_action(self):
+        for balance in ("5000", "5,000", "5,100", "4990"):
+            self.assertEqual(target_balance_claim_decision(balance, 5000), "CLAIM_ACTION_ALLOWED")
+        self.assertEqual(target_balance_claim_decision(None, 5000), "BALANCE_UNAVAILABLE_HOLD")
+        self.assertEqual(target_balance_claim_decision("not-a-number", 5000), "BALANCE_UNAVAILABLE_HOLD")
+
+    def test_wallet_capacity_warning_does_not_mean_the_checkin_must_be_skipped(self):
+        self.assertEqual(
+            adaptive_wallet_capacity_claim_gate(
+                controller_enabled=True,
+                observed_balance=5000,
+                wallet_reserve_points="110",
+                expected_credit_points=10,
+            ),
+            "WALLET_CREDIT_MAY_LAPSE",
+        )
+        self.assertEqual(
+            adaptive_wallet_capacity_claim_gate(
+                controller_enabled=True,
+                observed_balance=4890,
+                wallet_reserve_points="110",
+                expected_credit_points=10,
+            ),
+            "WALLET_CAPACITY_AVAILABLE",
+        )
+        self.assertEqual(
+            adaptive_wallet_capacity_claim_gate(
+                controller_enabled=True,
+                observed_balance=4000,
+                wallet_reserve_points=None,
+                expected_credit_points=10,
+            ),
+            "WALLET_CAPACITY_AVAILABLE",
+        )
+        self.assertEqual(
+            adaptive_wallet_capacity_claim_gate(
+                controller_enabled=True,
+                observed_balance=None,
+                wallet_reserve_points="110",
+                expected_credit_points=10,
+            ),
+            "WALLET_CAPACITY_UNAVAILABLE_HOLD",
+        )
+
 
     def test_legacy_child_does_not_inherit_adaptive_release_gate_by_default(self):
         with patch.dict(os.environ, {}, clear=True):
