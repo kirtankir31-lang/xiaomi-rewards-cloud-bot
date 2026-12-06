@@ -78,12 +78,12 @@ def adaptive_wallet_capacity_claim_gate(
     expected_credit_points=None,
     max_wallet_balance: int = MAX_MI_POINTS_WALLET_BALANCE,
 ) -> str:
-    """Reserve space for the planned segment and maximum plausible daily award.
+    """Report whether the expected reward may fit; never suppress an eligible check-in.
 
-    Xiaomi's published wallet ceiling is 5,000 points. A wallet below the
-    ceiling is not sufficient by itself: the full remaining planned segment
-    (or a conservative 110-point daily award when live status is unavailable)
-    must fit without crossing that ceiling.
+    The wallet ceiling affects whether Xiaomi credits the points, not whether
+    the user may perform the available daily check-in. A full wallet can cause
+    the reward to lapse; the manager records a zero-delta completed check-in
+    separately and never invents a point credit.
     """
     if not controller_enabled:
         return "LEGACY_CONTROLLER_NOT_GATED"
@@ -100,22 +100,19 @@ def adaptive_wallet_capacity_claim_gate(
     if type(max_wallet_balance) is not int or max_wallet_balance <= 0:
         return "WALLET_CAPACITY_UNAVAILABLE_HOLD"
     balance = parse_nonnegative(observed_balance)
-    required = parse_nonnegative(wallet_reserve_points)
     if balance is None:
         return "WALLET_CAPACITY_UNAVAILABLE_HOLD"
-    if required is None or not 1 <= required <= max_wallet_balance:
-        return "WALLET_CAPACITY_BUDGET_UNAVAILABLE_HOLD"
 
-    if expected_credit_points is None:
-        expected = 110
-    else:
-        expected = parse_nonnegative(expected_credit_points)
-        if expected not in {10, 110}:
-            return "WALLET_CAPACITY_UNAVAILABLE_HOLD"
+    expected = 110 if expected_credit_points is None else parse_nonnegative(expected_credit_points)
+    if expected not in {10, 110}:
+        return "WALLET_CAPACITY_UNAVAILABLE_HOLD"
 
-    reserved = max(required, expected)
+    reserve = parse_nonnegative(wallet_reserve_points)
+    # Missing/closed credit reservations are not a reason to miss the daily
+    # action. Fall back to the validated expected daily award for status only.
+    reserved = max(expected, reserve if reserve is not None else expected)
     if balance > max_wallet_balance or balance + reserved > max_wallet_balance:
-        return "WALLET_CAPACITY_INSUFFICIENT_HOLD"
+        return "WALLET_CREDIT_MAY_LAPSE"
     return "WALLET_CAPACITY_AVAILABLE"
 
 
@@ -127,13 +124,15 @@ def adaptive_account_claim_gate(
     observed_balance,
     target_points: int = 5000,
 ) -> str:
-    """Fail closed for adaptive children; preserve the legacy non-adaptive path."""
+    """Authorize the check-in action independently of point-credit headroom.
+
+    Annual ledgers and the 5,000-point wallet target remain accounting/planning
+    inputs. They do not turn an available daily check-in into a no-click state.
+    """
     if not controller_enabled:
         return "LEGACY_CONTROLLER_NOT_GATED"
     if not global_release:
         return "ADAPTIVE_CLAIMS_RELEASE_GATE_CLOSED"
-    if not annual_budget_allowed:
-        return "ANNUAL_CREDIT_LEDGER_CLOSED"
     return target_balance_claim_decision(observed_balance, target_points)
 
 
@@ -159,15 +158,16 @@ def adaptive_expected_balance_gate(
 
 
 def target_balance_claim_decision(balance, target_points: int = 5000) -> str:
-    """Hold reward clicks when the observed balance already meets the readiness target."""
+    """Validate the live wallet observation without stopping check-ins at target."""
     try:
         points = int(str(balance).replace(",", "").strip())
         target = int(target_points)
     except (TypeError, ValueError):
         return "BALANCE_UNAVAILABLE_HOLD"
-    if target <= 0:
+    if points < 0 or target <= 0:
         return "BALANCE_UNAVAILABLE_HOLD"
-    return "TARGET_BALANCE_HELD_NO_CLAIM" if points >= target else "BELOW_TARGET"
+    return "CLAIM_ACTION_ALLOWED"
+
 
 # Forensically verified DOM selectors for Xiaomi India Points Center
 SIGNIN_WIDGET_SELECTOR = ".points-center__signin"
@@ -1383,7 +1383,7 @@ async def main(exit_on_finish=True):
                             observed_balance=before_points,
                             target_points=int(os.getenv("TARGET_POINTS", "5000")),
                         )
-                        if target_gate != "BELOW_TARGET":
+                        if target_gate != "CLAIM_ACTION_ALLOWED":
                             safety_decision = target_gate
                         else:
                             pace_decision = paced_claim_safety_decision(
@@ -1414,11 +1414,18 @@ async def main(exit_on_finish=True):
                                     expected_credit_points=expected_daily_fire_credit_points,
                                     max_wallet_balance=MAX_MI_POINTS_WALLET_BALANCE,
                                 )
-                                safety_decision = (
-                                    wallet_capacity_gate
-                                    if wallet_capacity_gate != "WALLET_CAPACITY_AVAILABLE"
-                                    else pace_decision
-                                )
+                                if wallet_capacity_gate in {
+                                    "WALLET_CAPACITY_AVAILABLE",
+                                    "WALLET_CREDIT_MAY_LAPSE",
+                                }:
+                                    safety_decision = pace_decision
+                                    if wallet_capacity_gate == "WALLET_CREDIT_MAY_LAPSE":
+                                        details.append(
+                                            "Daily check-in remains allowed; the expected points may not be credited "
+                                            "because wallet headroom is insufficient."
+                                        )
+                                else:
+                                    safety_decision = wallet_capacity_gate
                 else:
                     # Compatibility for workflows that have not opted into the
                     # adaptive manager: keep their pre-existing claim behavior.
