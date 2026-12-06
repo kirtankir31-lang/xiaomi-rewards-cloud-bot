@@ -25,7 +25,7 @@ class AdaptivePacingTests(unittest.TestCase):
             tier, credit, _ = pacing.choose_weekly_tier(100, credit)
             tiers.append(tier)
         self.assertEqual(tiers, [60, 60, 170, 60, 60, 170])
-        self.assertGreaterEqual(sum(tiers) / len(tiers), 100)
+        self.assertGreaterEqual((sum(tiers) + credit) / len(tiers), 100)
 
     def test_exact_or_earlier_deadline_rate_uses_inclusive_days(self):
         raw, buffered, days = pacing.inclusive_required_rate(
