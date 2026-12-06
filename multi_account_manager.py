@@ -7,6 +7,7 @@ MI_STORAGE_STATE_B64 variable expected by claim.py.
 """
 from __future__ import annotations
 
+import adaptive_pacing as adaptive_pacing
 import hashlib
 import json
 import math
@@ -128,6 +129,17 @@ def parse_points(value: str | None) -> int | None:
         return int(match.group(0))
     except ValueError:
         return None
+
+
+def parse_bool_value(value: str | None) -> bool | None:
+    if value is None:
+        return None
+    normalized = value.strip().lower()
+    if normalized in {"true", "1", "yes", "on"}:
+        return True
+    if normalized in {"false", "0", "no", "off"}:
+        return False
+    return None
 
 
 def file_signature(path: Path) -> tuple[int, int] | None:
@@ -797,7 +809,77 @@ def observe_balance_change(
     return events
 
 
-def run_one_account(account_id: int, state: dict[str, Any], mode: str, timeout_seconds: int) -> dict[str, Any]:
+def account_target_deadline(
+    account_plan: dict[str, Any], today: date
+) -> date:
+    """Return this account's next 1-14 readiness-window deadline.
+
+    Accounts keep their assigned monthly turn, then repeat after the nine-slot
+    cycle. A missed slot rolls forward to the next turn instead of pretending
+    that its already-expired window is still reachable.
+    """
+    month_start = _state_date(account_plan.get("target_window_start"))
+    if month_start is None:
+        target_day = _state_date(account_plan.get("target_ready_date"))
+        month_start = date(target_day.year, target_day.month, 1) if target_day else add_months(
+            date(today.year, today.month, 1), 9
+        )
+    deadline = month_start + timedelta(days=TARGET_WINDOW_DAYS - 1)
+    while deadline < today:
+        month_start = add_months(month_start, max(1, len(ROTATION_ACCOUNT_IDS)))
+        deadline = month_start + timedelta(days=TARGET_WINDOW_DAYS - 1)
+    return deadline
+
+
+def prepare_adaptive_pacing_plans(
+    state: dict[str, Any],
+    schedule: dict[str, Any],
+    today: date,
+    target_points: int,
+) -> dict[int, dict[str, Any]]:
+    """Prepare stable weekly allocations and the daily action for every account."""
+    accounts = state.setdefault("accounts", {})
+    decisions: dict[int, dict[str, Any]] = {}
+    stored_daily: dict[str, Any] = {}
+    for account_id in ROTATION_ACCOUNT_IDS:
+        key = str(account_id)
+        account_state = accounts.setdefault(key, {"label": account_display_name(account_id)})
+        account_state["label"] = account_display_name(account_id)
+        account_plan = schedule.get(key, {})
+        deadline = account_target_deadline(account_plan, today)
+        week_plan = adaptive_pacing.make_weekly_plan(
+            account_state, today, deadline, target_points
+        )
+        decision = adaptive_pacing.daily_claim_decision(account_state, today, week_plan)
+        decisions[account_id] = decision
+        stored_daily[key] = {
+            "action": decision["action"],
+            "reason": decision["reason"],
+            "bonus_protected": bool(decision.get("bonus_protected")),
+            "weekly_tier": week_plan["tier"],
+            "deadline": deadline.isoformat(),
+        }
+    state["adaptive_pacing_meta"] = {
+        "version": 1,
+        "last_planned_on": today.isoformat(),
+        "target_points": target_points,
+        "minimum_weekly_points_per_account": adaptive_pacing.MIN_WEEKLY_POINTS,
+        "maximum_weekly_points_per_account": adaptive_pacing.FASTEST_WEEKLY_POINTS,
+        "seventh_day_daily_plus_bonus": adaptive_pacing.BONUS_DAY_TOTAL,
+    }
+    state["daily_claim_plan"] = {"date": today.isoformat(), "accounts": stored_daily}
+    return decisions
+
+
+def run_one_account(
+    account_id: int,
+    state: dict[str, Any],
+    mode: str,
+    timeout_seconds: int,
+    manager_mode: str | None = None,
+) -> dict[str, Any]:
+    if manager_mode is None:
+        manager_mode = mode
     storage_state_b64, enabled = account_configuration(account_id)
     label = account_display_name(account_id)
     record: dict[str, Any] = {
@@ -812,6 +894,10 @@ def run_one_account(account_id: int, state: dict[str, Any], mode: str, timeout_s
         "before_points": None,
         "after_points": None,
         "known_points": None,
+        "has_signed_today": None,
+        "xiaomi_streak": None,
+        "streak_source": None,
+        "claim_streak_before": None,
     }
 
     if not storage_state_b64:
@@ -873,6 +959,14 @@ def run_one_account(account_id: int, state: dict[str, Any], mode: str, timeout_s
         record["result"] = diagnostic.get("result", record["result"])
         record["before_points"] = parse_points(diagnostic.get("before_points"))
         record["after_points"] = parse_points(diagnostic.get("after_points"))
+        record["has_signed_today"] = parse_bool_value(
+            diagnostic.get("rewardcenter_has_signed_today")
+        )
+        record["xiaomi_streak"] = parse_points(diagnostic.get("rewardcenter_streak"))
+        record["streak_source"] = diagnostic.get("rewardcenter_data_source") or None
+        record["claim_streak_before"] = parse_points(
+            diagnostic.get("rewardcenter_claim_streak_before")
+        )
         record["diagnostic_artifact"] = str(copied_diag.relative_to(ROOT)).replace("\\", "/")
     elif record["result"] == "SKIPPED":
         record["result"] = "ERROR_DIAGNOSTIC_NOT_CREATED"
@@ -884,6 +978,37 @@ def run_one_account(account_id: int, state: dict[str, Any], mode: str, timeout_s
     accounts = state.setdefault("accounts", {})
     account_key = str(account_id)
     previous = accounts.setdefault(account_key, {"label": label})
+    previous_balance = previous.get("last_known_points")
+    try:
+        previous_balance_int = int(previous_balance) if previous_balance is not None else None
+    except (TypeError, ValueError):
+        previous_balance_int = None
+    actual_balance_delta = (
+        int(known_points) - previous_balance_int
+        if known_points is not None and previous_balance_int is not None
+        else None
+    )
+    observed_on_ist = datetime.now(IST).date()
+    # Record reward before replacing the last streak snapshot so the helper can
+    # compare today's seventh-day evidence with yesterday's real Xiaomi state.
+    if record["has_signed_today"] is True:
+        estimated_reward = adaptive_pacing.record_claim_reward(
+            previous,
+            observed_on_ist,
+            record["has_signed_today"],
+            record["xiaomi_streak"],
+            actual_balance_delta=actual_balance_delta,
+            streak_before_click=record["claim_streak_before"],
+        )
+        record["estimated_reward_points"] = estimated_reward
+    if record["has_signed_today"] is not None and record["xiaomi_streak"] is not None:
+        adaptive_pacing.record_streak_observation(
+            previous,
+            observed_on_ist,
+            record["has_signed_today"],
+            record["xiaomi_streak"],
+            record["streak_source"],
+        )
     previous["label"] = label
     previous["last_attempt_utc"] = record["started_utc"]
     previous["last_result"] = record["result"]
@@ -891,9 +1016,9 @@ def run_one_account(account_id: int, state: dict[str, Any], mode: str, timeout_s
     previous["claims_enabled"] = enabled
     health_observed_at = datetime.now(IST).isoformat(timespec="seconds")
     update_account_session_health(previous, str(record["result"]), health_observed_at)
-    if mode == "claim" and enabled and str(record["result"]) != "LOGIN_REQUIRED":
+    if manager_mode == "claim" and enabled and str(record["result"]) != "LOGIN_REQUIRED":
         record_account_claim_probation_result(
-            previous, str(record["result"]), datetime.now(IST).date().isoformat()
+            previous, str(record["result"]), observed_on_ist.isoformat()
         )
     if known_points is not None:
         observed_at = datetime.now(IST).isoformat(timespec="seconds")
@@ -905,18 +1030,12 @@ def run_one_account(account_id: int, state: dict[str, Any], mode: str, timeout_s
         )
         record.update(balance_events)
     record["known_points"] = previous.get("last_known_points")
-    if mode == "claim" and is_success_record(record):
-        # The readiness calendar is India-local, so store dates in IST rather
-        # than slicing the UTC audit timestamp (which falls on the prior date).
-        observed_on_ist = datetime.now(IST).date().isoformat()
-        previous.setdefault("claim_started_on", observed_on_ist)
-        # Only add a fresh balance read from this run. Do not turn an older
-        # last-known balance into a false zero-change observation.
-        observed_points = record.get("after_points")
-        if observed_points is None:
-            observed_points = record.get("before_points")
-        if observed_points is not None:
-            record_points_observation(previous, observed_on_ist, observed_points)
+    if record["has_signed_today"] is True:
+        previous.setdefault("claim_started_on", observed_on_ist.isoformat())
+    # Monitor-only runs still provide genuine daily balance observations. This
+    # is essential: measured earning pace must include deliberate rest days.
+    if known_points is not None:
+        record_points_observation(previous, observed_on_ist.isoformat(), known_points)
     return record
 
 
