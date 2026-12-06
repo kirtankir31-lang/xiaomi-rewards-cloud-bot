@@ -35,8 +35,8 @@ try:
 except ZoneInfoNotFoundError:
     # Windows fallback when the optional IANA timezone database is unavailable.
     IST = timezone(timedelta(hours=5, minutes=30), name="IST")
-# Nine active accounts claim daily and share the monthly rotation.
-# HIRAL (A6) joins the established order between MAHENDRA and VIMAL.
+# Preserve the nine-account roster and rotation data for planning/audit.
+# Runtime guards keep all Xiaomi browser access paused until a reviewed release.
 CORE_ACCOUNT_IDS = (2, 1, 3, 4, 5, 6, 7, 8, 9)
 ACCOUNT_IDS = CORE_ACCOUNT_IDS
 ROTATION_ACCOUNT_IDS = CORE_ACCOUNT_IDS
