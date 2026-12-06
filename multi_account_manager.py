@@ -300,7 +300,9 @@ def record_account_claim_probation_result(
         trial[field] = sorted(days)[-PACE_HISTORY_DAYS:]
 
     add_day("attempt_days")
-    if result_name in SUCCESS_RESULTS:
+    if result_name in PROBATION_SUCCESS_RESULTS:
+        # A verified read-only daily monitor is a successful health check,
+        # not a missed claim. The trial still requires at least one bot click.
         add_day("successful_days")
         if result_name in AUTOMATED_CLAIM_RESULTS:
             add_day("automated_claim_days")
@@ -1673,6 +1675,9 @@ SUCCESS_RESULTS = {
     "ALREADY_CLAIMED",
     "CLAIM_ALREADY_DONE",
 }
+# Probation verifies a healthy daily page/session plus at least one automated
+# click; intentional monitor-only days must not make a slow account fail.
+PROBATION_SUCCESS_RESULTS = SUCCESS_RESULTS | {"DIAGNOSTIC_ONLY"}
 FAILURE_RESULTS = {
     "ERROR",
     "LOGIN_REQUIRED",
@@ -2096,8 +2101,8 @@ def main() -> int:
     print(f"Xiaomi nine-account manager | {now_ist.isoformat()} | mode={mode}")
     print(
         f"Monthly goal: {target_points} points by the 7th, with a valid readiness window "
-        f"on days 1-14. Each account needs seven successful active-claim days across at least "
-        f"seven elapsed days, including a bot-confirmed click, before monthly ranking. "
+        f"on days 1-14. Each account needs seven successful daily Xiaomi verifications across at least "
+        f"seven elapsed days, including at least one bot-confirmed click, before monthly ranking. "
         f"{fallback_points_per_week}/week is a planning fallback, not proof of earning capacity. "
         f"A measured rate requires {MIN_PACE_OBSERVATION_DAYS} elapsed days of the account's own balance history. "
         "The seven-day claim-verification trial is not a consecutive-streak or streak-bonus test."
