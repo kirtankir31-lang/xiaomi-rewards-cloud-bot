@@ -82,7 +82,10 @@ def choose_weekly_tier(
 
     if required <= SLOWEST_MAX_WEEKLY_POINTS:
         tier = _slow_tier(required)
-        return tier, credit, f"minimum safe slow tier ({tier}/week)"
+        # Earlier high-speed debt is cancelled once the current balance and
+        # deadline no longer require it; do not carry obsolete urgency into
+        # a later earning cycle.
+        return tier, 0.0, f"minimum safe slow tier ({tier}/week); obsolete pace reserve cleared"
 
     if force_initial_max or required >= 150.0:
         return FASTEST_WEEKLY_POINTS, 0.0, "urgent deadline: maximum streak pace"
@@ -133,6 +136,31 @@ def make_weekly_plan(
     previous_start = parse_day(previous.get("week_start"))
     previous_deadline = parse_day(previous.get("deadline"))
     current_tier = int(previous.get("tier", 0) or 0)
+    controller = account_state.get("adaptive_pacing_controller")
+    if not isinstance(controller, dict):
+        controller = {}
+    last_reward_event_at_replan = parse_day(
+        previous.get("last_reward_event_date_at_replan")
+    )
+    reward_history = account_state.get("claim_reward_history", [])
+    new_bonus_dates = []
+    if isinstance(reward_history, list):
+        for item in reward_history:
+            if not isinstance(item, dict):
+                continue
+            reward_day = parse_day(item.get("date"))
+            try:
+                earned = int(item.get("earned_points", 0) or 0)
+            except (TypeError, ValueError):
+                continue
+            if (
+                reward_day is not None
+                and reward_day < today
+                and earned >= 100
+                and (last_reward_event_at_replan is None or reward_day > last_reward_event_at_replan)
+            ):
+                new_bonus_dates.append(reward_day)
+    seventh_day_bonus_replan = max(new_bonus_dates).isoformat() if new_bonus_dates else None
     try:
         last_planned_balance = int(previous.get("balance_at_last_replan", balance))
     except (TypeError, ValueError):
@@ -159,6 +187,7 @@ def make_weekly_plan(
         and current_tier in WEEKLY_PATTERNS
         and not emergency
         and not reached_target_midweek
+        and not seventh_day_bonus_replan
     )
     if reusable:
         plan = dict(previous)
@@ -176,9 +205,7 @@ def make_weekly_plan(
         account_state["adaptive_week_plan"] = plan
         return plan
 
-    controller = account_state.get("adaptive_pacing_controller")
-    if not isinstance(controller, dict):
-        controller = {}
+    controller = dict(controller)
     credit = float(controller.get("high_speed_credit", 0.0) or 0.0)
 
     # New accounts without a saved Xiaomi streak must first be claimed today;
@@ -214,7 +241,18 @@ def make_weekly_plan(
         "high_speed_credit_after_plan": round(next_credit, 1),
         "balance_at_last_replan": balance,
         "created_on": today.isoformat(),
-        "reason": reason,
+        "last_reward_event_date_at_replan": (
+            max(
+                (parse_day(item.get("date")) for item in reward_history
+                 if isinstance(item, dict) and parse_day(item.get("date")) is not None),
+                default=None,
+            ).isoformat()
+            if isinstance(reward_history, list) else None
+        ),
+        "reason": (
+            f"{reason}; recalculated after seventh-day reward on {seventh_day_bonus_replan}"
+            if seventh_day_bonus_replan else reason
+        ),
         "capacity_status": (
             "MAXIMUM_INSUFFICIENT" if buffered_rate > FASTEST_WEEKLY_POINTS
             else "AT_MAXIMUM" if tier == FASTEST_WEEKLY_POINTS
