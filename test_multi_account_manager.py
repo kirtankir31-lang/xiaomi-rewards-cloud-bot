@@ -2159,7 +2159,7 @@ class MultiAccountManagerTests(unittest.TestCase):
             self.assertTrue(manager.send_manager_issue_alerts(results, state))
             self.assertFalse(manager.send_manager_issue_alerts(results, state))
             send.assert_called_once()
-        self.assertIn("7", state["telegram_issue_state"])
+        self.assertIn("account:7:LOGIN_REQUIRED|Session logged out", state["telegram_issue_state"])
         state["accounts"]["7"]["manual_reauth_required"] = False
         state["accounts"]["7"]["session_health"] = "healthy"
         recovered = [{"account_id": 7, "configured": True, "enabled": True, "result": "DIAGNOSTIC_ONLY"}]
@@ -2170,7 +2170,57 @@ class MultiAccountManagerTests(unittest.TestCase):
         # or target changes.
         self.assertEqual(
             state["telegram_issue_state"],
-            {"0": "XIAOMI_ANNUAL_CAP|60000|45000"},
+            {"fleet:XIAOMI_ANNUAL_CAP|60000|45000": "XIAOMI_ANNUAL_CAP|60000|45000"},
+        )
+
+    def test_distinct_account_and_fleet_alerts_are_tracked_independently(self):
+        state = {
+            "accounts": {
+                "7": {
+                    "adaptive_pacing": {
+                        "window_feasible": False,
+                        "slot_day": "2027-11-07",
+                        "window_shortfall_points": 50,
+                    }
+                }
+            },
+            "next_month_candidate": {
+                "current_slot_available": False,
+                "current_slot_month": "2027-06",
+                "slot_replacement_reason": "No verified replacement is ready.",
+            },
+        }
+        results = [
+            {"account_id": 7, "configured": True, "enabled": True, "result": "LOGIN_REQUIRED"}
+        ]
+        with patch.object(manager, "send_telegram", return_value=True) as send:
+            self.assertTrue(manager.send_manager_issue_alerts(results, state))
+            first_message = send.call_args.args[0]
+            self.assertIn("VIMAL (A7) — Session logged out", first_message)
+            self.assertIn("Fresh monthly 5,000-point cycles exceed the published annual cap ceiling", first_message)
+            self.assertIn("No verified account can currently cover the monthly slot", first_message)
+            self.assertIn("5,000-point readiness window is mathematically at risk", first_message)
+            self.assertFalse(manager.send_manager_issue_alerts(results, state))
+            send.assert_called_once()
+
+        keys = list(state["telegram_issue_state"])
+        self.assertEqual(len(keys), 4)
+        self.assertEqual(len(set(keys)), 4)
+        self.assertEqual(sum(key.startswith("fleet:") for key in keys), 2)
+        self.assertEqual(sum(key.startswith("account:7:") for key in keys), 2)
+
+    def test_legacy_single_fleet_alert_key_migrates_without_duplicate_notification(self):
+        fingerprint = "XIAOMI_ANNUAL_CAP|60000|45000"
+        state = {
+            "accounts": {},
+            "telegram_issue_state": {"0": fingerprint},
+        }
+        with patch.object(manager, "send_telegram", return_value=True) as send:
+            self.assertFalse(manager.send_manager_issue_alerts([], state))
+            send.assert_not_called()
+        self.assertEqual(
+            state["telegram_issue_state"],
+            {f"fleet:{fingerprint}": fingerprint},
         )
 
     def test_balance_milestone_alerts_escalate_once_and_reset_after_redemption(self):

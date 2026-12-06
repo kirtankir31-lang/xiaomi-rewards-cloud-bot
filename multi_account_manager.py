@@ -3286,6 +3286,15 @@ def manager_run_url() -> str:
     return ""
 
 
+def telegram_issue_state_key(issue: dict[str, Any]) -> str:
+    """Return a stable key for each distinct fleet or account issue."""
+    account_id = str(issue.get("account_id", "0"))
+    fingerprint = str(issue.get("fingerprint", "UNKNOWN"))
+    if account_id == "0":
+        return f"fleet:{fingerprint}"
+    return f"account:{account_id}:{fingerprint}"
+
+
 def send_manager_issue_alerts(
     results: list[dict[str, Any]], state: dict[str, Any]
 ) -> bool:
@@ -3293,14 +3302,34 @@ def send_manager_issue_alerts(
     previous = state.get("telegram_issue_state", {})
     if not isinstance(previous, dict):
         previous = {}
+    previous = dict(previous)
     current_issues = collect_manager_issues(results, state)
     current = {
-        str(issue["account_id"]): issue["fingerprint"]
+        telegram_issue_state_key(issue): issue["fingerprint"]
         for issue in current_issues
     }
+
+    # Older versions stored only one fingerprint per numeric account ID (with
+    # "0" shared by all fleet issues). Migrate a legacy entry only when its
+    # exact fingerprint is still active, preserving deduplication for that issue.
+    for legacy_key, legacy_fingerprint in list(previous.items()):
+        if not str(legacy_key).isdigit() or not isinstance(legacy_fingerprint, str):
+            continue
+        previous.pop(legacy_key, None)
+        matching_issue = next(
+            (
+                issue for issue in current_issues
+                if str(issue.get("account_id", "0")) == str(legacy_key)
+                and issue["fingerprint"] == legacy_fingerprint
+            ),
+            None,
+        )
+        if matching_issue is not None:
+            previous[telegram_issue_state_key(matching_issue)] = legacy_fingerprint
+
     new_issues = [
         issue for issue in current_issues
-        if previous.get(str(issue["account_id"])) != issue["fingerprint"]
+        if previous.get(telegram_issue_state_key(issue)) != issue["fingerprint"]
     ]
 
     if not new_issues:
@@ -3312,12 +3341,12 @@ def send_manager_issue_alerts(
         state["telegram_issue_state"] = current
         return True
 
-    # Keep unresolved issues that were already notified, but do not mark a new
-    # alert as sent when Telegram rejected it; the next retry can try again.
+    # Keep already-delivered active issues, but do not mark new/changed alerts
+    # as sent when Telegram rejects the notification; the next retry can try again.
     state["telegram_issue_state"] = {
-        account_id: fingerprint
-        for account_id, fingerprint in previous.items()
-        if account_id in current
+        issue_key: fingerprint
+        for issue_key, fingerprint in previous.items()
+        if current.get(issue_key) == fingerprint
     }
     return False
 
