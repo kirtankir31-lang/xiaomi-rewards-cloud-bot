@@ -437,7 +437,7 @@ async def fetch_rewardcenter_api_status(page, refresh=False):
         return None
 
 
-async def inspect_daily_fire_state(page):
+async def inspect_daily_fire_state(page, refresh_api=False):
     """
     Perform strict fail-closed three-state inspection of Xiaomi's Daily Fire control.
 
@@ -467,6 +467,8 @@ async def inspect_daily_fire_state(page):
         state is strictly: 'AVAILABLE', 'CLAIMED', or 'UNKNOWN'
     """
     try:
+        # Clear any prior observation so an uncertain read cannot reuse stale evidence.
+        page._rewardcenter_signin_snapshot = None
         # 1. Sign-in widget verification
         widget_locator = page.locator(SIGNIN_WIDGET_SELECTOR)
         widget_count = await widget_locator.count()
@@ -525,7 +527,7 @@ async def inspect_daily_fire_state(page):
         # Prefer Xiaomi's own reward-center status when the endpoint responds.
         # Invalid API data is UNKNOWN (fail-closed); only a network/fetch failure
         # falls back to the original visible-label method.
-        api_status = await fetch_rewardcenter_api_status(page)
+        api_status = await fetch_rewardcenter_api_status(page, refresh=refresh_api)
         if api_status is not None:
             verified_api = validate_rewardcenter_api_status(api_status)
             if verified_api is None:
@@ -542,6 +544,12 @@ async def inspect_daily_fire_state(page):
                     None,
                     f"Visible streak '{streak_val}' does not match Xiaomi API streak {verified_api['streak']}; refusing to infer claim state.",
                 )
+
+            page._rewardcenter_signin_snapshot = {
+                "has_signed_today": verified_api["has_signed_today"],
+                "streak": verified_api["streak"],
+                "source": "api",
+            }
 
             if verified_api["has_signed_today"] is True:
                 return (
@@ -601,6 +609,11 @@ async def inspect_daily_fire_state(page):
         # 1. State: Both controls ABSENT -> Check for CLAIMED completed state
         if fire_count == 0 and label_count == 0:
             if streak_val and COMPLETED_STREAK_PATTERN.match(streak_val):
+                page._rewardcenter_signin_snapshot = {
+                    "has_signed_today": True,
+                    "streak": int(streak_val.split("/", 1)[0]),
+                    "source": "dom",
+                }
                 return (
                     "CLAIMED",
                     None,
@@ -661,6 +674,11 @@ async def inspect_daily_fire_state(page):
                     f"Daily fire target '{VERIFIED_DAILY_FIRE_SELECTOR}' is not enabled.",
                 )
 
+            page._rewardcenter_signin_snapshot = {
+                "has_signed_today": False,
+                "streak": int(streak_val.split("/", 1)[0]),
+                "source": "dom",
+            }
             return (
                 "AVAILABLE",
                 fire_el,
@@ -1056,6 +1074,13 @@ async def main(exit_on_finish=True):
             claim_state, target_control, state_reason = await inspect_daily_fire_state(page)
             control = target_control
             details.append(state_reason)
+            initial_signin_snapshot = getattr(page, "_rewardcenter_signin_snapshot", None)
+            page._rewardcenter_claim_streak_before = (
+                int(initial_signin_snapshot.get("streak"))
+                if isinstance(initial_signin_snapshot, dict)
+                and initial_signin_snapshot.get("has_signed_today") is False
+                else None
+            )
 
             gate_result, gate_details, clicks = await dispatch_claim_gate(
                 page=page,
@@ -1072,7 +1097,7 @@ async def main(exit_on_finish=True):
                 after_points = await get_points_balance(page)
                 updated_text = await page.locator("body").inner_text(timeout=15000)
 
-                post_state, _, post_reason = await inspect_daily_fire_state(page)
+                post_state, _, post_reason = await inspect_daily_fire_state(page, refresh_api=True)
 
                 if before_points is not None and after_points is not None and int(after_points) > int(before_points):
                     result = "DAILY_CLAIM_VERIFIED_POINTS_INCREASED"
@@ -1131,6 +1156,10 @@ async def main(exit_on_finish=True):
             f"before_points={before_points}",
             f"after_points={after_points}",
             "streak_bonus=handled_by_xiaomi_site_no_extra_bot_action",
+            f"rewardcenter_has_signed_today={getattr(page, '_rewardcenter_signin_snapshot', {}).get('has_signed_today', '') if isinstance(getattr(page, '_rewardcenter_signin_snapshot', None), dict) else ''}",
+            f"rewardcenter_streak={getattr(page, '_rewardcenter_signin_snapshot', {}).get('streak', '') if isinstance(getattr(page, '_rewardcenter_signin_snapshot', None), dict) else ''}",
+            f"rewardcenter_data_source={getattr(page, '_rewardcenter_signin_snapshot', {}).get('source', '') if isinstance(getattr(page, '_rewardcenter_signin_snapshot', None), dict) else ''}",
+            f"rewardcenter_claim_streak_before={getattr(page, '_rewardcenter_claim_streak_before', '')}",
             *details,
         ]
         if candidate_elements:
