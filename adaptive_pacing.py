@@ -166,6 +166,7 @@ def make_weekly_plan(
     except (TypeError, ValueError):
         last_planned_balance = balance
     material_balance_drop = balance <= last_planned_balance - 100
+    fell_below_target = last_planned_balance >= target_points and balance < target_points
     emergency = (
         current_tier in WEEKLY_PATTERNS
         and current_tier < FASTEST_WEEKLY_POINTS
@@ -186,6 +187,7 @@ def make_weekly_plan(
         and previous_deadline == deadline
         and current_tier in WEEKLY_PATTERNS
         and not emergency
+        and not fell_below_target
         and not reached_target_midweek
         and not seventh_day_bonus_replan
     )
