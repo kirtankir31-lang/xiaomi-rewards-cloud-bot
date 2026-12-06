@@ -11,6 +11,7 @@ on:
       - "requirements.txt"
       - "data/multi_account_state.json"
       - ".github/workflows/**"
+      - "docs/**"
   pull_request:
     branches:
       - main
