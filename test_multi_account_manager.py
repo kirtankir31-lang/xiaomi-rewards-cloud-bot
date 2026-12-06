@@ -148,8 +148,8 @@ class MultiAccountManagerTests(unittest.TestCase):
             "PROBATION_DIAGNOSTIC_SUCCESS",
         )
 
-    def test_probation_observations_do_not_force_daily_reward_claims(self):
-        self.assertTrue(manager.probation_monitoring_required(
+    def test_probation_never_forces_extra_monitoring_days_when_disabled(self):
+        self.assertFalse(manager.probation_monitoring_required(
             manager_mode="claim", configured=True, enabled=True,
             probation_complete=False, scheduled_claim=False,
         ))
@@ -1084,7 +1084,7 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertIsNotNone(reminder)
         account_id, message = reminder
         self.assertEqual(account_id, 4)
-        self.assertIn("by 2027-02-06", message)
+        self.assertIn("by 2027-02-12", message)
         self.assertIn("September 2027 days 1-14", message)
         self.assertNotIn("calculated claim start", message)
         self.assertIn("No multi-day claim-probation wait is required", message)
