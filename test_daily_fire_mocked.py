@@ -3,6 +3,7 @@ import base64
 import json
 import io
 import sys
+import tempfile
 import os
 import re
 import urllib.error
@@ -1237,25 +1238,42 @@ async def run_tests():
     # Case 52: Default deny blocks diagnostics before any browser is created.
     saved_env = dict(os.environ)
     original_async_playwright = claim.async_playwright
+    original_artifacts = claim.ARTIFACTS
     browser_factory_calls = []
     try:
-        os.environ.pop("XIAOMI_AUTOMATION_ENABLED", None)
-        os.environ.pop("XIAOMI_AUTOMATION_TERMS_CONFIRMED", None)
-        claim.BOT_MODE = "diagnostic"
-        claim.async_playwright = lambda: browser_factory_calls.append("called")
-        exit_code_52 = await main(exit_on_finish=False)
-        passed_52 = exit_code_52 == 2 and browser_factory_calls == []
-        log_result(52, "Default runtime lock blocks diagnostic before Playwright starts", passed_52, f"exit_code={exit_code_52}, browser_factory_calls={len(browser_factory_calls)}")
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            claim.ARTIFACTS = Path(temporary_directory)
+            os.environ.pop("XIAOMI_AUTOMATION_ENABLED", None)
+            os.environ.pop("XIAOMI_AUTOMATION_TERMS_CONFIRMED", None)
+            claim.BOT_MODE = "diagnostic"
+            claim.async_playwright = lambda: browser_factory_calls.append("called")
+            exit_code_52 = await main(exit_on_finish=False)
+            diagnostic_path = claim.ARTIFACTS / "diagnostic.txt"
+            diagnostic_lines = diagnostic_path.read_text(encoding="utf-8").splitlines()
+            passed_52 = (
+                exit_code_52 == 2
+                and browser_factory_calls == []
+                and len(diagnostic_lines) >= 2
+                and diagnostic_lines[0] == "result=AUTOMATION_PAUSED_TERMS_CLEARANCE_REQUIRED"
+                and diagnostic_lines[1].startswith("AUTOMATION_PAUSED_TERMS_CLEARANCE_REQUIRED:")
+            )
+            log_result(
+                52,
+                "Default runtime lock blocks diagnostic before Playwright and writes parseable lines",
+                passed_52,
+                f"exit_code={exit_code_52}, browser_factory_calls={len(browser_factory_calls)}, diagnostic_lines={len(diagnostic_lines)}",
+            )
 
-        # Case 53: One affirmative flag is not sufficient to unlock direct claim.py execution.
-        os.environ["XIAOMI_AUTOMATION_ENABLED"] = "true"
-        os.environ["XIAOMI_AUTOMATION_TERMS_CONFIRMED"] = "false"
-        claim.BOT_MODE = "claim"
-        exit_code_53 = await main(exit_on_finish=False)
-        passed_53 = exit_code_53 == 2 and browser_factory_calls == []
-        log_result(53, "Single runtime flag cannot unlock claim mode", passed_53, f"exit_code={exit_code_53}, browser_factory_calls={len(browser_factory_calls)}")
+            # Case 53: One affirmative flag is not sufficient to unlock direct claim.py execution.
+            os.environ["XIAOMI_AUTOMATION_ENABLED"] = "true"
+            os.environ["XIAOMI_AUTOMATION_TERMS_CONFIRMED"] = "false"
+            claim.BOT_MODE = "claim"
+            exit_code_53 = await main(exit_on_finish=False)
+            passed_53 = exit_code_53 == 2 and browser_factory_calls == []
+            log_result(53, "Single runtime flag cannot unlock claim mode", passed_53, f"exit_code={exit_code_53}, browser_factory_calls={len(browser_factory_calls)}")
     finally:
         claim.async_playwright = original_async_playwright
+        claim.ARTIFACTS = original_artifacts
         os.environ.clear()
         os.environ.update(saved_env)
         claim.BOT_MODE = original_bot_mode

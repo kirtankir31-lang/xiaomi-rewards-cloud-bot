@@ -1215,7 +1215,7 @@ async def main(exit_on_finish=True):
         print(message)
         try:
             (ARTIFACTS / "diagnostic.txt").write_text(
-                "result=AUTOMATION_PAUSED_TERMS_CLEARANCE_REQUIRED\\n" + message + "\\n",
+                "result=AUTOMATION_PAUSED_TERMS_CLEARANCE_REQUIRED\n" + message + "\n",
                 encoding="utf-8",
             )
         except Exception:
