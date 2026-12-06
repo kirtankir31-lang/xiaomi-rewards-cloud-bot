@@ -1099,8 +1099,19 @@ def minimum_weekly_rate_for_rotation(target_points: int, rotation_size: int) -> 
 def minimum_weekly_rate_for_account_cycle(
     target_points: int, target_day: date, rotation_size: int
 ) -> float:
-    """Exact per-account refill rate for its scheduled target-day anniversary."""
-    next_target_day = add_months(target_day, max(1, int(rotation_size)))
+    """Exact per-account refill rate through the same-day monthly anniversary.
+
+    add_months intentionally returns the first of a month for slot arithmetic.
+    Build the anniversary from that month start, then restore the original
+    day-of-month (clamped only when the destination month is shorter).
+    """
+    months = max(1, int(rotation_size))
+    next_month = add_months(date(target_day.year, target_day.month, 1), months)
+    following_month = add_months(next_month, 1)
+    last_day = (following_month - timedelta(days=1)).day
+    next_target_day = date(
+        next_month.year, next_month.month, min(target_day.day, last_day)
+    )
     cycle_days = (next_target_day - target_day).days
     if cycle_days <= 0:
         return minimum_weekly_rate_for_rotation(target_points, rotation_size)
