@@ -1284,8 +1284,8 @@ def update_dynamic_monthly_calendar(
         else:
             slot_available = False
             replacement_details = (
-                f"Account {original_current_id} has not passed active-claim verification "
-                "and no verified replacement is ready."
+                f"Account {original_current_id} does not yet have measured earning capacity "
+                "for its monthly window, and no measured replacement is ready."
             )
 
     displaced_id = None
@@ -1948,6 +1948,26 @@ def format_manager_telegram_summary(
         f"✅ Check-ins complete: {daily_successful}/{len(ROTATION_ACCOUNT_IDS)}",
         f"🤖 Bot-confirmed claims today: {daily_automated}",
     ]
+    pace_parts = []
+    for account_id in ROTATION_ACCOUNT_IDS:
+        account_state = accounts.get(str(account_id), {})
+        weekly_plan = account_state.get("adaptive_week_plan", {})
+        if isinstance(weekly_plan, dict):
+            pace_parts.append(
+                f"{account_display_name(account_id)} {int(weekly_plan.get('tier', 10) or 10)}"
+            )
+    if pace_parts:
+        lines.append("🧠 Weekly pace targets: " + " | ".join(pace_parts) + " points")
+    daily_plan = state.get("daily_claim_plan", {})
+    daily_plan_accounts = daily_plan.get("accounts", {}) if isinstance(daily_plan, dict) else {}
+    bonus_names = [
+        account_display_name(account_id)
+        for account_id in ROTATION_ACCOUNT_IDS
+        if isinstance(daily_plan_accounts.get(str(account_id)), dict)
+        and daily_plan_accounts[str(account_id)].get("bonus_protected")
+    ]
+    if bonus_names:
+        lines.append("🎁 Seventh-day +110 protected today: " + ", ".join(bonus_names))
     if final_already:
         lines.append(f"🔁 Final verification: {final_already} already claimed")
     if measured_changes:
@@ -1987,10 +2007,18 @@ def format_manager_telegram_summary(
         else:
             lines.append(f"• {label} (A{account_id})  balance: {int(current):,}  (daily change unavailable)")
 
+    long_range = state.get("long_range_calendar", [])
+    long_range_end = (
+        long_range[-1].get("month")
+        if isinstance(long_range, list) and long_range and isinstance(long_range[-1], dict)
+        else None
+    )
     lines.extend([
         "━━━━━━━━━━━━━━━━━━",
         f"🛡️ Healthy sessions: {healthy_sessions}/{len(ROTATION_ACCOUNT_IDS)}",
     ])
+    if long_range_end:
+        lines.append(f"🗓️ Rolling monthly rotation forecast: through {long_range_end} (algorithm continues beyond it)")
     if monitoring:
         lines.append(f"⏸️ Not attempted / monitoring: {monitoring}")
     if issues:
