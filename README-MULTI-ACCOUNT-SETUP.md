@@ -1,6 +1,6 @@
 # Xiaomi Nine-Account Manager — Current Status
 
-**Cloud automation paused (6 December 2026).** The production scheduled browser workflow was removed from `main` pending written Xiaomi confirmation that Playwright page inspection and Reward Center endpoint access are allowed under the current [Xiaomi India User Agreement](https://www.mi.com/in/about/agreement/). The account-state JSON and existing GitHub session secrets have not been changed. The only GitHub Actions workflow on `main` is the test workflow.
+**Owner-reported policy clearance (6 December 2026).** The owner confirms Xiaomi has cleared the intended nine-account arrangement and the automated check-in method. This is an owner-provided operational attestation; no Xiaomi correspondence or permission artifact is stored in this repository. Production scheduling remains paused pending a deliberate reviewed release. The account-state JSON and session secrets have not been changed.
 
 The source code and account mapping are retained for audit and future review. **No scheduled claims, cloud diagnostics, account balance refreshes, or Telegram monitoring are currently running.** The table below is a reference to the existing account configuration, not an instruction to create or update secrets while the pause is active.
 
@@ -18,19 +18,15 @@ The source code and account mapping are retained for audit and future review. **
 | VIKAS | 8 | `MI_STORAGE_STATE_ACCOUNT8_B64` | `ENABLE_DAILY_CLAIM_ACCOUNT8` |
 | DHAVAL | 9 | `MI_STORAGE_STATE_ACCOUNT9_B64` | `ENABLE_DAILY_CLAIM_ACCOUNT9` |
 
-## Why automation is paused
+## Owner-provided clearance and scope
 
-The current Xiaomi India User Agreement includes restrictions on scraping/extracting Site data and accessing Site content through methods other than the interface provided by Xiaomi. This repository's historical bot used Playwright to inspect page content and also queried a Reward Center endpoint. Whether that exact implementation is permitted is not established. The agreement also limits Mi Account use to the registered account holder; do not use credentials for accounts whose registered holders have not authorized the activity.
+The owner reports that Xiaomi has confirmed clearance for the nine intended accounts and the check-in method. The three runtime controls remain fail-closed until an explicit reviewed deployment; the owner attestation is not stored as a Xiaomi-issued document in this repository. Only the intended account holders' authorized accounts may be configured.
 
-Before any automation is restored, obtain written Xiaomi confirmation addressing:
-
-1. The precise Playwright browser interaction and Reward Center endpoint access.
-2. Whether the intended nine-account arrangement is permitted and what account ownership/authorization is required.
-3. Whether Daily Fire and seventh-day rewards count toward the 5,000-point calendar-year accumulation limit.
+The public Xiaomi India User Agreement still contains general restrictions on scraping and access outside Xiaomi's interface. The project relies on the owner's separate confirmation for the precise method and account arrangement; any action outside that confirmed scope must remain disabled.
 
 ## Mi Points accounting blockers
 
-Xiaomi's published India Mi Points terms specify a maximum of 5,000 points accumulated per calendar year, a maximum wallet balance of 5,000, and one-year validity. The public wording does not clearly establish whether Daily Fire rewards are exempt. Do not assume redemption resets the calendar-year accumulation cap.
+Xiaomi's published India Mi Points terms state a 5,000-point calendar-year accumulation limit and a 5,000-point wallet ceiling. The FAQ says additional points can be credited after some existing points are redeemed. These are credit limits, not check-in-action stop conditions: the manager continues eligible Daily Fire actions after the wallet reaches 5,000. A check-in with no net wallet increase is recorded as uncredited and never added to point totals. Annual and expiry ledgers continue to count only credits actually observed in Xiaomi's wallet/history.
 
 The current persisted manager state contains nine account records, but it does **not** contain an owner-verified annual credit baseline or a reconciled expiry-dated point-lot inventory for any account. A wallet balance alone cannot reconstruct historical points credited, manual adjustments, redemption history, or point expiries. Do not invent or infer those records.
 
@@ -43,4 +39,4 @@ The current persisted manager state contains nine account records, but it does *
 - PR #23 remains a draft development proposal. Adaptive claim mode additionally requires `XIAOMI_ADAPTIVE_CLAIMS_RELEASED=true`, also defaulting to `false`. All three controls must remain closed until Xiaomi's written clearance and the separate accounting/release gates are complete.
 - `main` is currently unprotected. The repository's rulesets API is unavailable for this private repository under the current GitHub plan. Do not make the repository public to bypass that limitation.
 
-Reactivation requires written Xiaomi approval, verified per-account annual credit baselines, verified point-lot expiries, a reviewed read-only acceptance run, branch protection, and a separate explicit owner decision. Until then, use Xiaomi's own official site/app interface directly; do not run the automated session/diagnostic scripts.
+Reactivation still requires a reviewed read-only acceptance run, owner-verified annual credit baselines and point-lot expiries for accurate forecasts, branch protection, and a separate explicit deployment decision. The check-in action itself is no longer blocked merely because the annual-credit ledger is closed or the wallet is at 5,000; point-credit accounting remains conservative.
