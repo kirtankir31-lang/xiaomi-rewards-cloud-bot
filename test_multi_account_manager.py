@@ -2170,7 +2170,44 @@ class MultiAccountManagerTests(unittest.TestCase):
         # or target changes.
         self.assertEqual(
             state["telegram_issue_state"],
-            {"0": "XIAOMI_ANNUAL_CAP|60000|45000"},
+            {"fleet:XIAOMI_ANNUAL_CAP|60000|45000": "XIAOMI_ANNUAL_CAP|60000|45000"},
+        )
+
+    def test_multiple_fleet_alerts_are_tracked_and_deduplicated_independently(self):
+        state = {
+            "accounts": {},
+            "next_month_candidate": {
+                "current_slot_available": False,
+                "current_slot_month": "2027-06",
+                "slot_replacement_reason": "No verified replacement is ready.",
+            },
+        }
+        with patch.object(manager, "send_telegram", return_value=True) as send:
+            self.assertTrue(manager.send_manager_issue_alerts([], state))
+            first_message = send.call_args.args[0]
+            self.assertIn("Fresh monthly 5,000-point cycles exceed the published annual cap ceiling", first_message)
+            self.assertIn("No verified account can currently cover the monthly slot", first_message)
+            self.assertFalse(manager.send_manager_issue_alerts([], state))
+            send.assert_called_once()
+
+        fleet_keys = [
+            key for key in state["telegram_issue_state"]
+            if key.startswith("fleet:")
+        ]
+        self.assertEqual(len(fleet_keys), 2)
+
+    def test_legacy_single_fleet_alert_key_migrates_without_duplicate_notification(self):
+        fingerprint = "XIAOMI_ANNUAL_CAP|60000|45000"
+        state = {
+            "accounts": {},
+            "telegram_issue_state": {"0": fingerprint},
+        }
+        with patch.object(manager, "send_telegram", return_value=True) as send:
+            self.assertFalse(manager.send_manager_issue_alerts([], state))
+            send.assert_not_called()
+        self.assertEqual(
+            state["telegram_issue_state"],
+            {f"fleet:{fingerprint}": fingerprint},
         )
 
     def test_balance_milestone_alerts_escalate_once_and_reset_after_redemption(self):
