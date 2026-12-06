@@ -1103,6 +1103,25 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertTrue(all(item["bonus_protected"] for item in decisions.values()))
         self.assertEqual(state["daily_claim_plan"]["date"], today.isoformat())
 
+    def test_monitor_only_days_complete_probation_after_one_automated_claim(self):
+        account = {"session_fingerprint": "test-session"}
+        start = date(2026, 12, 7)
+        for offset in range(7):
+            day = start + timedelta(days=offset)
+            result = (
+                "DAILY_CLAIM_VERIFIED_POINTS_INCREASED"
+                if offset == 0 else "DIAGNOSTIC_ONLY"
+            )
+            manager.record_account_claim_probation_result(
+                account, result, day.isoformat()
+            )
+        progress = manager.account_claim_probation_progress(
+            {"accounts": {"2": account}}, 2, start + timedelta(days=6)
+        )
+        self.assertTrue(progress["complete"])
+        self.assertEqual(progress["successful_days"], 7)
+        self.assertEqual(progress["automated_claim_days"], 1)
+
     def test_capacity_shortfall_becomes_actionable_manager_issue(self):
         state = {"accounts": {
             "2": {
