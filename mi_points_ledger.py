@@ -137,6 +137,7 @@ def ensure_account_ledger(
             "schema_version": LEDGER_SCHEMA_VERSION,
             "tracking_started_on": observed_on.isoformat(),
             "events": [],
+            "uncredited_checkins": [],
             "balance_adjustments": [],
             "calendar_years": {},
             "point_lots_reconciled": False,
@@ -151,6 +152,20 @@ def ensure_account_ledger(
     if events_invalid:
         # Preserve fail-closed state even though the malformed value is replaced.
         ledger["events"] = []
+
+    uncredited = ledger.get("uncredited_checkins")
+    if uncredited is None:
+        ledger["uncredited_checkins"] = []
+    elif not isinstance(uncredited, list):
+        ledger["uncredited_checkins"] = []
+        # A malformed observation log is not allowed to create credited points.
+        # Mark the annual record for review without blocking daily check-in actions.
+        years_for_review = ledger.get("calendar_years")
+        if isinstance(years_for_review, dict):
+            review_state = years_for_review.get(str(observed_on.year))
+            if isinstance(review_state, dict):
+                review_state["reconciliation_required"] = True
+                _add_reason(review_state, "uncredited_checkin_history_invalid")
 
     adjustments = ledger.get("balance_adjustments")
     adjustments_invalid = not isinstance(adjustments, list)
@@ -186,6 +201,67 @@ def ensure_account_ledger(
         )
 
     return ledger
+
+
+def record_uncredited_daily_fire_observation(
+    account_state: dict[str, Any],
+    *,
+    credited_on: str | date,
+    before_points: int,
+    after_points: int,
+    expected_credit_points: int | None,
+) -> dict[str, Any]:
+    """Record a completed check-in whose wallet showed no net point increase.
+
+    This is an observation, not a points-credit event. It must never increase
+    annual credited totals or point lots. A same-day duplicate is idempotent.
+    """
+    day = _parse_date(credited_on)
+    if (
+        type(before_points) is not int
+        or type(after_points) is not int
+        or not 0 <= before_points <= 5000
+        or not 0 <= after_points <= 5000
+        or before_points != after_points
+    ):
+        raise ValueError("An uncredited check-in observation requires an unchanged valid wallet balance.")
+    if expected_credit_points is not None and (
+        type(expected_credit_points) is not int
+        or expected_credit_points not in (10, 110)
+    ):
+        raise ValueError("Expected Daily Fire reward must be 10, 110, or unknown.")
+
+    ledger = ensure_account_ledger(account_state, day)
+    observations = ledger.setdefault("uncredited_checkins", [])
+    if not isinstance(observations, list):
+        raise ValueError("Uncredited check-in history is invalid; reconcile it before recording.")
+    event_id = f"daily-fire-no-credit:{day.isoformat()}"
+    entry = {
+        "event_id": event_id,
+        "observed_on": day.isoformat(),
+        "expected_credit_points": expected_credit_points,
+        "before_points": before_points,
+        "after_points": after_points,
+        "observed_balance_delta": 0,
+        "status": "CHECK_IN_CONFIRMED_NO_NET_CREDIT",
+    }
+    existing = next(
+        (
+            item for item in observations
+            if isinstance(item, dict) and item.get("event_id") == event_id
+        ),
+        None,
+    )
+    if existing is not None:
+        if existing != entry:
+            year_state = ledger["calendar_years"][str(day.year)]
+            year_state["reconciliation_required"] = True
+            _add_reason(year_state, "conflicting_uncredited_checkin_observation")
+            return {"recorded": False, "reason": "duplicate_or_conflicting_observation"}
+        return {"recorded": False, "reason": "duplicate_observation", "event": existing}
+
+    observations.append(entry)
+    return {"recorded": True, "event": entry}
 
 
 def record_verified_daily_fire_credit(
