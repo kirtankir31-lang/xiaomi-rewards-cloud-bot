@@ -423,11 +423,6 @@ def record_claim_reward(
         return int(existing.get("earned_points", 0) or 0)
 
     reward = None
-    if actual_balance_delta is not None and 100 <= int(actual_balance_delta) <= 120:
-        reward = int(actual_balance_delta)
-    elif actual_balance_delta is not None and 5 <= int(actual_balance_delta) <= 20:
-        reward = int(actual_balance_delta)
-
     prior = latest_streak_snapshot(account_state)
     prior_day = parse_day(prior.get("date")) if prior else None
     prior_streak = None
@@ -437,15 +432,25 @@ def record_claim_reward(
         except (TypeError, ValueError):
             pass
 
-    if reward is None:
-        if streak_before_click == 6 or (
+    # A verified sixth-day-to-seventh-day transition outranks an early/stale
+    # wallet refresh: Xiaomi's +100 bonus may post a little after the +10 daily.
+    bonus_evidence = (
+        streak_before_click == 6
+        or streak == 7
+        or (
             prior_day == today - timedelta(days=1)
             and prior and prior.get("has_signed_today") is True
             and prior_streak == 6
-        ) or streak == 7:
-            reward = BONUS_DAY_TOTAL
-        else:
-            reward = DAILY_POINTS
+        )
+    )
+    if bonus_evidence:
+        reward = BONUS_DAY_TOTAL
+    elif actual_balance_delta is not None and 100 <= int(actual_balance_delta) <= 120:
+        reward = int(actual_balance_delta)
+    elif actual_balance_delta is not None and 5 <= int(actual_balance_delta) <= 20:
+        reward = int(actual_balance_delta)
+    else:
+        reward = DAILY_POINTS
 
     history.append({
         "date": today.isoformat(),
