@@ -3472,10 +3472,11 @@ def format_manager_telegram_summary(
             account_annual_credit_budget(account_state, today).get("allowed")
         )
     global_release_open = adaptive_claims_release_authorized()
-    adaptive_release_ready = global_release_open and ledger_ready_count == len(ROTATION_ACCOUNT_IDS)
+    # The annual credit/expiry ledger controls point-credit forecasting, not
+    # whether an otherwise eligible Daily Fire check-in may be attempted.
     lines.append(
-        f"🧮 Adaptive claims: {'RELEASED' if adaptive_release_ready else 'HOLD'} "
-        f"(annual ledger budgets {ledger_ready_count}/{len(ROTATION_ACCOUNT_IDS)}; "
+        f"🧮 Daily check-in actions: {'RELEASED' if global_release_open else 'HOLD'} "
+        f"(credit-ledger forecasts ready {ledger_ready_count}/{len(ROTATION_ACCOUNT_IDS)}; "
         f"global switch {'ON' if global_release_open else 'OFF'})"
     )
     lines.extend([
