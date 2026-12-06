@@ -235,6 +235,58 @@ async def run_tests():
         print(f"[{status}] Case {test_num}: {name} - {details}")
 
     # ==========================================
+    # 0. Xiaomi Reward-Center API streak evidence
+    # ==========================================
+    class MockRewardCenterResponse:
+        status = 200
+        url = "https://m.store.mi.com/in/loyalty/rewardcenter"
+
+        def __init__(self, has_signed_today, streak):
+            self.payload = {
+                "errno": 0,
+                "errmsg": "",
+                "userSign": {
+                    "hasSignedToday": has_signed_today,
+                    "signContinuousDay": streak,
+                },
+            }
+
+        async def json(self):
+            return self.payload
+
+    api_page_31 = MockPage()
+    claim.install_rewardcenter_api_capture(api_page_31)
+    api_listener_31 = api_page_31._listeners["response"][0]
+    api_listener_31(MockRewardCenterResponse(False, 6))
+    api_status_31 = await claim.fetch_rewardcenter_api_status(api_page_31)
+    api_streak_31 = claim.validate_rewardcenter_api_status(api_status_31)
+    passed_31 = api_streak_31 == {"has_signed_today": False, "streak": 6}
+    log_result(31, "Xiaomi API streak 6/7 and not signed today is captured for bonus guard", passed_31, f"parsed={api_streak_31}")
+
+    api_page_32 = MockPage()
+    claim.install_rewardcenter_api_capture(api_page_32)
+    api_page_32._listeners["response"][0](MockRewardCenterResponse(True, 7))
+    api_status_32 = await claim.fetch_rewardcenter_api_status(api_page_32)
+    api_streak_32 = claim.validate_rewardcenter_api_status(api_status_32)
+    passed_32 = api_streak_32 == {"has_signed_today": True, "streak": 7}
+    log_result(32, "Xiaomi API confirms completed seventh-day streak", passed_32, f"parsed={api_streak_32}")
+
+    invalid_api = claim.validate_rewardcenter_api_status({
+        "http": 200,
+        "errno": 0,
+        "errmsg": "",
+        "userSign": {"hasSignedToday": "false", "signContinuousDay": 6},
+    })
+    invalid_streak = claim.validate_rewardcenter_api_status({
+        "http": 200,
+        "errno": 0,
+        "errmsg": "",
+        "userSign": {"hasSignedToday": False, "signContinuousDay": 8},
+    })
+    passed_33 = invalid_api is None and invalid_streak is None
+    log_result(33, "Invalid Xiaomi streak field types and out-of-range values are rejected", passed_33, f"bad_type={invalid_api}, bad_streak={invalid_streak}")
+
+    # ==========================================
     # 1. AVAILABLE State Tests
     # ==========================================
     # Case 1: AVAILABLE with streak 0/7
