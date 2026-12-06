@@ -50,37 +50,32 @@ The adaptive development branch additionally requires both `XIAOMI_ADAPTIVE_CLAI
 
 ---
 
-## 5,000-point balance milestones and redemption tracking
+## Historical 5,000-point planner and status codes
 
-The source code contains milestone, balance-decrease, and Telegram alert logic, but **none of these checks currently runs in GitHub Actions** because the production workflow is paused. The last persisted account balances remain in `data/multi_account_state.json`; they are historical observations, not a live Xiaomi query. No current cloud workflow sends balance or redemption alerts.
+The source code retains the previous balance milestone, redemption-detection, Telegram alert, rotation, and login-recovery logic for audit. **These functions are not currently running in GitHub Actions** because the production workflow is paused. The last persisted account balances in `data/multi_account_state.json` are historical observations, not live Xiaomi data. No cloud balance refresh, daily claim, Telegram alert, or redemption monitor is active.
 
-The current month's assigned account is held fixed and its dynamically selected schedule is persisted between daily runs. The active rotation has nine monthly slots: KIRTAN (A2), PANAK (A1), MAYUR (A3), DEV (A4), MAHENDRA (A5), HIRAL (A6), VIMAL (A7), VIKAS (A8), and DHAVAL (A9). Each active account gets approximately nine months to rebuild 5,000 points. At a constant net earning rate this requires about 128 net points per week per account from a zero balance; the planning model uses 170 points per week until an account has at least 28 elapsed days of its own balance observations for a measured 35-day rate. The manager also reports a first-cycle deadline pace using the remaining balance, planned activation date and day-14 cutoff. The nine-account target is conditional on all nine accounts sustaining the required net pace and Xiaomi's rules permitting the earnings; it is not guaranteed. A partial redemption that leaves 5,000 or more points still leaves the account ready. A drop below 5,000 closes that ready cycle. The manager cannot guarantee Xiaomi reward amounts or infer the reason for every balance adjustment.
+The previous planning model aimed to keep one eligible account ready at 5,000 points during days 1–14 of each month, using a nine-account rotation. That schedule was a conditional mathematical plan, not a guaranteed earning entitlement. Xiaomi's annual accumulation cap, wallet cap, point expiry, account eligibility, and the unresolved automation terms take precedence over any forecast. A partial redemption must be calculated from the actual observed remaining balance; a balance decrease alone does not prove the reason was redemption.
 
----
+### Historical Telegram status codes
 
-## Telegram Status Codes
+These are status strings retained in the source code and tests; no current cloud process emits them.
 
-| Status Code | Outcome | Exit Code | Description |
-| :--- | :--- | :---: | :--- |
-| `DAILY_CLAIM_VERIFIED_POINTS_INCREASED` | Success | 0 | Fire toggle clicked; points balance demonstrably increased. |
-| `DAILY_CLAIM_UI_CONFIRMED` | Success | 0 | Fire toggle clicked; page updated to checked-in state. |
-| `ALREADY_CLAIMED_NO_ACTION` | No Action | 0 | Today's claim was already complete; no click dispatched. |
-| `DIAGNOSTIC_ONLY` | Diagnostic | 0 | Control inspected in diagnostic mode; no click attempted. |
-| `AMBIGUOUS_SELECTOR` | Failure | 1 | Selector matched > 1 elements; click refused for safety. |
-| `DAILY_FIRE_CONTROL_NOT_CONFIRMED` | Failure | 1 | No matching visible/enabled control found. |
-| `LOGIN_REQUIRED` | Failure | 1 | Session expired; the manager quarantines the account and switches to read-only diagnostics until a fresh manually created session passes a diagnostic check. |
-| `CLICK_NOT_VERIFIED` | Failure | 1 | Click sent, but no points increase or completion state detected. |
-| `ERROR` | Failure | 1 | Runtime exception or network timeout. |
+| Status Code | Historical meaning |
+| :--- | :--- |
+| `DAILY_CLAIM_VERIFIED_POINTS_INCREASED` | The previous bot detected a positive balance increase after a claim attempt. |
+| `DAILY_CLAIM_UI_CONFIRMED` | The previous bot detected a checked-in page state. |
+| `ALREADY_CLAIMED_NO_ACTION` | The previous bot detected today's claim was already complete. |
+| `DIAGNOSTIC_ONLY` | The previous bot inspected a page without attempting a click. |
+| `AMBIGUOUS_SELECTOR` | More than one candidate element matched; a click was refused. |
+| `DAILY_FIRE_CONTROL_NOT_CONFIRMED` | No matching visible/enabled control was confirmed. |
+| `LOGIN_REQUIRED` | The previous bot detected an expired or unauthenticated session. |
+| `CLICK_NOT_VERIFIED` | A click was attempted but completion was not confirmed. |
+| `ERROR` | Runtime exception or network failure. |
 
----
+## Security & privacy
 
-## Login recovery and account health
-
-When Xiaomi reports `LOGIN_REQUIRED`, the manager marks that account as needing manual reauthentication, excludes it from future monthly selection, and runs only read-only diagnostics. Create a fresh session by logging in manually, update only that account's GitHub secret, and let a diagnostic run verify it. A successful diagnostic clears the quarantine. Repeated non-login failures also put an account into read-only recovery checks; no automated OTP, CAPTCHA, or anti-bot bypass is attempted.
-
-## Security & Privacy Safeguards
-
-- **Token Masking**: Telegram error handling automatically redacts bot tokens from exception logs.
-- **URL Sanitization**: Query parameters and login tokens/tickets are stripped from all logged URLs.
-- **Credential Storage**: Credentials exist only in GitHub Actions Secrets and local untracked account-specific session files such as `auth_vimal.json`.
-- **Private Repository Enforcement**: Workflow and artifacts are designed solely for private repository use.
+- **Cloud access pause:** only the test workflow remains on `main`; it does not log in to Xiaomi.
+- **Credentials:** the existing account session secrets and persisted state were not changed by the pause. Never commit session JSON, cookies, encoded storage states, or Telegram credentials.
+- **No account sharing:** use only accounts whose registered holders have authorized the intended activity.
+- **No bypass:** do not automate or bypass OTP, CAPTCHA, geolocation, or anti-bot controls.
+- **Reactivation:** require written Xiaomi clearance for the exact automated access method and account setup, completed annual-credit/expiry reconciliation, and a separately reviewed deployment. A private repository and safe-click logic do not override Xiaomi's terms.
