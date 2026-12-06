@@ -22,7 +22,7 @@ The production workflow explicitly sets `XIAOMI_AUTOMATION_ENABLED`, `XIAOMI_AUT
 | VIKAS | 8 | `MI_STORAGE_STATE_ACCOUNT8_B64` |
 | DHAVAL | 9 | `MI_STORAGE_STATE_ACCOUNT9_B64` |
 
-Individual enable variables are `ENABLE_DAILY_CLAIM_ACCOUNT1` through `ENABLE_DAILY_CLAIM_ACCOUNT9`, with named aliases for KIRTAN and PANAK. The workflow defaults the account enable settings to true when no disabling variable is set, and explicitly sets VIKAS (A8) to true. Only accounts whose registered holders have authorized their use may be configured.
+Individual enable variables follow the numeric account IDs, with named aliases for KIRTAN and PANAK: PANAK (A1) uses `ENABLE_DAILY_CLAIM_PANAK` (fallback `ENABLE_DAILY_CLAIM`), KIRTAN (A2) uses `ENABLE_DAILY_CLAIM_KIRTAN` (fallback `ENABLE_DAILY_CLAIM_ACCOUNT2`), and accounts 3–9 use `ENABLE_DAILY_CLAIM_ACCOUNT3` through `ENABLE_DAILY_CLAIM_ACCOUNT9`. Each defaults to true when no variable is set; VIKAS (A8) also defaults to true but is now configurable through `ENABLE_DAILY_CLAIM_ACCOUNT8`. Only accounts whose registered holders have authorized their use may be configured.
 
 Telegram configuration uses `TELEGRAM_BOT_TOKEN` and `TELEGRAM_CHAT_ID`. Never commit any secret or storage-state data.
 

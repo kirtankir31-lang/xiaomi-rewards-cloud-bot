@@ -15,6 +15,69 @@ from playwright.sync_api import sync_playwright
 
 TARGET_URL = "https://m.store.mi.com/in/user/points-center"
 
+# Keep this operator-facing map aligned with the production workflow's secret
+# and variable aliases. PANAK and KIRTAN support named secrets plus legacy
+# fallbacks; accounts 3-9 use their numeric names.
+ACCOUNT_GITHUB_SETTINGS = {
+    1: {
+        "name": "PANAK",
+        "secrets": ("MI_STORAGE_STATE_PANAK_B64", "MI_STORAGE_STATE_B64"),
+        "variables": ("ENABLE_DAILY_CLAIM_PANAK", "ENABLE_DAILY_CLAIM"),
+    },
+    2: {
+        "name": "KIRTAN",
+        "secrets": ("MI_STORAGE_STATE_KIRTAN_B64", "MI_STORAGE_STATE_ACCOUNT2_B64"),
+        "variables": ("ENABLE_DAILY_CLAIM_KIRTAN", "ENABLE_DAILY_CLAIM_ACCOUNT2"),
+    },
+    3: {
+        "name": "MAYUR",
+        "secrets": ("MI_STORAGE_STATE_ACCOUNT3_B64",),
+        "variables": ("ENABLE_DAILY_CLAIM_ACCOUNT3",),
+    },
+    4: {
+        "name": "DEV",
+        "secrets": ("MI_STORAGE_STATE_ACCOUNT4_B64",),
+        "variables": ("ENABLE_DAILY_CLAIM_ACCOUNT4",),
+    },
+    5: {
+        "name": "MAHENDRA",
+        "secrets": ("MI_STORAGE_STATE_ACCOUNT5_B64",),
+        "variables": ("ENABLE_DAILY_CLAIM_ACCOUNT5",),
+    },
+    6: {
+        "name": "HIRAL",
+        "secrets": ("MI_STORAGE_STATE_ACCOUNT6_B64",),
+        "variables": ("ENABLE_DAILY_CLAIM_ACCOUNT6",),
+    },
+    7: {
+        "name": "VIMAL",
+        "secrets": ("MI_STORAGE_STATE_ACCOUNT7_B64",),
+        "variables": ("ENABLE_DAILY_CLAIM_ACCOUNT7",),
+    },
+    8: {
+        "name": "VIKAS",
+        "secrets": ("MI_STORAGE_STATE_ACCOUNT8_B64",),
+        "variables": ("ENABLE_DAILY_CLAIM_ACCOUNT8",),
+    },
+    9: {
+        "name": "DHAVAL",
+        "secrets": ("MI_STORAGE_STATE_ACCOUNT9_B64",),
+        "variables": ("ENABLE_DAILY_CLAIM_ACCOUNT9",),
+    },
+}
+
+
+def account_github_settings(account_id: int) -> dict[str, object]:
+    """Return the exact secret/variable names wired for one manager account."""
+    if type(account_id) is not int or account_id not in ACCOUNT_GITHUB_SETTINGS:
+        raise ValueError("account_id must be an integer from 1 through 9")
+    settings = ACCOUNT_GITHUB_SETTINGS[account_id]
+    return {
+        "name": settings["name"],
+        "secrets": tuple(settings["secrets"]),
+        "variables": tuple(settings["variables"]),
+    }
+
 
 def automation_runtime_authorized() -> bool:
     enabled = os.getenv("XIAOMI_AUTOMATION_ENABLED", "false").strip().lower()
@@ -80,8 +143,16 @@ def main() -> int:
         print(f"\n[OK] Storage state saved to {auth_file}")
         print("\nEncode this file to Base64 and save it as a GitHub Actions secret:")
         if args.account_id is not None:
-            print(f"  Secret: MI_STORAGE_STATE_ACCOUNT{args.account_id}_B64")
-            print(f"  Enable variable: ENABLE_DAILY_CLAIM_ACCOUNT{args.account_id}")
+            settings = account_github_settings(args.account_id)
+            print(f"  Account: {settings['name']} (A{args.account_id})")
+            secret_names = settings["secrets"]
+            print(f"  Secret (primary): {secret_names[0]}")
+            if len(secret_names) > 1:
+                print(f"  Secret (fallback): {secret_names[1]}")
+            variable_names = settings["variables"]
+            print(f"  Enable variable (primary): {variable_names[0]}")
+            if len(variable_names) > 1:
+                print(f"  Enable variable (fallback): {variable_names[1]}")
             print("  Keep the enable variable false until a diagnostic run verifies this session.")
         else:
             print("  Select the exact matching account secret; do not reuse another account's session.")
