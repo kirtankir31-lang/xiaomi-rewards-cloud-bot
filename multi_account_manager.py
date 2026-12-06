@@ -3917,9 +3917,9 @@ def main() -> int:
                 if not next_storage:
                     continue
                 next_state = state.get("accounts", {}).get(str(next_id), {})
-                next_probation_complete = account_claim_probation_progress(
+                next_probation_complete = claim_probation_gate_satisfied(
                     state, next_id, today
-                )["complete"]
+                )
                 next_needs_reauth = account_requires_manual_reauth(state, next_id)
                 next_is_degraded = next_state.get("session_health") == "degraded"
                 if should_skip_repeat_account_run(
