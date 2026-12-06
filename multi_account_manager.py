@@ -3314,7 +3314,7 @@ def send_manager_issue_alerts(
     legacy_fleet_fingerprint = previous.pop("0", None)
     if isinstance(legacy_fleet_fingerprint, str):
         legacy_key = f"fleet:{legacy_fleet_fingerprint}"
-        if current.get(legacy_key) == legacy_fingerprint:
+        if current.get(legacy_key) == legacy_fleet_fingerprint:
             previous[legacy_key] = legacy_fleet_fingerprint
 
     new_issues = [
