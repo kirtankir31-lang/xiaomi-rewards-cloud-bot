@@ -63,6 +63,26 @@ class MiPointsLedgerTests(unittest.TestCase):
         self.assertFalse(duplicate["recorded"])
         self.assertEqual(len(account["mi_points_ledger"]["events"]), 1)
 
+    def test_confirmed_checkin_with_zero_wallet_delta_is_recorded_without_inventing_credit(self):
+        account = {"last_known_points": 5000}
+        result = ledger.record_uncredited_daily_fire_observation(
+            account,
+            credited_on="2027-01-08",
+            before_points=5000,
+            after_points=5000,
+            expected_credit_points=10,
+        )
+        self.assertTrue(result["recorded"])
+        self.assertEqual(result["event"]["status"], "CHECK_IN_CONFIRMED_NO_NET_CREDIT")
+        self.assertEqual(account["mi_points_ledger"]["events"], [])
+        self.assertEqual(
+            account["mi_points_ledger"]["uncredited_checkins"][0]["observed_balance_delta"],
+            0,
+        )
+        # No phantom credit is added to the annual ledger.
+        budget = ledger.annual_claim_budget(account, today="2027-01-08")
+        self.assertEqual(budget["status"], "ANNUAL_BASELINE_UNVERIFIED")
+
     def test_seventh_day_credit_delta_is_recorded_as_110(self):
         account = {}
         result = ledger.record_verified_daily_fire_credit(
