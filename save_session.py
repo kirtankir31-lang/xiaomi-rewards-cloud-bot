@@ -9,6 +9,7 @@ Login and any OTP/security challenges must be completed manually.
 """
 import argparse
 import os
+import sys
 from pathlib import Path
 
 from playwright.sync_api import sync_playwright
@@ -85,7 +86,7 @@ def automation_runtime_authorized() -> bool:
     return enabled == "true" and terms_confirmed == "true"
 
 
-def parse_args():
+def parse_args(argv=None):
     parser = argparse.ArgumentParser(
         description="Manually log in to Xiaomi and export one Playwright session."
     )
@@ -100,13 +101,15 @@ def parse_args():
         choices=range(1, 10),
         help="Account number; prints the corresponding GitHub secret and enable switch.",
     )
-    return parser.parse_args()
+    return parser.parse_args(argv)
 
 
-def main() -> int:
+def main(argv=None) -> int:
     # Parse first so standard CLI requests such as --help work without opening
-    # a browser or requiring the runtime automation release switches.
-    args = parse_args()
+    # a browser or requiring the runtime automation release switches. Calls
+    # from tests/library code default to no CLI arguments; the executable
+    # entrypoint passes sys.argv explicitly.
+    args = parse_args([] if argv is None else argv)
     if not automation_runtime_authorized():
         print(
             "AUTOMATION_PAUSED_TERMS_CLEARANCE_REQUIRED: refusing to open the Xiaomi "
@@ -168,4 +171,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(sys.argv[1:]))
