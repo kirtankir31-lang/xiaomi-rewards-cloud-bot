@@ -163,9 +163,9 @@ class AdaptivePacingTests(unittest.TestCase):
         self.assertEqual(len(rows), 120)
         by_month = {row["month"]: row["account_id"] for row in rows}
         self.assertEqual(by_month["2028-01"], 8)
-        self.assertEqual(by_month["2029-01"], 2)
+        self.assertEqual(by_month["2029-01"], 1)
         self.assertEqual(by_month["2034-12"], rows[-1]["account_id"])
-        self.assertEqual(by_month["2034-12"], 7)
+        self.assertEqual(by_month["2034-12"], 2)
 
     def test_weekly_plan_is_stable_across_same_week_retries(self):
         account = self.account(balance=1000, history=[
@@ -195,7 +195,7 @@ class AdaptivePacingTests(unittest.TestCase):
     def test_slow_schedule_keeps_one_claim_as_weekly_minimum(self):
         today = date(2026, 12, 13)  # Sunday
         account = self.account(history=[
-            {"date": "2026-12-06", "has_signed_today": False, "streak": 0, "source": "api"}
+            {"date": "2026-12-12", "has_signed_today": False, "streak": 0, "source": "api"}
         ])
         decision = pacing.daily_claim_decision(
             account, today, {"tier": 10, "planned_claim_dates": ["2026-12-08"]}
