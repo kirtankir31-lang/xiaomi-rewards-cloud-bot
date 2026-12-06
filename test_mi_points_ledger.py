@@ -441,7 +441,7 @@ class MiPointsLedgerTests(unittest.TestCase):
             )
 
 
-    def test_same_run_preflight_rechecks_ledger_after_diagnostic_changes(self):
+    def test_same_run_preflight_release_depends_on_owner_release_not_credit_ledger(self):
         import multi_account_manager as manager
 
         account = {"last_known_points": 100}
@@ -458,7 +458,9 @@ class MiPointsLedgerTests(unittest.TestCase):
             observed_on="2027-01-02",
             reason="Read-only diagnostic observed an unattributed credit",
         )
-        self.assertFalse(
+        # Unknown point credits close accounting/forecast headroom, not the
+        # user's already-authorized Daily Fire check-in action.
+        self.assertTrue(
             manager.diagnostic_preflight_release_allowed(
                 account, date(2027, 1, 2), True
             )
