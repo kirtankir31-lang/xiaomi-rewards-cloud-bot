@@ -2196,7 +2196,7 @@ class MultiAccountManagerTests(unittest.TestCase):
         with patch.object(manager, "send_telegram", return_value=True) as send:
             self.assertTrue(manager.send_manager_issue_alerts(results, state))
             first_message = send.call_args.args[0]
-            self.assertIn("VIKAS (A7) — Session logged out", first_message)
+            self.assertIn("VIMAL (A7) — Session logged out", first_message)
             self.assertIn("Fresh monthly 5,000-point cycles exceed the published annual cap ceiling", first_message)
             self.assertIn("No verified account can currently cover the monthly slot", first_message)
             self.assertIn("5,000-point readiness window is mathematically at risk", first_message)
