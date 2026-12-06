@@ -1771,6 +1771,31 @@ def collect_manager_issues(
             "action": action,
             "fingerprint": f"{result_name}|{title}",
         })
+
+    # A mathematically impossible deadline is a real operational issue even
+    # when the browser/session run itself succeeded.
+    accounts_with_issues = {int(item["account_id"]) for item in issues}
+    for account_id in ROTATION_ACCOUNT_IDS:
+        if account_id in accounts_with_issues:
+            continue
+        account_state = accounts.get(str(account_id), {})
+        week_plan = account_state.get("adaptive_week_plan", {})
+        if not isinstance(week_plan, dict) or week_plan.get("capacity_status") != "MAXIMUM_INSUFFICIENT":
+            continue
+        required = float(week_plan.get("buffered_required_points_per_week", 0) or 0)
+        shortfall = float(week_plan.get("shortfall_points_per_week", 0) or 0)
+        deadline = week_plan.get("deadline", "unknown")
+        issues.append({
+            "account_id": account_id,
+            "label": account_display_name(account_id),
+            "title": "Monthly 5,000-point deadline exceeds maximum pace",
+            "action": (
+                f"Current balance and deadline {deadline} require about {required:.1f} "
+                f"net points/week, above the {adaptive_pacing.FASTEST_WEEKLY_POINTS}/week maximum. "
+                f"The manager is running maximum pace; this account or its monthly slot must be reassessed."
+            ),
+            "fingerprint": f"capacity|{deadline}|{shortfall:.1f}",
+        })
     return issues
 
 
