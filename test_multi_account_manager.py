@@ -1069,5 +1069,61 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertEqual(child["TELEGRAM_BOT_TOKEN"], "")
         self.assertEqual(child["TELEGRAM_CHAT_ID"], "")
 
+    def test_account_target_deadline_rolls_forward_by_nine_months_after_missed_window(self):
+        deadline = manager.account_target_deadline(
+            {"target_window_start": "2027-06-01"},
+            date(2027, 6, 15),
+        )
+        self.assertEqual(deadline, date(2028, 3, 14))
+
+    def test_prepare_adaptive_pacing_protects_six_day_streak_for_all_nine(self):
+        today = date(2026, 12, 7)
+        state = {"accounts": {}}
+        schedule = {}
+        for account_id in manager.ROTATION_ACCOUNT_IDS:
+            state["accounts"][str(account_id)] = {
+                "label": manager.account_display_name(account_id),
+                "last_known_points": 100,
+                "xiaomi_streak_history": [{
+                    "date": "2026-12-06",
+                    "has_signed_today": True,
+                    "streak": 6,
+                    "source": "api",
+                }],
+            }
+            month = date(2027, 6 + len(schedule), 1)
+            schedule[str(account_id)] = {
+                "target_window_start": month.isoformat(),
+                "target_window_end": (month + timedelta(days=13)).isoformat(),
+                "target_ready_date": date(month.year, month.month, 7).isoformat(),
+            }
+        decisions = manager.prepare_adaptive_pacing_plans(state, schedule, today, 5000)
+        self.assertEqual(set(decisions), set(manager.ROTATION_ACCOUNT_IDS))
+        self.assertTrue(all(item["action"] == "claim" for item in decisions.values()))
+        self.assertTrue(all(item["bonus_protected"] for item in decisions.values()))
+        self.assertEqual(state["daily_claim_plan"]["date"], today.isoformat())
+
+    def test_capacity_shortfall_becomes_actionable_manager_issue(self):
+        state = {"accounts": {
+            "2": {
+                "adaptive_week_plan": {
+                    "capacity_status": "MAXIMUM_INSUFFICIENT",
+                    "buffered_required_points_per_week": 182.5,
+                    "shortfall_points_per_week": 12.5,
+                    "deadline": "2027-06-14",
+                }
+            }
+        }}
+        record = {
+            "account_id": 2,
+            "configured": True,
+            "result": "DIAGNOSTIC_ONLY",
+            "exit_code": 0,
+        }
+        issues = manager.collect_manager_issues([record], state)
+        self.assertEqual(len(issues), 1)
+        self.assertIn("maximum pace", issues[0]["title"].lower())
+        self.assertIn("182.5", issues[0]["action"])
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
