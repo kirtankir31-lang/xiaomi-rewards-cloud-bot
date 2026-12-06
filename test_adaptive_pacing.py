@@ -86,6 +86,7 @@ class AdaptivePacingTests(unittest.TestCase):
             "created_on": "2026-12-07",
             "balance_at_last_replan": 5300,
             "last_reward_event_date_at_replan": None,
+            "reason": "target balance already held; maintenance claim",
         }
         plan = pacing.make_weekly_plan(account, today, date(2027, 6, 14), 5000)
         self.assertEqual(plan["tier"], 10)
