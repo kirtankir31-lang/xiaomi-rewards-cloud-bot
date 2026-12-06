@@ -1,8 +1,12 @@
 # Xiaomi India Daily Fire Check-in Bot
 
-A private Playwright + GitHub Actions automation targeting **only** the single daily fire toggle on:
+**STATUS — PAUSED (6 December 2026):** The production GitHub Actions browser-automation workflow has been removed pending written Xiaomi confirmation that this exact automated access method is permitted. The account-state file and existing session secrets were left unchanged. Only the repository's test workflow remains active; it does not log in to Xiaomi or perform account actions.
+
+The source code historically targeted the single daily fire toggle on:
 
 `https://m.store.mi.com/in/user/points-center`
+
+Before reintroducing cloud automation, obtain written Xiaomi confirmation addressing the current [India User Agreement](https://www.mi.com/in/about/agreement/) restrictions on scraping/extracting Site data and accessing Site content outside Xiaomi's provided interface. The current Playwright page inspection and Reward Center endpoint use have not been confirmed as permitted.
 
 ## Exact Scope
 
