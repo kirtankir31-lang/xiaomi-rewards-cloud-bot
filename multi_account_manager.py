@@ -1991,6 +1991,26 @@ def format_manager_telegram_summary(
             )
     if pace_parts:
         lines.append("🧠 Weekly pace targets: " + " | ".join(pace_parts) + " points")
+    streak_parts = []
+    for account_id in ROTATION_ACCOUNT_IDS:
+        account_state = accounts.get(str(account_id), {})
+        streak = account_state.get("xiaomi_streak")
+        observed_on = _state_date(account_state.get("xiaomi_streak_observed_on"))
+        if streak is None or observed_on is None:
+            continue
+        try:
+            streak_value = max(0, min(7, int(streak)))
+        except (TypeError, ValueError):
+            continue
+        if observed_on == today:
+            state_label = "claimed" if account_state.get("xiaomi_has_signed_today") is True else "pending"
+        else:
+            state_label = f"last seen {observed_on.isoformat()}"
+        streak_parts.append(
+            f"{account_display_name(account_id)} {streak_value}/7 ({state_label})"
+        )
+    if streak_parts:
+        lines.append("🔥 Xiaomi streaks: " + " | ".join(streak_parts))
     daily_plan = state.get("daily_claim_plan", {})
     daily_plan_accounts = daily_plan.get("accounts", {}) if isinstance(daily_plan, dict) else {}
     bonus_names = [
