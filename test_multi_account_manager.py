@@ -2037,15 +2037,31 @@ class MultiAccountManagerTests(unittest.TestCase):
 
 
 
-    def test_daily_summary_discloses_adaptive_claim_release_gate_and_ledger_readiness(self):
-        with patch.dict(os.environ, {"XIAOMI_ADAPTIVE_CLAIMS_RELEASED": "false"}, clear=False):
-            message = manager.format_manager_telegram_summary(
+    def test_daily_summary_separates_checkin_release_from_credit_ledger_readiness(self):
+        with patch.dict(os.environ, {
+            "XIAOMI_ADAPTIVE_CLAIMS_RELEASED": "false",
+            "XIAOMI_AUTOMATION_TERMS_CONFIRMED": "false",
+        }, clear=False):
+            held_message = manager.format_manager_telegram_summary(
                 [], {"accounts": {}}, {}, date(2026, 12, 6),
                 "claim", 5000, {}, 0,
             )
-        self.assertIn("Adaptive claims: HOLD", message)
-        self.assertIn("annual ledger budgets 0/9", message)
-        self.assertIn("global switch OFF", message)
+        self.assertIn("Daily check-in actions: HOLD", held_message)
+        self.assertIn("credit-ledger forecasts ready 0/9", held_message)
+        self.assertIn("global switch OFF", held_message)
+
+        with patch.dict(os.environ, {
+            "XIAOMI_ADAPTIVE_CLAIMS_RELEASED": "true",
+            "XIAOMI_AUTOMATION_TERMS_CONFIRMED": "true",
+        }, clear=False):
+            released_message = manager.format_manager_telegram_summary(
+                [], {"accounts": {}}, {}, date(2026, 12, 6),
+                "claim", 5000, {}, 0,
+            )
+        # A missing annual ledger must not be reported as a check-in hold.
+        self.assertIn("Daily check-in actions: RELEASED", released_message)
+        self.assertIn("credit-ledger forecasts ready 0/9", released_message)
+        self.assertIn("global switch ON", released_message)
 
     def test_telegram_daily_summary_is_compact_and_excludes_planning_dashboard(self):
         results = [
