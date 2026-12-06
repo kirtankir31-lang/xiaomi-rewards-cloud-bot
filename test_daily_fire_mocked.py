@@ -227,6 +227,13 @@ class MockPlaywrightCM:
 
 
 async def run_tests():
+    original_test_env = dict(os.environ)
+    # The legacy mocked browser scenarios deliberately exercise the pre-existing
+    # browser/claim logic. Open the test-only runtime gate in this isolated
+    # process; dedicated lock cases below verify the default-deny behavior.
+    os.environ["XIAOMI_AUTOMATION_ENABLED"] = "true"
+    os.environ["XIAOMI_AUTOMATION_TERMS_CONFIRMED"] = "true"
+    original_bot_mode = claim.BOT_MODE
     test_results = []
     
     def log_result(test_num, name, passed, details=""):
@@ -990,6 +997,7 @@ async def run_tests():
         os.environ.update(saved_env)
 
     # Case 31: Runtime release lock blocks diagnostic and claim before Playwright starts.
+    claim.BOT_MODE = "diagnostic"
     saved_env = dict(os.environ)
     original_async_playwright = claim.async_playwright
     browser_factory_calls = []
@@ -1002,6 +1010,7 @@ async def run_tests():
         passed_31 = exit_code_31 == 2 and browser_factory_calls == []
         log_result(31, "Default runtime lock blocks diagnostic before Playwright starts", passed_31, f"exit_code={exit_code_31}, browser_factory_calls={len(browser_factory_calls)}")
 
+        claim.BOT_MODE = "claim"
         os.environ["BOT_MODE"] = "claim"
         os.environ["XIAOMI_AUTOMATION_ENABLED"] = "true"
         os.environ["XIAOMI_AUTOMATION_TERMS_CONFIRMED"] = "false"
@@ -1012,6 +1021,10 @@ async def run_tests():
         claim.async_playwright = original_async_playwright
         os.environ.clear()
         os.environ.update(saved_env)
+
+    claim.BOT_MODE = original_bot_mode
+    os.environ.clear()
+    os.environ.update(original_test_env)
 
     # Summary
     all_passed = all(r[2] == "PASSED" for r in test_results)
