@@ -329,7 +329,6 @@ class MultiAccountManagerTests(unittest.TestCase):
                 today,
                 scheduled_claim=False,
                 weekly_tier=None,
-                target_balance_held=True,
             ),
             "PROTECT_SEVENTH_DAY_BONUS",
         )
