@@ -27,6 +27,70 @@ class AdaptivePacingTests(unittest.TestCase):
         self.assertEqual(tiers, [60, 60, 170, 60, 60, 170])
         self.assertGreaterEqual((sum(tiers) + credit) / len(tiers), 100)
 
+    def test_slow_pace_clears_obsolete_high_speed_credit(self):
+        tier, credit, _ = pacing.choose_weekly_tier(30, 100)
+        self.assertEqual(tier, 30)
+        self.assertEqual(credit, 0)
+
+    def test_day_eight_replans_after_yesterdays_seventh_day_bonus(self):
+        today = date(2026, 12, 8)
+        account = self.account(
+            balance=1110,
+            history=[{
+                "date": "2026-12-07",
+                "has_signed_today": True,
+                "streak": 7,
+                "source": "api",
+            }],
+        )
+        account["claim_reward_history"] = [{
+            "date": "2026-12-07",
+            "earned_points": 110,
+            "streak": 7,
+            "source": "streak_model",
+        }]
+        account["adaptive_week_plan"] = {
+            "week_start": "2026-12-07",
+            "deadline": "2028-06-14",
+            "tier": 170,
+            "planned_claim_days": 7,
+            "planned_claim_dates": [
+                "2026-12-07", "2026-12-08", "2026-12-09",
+                "2026-12-10", "2026-12-11", "2026-12-12", "2026-12-13",
+            ],
+            "created_on": "2026-12-06",
+            "last_reward_event_date_at_replan": "2026-12-06",
+            "balance_at_last_replan": 1000,
+        }
+        plan = pacing.make_weekly_plan(
+            account, today, date(2028, 6, 14), 5000
+        )
+        self.assertEqual(plan["created_on"], today.isoformat())
+        self.assertIn("recalculated after seventh-day reward", plan["reason"])
+        self.assertEqual(plan["tier"], 60)
+        decision = pacing.daily_claim_decision(account, today, plan)
+        self.assertEqual(decision["action"], "monitor")
+        self.assertIn("weekly target reached", decision["reason"])
+
+    def test_spending_while_still_above_5000_does_not_force_maximum_pace(self):
+        today = date(2026, 12, 8)
+        account = self.account(balance=5100, history=[
+            {"date": "2026-12-07", "has_signed_today": True, "streak": 1, "source": "api"}
+        ])
+        account["adaptive_week_plan"] = {
+            "week_start": "2026-12-07",
+            "deadline": "2027-06-14",
+            "tier": 10,
+            "planned_claim_days": 1,
+            "planned_claim_dates": ["2026-12-10"],
+            "created_on": "2026-12-07",
+            "balance_at_last_replan": 5300,
+            "last_reward_event_date_at_replan": None,
+        }
+        plan = pacing.make_weekly_plan(account, today, date(2027, 6, 14), 5000)
+        self.assertEqual(plan["tier"], 10)
+        self.assertNotIn("emergency acceleration", plan["reason"])
+
     def test_exact_or_earlier_deadline_rate_uses_inclusive_days(self):
         raw, buffered, days = pacing.inclusive_required_rate(
             700, 5000, date(2026, 12, 6), date(2027, 6, 14), 1.0
