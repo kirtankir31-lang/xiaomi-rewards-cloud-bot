@@ -1911,6 +1911,21 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertEqual(schedule["3"]["capacity_status"], "BELOW_BREAK_EVEN")
         self.assertEqual(schedule["3"]["measured_weekly_rate_points"], 50.0)
 
+    def test_account_cycle_rate_uses_target_day_anniversary_not_month_start(self):
+        cases = (
+            (date(2027, 6, 7), 127.7),  # 274 days to 7 March 2028
+            (date(2028, 3, 7), 127.3),  # 275 days to 7 December 2028
+            (date(2028, 5, 31), 128.2),  # Clamp 31 February to 28 February 2029
+        )
+        for target_day, expected_rate in cases:
+            with self.subTest(target_day=target_day):
+                self.assertEqual(
+                    manager.minimum_weekly_rate_for_account_cycle(
+                        5000, target_day, 9
+                    ),
+                    expected_rate,
+                )
+
     def test_telegram_summary_uses_plain_language_and_groups_missing_accounts(self):
         self.set_empty_account_env()
         results = [
