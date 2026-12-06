@@ -1463,6 +1463,19 @@ def update_dynamic_monthly_calendar(
             "probation_complete": probation["complete"],
         })
     state["annual_calendar"] = annual_calendar
+    # Keep a ten-year forecast for inspection; the rotation logic itself is
+    # algorithmic and continues beyond this visible horizon indefinitely.
+    state["long_range_calendar"] = adaptive_pacing.build_rolling_month_calendar(
+        first_slot_month, order, months=120,
+        target_day=TARGET_AIM_DAY, window_days=TARGET_WINDOW_DAYS,
+    )
+    state["long_range_calendar_metadata"] = {
+        "generated_on": today.isoformat(),
+        "months": 120,
+        "first_month": first_slot_month.strftime("%Y-%m"),
+        "rotation_accounts": len(order),
+        "continues_algorithmically": True,
+    }
 
     configuration_status = (
         f"READY_{healthy_assigned_count}_OF_{len(ROTATION_ACCOUNT_IDS)}"
@@ -2020,6 +2033,9 @@ def main() -> int:
     refresh_pacing_schedule(
         state, schedule, today, target_points, fallback_points_per_week
     )
+    pacing_decisions = prepare_adaptive_pacing_plans(
+        state, schedule, today, target_points
+    )
 
     print(f"Xiaomi nine-account manager | {now_ist.isoformat()} | mode={mode}")
     print(
@@ -2051,8 +2067,22 @@ def main() -> int:
         f"{account_display_name(account_id)} (A{account_id})" for account_id in ROTATION_ACCOUNT_IDS
     )
     print(f"Monthly rotation: {rotation_text} (nine active slots; HIRAL A6 active).")
-    print("Claims are delayed before each account's calculated start; once started, daily attempts continue.")
-    print("Reaching 5,000 does not stop future daily attempts.")
+    print(
+        "Adaptive pacing: each account receives a weekly 10-60 or 170-point target; "
+        "actual Xiaomi streak state and the seventh-day +100 bonus override rest days."
+    )
+    print("Every enabled account is monitored daily; each receives at least one planned claim per ISO week.")
+    print("Reaching 5,000 reduces the account to maintenance pace unless a future deadline requires acceleration.")
+
+    for account_id in ACCOUNT_IDS:
+        account_state = state.get("accounts", {}).get(str(account_id), {})
+        week_plan = account_state.get("adaptive_week_plan", {})
+        decision = pacing_decisions.get(account_id, {})
+        print(
+            f"  {account_display_name(account_id)}: {week_plan.get('tier', 10)}/week; "
+            f"today={decision.get('action', 'monitor')} "
+            f"({decision.get('reason', 'no decision')})"
+        )
 
     results: list[dict[str, Any]] = []
     eligible_count = 0
@@ -2062,16 +2092,11 @@ def main() -> int:
         account_state = state.get("accounts", {}).get(str(account_id), {})
         needs_reauth = account_requires_manual_reauth(state, account_id)
         is_degraded = account_state.get("session_health") == "degraded"
-        has_schedule = str(account_id) in schedule
-        probation_complete = account_claim_probation_progress(state, account_id, today)["complete"]
-        waiting_for_pacing = (
-            mode == "claim"
-            and bool(storage)
-            and enabled
-            and probation_complete
-            and has_schedule
-            and account_waiting_for_pacing(account_id, state, schedule, today, target_points)
-        )
+        daily_decision = pacing_decisions.get(account_id, {
+            "action": "claim",
+            "reason": "missing adaptive plan; conservative claim fallback",
+            "bonus_protected": False,
+        })
 
         if mode == "diagnostic":
             account_mode = "diagnostic"
@@ -2089,17 +2114,39 @@ def main() -> int:
         elif storage and account_requires_initial_diagnostic(account_state):
             account_mode = "diagnostic"
             print(f"[{account_display_name(account_id)}] New or replaced session: read-only cloud diagnostic required before its first automated claim.")
-        elif waiting_for_pacing:
-            account_mode = "diagnostic"
-            pacing_wait_count += 1
-            print(
-                f"[{account_display_name(account_id)}] Pacing wait: no claim click; running a read-only balance check. "
-                f"Calculated claim start {schedule[str(account_id)]['planned_activation_date']}."
-            )
         else:
-            account_mode = "claim"
+            account_mode = "claim" if daily_decision["action"] == "claim" else "diagnostic"
+            if account_mode == "diagnostic":
+                pacing_wait_count += 1
+            print(
+                f"[{account_display_name(account_id)}] Adaptive decision: {account_mode}; "
+                f"{daily_decision['reason']}."
+            )
 
-        result = run_one_account(account_id, state, account_mode, timeout_seconds)
+        result = run_one_account(
+            account_id, state, account_mode, timeout_seconds, manager_mode=mode
+        )
+
+        # A fresh read-only pass may discover that an account is already at
+        # streak 6 and today's seventh claim is still available. Complete it
+        # immediately rather than allowing a scheduled rest day to lose +110.
+        if (
+            mode == "claim"
+            and account_mode == "diagnostic"
+            and enabled
+            and result.get("has_signed_today") is False
+            and result.get("xiaomi_streak") == 6
+            and not account_requires_manual_reauth(state, account_id)
+            and state.get("accounts", {}).get(str(account_id), {}).get("session_health") == "healthy"
+        ):
+            print(
+                f"[{account_display_name(account_id)}] BONUS GUARD: live Xiaomi state shows "
+                "streak 6/7 and not signed today; running the seventh-day claim now."
+            )
+            result = run_one_account(
+                account_id, state, "claim", timeout_seconds, manager_mode=mode
+            )
+
         results.append(result)
 
         launched = bool(storage)
