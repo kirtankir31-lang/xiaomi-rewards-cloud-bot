@@ -3287,11 +3287,12 @@ def manager_run_url() -> str:
 
 
 def telegram_issue_state_key(issue: dict[str, Any]) -> str:
-    """Give each fleet-level issue its own stable key; account issues keep their numeric key."""
+    """Return a stable key for each distinct fleet or account issue."""
     account_id = str(issue.get("account_id", "0"))
+    fingerprint = str(issue.get("fingerprint", "UNKNOWN"))
     if account_id == "0":
-        return f"fleet:{issue.get('fingerprint', 'UNKNOWN')}"
-    return account_id
+        return f"fleet:{fingerprint}"
+    return f"account:{account_id}:{fingerprint}"
 
 
 def send_manager_issue_alerts(
@@ -3308,14 +3309,23 @@ def send_manager_issue_alerts(
         for issue in current_issues
     }
 
-    # Migrate the former single fleet key ("0") without re-alerting the one
-    # currently active fleet issue it represented. Older state could not retain
-    # more than one fleet warning because all of them collided on that key.
-    legacy_fleet_fingerprint = previous.pop("0", None)
-    if isinstance(legacy_fleet_fingerprint, str):
-        legacy_key = f"fleet:{legacy_fleet_fingerprint}"
-        if current.get(legacy_key) == legacy_fleet_fingerprint:
-            previous[legacy_key] = legacy_fleet_fingerprint
+    # Older versions stored only one fingerprint per numeric account ID (with
+    # "0" shared by all fleet issues). Migrate a legacy entry only when its
+    # exact fingerprint is still active, preserving deduplication for that issue.
+    for legacy_key, legacy_fingerprint in list(previous.items()):
+        if not str(legacy_key).isdigit() or not isinstance(legacy_fingerprint, str):
+            continue
+        previous.pop(legacy_key, None)
+        matching_issue = next(
+            (
+                issue for issue in current_issues
+                if str(issue.get("account_id", "0")) == str(legacy_key)
+                and issue["fingerprint"] == legacy_fingerprint
+            ),
+            None,
+        )
+        if matching_issue is not None:
+            previous[telegram_issue_state_key(matching_issue)] = legacy_fingerprint
 
     new_issues = [
         issue for issue in current_issues
