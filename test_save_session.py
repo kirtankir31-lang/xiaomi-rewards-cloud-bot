@@ -54,5 +54,40 @@ class AccountGitHubSettingsTests(unittest.TestCase):
                     account_github_settings(account_id)
 
 
+
+
+
+class SessionSaverCliTests(unittest.TestCase):
+    def _run_cli_without_release(self, *arguments):
+        import os
+        import subprocess
+        import sys
+
+        env = os.environ.copy()
+        env.pop("XIAOMI_AUTOMATION_ENABLED", None)
+        env.pop("XIAOMI_AUTOMATION_TERMS_CONFIRMED", None)
+        return subprocess.run(
+            [sys.executable, str(ROOT / "save_session.py"), *arguments],
+            cwd=ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=20,
+            check=False,
+        )
+
+    def test_help_is_available_when_automation_is_paused(self):
+        result = self._run_cli_without_release("--help")
+        self.assertEqual(result.returncode, 0, result.stderr or result.stdout)
+        self.assertIn("usage:", result.stdout.lower())
+        self.assertNotIn("AUTOMATION_PAUSED_TERMS_CLEARANCE_REQUIRED", result.stdout)
+
+    def test_browser_entrypoint_remains_blocked_when_release_switches_are_missing(self):
+        result = self._run_cli_without_release("--output", "should-not-be-created.json")
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("AUTOMATION_PAUSED_TERMS_CLEARANCE_REQUIRED", result.stdout)
+        self.assertFalse((ROOT / "should-not-be-created.json").exists())
+
+
 if __name__ == "__main__":
     unittest.main()
