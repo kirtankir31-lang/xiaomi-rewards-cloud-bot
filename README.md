@@ -24,7 +24,7 @@ Before reintroducing cloud automation, obtain written Xiaomi confirmation addres
 
 ## Runtime hard stop
 
-The local manager and claim child both refuse to start any Xiaomi browser session unless **both** `XIAOMI_AUTOMATION_ENABLED=true` and `XIAOMI_AUTOMATION_TERMS_CONFIRMED=true` are explicitly supplied. Both default to false. This blocks diagnostic as well as claim mode, including direct execution of `claim.py`. The variables are operator release controls only; setting them is not Xiaomi permission. Do not set either to true until Xiaomi has confirmed the exact access method and account arrangement in writing, the accounting/reconciliation gates are complete, and a separately reviewed release is approved. The GitHub production workflow remains absent.
+The local manager, claim child, and local session saver all refuse to start any Xiaomi browser session unless **both** `XIAOMI_AUTOMATION_ENABLED=true` and `XIAOMI_AUTOMATION_TERMS_CONFIRMED=true` are explicitly supplied. Both default to false. This blocks diagnostic as well as claim mode, including direct execution of `claim.py`. The variables are operator release controls only; setting them is not Xiaomi permission. Do not set either to true until Xiaomi has confirmed the exact access method and account arrangement in writing, the accounting/reconciliation gates are complete, and a separately reviewed release is approved. The GitHub production workflow remains absent.
 
 ## Current production status
 
