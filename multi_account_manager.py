@@ -2174,6 +2174,15 @@ def main() -> int:
             result = run_one_account(
                 account_id, state, "claim", timeout_seconds, manager_mode=mode
             )
+            daily_plan_state = state.get("daily_claim_plan", {})
+            daily_plan_accounts = daily_plan_state.get("accounts", {}) if isinstance(daily_plan_state, dict) else {}
+            daily_plan_accounts[str(account_id)] = {
+                "action": "claim",
+                "reason": "Seventh-day bonus discovered during live read-only inspection and immediately protected",
+                "bonus_protected": True,
+                "weekly_tier": state.get("accounts", {}).get(str(account_id), {}).get("adaptive_week_plan", {}).get("tier", 10),
+                "deadline": state.get("accounts", {}).get(str(account_id), {}).get("adaptive_week_plan", {}).get("deadline"),
+            }
 
         results.append(result)
 
