@@ -2183,23 +2183,33 @@ def main() -> int:
             account_id, state, account_mode, timeout_seconds, manager_mode=mode
         )
 
-        # A fresh read-only pass may discover that an account is already at
-        # streak 6 and today's seventh claim is still available. Complete it
-        # immediately rather than allowing a scheduled rest day to lose +110.
+        # A fresh read-only pass may be the first trustworthy view of a new
+        # session. Preserve the original planned claim after diagnosis, and
+        # independently override a rest day if Xiaomi shows a sixth-day streak.
+        should_claim_after_diagnostic = (
+            daily_decision.get("action") == "claim"
+            or result.get("xiaomi_streak") == 6
+        )
         if (
             mode == "claim"
             and account_mode == "diagnostic"
             and enabled
             and result.get("result") == "DIAGNOSTIC_ONLY"
             and result.get("has_signed_today") is False
-            and result.get("xiaomi_streak") == 6
+            and should_claim_after_diagnostic
             and not account_requires_manual_reauth(state, account_id)
             and state.get("accounts", {}).get(str(account_id), {}).get("session_health") == "healthy"
         ):
-            print(
-                f"[{account_display_name(account_id)}] BONUS GUARD: live Xiaomi state shows "
-                "streak 6/7 and not signed today; running the seventh-day claim now."
-            )
+            if result.get("xiaomi_streak") == 6:
+                print(
+                    f"[{account_display_name(account_id)}] BONUS GUARD: live Xiaomi state shows "
+                    "streak 6/7 and not signed today; running the seventh-day claim now."
+                )
+            else:
+                print(
+                    f"[{account_display_name(account_id)}] FIRST-CLAIM GUARD: live session "
+                    "diagnostic passed and today's planned claim is still due; claiming now."
+                )
             result = run_one_account(
                 account_id, state, "claim", timeout_seconds, manager_mode=mode
             )
