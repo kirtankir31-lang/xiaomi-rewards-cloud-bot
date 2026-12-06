@@ -1030,7 +1030,10 @@ def run_one_account(
         )
         record.update(balance_events)
     record["known_points"] = previous.get("last_known_points")
-    if record["has_signed_today"] is True:
+    if manager_mode == "claim" and is_success_record(record):
+        # Preserve the legacy first-success marker even when an older/test
+        # diagnostic has no structured streak fields. New real diagnostics
+        # still persist the actual Xiaomi streak independently above.
         previous.setdefault("claim_started_on", observed_on_ist.isoformat())
     # Monitor-only runs still provide genuine daily balance observations. This
     # is essential: measured earning pace must include deliberate rest days.
