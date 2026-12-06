@@ -1154,8 +1154,8 @@ async def run_tests():
         controller_enabled=True, observed_balance=4891,
         wallet_reserve_points="110", expected_credit_points=10,
     )
-    log_result(40, "A wallet one point above the 110-point headroom boundary is held",
-               wallet_40 == "WALLET_CAPACITY_INSUFFICIENT_HOLD", f"decision={wallet_40}")
+    log_result(40, "A check-in remains allowed when the 110-point award may not fit",
+               wallet_40 == "WALLET_CREDIT_MAY_LAPSE", f"decision={wallet_40}")
 
     wallet_41 = claim.adaptive_wallet_capacity_claim_gate(
         controller_enabled=True, observed_balance=4830,
@@ -1168,22 +1168,22 @@ async def run_tests():
         controller_enabled=True, observed_balance=4831,
         wallet_reserve_points="170", expected_credit_points=10,
     )
-    log_result(42, "A full 170-point segment is held when it would exceed the wallet ceiling",
-               wallet_42 == "WALLET_CAPACITY_INSUFFICIENT_HOLD", f"decision={wallet_42}")
+    log_result(42, "A full 170-point segment remains claimable when some points may lapse",
+               wallet_42 == "WALLET_CREDIT_MAY_LAPSE", f"decision={wallet_42}")
 
     wallet_43 = claim.adaptive_wallet_capacity_claim_gate(
         controller_enabled=True, observed_balance=4891,
         wallet_reserve_points="10", expected_credit_points=None,
     )
-    log_result(43, "Unknown live reward status reserves the maximum 110-point daily award",
-               wallet_43 == "WALLET_CAPACITY_INSUFFICIENT_HOLD", f"decision={wallet_43}")
+    log_result(43, "Unknown live reward status reports a possible lapse without suppressing the action",
+               wallet_43 == "WALLET_CREDIT_MAY_LAPSE", f"decision={wallet_43}")
 
     wallet_44 = claim.adaptive_wallet_capacity_claim_gate(
         controller_enabled=True, observed_balance=4000,
         wallet_reserve_points=None, expected_credit_points=10,
     )
-    log_result(44, "Missing manager credit reservation fails closed",
-               wallet_44 == "WALLET_CAPACITY_BUDGET_UNAVAILABLE_HOLD", f"decision={wallet_44}")
+    log_result(44, "Missing manager credit reservation falls back to the validated daily award",
+               wallet_44 == "WALLET_CAPACITY_AVAILABLE", f"decision={wallet_44}")
 
     wallet_45 = claim.adaptive_wallet_capacity_claim_gate(
         controller_enabled=True, observed_balance=None,
@@ -1210,8 +1210,8 @@ async def run_tests():
         controller_enabled=True, observed_balance=4991,
         wallet_reserve_points="10", expected_credit_points=10,
     )
-    log_result(49, "An ordinary +10 claim is held at 4,991 because it would exceed the cap",
-               wallet_49 == "WALLET_CAPACITY_INSUFFICIENT_HOLD", f"decision={wallet_49}")
+    log_result(49, "An ordinary +10 check-in remains allowed at 4,991 even if the credit lapses",
+               wallet_49 == "WALLET_CREDIT_MAY_LAPSE", f"decision={wallet_49}")
 
     wallet_50 = claim.adaptive_wallet_capacity_claim_gate(
         controller_enabled=True, observed_balance=4900,
@@ -1224,8 +1224,8 @@ async def run_tests():
         controller_enabled=True, observed_balance=4891,
         wallet_reserve_points="10", expected_credit_points=110,
     )
-    log_result(51, "A fresh seventh-day +110 award still reserves its full wallet headroom",
-               wallet_51 == "WALLET_CAPACITY_INSUFFICIENT_HOLD", f"decision={wallet_51}")
+    log_result(51, "A fresh seventh-day +110 check-in remains allowed when the credit may lapse",
+               wallet_51 == "WALLET_CREDIT_MAY_LAPSE", f"decision={wallet_51}")
 
     wallet_48 = claim.adaptive_wallet_capacity_claim_gate(
         controller_enabled=False, observed_balance=4999,
