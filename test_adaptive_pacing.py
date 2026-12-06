@@ -164,8 +164,9 @@ class AdaptivePacingTests(unittest.TestCase):
         by_month = {row["month"]: row["account_id"] for row in rows}
         self.assertEqual(by_month["2028-01"], 8)
         self.assertEqual(by_month["2029-01"], 1)
-        self.assertEqual(by_month["2034-12"], rows[-1]["account_id"])
         self.assertEqual(by_month["2034-12"], 2)
+        self.assertEqual(rows[-1]["month"], "2037-05")
+        self.assertEqual(rows[-1]["account_id"], 3)
 
     def test_weekly_plan_is_stable_across_same_week_retries(self):
         account = self.account(balance=1000, history=[
