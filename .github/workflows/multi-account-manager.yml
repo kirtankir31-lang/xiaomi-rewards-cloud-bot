@@ -1,0 +1,114 @@
+name: Xiaomi Nine-Account Active Manager
+
+on:
+  schedule:
+    # Primary: 00:15 IST (18:45 UTC on the previous day).
+    - cron: "45 18 * * *"
+    # Retry 1: 01:15 IST.
+    - cron: "45 19 * * *"
+    # Final retry: 02:15 IST.
+    - cron: "45 20 * * *"
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "diagnostic = inspect only; claim = run enabled accounts"
+        required: true
+        type: choice
+        options:
+          - diagnostic
+          - claim
+        default: diagnostic
+
+permissions:
+  contents: write
+
+# Serialize every run; never cancel a run that may already be processing accounts.
+concurrency:
+  group: xiaomi-daily-fire-checkin
+  queue: max
+  cancel-in-progress: false
+
+jobs:
+  manage-nine-active-accounts:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 300
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+          cache: "pip"
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m playwright install --with-deps chromium
+
+      - name: Run all nine accounts in configured order
+        env:
+          # Owner-reported Xiaomi clearance + deliberate release for the requested nine-account scope.
+          XIAOMI_AUTOMATION_ENABLED: "true"
+          XIAOMI_AUTOMATION_TERMS_CONFIRMED: "true"
+          XIAOMI_ADAPTIVE_CLAIMS_RELEASED: "true"
+          MANAGER_MODE: ${{ inputs.mode || 'claim' }}
+          MANAGER_NOTIFY_SUMMARY: ${{ github.event_name != 'schedule' || github.event.schedule == '45 20 * * *' }}
+          TELEGRAM_NOTIFY_FAILURES: "true"
+          TELEGRAM_NOTIFY_ALREADY_CLAIMED: "false"
+          MANAGER_GAP_MINUTES: "5,10,15"
+          ACCOUNT_RUN_TIMEOUT_SECONDS: "540"
+          TARGET_POINTS: "5000"
+          POINTS_PER_WEEK: "170"
+          CLAIM_BUTTON_SELECTOR: ${{ vars.CLAIM_BUTTON_SELECTOR }}
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+
+          # PANAK (A1)
+          MI_STORAGE_STATE_ACCOUNT1_B64: ${{ secrets.MI_STORAGE_STATE_PANAK_B64 || secrets.MI_STORAGE_STATE_B64 }}
+          ENABLE_DAILY_CLAIM_ACCOUNT1: ${{ vars.ENABLE_DAILY_CLAIM_PANAK || vars.ENABLE_DAILY_CLAIM || 'true' }}
+          # KIRTAN (A2)
+          MI_STORAGE_STATE_ACCOUNT2_B64: ${{ secrets.MI_STORAGE_STATE_KIRTAN_B64 || secrets.MI_STORAGE_STATE_ACCOUNT2_B64 }}
+          ENABLE_DAILY_CLAIM_ACCOUNT2: ${{ vars.ENABLE_DAILY_CLAIM_KIRTAN || vars.ENABLE_DAILY_CLAIM_ACCOUNT2 || 'true' }}
+          # MAYUR (A3)
+          MI_STORAGE_STATE_ACCOUNT3_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT3_B64 }}
+          ENABLE_DAILY_CLAIM_ACCOUNT3: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT3 || 'true' }}
+          # DEV (A4)
+          MI_STORAGE_STATE_ACCOUNT4_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT4_B64 }}
+          ENABLE_DAILY_CLAIM_ACCOUNT4: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT4 || 'true' }}
+          # MAHENDRA (A5)
+          MI_STORAGE_STATE_ACCOUNT5_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT5_B64 }}
+          ENABLE_DAILY_CLAIM_ACCOUNT5: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT5 || 'true' }}
+          # HIRAL (A6)
+          MI_STORAGE_STATE_ACCOUNT6_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT6_B64 }}
+          ENABLE_DAILY_CLAIM_ACCOUNT6: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT6 || 'true' }}
+          # VIMAL (A7)
+          MI_STORAGE_STATE_ACCOUNT7_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT7_B64 }}
+          ENABLE_DAILY_CLAIM_ACCOUNT7: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT7 || 'true' }}
+          # VIKAS (A8) is explicitly enabled, as previously requested.
+          MI_STORAGE_STATE_ACCOUNT8_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT8_B64 }}
+          ENABLE_DAILY_CLAIM_ACCOUNT8: "true"
+          # DHAVAL (A9)
+          MI_STORAGE_STATE_ACCOUNT9_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT9_B64 }}
+          ENABLE_DAILY_CLAIM_ACCOUNT9: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT9 || 'true' }}
+        run: python multi_account_manager.py
+
+      - name: Upload manager diagnostics
+        if: always()
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: xiaomi-multi-account-diagnostics-${{ github.run_id }}
+          path: artifacts/multi-account/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Persist manager state
+        if: always()
+        env:
+          MANAGER_STATE_BRANCH: main
+        run: bash scripts/persist_manager_state.sh
