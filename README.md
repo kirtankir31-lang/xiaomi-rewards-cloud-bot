@@ -50,7 +50,7 @@ Do not restore the scheduled workflow or switch automated access back on unless 
 4. A read-only acceptance plan is approved and the owner deliberately authorizes a reviewed deployment.
 5. Repository branch protection and required checks are configured.
 
-The adaptive development branch additionally requires both `XIAOMI_ADAPTIVE_CLAIMS_RELEASED=true` and `XIAOMI_AUTOMATION_TERMS_CONFIRMED=true`; both default to `false`. The terms flag is an owner attestation, not evidence of Xiaomi permission. Do not create or use additional IDs to work around point limits, and only use accounts whose registered holders have authorized the intended use.
+Adaptive claim mode additionally requires `XIAOMI_ADAPTIVE_CLAIMS_RELEASED=true` on top of the two general runtime flags above; all three flags default to `false`. The terms flag is an owner attestation, not evidence of Xiaomi permission. Do not create or use additional IDs to work around point limits, and only use accounts whose registered holders have authorized the intended use.
 
 ---
 
