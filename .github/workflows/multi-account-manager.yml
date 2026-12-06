@@ -90,9 +90,9 @@ jobs:
           # VIMAL (A7)
           MI_STORAGE_STATE_ACCOUNT7_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT7_B64 }}
           ENABLE_DAILY_CLAIM_ACCOUNT7: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT7 || 'true' }}
-          # VIKAS (A8) is explicitly enabled, as previously requested.
+          # VIKAS (A8) defaults to enabled but can be paused during setup/diagnostics.
           MI_STORAGE_STATE_ACCOUNT8_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT8_B64 }}
-          ENABLE_DAILY_CLAIM_ACCOUNT8: "true"
+          ENABLE_DAILY_CLAIM_ACCOUNT8: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT8 || 'true' }}
           # DHAVAL (A9)
           MI_STORAGE_STATE_ACCOUNT9_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT9_B64 }}
           ENABLE_DAILY_CLAIM_ACCOUNT9: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT9 || 'true' }}
