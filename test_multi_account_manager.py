@@ -1087,11 +1087,12 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertIn("by 2027-02-06", message)
         self.assertIn("September 2027 days 1-14", message)
         self.assertNotIn("calculated claim start", message)
-        self.assertIn("daily claim probation", message)
-        self.assertIn("seven successful", message)
+        self.assertIn("No multi-day claim-probation wait is required", message)
+        self.assertIn("successful read-only cloud diagnostic", message)
+        self.assertIn("28 elapsed days", message)
         self.assertIn("nine active rotation accounts are enabled by default", message)
         self.assertIn("set ENABLE_DAILY_CLAIM_ACCOUNT4=false to pause one", message)
-        self.assertIn("replacement session restarts", message)
+        self.assertIn("manual reauthentication succeeds", message)
 
     def test_reminder_moves_to_next_scheduled_account_when_secret_exists(self):
         self.set_empty_account_env()
