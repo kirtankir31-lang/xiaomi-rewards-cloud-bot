@@ -8,6 +8,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import multi_account_manager as manager
+import save_session
 
 
 class MultiAccountManagerTests(unittest.TestCase):
@@ -145,6 +146,9 @@ class MultiAccountManagerTests(unittest.TestCase):
                 self.assertEqual(manager.main(), 2)
                 os.environ["MANAGER_MODE"] = "diagnostic"
                 self.assertEqual(manager.main(), 2)
+            with patch.object(save_session, "sync_playwright", side_effect=AssertionError("session browser must not launch while paused")) as browser:
+                self.assertEqual(save_session.main(), 2)
+                browser.assert_not_called()
 
         for values in (
             {"XIAOMI_AUTOMATION_ENABLED": "true"},
