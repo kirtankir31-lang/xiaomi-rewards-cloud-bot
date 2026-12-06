@@ -205,6 +205,12 @@ def make_weekly_plan(
         "balance_at_last_replan": balance,
         "created_on": today.isoformat(),
         "reason": reason,
+        "capacity_status": (
+            "MAXIMUM_INSUFFICIENT" if buffered_rate > FASTEST_WEEKLY_POINTS
+            else "AT_MAXIMUM" if tier == FASTEST_WEEKLY_POINTS
+            else "BUFFERED_PACE_FEASIBLE"
+        ),
+        "shortfall_points_per_week": round(max(0.0, buffered_rate - FASTEST_WEEKLY_POINTS), 1),
         "version": 1,
     }
     controller = dict(controller)
