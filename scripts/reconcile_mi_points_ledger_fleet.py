@@ -158,7 +158,7 @@ def reconcile_fleet_state_file(
             raise ValueError(
                 f"Account {account_id}: credited_points_through_date must be between 0 and 5,000."
             )
-        if type(current_balance) is not int or not 0 <= current_balance <= mi_points_ledger.MAX_WALLET_BALANCE:
+        if type(current_balance) is not int or not 0 <= current_balance <= MAX_WALLET_POINTS:
             raise ValueError(
                 f"Account {account_id}: current_balance_points must be between 0 and 5,000."
             )
