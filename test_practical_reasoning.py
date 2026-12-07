@@ -1,0 +1,740 @@
+"""Tests for human-style ten-stage practical reasoning across all nine accounts."""
+from __future__ import annotations
+
+import json
+import os
+import tempfile
+import unittest
+from datetime import date, timedelta
+from pathlib import Path
+from unittest.mock import patch
+
+import adaptive_streak_planner as planner
+import multi_account_manager as manager
+import practical_reasoning as reasoning
+
+
+class PracticalReasoningTests(unittest.TestCase):
+    def test_weekly_pacing_comparison_and_honest_impossible_deadline_alternative(self):
+        comp_ok = planner.compare_weekly_pacing_alternatives(
+            start_date=date(2026, 12, 1),
+            preferred_deadline=date(2026, 12, 7),
+            window_end=date(2026, 12, 14),
+            balance=4950,
+            target=5000,
+        )
+        self.assertEqual(comp_ok["chosen_option"], "preferred_aim_day")
+        self.assertIn("aim-day schedule", comp_ok["rationale"].lower())
+        alt_ok = comp_ok["best_achievable_alternative"]
+        self.assertTrue(alt_ok["window_achievable"])
+        # Gap = 50 pts starting Dec 1: 5 consecutive claims hit 5,000 on Dec 5
+        #? Wait: check tail constraint! Dec 1..5 is 5-day range -> tail?! Wait: Dec 1..5 is ONE 5-day period (single first segment)!
+        # Let's check: _period_tiers(5) caps at 4 claims (40 pts); _period_tiers(6) caps at 5 (50 pts -> Dec 6);
+        # and full 7-day week Dec 1..7 reaches 170! Wait: 4950 + 50 (Dec 6) = 5,000!
+        self.assertEqual(alt_ok["earliest_achievable_date"], "2026-12-06")
+        self.assertEqual(alt_ok["minimum_planned_points_for_window"], 50)
+        self.assertEqual(alt_ok["max_earnable_points_by_window"], 340)
+        self.assertEqual(alt_ok["planned_projected_points_at_window_end"], 5000)
+        self.assertEqual(alt_ok["max_projected_points_at_window_end"], 5290)
+
+        # Already met at start_date -> earliest achievable date MUST be start_date!
+        alt_met = planner.calculate_best_achievable_alternative(
+            start_date=date(2026, 12, 3),
+            window_end=date(2026, 12, 14),
+            balance=5000,
+            target=5000,
+        )
+        self.assertTrue(alt_met["window_achievable"])
+        self.assertTrue(alt_met["target_already_met"])
+        self.assertEqual(alt_met["required_points"], 0)
+        self.assertEqual(alt_met["earliest_achievable_date"], "2026-12-03")
+        self.assertEqual(alt_met["max_earnable_points_by_window"], 210)
+
+        # Gap = 400 pts over Dec 1..Dec 14 (14 days): max achievable is 170+170=340 pts!
+        comp_impossible = planner.compare_weekly_pacing_alternatives(
+            start_date=date(2026, 12, 1),
+            preferred_deadline=date(2026, 12, 7),
+            window_end=date(2026, 12, 14),
+            balance=4600,
+            target=5000,
+        )
+        self.assertEqual(comp_impossible["chosen_option"], "best_achievable_alternative")
+        alt = comp_impossible["best_achievable_alternative"]
+        self.assertFalse(alt["window_achievable"])
+        self.assertEqual(alt["max_earnable_points_by_window"], 340)
+        self.assertEqual(alt["projected_points_at_window_end"], 4940)
+        self.assertEqual(alt["shortfall_points"], 60)
+        self.assertEqual(alt["earliest_achievable_date"], "2026-12-21")
+        self.assertEqual(alt["earliest_viable_window_month"], "2027-01")
+        self.assertIn("unachievable", alt["honest_reason"].lower())
+
+    def test_fleet_lookahead_beats_greedy_assignment_when_month_eligibility_expires(self):
+        # Month 0 (Jan): A2 (5,000, expires Feb 1 -> ineligible in Month 1) AND A3 (5,050, valid all year).
+        # Month 1 (Feb): ONLY A3 is eligible (A2 points expired).
+        # Greedy single-month picks A3 for Jan (because 5,050 > 5,000), leaving Feb NOT_CERTIFIABLE (1 slot).
+        # Practical fleet comparison sees (A2 -> Jan, A3 -> Feb) fills BOTH months (2 slots) with 0 loss!
+        a2_jan = {
+            "has_verified_target_balance": True,
+            "certified_ready_date": "2027-01-01",
+            "projected_valid_balance": 5000,
+            "expiry_projection": {"points_expired_before_window": 0, "points_expiring_during_window": 0},
+        }
+        a3_both = {
+            "has_verified_target_balance": True,
+            "certified_ready_date": "2027-01-01",
+            "projected_valid_balance": 5050,
+            "expiry_projection": {"points_expired_before_window": 0, "points_expiring_during_window": 0},
+        }
+        plan = reasoning.choose_best_monthly_fleet_plan([
+            {"month": "2027-01", "target_points": 5000, "candidates": {2: a2_jan, 3: a3_both}},
+            {"month": "2027-02", "target_points": 5000, "candidates": {3: a3_both}},
+        ])
+        self.assertEqual(plan["chosen_assignments"], [2, 3])
+        self.assertEqual(plan["filled_slots"], 2)
+        self.assertEqual(plan["greedy_baseline_filled_slots"], 1)
+        self.assertIn("vs 1 greedy", plan["fleet_plan_rationale"])
+
+    def test_common_sense_wallet_delta_classification(self):
+        plus10 = reasoning.classify_wallet_delta(700, 710, has_signed_today=False)
+        self.assertEqual(plus10["status"], "EXACT_PLUS_10_HINT")
+        self.assertTrue(plus10["likely_manual_claim"])
+        self.assertFalse(plus10["proof_of_daily_claim"])
+        self.assertFalse(plus10["hold_unclaimed_action"])
+
+        plus37 = reasoning.classify_wallet_delta(700, 737, has_signed_today=False)
+        self.assertEqual(plus37["status"], "NON_10_POSITIVE_INCREASE")
+        self.assertFalse(plus37["likely_manual_claim"])
+        self.assertFalse(plus37["proof_of_daily_claim"])
+
+        drop = reasoning.classify_wallet_delta(700, 690, has_signed_today=False)
+        self.assertEqual(drop["status"], "UNEXPECTED_DECREASE")
+        self.assertTrue(drop["hold_unclaimed_action"])
+
+        missing = reasoning.classify_wallet_delta(700, None)
+        self.assertTrue(missing["hold_unclaimed_action"])
+
+    def test_nine_point_pre_action_safety_checklist_fails_closed(self):
+        base_kwargs = {
+            "manager_mode": "claim",
+            "release_gate_open": True,
+            "configured": True,
+            "enabled": True,
+            "needs_reauth": False,
+            "session_degraded": False,
+            "session_verified": True,
+            "probation_complete": True,
+            "scheduled_claim": True,
+            "decision_reason": "FOLLOW_WEEKLY_TIER_30_CALENDAR",
+            "weekly_tier": 30,
+            "streak_days": 2,
+            "has_signed_today": False,
+            "live_status_required": True,
+            "annual_budget_allowed": True,
+            "balance_fresh": True,
+            "expected_baseline_balance": 700,
+            "unreconciled_drop": False,
+            "wallet_delta_status": {"hold_unclaimed_action": False},
+        }
+        ok = reasoning.evaluate_pre_action_safety(**base_kwargs)
+        self.assertTrue(ok["all_passed"])
+        self.assertEqual(ok["action"], "ALLOW_CLAIM")
+
+        # Duplicate check fails if already claimed today
+        dup = reasoning.evaluate_pre_action_safety(**{**base_kwargs, "has_signed_today": True})
+        self.assertFalse(dup["all_passed"])
+        self.assertIn("7_no_duplicate_action_possible", dup["blocking_gates"])
+
+        # Unscheduled day fails weekly plan gate
+        wait_day = reasoning.evaluate_pre_action_safety(**{**base_kwargs, "scheduled_claim": False})
+        self.assertFalse(wait_day["all_passed"])
+        self.assertIn("3_weekly_plan_permits", wait_day["blocking_gates"])
+
+        # Unexpected drop fails wallet gate on unclaimed account
+        dropped = reasoning.evaluate_pre_action_safety(
+            **{**base_kwargs, "wallet_delta_status": {"hold_unclaimed_action": True}}
+        )
+        self.assertFalse(dropped["all_passed"])
+        self.assertIn("6_wallet_information_reliable", dropped["blocking_gates"])
+
+        # Unplanned day-5 slow pace streak fails streak protection gate
+        day5 = reasoning.evaluate_pre_action_safety(**{**base_kwargs, "streak_days": 5, "weekly_tier": 30})
+        self.assertFalse(day5["all_passed"])
+        self.assertIn("4_streak_and_seventh_day_safe", day5["blocking_gates"])
+
+    def test_update_dynamic_monthly_calendar_records_alternatives_and_optimizes_expiry(self):
+        today = date(2027, 1, 1)
+        jan_cutoff = "2027-01-31"
+        state = {"accounts": {}}
+        env = {
+            f"MI_STORAGE_STATE_ACCOUNT{aid}_B64": ""
+            for aid in manager.ACCOUNT_IDS
+        }
+        for aid in manager.ACCOUNT_IDS:
+            env[f"ENABLE_DAILY_CLAIM_ACCOUNT{aid}"] = "false"
+        env.update({
+            "ENABLE_DAILY_CLAIM_ACCOUNT2": "true",
+            "MI_STORAGE_STATE_ACCOUNT2_B64": "S2",
+            "ENABLE_DAILY_CLAIM_ACCOUNT3": "true",
+            "MI_STORAGE_STATE_ACCOUNT3_B64": "S3",
+        })
+        start_on = date(2026, 11, 20)
+        # A2 is valid through 2027-12-31 (5,000 pts), while A3 expires 2027-01-31 (5,000 pts).
+        # Greedy single-month selection picks lower account_id A2 for Jan, stranding Feb empty!
+        # Practical fleet lookahead compares alternatives and chooses A3 for Jan + A2 for Feb.
+        for aid, pts, exp_date in ((2, 5000, "2027-12-31"), (3, 5000, jan_cutoff)):
+            acct = state["accounts"].setdefault(str(aid), {
+                "label": manager.account_display_name(aid),
+                "last_known_points": pts,
+                "points_updated_utc": f"{today.isoformat()}T04:00:00Z",
+                "session_health": "healthy",
+                "last_session_verified_at": f"{today.isoformat()}T04:00:00+05:30",
+                "claim_started_on": start_on.isoformat(),
+                "points_history": [
+                    {"date": start_on.isoformat(), "points": pts - 850},
+                    {"date": today.isoformat(), "points": pts},
+                ],
+            })
+            lots = [{
+                "credited_on": "2026-01-01",
+                "expires_on": exp_date,
+                "remaining_points": pts,
+                "source": "test fixture only",
+            }]
+            for year in (2027,):
+                manager.mi_points_ledger.ensure_account_ledger(acct, date(year, 1, 1))
+                manager.mi_points_ledger.reconcile_calendar_year(
+                    acct,
+                    year=year,
+                    credited_points_before_tracking=0,
+                    reconciled_through=date(year, 1, 1),
+                    source="Verified baseline",
+                    current_balance_points=pts,
+                    verified_point_lots=lots,
+                )
+
+        with patch.dict(os.environ, env, clear=True):
+            for aid in (2, 3):
+                fp = manager.account_configuration(aid)[0]
+                import hashlib
+                digest = hashlib.sha256(fp.encode("utf-8")).hexdigest()[:16]
+                state["accounts"][str(aid)]["session_fingerprint"] = digest
+                state["accounts"][str(aid)]["claim_probation"] = {
+                    "session_fingerprint": digest,
+                    "started_on": start_on.isoformat(),
+                    "attempt_days": [(start_on + timedelta(days=i)).isoformat() for i in range(7)],
+                    "successful_days": [(start_on + timedelta(days=i)).isoformat() for i in range(7)],
+                    "automated_claim_days": [start_on.isoformat()],
+                    "failed_days": [],
+                    "verified_on": (start_on + timedelta(days=7)).isoformat(),
+                }
+            next_plan = manager.update_dynamic_monthly_calendar(state, today, 5000, 170)
+
+        cal = state["annual_calendar"]
+        # Jan must choose A3 (expiring 2027-01-31) so A2 remains valid to fill Feb!
+        self.assertEqual(cal[0]["account_id"], 3)
+        self.assertEqual(cal[1]["account_id"], 2)
+        self.assertGreaterEqual(next_plan["filled_certified_slots"], 2)
+        self.assertGreater(next_plan["filled_certified_slots"], next_plan["greedy_baseline_filled_slots"])
+        self.assertIn("2027-01", next_plan["fleet_plan_rationale"])
+
+    def test_manager_main_writes_full_reasoning_cycle_audit_and_highlights(self):
+        today = date(2027, 3, 10)
+        state = {"accounts": {}}
+        env = {
+            "XIAOMI_AUTOMATION_ENABLED": "true",
+            "XIAOMI_AUTOMATION_TERMS_CONFIRMED": "true",
+            "XIAOMI_ADAPTIVE_CLAIMS_RELEASED": "false",
+            "MANAGER_MODE": "diagnostic",
+            "MANAGER_NOTIFY_SUMMARY": "false",
+            "ENABLE_DAILY_CLAIM_ACCOUNT2": "true",
+            "MI_STORAGE_STATE_ACCOUNT2_B64": "SECRET_2",
+        }
+        state["accounts"]["2"] = {
+            "label": "KIRTAN",
+            "last_known_points": 4500,
+            "points_updated_utc": f"{today.isoformat()}T03:00:00Z",
+            "session_health": "healthy",
+            "session_verified_at": f"{today.isoformat()}T03:00:00+05:30",
+        }
+        fake_record = {
+            "account_id": 2,
+            "label": "KIRTAN",
+            "configured": True,
+            "enabled": True,
+            "mode": "diagnostic",
+            "exit_code": 0,
+            "result": "DIAGNOSTIC_ONLY",
+            "browser_launched": True,
+            "before_points": 4500,
+            "after_points": 4500,
+            "known_points": 4500,
+            "xiaomi_has_signed_today": False,
+            "xiaomi_streak_days": 2,
+            "xiaomi_streak_source": "rewardcenter_api",
+        }
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            artifacts_dir = tmp_path / "artifacts"
+            with patch.dict(os.environ, env, clear=False), \
+                 patch.object(manager, "MANAGER_ARTIFACTS_DIR", artifacts_dir), \
+                 patch.object(manager, "load_state", return_value=state), \
+                 patch.object(manager, "save_state"), \
+                 patch.object(manager, "run_one_account", return_value=fake_record):
+                exit_code = manager.main()
+
+            self.assertEqual(exit_code, 0)
+            self.assertIn("latest_reasoning_cycle", state)
+            cycle = state["latest_reasoning_cycle"]
+            self.assertEqual(cycle["pipeline_stages"], list(reasoning.PIPELINE_STAGES))
+            self.assertTrue((artifacts_dir / "reasoning_audit.json").is_file())
+            self.assertTrue((artifacts_dir / "reasoning_report.md").is_file())
+            audit_json = json.loads((artifacts_dir / "reasoning_audit.json").read_text(encoding="utf-8"))
+            self.assertEqual(len(audit_json["accounts"]), len(manager.ACCOUNT_IDS))
+            a2_audit = next(item for item in audit_json["accounts"] if item["account_id"] == 2)
+            self.assertEqual(
+                a2_audit["situation"]["balance_observation_provenance"],
+                "fresh_child_browser_observation",
+            )
+            self.assertEqual(a2_audit["situation"]["fresh_child_observed_balance"], 4500)
+            summary = manager.format_manager_telegram_summary(
+                results=[fake_record],
+                state=state,
+                schedule=state.get("account_schedule", {}),
+                today=today,
+                mode="diagnostic",
+                target_points=5000,
+                next_month_plan=state.get("next_month_candidate", {}),
+                failures=0,
+            )
+            self.assertIn("PLAN & ALTERNATIVES", summary)
+
+    def test_exact_bitmask_dp_solves_nine_account_horizon_where_top_six_misses(self):
+        # 9 accounts across 12 months:
+        # A1..A6 are verified 5,000 (top 6 in Month 0), eligible in Months 0..6 (scarce < 11!).
+        # A7..A8 are verified 4,995 (ranked #7-#8), eligible in Months 0..7.
+        # A9 is unverified 4,900 ready Jan 14 (ranked #9, outside top 6!), eligible ONLY in Month 0!
+        # Previous beam search with branch_limit=4 (+2 scarce = top 6: A1..A6) truncates A9 in Month 0
+        # and achieves at most 8 slots, whereas exact 9-account bitmask DP picks A9 in Month 0 -> 9 slots!
+        def make_cand(verified, ready, balance):
+            return {
+                "has_verified_target_balance": verified,
+                "certified_ready_date": ready,
+                "projected_valid_balance": balance,
+                "expiry_projection": {"points_expired_before_window": 0, "points_expiring_during_window": 0},
+            }
+
+        month_entries = []
+        for m_idx in range(12):
+            month_key = f"2027-{m_idx + 1:02d}"
+            cands = {}
+            for aid in range(1, 8):
+                if m_idx <= 7:
+                    cands[aid] = make_cand(True, f"{month_key}-01", 5000 if aid <= 6 else 4995)
+            if m_idx <= 8:
+                cands[8] = make_cand(True, f"{month_key}-02", 4995)
+            if m_idx == 0:
+                cands[9] = make_cand(False, "2027-01-14", 4900)
+            month_entries.append({
+                "month": month_key,
+                "target_points": 5000,
+                "candidates": cands,
+            })
+
+        # Verify previous truncated top-6 beam heuristic misses the 9-slot global optimum:
+        per_month_sorted = [
+            sorted(
+                entry["candidates"].items(),
+                key=lambda item: (
+                    *reasoning._slot_quality_key(item[1]),
+                    reasoning._slot_expiry_loss(item[1]),
+                    int(item[0]),
+                ),
+            )
+            for entry in month_entries
+        ]
+        # At month 0, all A1..A8 fail to cover all 11 later months so all A1..A9 are "scarce",
+        # capping a top-(4+2)=6 branch filter to [1, 2, 3, 4, 5, 6] and never expanding A9!
+        top6_month0 = [cid for cid, _ in per_month_sorted[0][:6]]
+        self.assertNotIn(9, top6_month0)
+
+        plan = reasoning.choose_best_monthly_fleet_plan(month_entries)
+        self.assertEqual(plan["algorithm"], "exact_bitmask_dp")
+        self.assertEqual(plan["chosen_assignments"][0], 9)
+        self.assertEqual(plan["filled_slots"], 9)
+        self.assertEqual(plan["greedy_baseline_filled_slots"], 8)
+        self.assertEqual(len(set(plan["chosen_assignments"][:9])), 9)
+        self.assertIsNone(plan["chosen_assignments"][9])
+
+    def test_exact_dp_prefers_verified_readiness_later_before_account_id_tiebreak(self):
+        # Month 0: A1 and A2 are completely tied on readiness metrics.
+        # Month 1: Only A1 is verified-ready (A2 ineligible); A3 is slower/unverified.
+        # Exact DP must assign A2 -> Month 0 and A1 -> Month 1 (not tie-break A1 < A2 greedily!).
+        tied_jan = {
+            "has_verified_target_balance": True,
+            "certified_ready_date": "2027-01-01",
+            "projected_valid_balance": 5000,
+            "expiry_projection": {"points_expired_before_window": 0, "points_expiring_during_window": 0},
+        }
+        a1_feb = {
+            "has_verified_target_balance": True,
+            "certified_ready_date": "2027-02-01",
+            "projected_valid_balance": 5000,
+            "expiry_projection": {"points_expired_before_window": 0, "points_expiring_during_window": 0},
+        }
+        a3_feb = {
+            "has_verified_target_balance": False,
+            "certified_ready_date": "2027-02-12",
+            "projected_valid_balance": 4950,
+            "expiry_projection": {"points_expired_before_window": 0, "points_expiring_during_window": 0},
+        }
+        plan = reasoning.choose_best_monthly_fleet_plan([
+            {"month": "2027-01", "target_points": 5000, "candidates": {1: tied_jan, 2: tied_jan}},
+            {"month": "2027-02", "target_points": 5000, "candidates": {1: a1_feb, 3: a3_feb}},
+        ])
+        self.assertEqual(plan["chosen_assignments"], [2, 1])
+
+    def test_projected_zero_valid_balance_is_not_masked_by_truthiness(self):
+        today = date(2027, 4, 1)
+        out = reasoning.calculate_account_outlook(
+            today=today,
+            target_points=5000,
+            account_state={"last_known_points": 5000, "xiaomi_streak_days": 2},
+            adaptive_plan={"window_feasible": False, "window_shortfall_points": 4660, "planned_points": 340},
+            readiness={
+                "projected_valid_balance": 0,
+                "observed_weekly_rate_points": 170,
+                "expiry_projection": {"points_expired_before_window": 5000, "points_expiring_during_window": 0},
+            },
+            weekly_tier=170,
+            scheduled_claim=True,
+            decision_reason="FOLLOW_WEEKLY_TIER_170_CALENDAR",
+            required_credit_points=10,
+        )
+        self.assertEqual(out["has_now_points"], 5000)
+        self.assertEqual(out["projected_valid_points"], 0)
+        self.assertEqual(out["needs_points"], 5000)
+
+    def test_wallet_observation_provenance_does_not_self_compare_or_invent_missing(self):
+        today = date(2027, 5, 10)
+        # Pre-dispatch persisted snapshot must never report delta=0 by comparing to itself.
+        pre = reasoning.assess_account_situation(
+            account_id=2,
+            label="KIRTAN",
+            account_state={"last_known_points": 700, "points_updated_utc": "2027-05-09T04:00:00Z"},
+            today=today,
+            configured=True,
+            enabled=True,
+            needs_reauth=False,
+            session_degraded=False,
+            session_verified=True,
+            probation_complete=True,
+            saved_expected_balance=700,
+            persisted_observed_balance=700,
+            persisted_balance_observed_on=date(2027, 5, 9),
+            fresh_child_observed_balance=None,
+            fresh_child_observed_on=None,
+            child_run_completed=False,
+            annual_budget={"allowed": True},
+            readiness={"point_lots_reconciled": True},
+        )
+        self.assertEqual(pre["balance_observation_provenance"], "persisted_prior_snapshot")
+        self.assertEqual(pre["wallet_delta_assessment"]["status"], "AWAITING_LIVE_CHILD_OBSERVATION")
+        self.assertIsNone(pre["wallet_delta_assessment"]["delta"])
+
+        # Post-run when child detected +37: uses fresh child observation against saved baseline.
+        post_pos = reasoning.assess_account_situation(
+            account_id=2,
+            label="KIRTAN",
+            account_state={
+                "last_known_points": 737,
+                "xiaomi_streak_observed_at": "2027-05-10T09:00:00+05:30",
+                "xiaomi_has_signed_today": False,
+            },
+            today=today,
+            configured=True,
+            enabled=True,
+            needs_reauth=False,
+            session_degraded=False,
+            session_verified=True,
+            probation_complete=True,
+            saved_expected_balance=700,
+            persisted_observed_balance=737,
+            persisted_balance_observed_on=today,
+            fresh_child_observed_balance=737,
+            fresh_child_observed_on=today,
+            child_run_completed=True,
+            annual_budget={"allowed": True},
+            readiness={"point_lots_reconciled": True},
+        )
+        self.assertEqual(post_pos["balance_observation_provenance"], "fresh_child_browser_observation")
+        self.assertEqual(post_pos["wallet_delta_assessment"]["status"], "NON_10_POSITIVE_INCREASE")
+        self.assertEqual(post_pos["wallet_delta_assessment"]["delta"], 37)
+
+        # Post-run when child ran but detected no balance: fails closed without inventing a balance.
+        post_missing = reasoning.assess_account_situation(
+            account_id=2,
+            label="KIRTAN",
+            account_state={"last_known_points": 700},
+            today=today,
+            configured=True,
+            enabled=True,
+            needs_reauth=False,
+            session_degraded=False,
+            session_verified=True,
+            probation_complete=True,
+            saved_expected_balance=700,
+            persisted_observed_balance=700,
+            persisted_balance_observed_on=date(2027, 5, 9),
+            fresh_child_observed_balance=None,
+            fresh_child_observed_on=None,
+            child_run_completed=True,
+            annual_budget={"allowed": True},
+            readiness={"point_lots_reconciled": True},
+        )
+        self.assertEqual(post_missing["balance_observation_provenance"], "fresh_child_observation_missing")
+        self.assertIsNone(post_missing["observed_balance"])
+        self.assertTrue(post_missing["wallet_delta_assessment"]["hold_unclaimed_action"])
+
+    def test_safety_checklist_requires_real_live_status_and_reevaluates_seventh_day_override(self):
+        # Slow-tier requires genuine boolean has_signed_today; decision_reason != "UNKNOWN" must NOT satisfy Check 2!
+        missing_live = reasoning.evaluate_pre_action_safety(
+            manager_mode="claim",
+            release_gate_open=True,
+            configured=True,
+            enabled=True,
+            needs_reauth=False,
+            session_degraded=False,
+            session_verified=True,
+            probation_complete=True,
+            scheduled_claim=True,
+            decision_reason="FOLLOW_WEEKLY_TIER_30_CALENDAR",
+            weekly_tier=30,
+            streak_days=2,
+            has_signed_today=None,
+            live_status_required=True,
+            annual_budget_allowed=True,
+            balance_fresh=False,
+            expected_baseline_balance=700,
+            unreconciled_drop=False,
+            wallet_delta_status={"hold_unclaimed_action": False},
+        )
+        self.assertFalse(missing_live["all_passed"])
+        self.assertIn("2_live_claim_status_verifiable_policy", missing_live["blocking_gates"])
+
+        # Legitimate fresh-diagnostic 7th-day override re-evaluated in manager.main() before claim dispatch
+        today = date(2027, 6, 7)
+        secret_2 = "SECRET_DAY7"
+        import hashlib
+        fp2 = hashlib.sha256(secret_2.encode("utf-8")).hexdigest()
+        slot_day, window_end, _ = manager.account_adaptive_deadline(
+            2, {}, today, account_state={"last_known_points": 1200}, target_points=5000, ideal_points_per_week=170
+        )
+        state = {
+            "accounts": {
+                "2": {
+                    "label": "KIRTAN",
+                    "last_known_points": 1200,
+                    "points_updated_utc": f"{(today - timedelta(days=1)).isoformat()}T04:00:00Z",
+                    "session_health": "healthy",
+                    "last_session_verified_at": f"{(today - timedelta(days=1)).isoformat()}T04:00:00+05:30",
+                    "session_fingerprint": fp2,
+                    "claim_started_on": "2027-05-01",
+                    "claim_probation": {
+                        "session_fingerprint": fp2,
+                        "started_on": "2027-05-01",
+                        "attempt_days": [f"2027-05-0{i}" for i in range(1, 8)],
+                        "successful_days": [f"2027-05-0{i}" for i in range(1, 8)],
+                        "automated_claim_days": ["2027-05-01"],
+                        "failed_days": [],
+                        "verified_on": "2027-05-08",
+                    },
+                    "adaptive_pacing": {
+                        "planner_version": planner.PLANNER_VERSION,
+                        "slot_day": slot_day.isoformat(),
+                        "window_end": window_end.isoformat(),
+                        "calendar_deadline": slot_day.isoformat(),
+                        "starting_balance": 1200,
+                        "window_feasible": True,
+                        "window_shortfall_points": 0,
+                        "calendar": {
+                            "segments": [{
+                                "start_date": "2027-06-07",
+                                "end_date": "2027-06-13",
+                                "tier": 10,
+                                "planned_claim_dates": ["2027-06-13"],  # Today is an unscheduled wait day!
+                            }]
+                        },
+                    },
+                }
+            }
+        }
+        env = {
+            f"MI_STORAGE_STATE_ACCOUNT{aid}_B64": "" for aid in manager.ACCOUNT_IDS
+        }
+        for aid in manager.ACCOUNT_IDS:
+            env[f"ENABLE_DAILY_CLAIM_ACCOUNT{aid}"] = "false"
+        env.update({
+            "XIAOMI_AUTOMATION_ENABLED": "true",
+            "XIAOMI_AUTOMATION_TERMS_CONFIRMED": "true",
+            "XIAOMI_ADAPTIVE_CLAIMS_RELEASED": "true",
+            "MANAGER_MODE": "claim",
+            "MANAGER_NOTIFY_SUMMARY": "false",
+            "MI_STORAGE_STATE_ACCOUNT2_B64": secret_2,
+            "ENABLE_DAILY_CLAIM_ACCOUNT2": "true",
+        })
+
+        dispatched_modes = []
+
+        def fake_run_one(aid, st, mode_arg, timeout, **kwargs):
+            dispatched_modes.append((aid, mode_arg, kwargs.get("decision_reason")))
+            if aid != 2:
+                return {"account_id": aid, "configured": False, "enabled": False, "mode": mode_arg, "result": "SKIPPED_MISSING_SESSION_SECRET", "browser_launched": False}
+            if mode_arg == "diagnostic":
+                # Fresh Xiaomi status reveals 6 consecutive days + unclaimed -> mandatory Day 7!
+                st["accounts"]["2"]["xiaomi_has_signed_today"] = False
+                st["accounts"]["2"]["xiaomi_streak_days"] = 6
+                st["accounts"]["2"]["xiaomi_streak_source"] = "rewardcenter_api"
+                st["accounts"]["2"]["xiaomi_streak_observed_at"] = f"{today.isoformat()}T09:00:00+05:30"
+                st["accounts"]["2"]["last_known_points"] = 1200
+                st["accounts"]["2"]["points_updated_utc"] = f"{today.isoformat()}T03:30:00Z"
+                return {
+                    "account_id": 2,
+                    "label": "KIRTAN",
+                    "configured": True,
+                    "enabled": True,
+                    "mode": "diagnostic",
+                    "exit_code": 0,
+                    "result": "DIAGNOSTIC_ONLY",
+                    "browser_launched": True,
+                    "expected_balance_points": 1200,
+                    "before_points": 1200,
+                    "after_points": 1200,
+                    "known_points": 1200,
+                    "xiaomi_has_signed_today": False,
+                    "xiaomi_streak_days": 6,
+                    "xiaomi_streak_source": "rewardcenter_api",
+                    "xiaomi_streak_observed_at": f"{today.isoformat()}T09:00:00+05:30",
+                }
+            st["accounts"]["2"]["last_known_points"] = 1310
+            st["accounts"]["2"]["points_updated_utc"] = f"{today.isoformat()}T03:35:00Z"
+            st["accounts"]["2"]["xiaomi_has_signed_today"] = True
+            st["accounts"]["2"]["xiaomi_streak_days"] = 7
+            st["accounts"]["2"]["xiaomi_streak_source"] = "rewardcenter_api"
+            st["accounts"]["2"]["xiaomi_streak_observed_at"] = f"{today.isoformat()}T09:05:00+05:30"
+            return {
+                "account_id": 2,
+                "label": "KIRTAN",
+                "configured": True,
+                "enabled": True,
+                "mode": "claim",
+                "exit_code": 0,
+                "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+                "browser_launched": True,
+                "expected_balance_points": 1200,
+                "before_points": 1200,
+                "after_points": 1310,
+                "known_points": 1310,
+                "xiaomi_has_signed_today": True,
+                "xiaomi_streak_days": 7,
+                "xiaomi_streak_source": "rewardcenter_api",
+                "xiaomi_streak_observed_at": f"{today.isoformat()}T09:05:00+05:30",
+            }
+
+        class _FixedDateTime(manager.datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return cls(2027, 6, 7, 9, 0, 0, tzinfo=tz or manager.IST)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.dict(os.environ, env, clear=True), \
+                 patch.object(manager, "datetime", _FixedDateTime), \
+                 patch.object(manager, "MANAGER_ARTIFACTS_DIR", Path(tmp) / "artifacts"), \
+                 patch.object(manager, "load_state", return_value=state), \
+                 patch.object(manager, "save_state"), \
+                 patch.object(manager, "run_one_account", side_effect=fake_run_one):
+                exit_code = manager.main()
+
+        self.assertEqual(exit_code, 0)
+        a2_calls = [item for item in dispatched_modes if item[0] == 2]
+        self.assertEqual(
+            a2_calls,
+            [
+                (2, "diagnostic", "WAIT_FOR_WEEKLY_TIER_10_DATE"),
+                (2, "claim", "PROTECT_SEVENTH_DAY_BONUS"),
+            ],
+        )
+        a2_reasoning = next(
+            item for item in state["latest_reasoning_cycle"]["accounts"] if item["account_id"] == 2
+        )
+        self.assertTrue(a2_reasoning["pre_action_safety"]["all_passed"])
+        self.assertEqual(
+            [item["stage"] for item in a2_reasoning["pre_action_safety_history"]],
+            ["initial_pre_dispatch", "refreshed_post_diagnostic"],
+        )
+        # Historical pre-action calculation/situation remain untouched by post-action updates:
+        self.assertEqual(
+            a2_reasoning["pre_action_situation"]["balance_observation_provenance"],
+            "persisted_prior_snapshot",
+        )
+        self.assertEqual(a2_reasoning["pre_action_calculation"]["has_now_points"], 1200)
+        # Pre-action snapshot is from yesterday (stale), so projected_valid_points=0 -> needs_points=5000!
+        self.assertEqual(a2_reasoning["pre_action_calculation"]["projected_valid_points"], 0)
+        self.assertEqual(a2_reasoning["pre_action_calculation"]["needs_points"], 5000)
+        # Post-action verified situation and recalculated outlook reflect actual +110 outcome:
+        self.assertEqual(
+            a2_reasoning["post_action_situation"]["balance_observation_provenance"],
+            "fresh_child_browser_observation",
+        )
+        self.assertEqual(a2_reasoning["post_action_situation"]["fresh_child_observed_balance"], 1200)
+        self.assertEqual(a2_reasoning["post_action_situation"]["fresh_child_after_balance"], 1310)
+        self.assertEqual(a2_reasoning["post_action_calculation"]["has_now_points"], 1310)
+        self.assertEqual(a2_reasoning["post_action_calculation"]["projected_valid_points"], 1310)
+        self.assertEqual(a2_reasoning["post_action_calculation"]["needs_points"], 3690)
+        self.assertEqual(a2_reasoning["post_action_verification"]["decision_reason"], "PROTECT_SEVENTH_DAY_BONUS")
+        self.assertEqual(a2_reasoning["post_action_verification"]["result"], "DAILY_CLAIM_VERIFIED_POINTS_INCREASED")
+
+    def test_calendar_edge_dates_boundaries_windows_and_determinism(self):
+        # Feb 28 (non-leap), Feb 29 (leap), 30-day & 31-day months, Dec->Jan transition, window on 14th vs 15th
+        cases = (
+            # (start_date, window_end, balance, target, expected_achievable, expected_earliest, expected_slot_month)
+            (date(2027, 2, 1), date(2027, 2, 14), 4830, 5000, True, "2027-02-07", "2027-02"),
+            (date(2027, 2, 28), date(2027, 3, 14), 4820, 5000, True, "2027-03-07", "2027-03"),
+            (date(2028, 2, 29), date(2028, 3, 14), 4820, 5000, True, "2028-03-07", "2028-03"),  # Leap day Feb 29
+            (date(2027, 4, 30), date(2027, 5, 14), 4830, 5000, True, "2027-05-06", "2027-05"),  # 30-day April -> May
+            (date(2027, 3, 31), date(2027, 4, 14), 4830, 5000, True, "2027-04-06", "2027-04"),  # 31-day March -> April
+            (date(2026, 12, 28), date(2027, 1, 14), 4600, 5000, False, "2027-01-17", "2027-02"),  # Dec->Jan, hits 17th (>14th -> Feb!)
+            (date(2027, 1, 1), date(2027, 1, 14), 4660, 5000, True, "2027-01-14", "2027-01"),  # Exact on 14th -> Jan
+            (date(2027, 3, 1), date(2027, 3, 14), 5000, 5000, True, "2027-03-01", "2027-03"),  # Already met at start
+        )
+        for start_dt, win_end, bal, tgt, exp_ok, exp_earliest, exp_month in cases:
+            with self.subTest(start=start_dt.isoformat(), balance=bal):
+                res1 = planner.calculate_best_achievable_alternative(
+                    start_date=start_dt, window_end=win_end, balance=bal, target=tgt
+                )
+                res2 = planner.calculate_best_achievable_alternative(
+                    start_date=start_dt, window_end=win_end, balance=bal, target=tgt
+                )
+                self.assertEqual(res1, res2)  # Deterministic
+                self.assertEqual(res1["window_achievable"], exp_ok)
+                self.assertEqual(res1["earliest_achievable_date"], exp_earliest)
+                self.assertEqual(res1["earliest_viable_window_month"], exp_month)
+
+        # Also check December->January year_boundary_crossed in outlook calculation
+        outlook = reasoning.calculate_account_outlook(
+            today=date(2026, 12, 28),
+            target_points=5000,
+            account_state={"last_known_points": 4600},
+            adaptive_plan={"window_end": "2027-01-14", "window_feasible": False, "window_shortfall_points": 60, "planned_points": 340},
+            readiness={"projected_valid_balance": 4600},
+            weekly_tier=170,
+            scheduled_claim=True,
+            decision_reason="FOLLOW_WEEKLY_TIER_170_CALENDAR",
+            required_credit_points=10,
+        )
+        self.assertTrue(outlook["calendar_context"]["year_boundary_crossed"])
+        self.assertEqual(outlook["calendar_context"]["current_month_days"], 31)
+
+
+if __name__ == "__main__":
+    unittest.main()
