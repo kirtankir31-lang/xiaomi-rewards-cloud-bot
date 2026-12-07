@@ -18,13 +18,14 @@ from __future__ import annotations
 import argparse
 import copy
 from datetime import date, datetime, timedelta, timezone
+import hashlib
 import json
 import os
 from pathlib import Path
 import shutil
 import sys
 import tempfile
-from typing import Any
+from typing import Any, Callable
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -73,7 +74,21 @@ def _require_fresh_wallet_snapshot(
         )
 
 
-def _atomic_write_json_with_backup(state_file: Path, state: dict[str, Any]) -> str:
+def _file_sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _atomic_write_json_with_backup(
+    state_file: Path,
+    state: dict[str, Any],
+    *,
+    expected_sha256: str,
+    _before_replace_hook: Callable[[Path], None] | None = None,
+) -> str:
+    if _file_sha256(state_file) != expected_sha256:
+        raise RuntimeError(
+            "State file changed concurrently since it was read; aborting without overwriting."
+        )
     stamp = datetime.now(IST).strftime("%Y%m%dT%H%M%S%f")
     backup = state_file.with_name(f"{state_file.name}.pre-redemption.{stamp}.bak")
     shutil.copy2(state_file, backup)
@@ -88,10 +103,18 @@ def _atomic_write_json_with_backup(state_file: Path, state: dict[str, Any]) -> s
             handle.write(json.dumps(state, indent=2, ensure_ascii=False) + "\n")
             handle.flush()
             os.fsync(handle.fileno())
+        if _before_replace_hook is not None:
+            _before_replace_hook(state_file)
+        if _file_sha256(state_file) != expected_sha256:
+            raise RuntimeError(
+                "State file changed concurrently since it was read; aborting without overwriting."
+            )
         os.replace(tmp_path, state_file)
     except Exception:
         if tmp_path.exists():
             tmp_path.unlink(missing_ok=True)
+        if backup.exists():
+            backup.unlink(missing_ok=True)
         raise
     return str(backup)
 
@@ -112,6 +135,7 @@ def record_redemption_in_state_file(
     confirm_point_lots_reconciled: bool = False,
     as_of_date: date | None = None,
     apply: bool = False,
+    _before_replace_hook: Callable[[Path], None] | None = None,
 ) -> dict[str, Any]:
     """Validate and optionally apply one owner-verified redemption to manager state."""
     if account_id not in range(1, 10):
@@ -134,7 +158,9 @@ def record_redemption_in_state_file(
     if not state_file.is_file():
         raise FileNotFoundError(f"Manager state file not found: {state_file}")
 
-    original_state = json.loads(state_file.read_text(encoding="utf-8"))
+    original_bytes = state_file.read_bytes()
+    expected_sha256 = hashlib.sha256(original_bytes).hexdigest()
+    original_state = json.loads(original_bytes.decode("utf-8"))
     if not isinstance(original_state, dict) or not isinstance(original_state.get("accounts"), dict):
         raise ValueError("Manager state has no valid accounts object")
 
@@ -165,7 +191,12 @@ def record_redemption_in_state_file(
 
     backup_path: str | None = None
     if apply:
-        backup_path = _atomic_write_json_with_backup(state_file, staged_state)
+        backup_path = _atomic_write_json_with_backup(
+            state_file,
+            staged_state,
+            expected_sha256=expected_sha256,
+            _before_replace_hook=_before_replace_hook,
+        )
 
     ledger = staged_account[mi_points_ledger.LEDGER_KEY]
     return {

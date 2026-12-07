@@ -2322,6 +2322,12 @@ def run_one_account(
         record["result"] = diagnostic.get("result", record["result"])
         record["before_points"] = parse_points(diagnostic.get("before_points"))
         record["after_points"] = parse_points(diagnostic.get("after_points"))
+        confirmed_raw = str(diagnostic.get("claim_confirmed_at") or "").strip()
+        record["claim_confirmed_at"] = (
+            confirmed_raw
+            if confirmed_raw and confirmed_raw.lower() != "unknown"
+            else None
+        )
         record["xiaomi_has_signed_today"] = parse_diagnostic_bool(
             diagnostic.get("xiaomi_has_signed_today")
         )
@@ -2435,6 +2441,16 @@ def run_one_account(
             and record.get("before_points") is not None
             and record.get("after_points") is not None
         ):
+            claim_confirmed_at = record.get("claim_confirmed_at")
+            valid_credited_at = None
+            if claim_confirmed_at:
+                try:
+                    mi_points_ledger._parse_aware_datetime(
+                        claim_confirmed_at, expected_date=ledger_day
+                    )
+                    valid_credited_at = claim_confirmed_at
+                except ValueError:
+                    valid_credited_at = None
             mi_points_ledger.record_verified_daily_fire_credit(
                 previous,
                 credited_on=ledger_day,
@@ -2442,7 +2458,8 @@ def run_one_account(
                 after_points=int(record["after_points"]),
                 result_name=str(record["result"]),
                 expected_credit_points=record.get("expected_daily_fire_credit_points"),
-                credited_at=health_observed_at,
+                credited_at=valid_credited_at,
+                observed_at=health_observed_at,
             )
             if observed_balance_delta is not None and observed_balance_delta != run_points_delta:
                 mi_points_ledger.record_unattributed_balance_change(

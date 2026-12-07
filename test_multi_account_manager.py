@@ -3003,6 +3003,111 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertIn("SAME_DAY_CREDIT_ORDER_UNVERIFIED", blocked["certification_blockers"])
         self.assertIsNone(blocked["certified_ready_date"])
 
+    def test_delayed_day_plus_one_redemption_recording_clears_readiness_blocker(self):
+        self.set_empty_account_env()
+        day_d = date(2027, 8, 7)
+        day_d1 = date(2027, 8, 8)
+        os.environ["MI_STORAGE_STATE_ACCOUNT3_B64"] = "SESSION_3"
+        os.environ["ENABLE_DAILY_CLAIM_ACCOUNT3"] = "true"
+        state = {"accounts": {}}
+        self.mark_calendar_ready(state, 3, 5000, observed_on=day_d.isoformat())
+        acct = state["accounts"]["3"]
+        acct["mi_points_ledger"]["calendar_years"]["2027"]["baseline_credited_points"] = 0
+
+        # Manager sees the 5,000 -> 2,500 balance drop on Day D+1.
+        manager.mi_points_ledger.record_unattributed_balance_change(
+            acct,
+            observed_on=day_d1,
+            delta_points=-2500,
+            reason="Balance changed outside a verified automated Daily Fire credit window",
+        )
+        manager.observe_balance_change(acct, 2500, 5000, "2027-08-08T00:15:00+05:30")
+        acct["points_updated_utc"] = "2027-08-08T04:00:00Z"
+        # Give verified Daily Fire ledger history ending the day before redemption (28+ days -> 110/wk).
+        for idx, offset in enumerate((0, 7, 14, 21, 28)):
+            ev_day = date(2027, 7, 9) + timedelta(days=offset)
+            b_pts = 3000 + idx * 110
+            manager.mi_points_ledger.record_verified_daily_fire_credit(
+                acct,
+                credited_on=ev_day,
+                before_points=b_pts,
+                after_points=b_pts + 110,
+                result_name="DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+                expected_credit_points=110,
+            )
+        acct["last_known_points"] = 2500
+        acct["points_updated_utc"] = "2027-08-08T04:00:00Z"
+
+        blocked = manager.assess_account_readiness(
+            3, state, day_d1, target_points=5000, target_month=date(2028, 3, 1)
+        )
+        self.assertFalse(blocked["eligible_for_monthly_slot"])
+        self.assertIn("REDEMPTION_NOT_RECORDED", blocked["certification_blockers"])
+
+        # Owner records the Day D redemption on Day D+1 with reconciled lots.
+        manager.mi_points_ledger.record_redemption_transaction(
+            acct,
+            redeemed_on=day_d,
+            redeemed_points=2500,
+            balance_before=5000,
+            balance_after=2500,
+            transaction_id="tx-delayed-d1",
+            source="Xiaomi voucher checked on D+1",
+            verified_post_redemption_lots=[{
+                "credited_on": "2027-01-01",
+                "expires_on": "2041-12-31",
+                "remaining_points": 2500,
+            }],
+        )
+        certified = manager.assess_account_readiness(
+            3, state, day_d1, target_points=5000, target_month=date(2028, 3, 1)
+        )
+        self.assertTrue(certified["eligible_for_monthly_slot"], repr(certified))
+        self.assertEqual(certified["points_needed"], 2500)
+        self.assertNotIn("REDEMPTION_NOT_RECORDED", certified["certification_blockers"])
+
+    def test_pre_redemption_4990_to_5000_late_observation_never_inflates_readiness(self):
+        self.set_empty_account_env()
+        today = date(2027, 8, 7)
+        os.environ["MI_STORAGE_STATE_ACCOUNT4_B64"] = "SESSION_4"
+        os.environ["ENABLE_DAILY_CLAIM_ACCOUNT4"] = "true"
+        state = {"accounts": {}}
+        self.mark_calendar_ready(state, 4, 4990, observed_on=today.isoformat())
+        acct = state["accounts"]["4"]
+        acct["mi_points_ledger"]["calendar_years"]["2027"]["baseline_credited_points"] = 0
+        manager.mi_points_ledger.record_verified_daily_fire_credit(
+            acct,
+            credited_on=today,
+            before_points=4990,
+            after_points=5000,
+            result_name="DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            expected_credit_points=10,
+            credited_at=None,
+            observed_at="2027-08-07T15:00:00+05:30",
+        )
+        manager.mi_points_ledger.record_redemption_transaction(
+            acct,
+            redeemed_on=today,
+            redeemed_points=2500,
+            balance_before=5000,
+            balance_after=2500,
+            transaction_id="tx-pre-4990-mgr",
+            source="Xiaomi voucher",
+            redeemed_at="2027-08-07T12:00:00+05:30",
+            verified_post_redemption_lots=[{
+                "credited_on": "2027-01-01",
+                "expires_on": "2041-12-31",
+                "remaining_points": 2500,
+            }],
+        )
+        ready_check = manager.assess_account_readiness(
+            4, state, today, target_points=5000, target_month=date(2028, 3, 1)
+        )
+        self.assertEqual(
+            ready_check["redemption_summary"]["verified_credits_after_redemption"], 0
+        )
+        self.assertEqual(ready_check["points_needed"], 2500)
+
     def test_current_year_monthly_slot_requires_current_year_ledger_budget(self):
         self.set_empty_account_env()
         os.environ["MI_STORAGE_STATE_ACCOUNT3_B64"] = "SESSION_3"

@@ -315,12 +315,17 @@ def record_verified_daily_fire_credit(
     result_name: str,
     expected_credit_points: int | None,
     credited_at: str | datetime | None = None,
+    observed_at: str | datetime | None = None,
 ) -> dict[str, Any]:
     """Record credit only when live streak evidence and wallet delta agree."""
     day = _parse_date(credited_on)
     parsed_credited_at = (
         _parse_aware_datetime(credited_at, expected_date=day).isoformat()
         if credited_at is not None else None
+    )
+    parsed_observed_at = (
+        _parse_aware_datetime(observed_at, expected_date=day).isoformat()
+        if observed_at is not None else None
     )
     ledger = ensure_account_ledger(account_state, day)
     delta = int(after_points) - int(before_points)
@@ -380,6 +385,8 @@ def record_verified_daily_fire_credit(
     }
     if parsed_credited_at is not None:
         event["credited_at"] = parsed_credited_at
+    if parsed_observed_at is not None:
+        event["observed_at"] = parsed_observed_at
     ledger["events"].append(event)
 
     # Keep the persisted wallet snapshot synchronized with a verified post-claim
@@ -1046,6 +1053,44 @@ def record_redemption_transaction(
             "Redemption recorded; reconcile remaining point lots from Xiaomi records."
         )
 
+    # Link at most one matching unattributed negative adjustment or wallet drop
+    # observed on or after redeemed_on (supports delayed recording on day D+1).
+    adjustments = ledger.get("balance_adjustments")
+    if isinstance(adjustments, list):
+        candidates: list[tuple[date, int, dict[str, Any]]] = []
+        for idx, item in enumerate(adjustments):
+            if not isinstance(item, dict):
+                continue
+            if item.get("attribution", "unknown") != "unknown":
+                continue
+            if item.get("delta_points") != -redeemed_points:
+                continue
+            try:
+                obs_on = _parse_date(item.get("observed_on"))
+            except (TypeError, ValueError):
+                continue
+            if obs_on >= day:
+                candidates.append((obs_on, idx, item))
+        if candidates:
+            candidates.sort(key=lambda row: (row[0], row[1]))
+            matched_adj = candidates[0][2]
+            matched_adj["attribution"] = "redemption"
+            matched_adj["attributed_redemption_id"] = tx_id
+            matched_adj["attributed_redeemed_on"] = day.isoformat()
+
+    for drop_key in ("last_balance_decrease", "balance_decrease_pending"):
+        drop_obj = staged.get(drop_key)
+        if not isinstance(drop_obj, dict) or drop_obj.get("attributed_redemption_id"):
+            continue
+        if _redemption_matches_decrease(
+            entry,
+            observed_on=str(drop_obj.get("detected_at", ""))[:10],
+            decrease_points=drop_obj.get("decrease_points"),
+            from_points=drop_obj.get("from_points"),
+            to_points=drop_obj.get("to_points"),
+        ):
+            drop_obj["attributed_redemption_id"] = tx_id
+
     account_state.clear()
     account_state.update(staged)
     return {"recorded": True, "redemption": copy.deepcopy(entry)}
@@ -1176,7 +1221,14 @@ def latest_redemption_summary(
                         same_day_ordering_verified = False
                         same_day_ordering_status = "SAME_DAY_CREDIT_ORDER_UNVERIFIED"
                 else:
-                    if same_day_order == "after_daily_credit" or ev_before < balance_after:
+                    # A same-day credit asserted as post-redemption must not contradict
+                    # the redemption's wallet before/after evidence (e.g. ev_after ==
+                    # balance_before or ev_before != balance_after without prior credit).
+                    if (
+                        same_day_order == "after_daily_credit"
+                        or ev_after == balance_before
+                        or ev_before != balance_after
+                    ):
                         same_day_ordering_verified = False
                         same_day_ordering_status = "SAME_DAY_CREDIT_ORDER_UNVERIFIED"
                     else:
@@ -1186,7 +1238,7 @@ def latest_redemption_summary(
                     # Pre-redemption Daily Fire credit happened first; never add to post-redemption credits.
                     pass
                 else:
-                    if ev_before < balance_after or ev_after <= balance_after:
+                    if ev_after == balance_before or ev_before != balance_after or ev_after <= balance_after:
                         same_day_ordering_verified = False
                         same_day_ordering_status = "SAME_DAY_CREDIT_ORDER_UNVERIFIED"
                     else:
@@ -1217,30 +1269,152 @@ def latest_redemption_summary(
     }
 
 
+def _redemption_matches_decrease(
+    redemption: dict[str, Any],
+    *,
+    observed_on: str | date,
+    decrease_points: Any,
+    from_points: Any = None,
+    to_points: Any = None,
+    require_wallet_endpoints: bool = True,
+) -> bool:
+    """Return True only when an observed balance decrease matches the redemption exactly."""
+    if not isinstance(redemption, dict):
+        return False
+    try:
+        obs_date = _parse_date(observed_on)
+        redeemed_date = _parse_date(redemption.get("redeemed_on"))
+    except (TypeError, ValueError):
+        return False
+    if obs_date < redeemed_date:
+        return False
+    redeemed_pts = redemption.get("redeemed_points")
+    b_before = redemption.get("balance_before")
+    b_after = redemption.get("balance_after")
+    if (
+        type(redeemed_pts) is not int
+        or type(b_before) is not int
+        or type(b_after) is not int
+        or type(decrease_points) is not int
+        or decrease_points <= 0
+        or decrease_points != redeemed_pts
+    ):
+        return False
+    if from_points is not None or to_points is not None:
+        return (
+            type(from_points) is int
+            and type(to_points) is int
+            and from_points == b_before
+            and to_points == b_after
+        )
+    return not require_wallet_endpoints
+
+
 def has_unattributed_decrease_without_redemption(
     account_state: dict[str, Any], *, today: str | date | None = None
 ) -> bool:
-    """True when a balance drop occurred without a subsequent recorded redemption."""
+    """True when any negative adjustment or decrease lacks a matching verified redemption."""
     ledger = account_state.get(LEDGER_KEY)
-    redemption = latest_redemption_summary(account_state, today=today)
-    latest_redemption_date = (
-        _parse_date(redemption["redeemed_on"]) if redemption is not None else None
-    )
+    cutoff = _parse_date(today) if today is not None else None
 
+    valid_redemptions: list[dict[str, Any]] = []
+    valid_by_id: dict[str, dict[str, Any]] = {}
+    if isinstance(ledger, dict):
+        redemptions = ledger.get("redemptions")
+        if redemptions is not None and not isinstance(redemptions, list):
+            return True
+        if isinstance(redemptions, list):
+            for item in redemptions:
+                if type(item) is not dict:
+                    return True
+                try:
+                    rd_date = _parse_date(item.get("redeemed_on"))
+                except (TypeError, ValueError):
+                    return True
+                rd_pts = item.get("redeemed_points")
+                b_before = item.get("balance_before")
+                b_after = item.get("balance_after")
+                tx_id = item.get("transaction_id")
+                if (
+                    type(rd_pts) is not int
+                    or rd_pts <= 0
+                    or type(b_before) is not int
+                    or type(b_after) is not int
+                    or b_before - b_after != rd_pts
+                    or b_after < 0
+                ):
+                    return True
+                if cutoff is not None and rd_date > cutoff:
+                    continue
+                valid_redemptions.append(item)
+                if isinstance(tx_id, str) and tx_id.strip():
+                    valid_by_id[tx_id.strip()] = item
+
+    # Each negative balance_adjustment must match one distinct recorded redemption.
+    consumed_ids: set[int] = set()
     if isinstance(ledger, dict):
         adjustments = ledger.get("balance_adjustments", [])
-        if isinstance(adjustments, list):
-            for item in adjustments:
-                if not isinstance(item, dict):
+        if not isinstance(adjustments, list):
+            return True
+        # First validate explicitly attributed items and reserve their redemptions 1-to-1.
+        for item in adjustments:
+            if not isinstance(item, dict):
+                return True
+            delta = item.get("delta_points")
+            if type(delta) is not int or delta >= 0:
+                continue
+            if cutoff is not None:
+                try:
+                    if _parse_date(item.get("observed_on")) > cutoff:
+                        continue
+                except (TypeError, ValueError):
                     return True
-                delta = item.get("delta_points")
-                if type(delta) is int and delta < 0:
-                    try:
-                        observed_on = _parse_date(item.get("observed_on"))
-                    except (TypeError, ValueError):
-                        return True
-                    if latest_redemption_date is None or observed_on > latest_redemption_date:
-                        return True
+            if item.get("attribution") == "redemption":
+                attr_id = item.get("attributed_redemption_id")
+                target = valid_by_id.get(attr_id) if isinstance(attr_id, str) else None
+                if (
+                    target is None
+                    or id(target) in consumed_ids
+                    or not _redemption_matches_decrease(
+                        target,
+                        observed_on=item.get("observed_on"),
+                        decrease_points=-delta,
+                        require_wallet_endpoints=False,
+                    )
+                ):
+                    return True
+                consumed_ids.add(id(target))
+
+        for item in adjustments:
+            if not isinstance(item, dict):
+                return True
+            delta = item.get("delta_points")
+            if type(delta) is not int or delta >= 0:
+                continue
+            try:
+                obs_on = _parse_date(item.get("observed_on"))
+            except (TypeError, ValueError):
+                return True
+            if cutoff is not None and obs_on > cutoff:
+                continue
+            if item.get("attribution") == "redemption":
+                continue
+            match = next(
+                (
+                    r for r in valid_redemptions
+                    if id(r) not in consumed_ids
+                    and _redemption_matches_decrease(
+                        r,
+                        observed_on=obs_on,
+                        decrease_points=-delta,
+                        require_wallet_endpoints=False,
+                    )
+                ),
+                None,
+            )
+            if match is None:
+                return True
+            consumed_ids.add(id(match))
 
     last_decrease = account_state.get("last_balance_decrease")
     if isinstance(last_decrease, dict):
@@ -1251,10 +1425,35 @@ def has_unattributed_decrease_without_redemption(
         except (TypeError, ValueError):
             return True
         if decrease_points > 0:
-            if latest_redemption_date is None or (
-                detected_on is not None and detected_on > latest_redemption_date
-            ):
+            if detected_on is None:
                 return True
+            if cutoff is None or detected_on <= cutoff:
+                attr_id = last_decrease.get("attributed_redemption_id")
+                if isinstance(attr_id, str) and attr_id in valid_by_id:
+                    matched = _redemption_matches_decrease(
+                        valid_by_id[attr_id],
+                        observed_on=detected_on,
+                        decrease_points=decrease_points,
+                        from_points=last_decrease.get("from_points"),
+                        to_points=last_decrease.get("to_points"),
+                        require_wallet_endpoints=True,
+                    )
+                    if not matched:
+                        return True
+                else:
+                    matched_any = any(
+                        _redemption_matches_decrease(
+                            r,
+                            observed_on=detected_on,
+                            decrease_points=decrease_points,
+                            from_points=last_decrease.get("from_points"),
+                            to_points=last_decrease.get("to_points"),
+                            require_wallet_endpoints=True,
+                        )
+                        for r in valid_redemptions
+                    )
+                    if not matched_any:
+                        return True
 
     return False
 

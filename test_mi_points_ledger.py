@@ -1662,5 +1662,162 @@ class MiPointsLedgerTests(unittest.TestCase):
             self.assertEqual(rc, 0)
             self.assertEqual(state_path.read_text(encoding="utf-8"), before_cli)
 
+    def test_pre_redemption_4990_to_5000_with_later_observation_is_never_counted_post_redemption(self):
+        # Case A: manager observation timestamp is later than redemption, while no child
+        # confirmation timestamp exists -> observed_at is NOT treated as transaction time.
+        acct_obs = {"last_known_points": 4990}
+        ledger.record_verified_daily_fire_credit(
+            acct_obs,
+            credited_on="2027-08-07",
+            before_points=4990,
+            after_points=5000,
+            result_name="DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            expected_credit_points=10,
+            credited_at=None,
+            observed_at="2027-08-07T14:00:00+05:30",
+        )
+        ledger.record_redemption_transaction(
+            acct_obs,
+            redeemed_on="2027-08-07",
+            redeemed_points=2500,
+            balance_before=5000,
+            balance_after=2500,
+            transaction_id="tx-pre-late-obs",
+            source="Xiaomi voucher",
+            redeemed_at="2027-08-07T12:00:00+05:30",
+        )
+        summary_obs = ledger.latest_redemption_summary(acct_obs)
+        self.assertTrue(summary_obs["same_day_ordering_verified"])
+        self.assertEqual(summary_obs["verified_credits_after_redemption"], 0)
+        self.assertEqual(summary_obs["expected_balance_from_redemption"], 2500)
+
+        # Case B: if credited_at itself is later than redeemed_at and conflicts with
+        # 4990->5000 vs 5000->2500 wallet evidence, fail closed with SAME_DAY_CREDIT_ORDER_UNVERIFIED.
+        acct_conflict = {"last_known_points": 4990}
+        ledger.record_verified_daily_fire_credit(
+            acct_conflict,
+            credited_on="2027-08-07",
+            before_points=4990,
+            after_points=5000,
+            result_name="DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            expected_credit_points=10,
+            credited_at="2027-08-07T14:00:00+05:30",
+        )
+        ledger.record_redemption_transaction(
+            acct_conflict,
+            redeemed_on="2027-08-07",
+            redeemed_points=2500,
+            balance_before=5000,
+            balance_after=2500,
+            transaction_id="tx-pre-conflict-ts",
+            source="Xiaomi voucher",
+            redeemed_at="2027-08-07T12:00:00+05:30",
+        )
+        summary_conflict = ledger.latest_redemption_summary(acct_conflict)
+        self.assertFalse(summary_conflict["same_day_ordering_verified"])
+        self.assertEqual(
+            summary_conflict["same_day_ordering_status"],
+            "SAME_DAY_CREDIT_ORDER_UNVERIFIED",
+        )
+        self.assertIsNone(summary_conflict["verified_credits_after_redemption"])
+
+    def test_delayed_redemption_recording_clears_only_matching_observed_decrease(self):
+        # Day D: real redemption occurs (5,000 -> 2,500). Day D+1: manager observes drop.
+        base_account = {
+            "last_known_points": 2500,
+            "last_balance_decrease": {
+                "from_points": 5000,
+                "to_points": 2500,
+                "decrease_points": 2500,
+                "detected_at": "2027-08-08T00:15:00+05:30",
+            },
+        }
+        ledger.record_unattributed_balance_change(
+            base_account,
+            observed_on="2027-08-08",
+            delta_points=-2500,
+            reason="Balance changed outside a verified automated Daily Fire credit window",
+        )
+        self.assertTrue(ledger.has_unattributed_decrease_without_redemption(base_account, today="2027-08-08"))
+
+        # Mismatching redemption (wrong amount 2000 / wrong before 4500) must stay blocked.
+        mismatched = copy.deepcopy(base_account)
+        ledger.record_redemption_transaction(
+            mismatched,
+            redeemed_on="2027-08-07",
+            redeemed_points=2000,
+            balance_before=4500,
+            balance_after=2500,
+            transaction_id="tx-mismatch-d1",
+            source="Mismatching amount",
+        )
+        self.assertTrue(ledger.has_unattributed_decrease_without_redemption(mismatched, today="2027-08-08"))
+
+        # Matching redemption recorded on D+1 clears the attribution blocker.
+        matching = copy.deepcopy(base_account)
+        ledger.record_redemption_transaction(
+            matching,
+            redeemed_on="2027-08-07",
+            redeemed_points=2500,
+            balance_before=5000,
+            balance_after=2500,
+            transaction_id="tx-match-d1",
+            source="Owner verified Day D redemption recorded on Day D+1",
+            verified_post_redemption_lots=[{
+                "credited_on": "2027-01-01",
+                "expires_on": "2041-12-31",
+                "remaining_points": 2500,
+            }],
+        )
+        self.assertFalse(ledger.has_unattributed_decrease_without_redemption(matching, today="2027-08-08"))
+
+        # Unrelated additional negative adjustment must never be cleared by that single redemption.
+        with_extra = copy.deepcopy(matching)
+        ledger.record_unattributed_balance_change(
+            with_extra,
+            observed_on="2027-08-08",
+            delta_points=-500,
+            reason="Separate unexplained expiry or adjustment",
+        )
+        self.assertTrue(ledger.has_unattributed_decrease_without_redemption(with_extra, today="2027-08-08"))
+
+    def test_redemption_cli_aborts_on_concurrent_state_file_modification(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            state_path = root / "state.json"
+            initial = {
+                "accounts": {
+                    "2": {
+                        "label": "KIRTAN",
+                        "last_known_points": 2500,
+                        "points_updated_utc": "2027-08-08T04:00:00Z",
+                    }
+                }
+            }
+            state_path.write_text(json.dumps(initial, indent=2) + "\n", encoding="utf-8")
+
+            concurrent_payload = json.dumps({"concurrent_writer": True, "accounts": initial["accounts"]}, indent=2) + "\n"
+
+            def simulate_concurrent_write(target: Path) -> None:
+                target.write_text(concurrent_payload, encoding="utf-8")
+
+            with self.assertRaisesRegex(RuntimeError, "changed concurrently"):
+                record_redemption_in_state_file(
+                    state_path,
+                    account_id=2,
+                    redeemed_on="2027-08-07",
+                    redeemed_points=2500,
+                    balance_before=5000,
+                    balance_after=2500,
+                    source="Concurrent conflict test",
+                    as_of_date=date(2027, 8, 8),
+                    apply=True,
+                    _before_replace_hook=simulate_concurrent_write,
+                )
+            # Concurrent writer's file is preserved intact and no stray backups/temps remain.
+            self.assertEqual(state_path.read_text(encoding="utf-8"), concurrent_payload)
+            self.assertEqual(list(root.glob("*.pre-redemption.*.bak")), [])
+            self.assertEqual(list(root.glob("*.tmp")), [])
+
 if __name__ == "__main__":
     unittest.main()
