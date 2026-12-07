@@ -616,6 +616,12 @@ class PracticalReasoningTests(unittest.TestCase):
                     "xiaomi_streak_source": "rewardcenter_api",
                     "xiaomi_streak_observed_at": f"{today.isoformat()}T09:00:00+05:30",
                 }
+            st["accounts"]["2"]["last_known_points"] = 1310
+            st["accounts"]["2"]["points_updated_utc"] = f"{today.isoformat()}T03:35:00Z"
+            st["accounts"]["2"]["xiaomi_has_signed_today"] = True
+            st["accounts"]["2"]["xiaomi_streak_days"] = 7
+            st["accounts"]["2"]["xiaomi_streak_source"] = "rewardcenter_api"
+            st["accounts"]["2"]["xiaomi_streak_observed_at"] = f"{today.isoformat()}T09:05:00+05:30"
             return {
                 "account_id": 2,
                 "label": "KIRTAN",
@@ -662,6 +668,26 @@ class PracticalReasoningTests(unittest.TestCase):
             item for item in state["latest_reasoning_cycle"]["accounts"] if item["account_id"] == 2
         )
         self.assertTrue(a2_reasoning["pre_action_safety"]["all_passed"])
+        self.assertEqual(
+            [item["stage"] for item in a2_reasoning["pre_action_safety_history"]],
+            ["initial_pre_dispatch", "refreshed_post_diagnostic"],
+        )
+        # Historical pre-action calculation/situation remain untouched by post-action updates:
+        self.assertEqual(
+            a2_reasoning["pre_action_situation"]["balance_observation_provenance"],
+            "persisted_prior_snapshot",
+        )
+        self.assertEqual(a2_reasoning["pre_action_calculation"]["has_now_points"], 1200)
+        self.assertEqual(a2_reasoning["pre_action_calculation"]["needs_points"], 3800)
+        # Post-action verified situation and recalculated outlook reflect actual +110 outcome:
+        self.assertEqual(
+            a2_reasoning["post_action_situation"]["balance_observation_provenance"],
+            "fresh_child_browser_observation",
+        )
+        self.assertEqual(a2_reasoning["post_action_situation"]["fresh_child_observed_balance"], 1200)
+        self.assertEqual(a2_reasoning["post_action_situation"]["fresh_child_after_balance"], 1310)
+        self.assertEqual(a2_reasoning["post_action_calculation"]["has_now_points"], 1310)
+        self.assertEqual(a2_reasoning["post_action_calculation"]["needs_points"], 3690)
         self.assertEqual(a2_reasoning["post_action_verification"]["decision_reason"], "PROTECT_SEVENTH_DAY_BONUS")
         self.assertEqual(a2_reasoning["post_action_verification"]["result"], "DAILY_CLAIM_VERIFIED_POINTS_INCREASED")
 

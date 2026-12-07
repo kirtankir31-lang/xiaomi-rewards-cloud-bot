@@ -4310,9 +4310,14 @@ def main() -> int:
         account_reasoning_map[account_id] = {
             "account_id": account_id,
             "label": account_display_name(account_id),
+            "pre_action_situation": situation,
+            "pre_action_calculation": calculation,
             "situation": situation,
             "calculation": calculation,
             "pre_action_safety": {},
+            "pre_action_safety_history": [],
+            "post_action_situation": {},
+            "post_action_calculation": {},
             "post_action_verification": {},
         }
         if calculation.get("deadline_impossible") and bool(storage_cfg):
@@ -4461,6 +4466,11 @@ def main() -> int:
             )
         if account_id in account_reasoning_map:
             account_reasoning_map[account_id]["pre_action_safety"] = safety_checklist
+            account_reasoning_map[account_id]["pre_action_safety_history"].append({
+                "stage": "initial_pre_dispatch",
+                "decision_reason": decision_reason,
+                **safety_checklist,
+            })
 
         effective_scheduled_claim = scheduled_claim
         effective_decision_reason = decision_reason
@@ -4561,6 +4571,7 @@ def main() -> int:
                     record=result,
                 )
                 if account_id in account_reasoning_map:
+                    account_reasoning_map[account_id]["post_action_situation"] = refreshed_situation
                     account_reasoning_map[account_id]["situation"] = refreshed_situation
                 refreshed_eff_tier = refreshed_tier if refreshed_tier is not None else selected_tier
                 refreshed_safety = practical_reasoning.evaluate_pre_action_safety(
@@ -4588,6 +4599,11 @@ def main() -> int:
                 )
                 if account_id in account_reasoning_map:
                     account_reasoning_map[account_id]["pre_action_safety"] = refreshed_safety
+                    account_reasoning_map[account_id]["pre_action_safety_history"].append({
+                        "stage": "refreshed_post_diagnostic",
+                        "decision_reason": refreshed_decision_reason or fresh_reason,
+                        **refreshed_safety,
+                    })
                 safety_checklist = refreshed_safety
                 if not diagnostic_preflight_release_allowed(
                     account_state,
@@ -4650,7 +4666,7 @@ def main() -> int:
             final_ann_budget = account_annual_credit_budget(
                 account_state, today, required_credit_points=required_credit_points
             )
-            account_reasoning_map[account_id]["situation"] = _build_reasoning_situation(
+            final_post_situation = _build_reasoning_situation(
                 account_id,
                 state,
                 today,
@@ -4659,6 +4675,10 @@ def main() -> int:
                 saved_expected_balance=pre_run_saved_balance,
                 record=result,
             )
+            account_reasoning_map[account_id]["post_action_situation"] = final_post_situation
+            account_reasoning_map[account_id]["situation"] = final_post_situation
+            account_reasoning_map[account_id]["_final_record"] = result
+            account_reasoning_map[account_id]["_final_readiness"] = final_readiness
             replan_scheduled = bool(
                 account_state.get("adaptive_replan_after")
             )
@@ -4718,6 +4738,48 @@ def main() -> int:
     )
     adaptive_plans = prepare_all_adaptive_plans(state, today, target_points)
 
+    post_impossible_deadlines: list[dict[str, Any]] = []
+    for account_id in ACCOUNT_IDS:
+        entry = account_reasoning_map.get(account_id)
+        if not entry:
+            continue
+        acc_state = state.get("accounts", {}).get(str(account_id), {})
+        if not isinstance(acc_state, dict):
+            acc_state = {}
+        post_readiness = entry.pop("_final_readiness", None) or assess_account_readiness(
+            account_id,
+            state,
+            today,
+            target_points=target_points,
+            ideal_points_per_week=fallback_points_per_week,
+        )
+        entry.pop("_final_record", None)
+        post_sched, post_reason, post_tier = adaptive_daily_claim_decision(acc_state, today)
+        post_req_credit = required_credit_points_for_daily_decision(
+            acc_state, today, post_reason, post_tier
+        )
+        post_calc = practical_reasoning.calculate_account_outlook(
+            today=today,
+            target_points=target_points,
+            account_state=acc_state,
+            adaptive_plan=adaptive_plans[account_id],
+            readiness=post_readiness,
+            weekly_tier=post_tier,
+            scheduled_claim=post_sched,
+            decision_reason=post_reason,
+            required_credit_points=post_req_credit,
+        )
+        entry["post_action_calculation"] = post_calc
+        entry["calculation"] = post_calc
+        storage_cfg, _ = account_configuration(account_id)
+        if post_calc.get("deadline_impossible") and bool(storage_cfg):
+            post_impossible_deadlines.append({
+                "account_id": account_id,
+                "label": account_display_name(account_id),
+                "shortfall_points": post_calc.get("window_shortfall_points", 0),
+                "best_achievable_alternative": post_calc.get("best_achievable_alternative") or {},
+            })
+
     fleet_comp_after = state.get("fleet_plan_comparison") or {}
     reasoning_cycle = {
         "date": today.isoformat(),
@@ -4726,7 +4788,8 @@ def main() -> int:
         "pipeline_stages": list(practical_reasoning.PIPELINE_STAGES),
         "fleet_plan_rationale": fleet_comp_after.get("rationale"),
         "slot_comparisons": (fleet_comp_after.get("slot_comparisons") or [])[:4],
-        "impossible_deadlines": impossible_deadlines,
+        "pre_action_impossible_deadlines": impossible_deadlines,
+        "impossible_deadlines": post_impossible_deadlines,
         "accounts": [account_reasoning_map[aid] for aid in ACCOUNT_IDS if aid in account_reasoning_map],
     }
     state["latest_reasoning_cycle"] = reasoning_cycle

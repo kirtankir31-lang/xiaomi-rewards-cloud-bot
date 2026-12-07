@@ -781,28 +781,39 @@ def format_reasoning_report(cycle: dict[str, Any]) -> str:
 
     lines.extend(["", "## Per-Account Situation, Calculation, Safety & Verification"])
     for acct in cycle.get("accounts") or []:
-        sit = acct.get("situation") or {}
-        calc = acct.get("calculation") or {}
+        pre_sit = acct.get("pre_action_situation") or acct.get("situation") or {}
+        pre_calc = acct.get("pre_action_calculation") or acct.get("calculation") or {}
+        post_sit = acct.get("post_action_situation") or acct.get("situation") or {}
+        post_calc = acct.get("post_action_calculation") or acct.get("calculation") or {}
         safety = acct.get("pre_action_safety") or {}
         ver = acct.get("post_action_verification") or {}
         lines.append(
             f"### {acct.get('label')} (A{acct.get('account_id')})"
         )
         lines.append(
-            f"- Observe/Validate: verified={sit.get('verified_facts')}; missing={sit.get('unverified_or_missing')}"
+            f"- Pre-Action Observe/Validate: provenance={pre_sit.get('balance_observation_provenance')}, "
+            f"verified={pre_sit.get('verified_facts')}; missing={pre_sit.get('unverified_or_missing')}"
         )
         lines.append(
-            f"- Calculate: has={calc.get('has_now_points')}, needs={calc.get('needs_points')}, "
-            f"tier={calc.get('active_segment_tier')}, day14_feasible={calc.get('window_feasible')}, "
-            f"expiry_risk={calc.get('expiry_risk_points')}"
+            f"- Pre-Action Calculate: has={pre_calc.get('has_now_points')}, needs={pre_calc.get('needs_points')}, "
+            f"tier={pre_calc.get('active_segment_tier')}, day14_feasible={pre_calc.get('window_feasible')}, "
+            f"expiry_risk={pre_calc.get('expiry_risk_points')}"
         )
-        pacing_comp = calc.get("pacing_comparison") or {}
-        if pacing_comp.get("rationale"):
-            lines.append(f"- Pacing Comparison: {pacing_comp.get('rationale')}")
         lines.append(
             f"- Safety Checklist ({'PASS' if safety.get('all_passed') else 'HOLD'}): "
             f"action={safety.get('action')}, blocking={safety.get('blocking_gates')}"
         )
+        lines.append(
+            f"- Post-Action Verified Situation: provenance={post_sit.get('balance_observation_provenance')}, "
+            f"child_observed={post_sit.get('fresh_child_observed_balance')}, delta={((post_sit.get('wallet_delta_assessment') or {}).get('status'))}"
+        )
+        lines.append(
+            f"- Post-Action Recalculated Outlook: has={post_calc.get('has_now_points')}, needs={post_calc.get('needs_points')}, "
+            f"tier={post_calc.get('active_segment_tier')}, day14_feasible={post_calc.get('window_feasible')}"
+        )
+        pacing_comp = post_calc.get("pacing_comparison") or {}
+        if pacing_comp.get("rationale"):
+            lines.append(f"- Pacing Comparison: {pacing_comp.get('rationale')}")
         if ver:
             lines.append(
                 f"- Verify & Replan: result={ver.get('result')}, before={ver.get('before_points')}, "
