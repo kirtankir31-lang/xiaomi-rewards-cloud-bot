@@ -1858,11 +1858,37 @@ def assess_account_readiness(
             certified_ready_date.isoformat() if certified_ready_date is not None else None
         )
 
-    cycle_number = (
-        int(redemption.get("redemption_count", 1))
-        if isinstance(redemption, dict)
-        else 0
+    reservations = state.get("cycle_reservations", {}) if isinstance(state, dict) else {}
+    acct_reservations = (
+        [
+            res
+            for res in reservations.values()
+            if isinstance(res, dict)
+            and res.get("account_id") == account_id
+            and type(res.get("cycle_number")) is int
+        ]
+        if isinstance(reservations, dict)
+        else []
     )
+    open_acct_res = sorted(
+        (res for res in acct_reservations if res.get("redeemed") is not True),
+        key=lambda res: (int(res["cycle_number"]), str(res.get("month") or "")),
+    )
+    if open_acct_res:
+        cycle_number = int(open_acct_res[0]["cycle_number"])
+    elif acct_reservations:
+        cycle_number = max(int(res["cycle_number"]) for res in acct_reservations) + 1
+    elif isinstance(redemption, dict):
+        cycle_number = sum(
+            1
+            for item in redemption.get("verified_redemptions", [])
+            if isinstance(item, dict)
+            and int(item.get("net_redeemed_points", item.get("redeemed_points", 0)) or 0) > 0
+            and type(item.get("balance_before")) is int
+            and item["balance_before"] >= target_points
+        )
+    else:
+        cycle_number = 0
     cycle_key = f"acct:{account_id}:cycle:{cycle_number}"
     recurring_requirement = (
         adaptive_planner.recurring_accumulation_requirement(
@@ -3563,6 +3589,142 @@ def refresh_first_to_5000_forecast(
     return bundle
 
 
+def _parse_iso_ready_date_in_window(
+    raw_ready: Any,
+    month_key: str,
+    max_allowed_date: date,
+) -> date | None:
+    """Strictly parse an ISO readiness date within the month's 1..14 readiness window."""
+    if not re.fullmatch(r"\d{4}-(?:0[1-9]|1[0-2])", str(month_key or "")):
+        return None
+    if not isinstance(raw_ready, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw_ready):
+        return None
+    try:
+        ready_dt = date.fromisoformat(raw_ready)
+    except ValueError:
+        return None
+    month_start = date(int(month_key[:4]), int(month_key[5:7]), 1)
+    window_end = month_start + timedelta(days=TARGET_WINDOW_DAYS - 1)
+    if not (month_start <= ready_dt <= window_end) or ready_dt > max_allowed_date:
+        return None
+    return ready_dt
+
+
+def _historical_observations_for_account(
+    account: dict[str, Any],
+    today: date,
+) -> list[tuple[date, int, str]]:
+    """Collect dated historical balance observations on or before ``today``."""
+    observations: list[tuple[date, int, str]] = []
+    for history_key in ("points_history", "balance_history"):
+        rows = account.get(history_key)
+        if not isinstance(rows, list):
+            continue
+        for item in rows:
+            if not isinstance(item, dict):
+                continue
+            raw_d = item.get("date")
+            pts = parse_points(item.get("points"))
+            if not isinstance(raw_d, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw_d) or pts is None:
+                continue
+            try:
+                obs_d = date.fromisoformat(raw_d)
+            except ValueError:
+                continue
+            if obs_d <= today:
+                observations.append((obs_d, pts, history_key))
+
+    obs_on = points_balance_observed_on(account)
+    cur_bal = parse_points(account.get("last_known_points"))
+    if obs_on is not None and cur_bal is not None and obs_on <= today:
+        observations.append((obs_on, cur_bal, "live_snapshot"))
+
+    ledger = account.get(mi_points_ledger.LEDGER_KEY)
+    if isinstance(ledger, dict):
+        for ev in ledger.get("events", []) if isinstance(ledger.get("events"), list) else []:
+            if not isinstance(ev, dict):
+                continue
+            raw_ev_d = ev.get("credited_on")
+            ev_after = parse_points(ev.get("after_points"))
+            if not isinstance(raw_ev_d, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw_ev_d) or ev_after is None:
+                continue
+            try:
+                ev_d = date.fromisoformat(raw_ev_d)
+            except ValueError:
+                continue
+            if ev_d <= today:
+                observations.append((ev_d, ev_after, "ledger_event"))
+
+        rdm = mi_points_ledger.latest_redemption_summary(account, today=today)
+        for item in rdm.get("verified_redemptions", []) if isinstance(rdm, dict) else []:
+            if not isinstance(item, dict):
+                continue
+            raw_rd_d = item.get("redeemed_on")
+            b_before = item.get("balance_before")
+            if not isinstance(raw_rd_d, str) or type(b_before) is not int:
+                continue
+            try:
+                rd_d = date.fromisoformat(raw_rd_d)
+            except ValueError:
+                continue
+            if rd_d <= today:
+                observations.append((rd_d, b_before, "redemption_before"))
+                b_after = item.get("balance_after")
+                if type(b_after) is int:
+                    observations.append((rd_d, b_after, "redemption_after"))
+
+    return observations
+
+
+def _has_historical_balance_evidence_for_window(
+    observations: list[tuple[date, int, str]],
+    *,
+    month_start: date,
+    ready_dt: date,
+    window_end: date,
+    target_points: int,
+    matching_rdm_date: date | None,
+    valid_lots_at_ready: int,
+    lots_earliest_credited: date | None,
+) -> bool:
+    """Require timestamped historical balance observations tying ``target_points`` to ``ready_dt``."""
+    # Any non-redemption observation inside [ready_dt, min(window_end, matching_rdm_date)] strictly
+    # below target_points proves the account had NOT completed target_points by ready_dt.
+    for obs_d, pts, src in observations:
+        if not (ready_dt <= obs_d <= window_end):
+            continue
+        if matching_rdm_date is not None and obs_d >= matching_rdm_date:
+            continue
+        if pts < target_points:
+            return False
+
+    # Direct proof: an observation inside [ready_dt, window_end] reached target_points.
+    if any(
+        ready_dt <= obs_d <= window_end and pts >= target_points
+        for obs_d, pts, _ in observations
+    ):
+        return True
+
+    # Carry-over proof: observed >= target_points on/before ready_dt (not a later today snapshot),
+    # with zero intervening < target_points drops up to ready_dt and valid unredeemed lots from <= obs_d.
+    if valid_lots_at_ready >= target_points:
+        prior_highs = [
+            obs_d
+            for obs_d, pts, _ in observations
+            if obs_d <= ready_dt and pts >= target_points
+        ]
+        if prior_highs:
+            latest_high = max(prior_highs)
+            dropped_after = any(
+                latest_high <= obs_d <= ready_dt and pts < target_points
+                for obs_d, pts, _ in observations
+            )
+            if not dropped_after and (lots_earliest_credited is None or lots_earliest_credited <= ready_dt):
+                return True
+
+    return False
+
+
 def _validate_completed_allocation_record(
     month_key: str,
     rec: Any,
@@ -3570,8 +3732,10 @@ def _validate_completed_allocation_record(
     today: date,
     target_points: int,
 ) -> dict[str, Any] | None:
-    """Validate an explicit monthly completion record; never substitute missing/zero balances."""
+    """Validate an explicit monthly completion record with full historical and ledger proof."""
     if not isinstance(rec, dict) or not re.fullmatch(r"\d{4}-(?:0[1-9]|1[0-2])", str(month_key or "")):
+        return None
+    if rec.get("month") is not None and str(rec.get("month")) != month_key:
         return None
     raw_aid = rec.get("account_id")
     if type(raw_aid) is not int or raw_aid not in ROTATION_ACCOUNT_IDS:
@@ -3581,59 +3745,315 @@ def _validate_completed_allocation_record(
     if type(raw_bal) is not int or raw_bal < target_points:
         return None
 
+    ready_dt = _parse_iso_ready_date_in_window(rec.get("ready_date"), month_key, today)
+    if ready_dt is None:
+        return None
+
+    month_start = date(int(month_key[:4]), int(month_key[5:7]), 1)
+    window_end = month_start + timedelta(days=TARGET_WINDOW_DAYS - 1)
+
     accounts = state.get("accounts", {}) if isinstance(state, dict) else {}
     account = accounts.get(str(raw_aid), {}) if isinstance(accounts, dict) else {}
     if not isinstance(account, dict):
         return None
 
-    reservations = state.get("cycle_reservations", {}) if isinstance(state, dict) else {}
-    has_existing_res = isinstance(reservations, dict) and any(
-        isinstance(res, dict)
-        and res.get("account_id") == raw_aid
-        and res.get("month") == month_key
-        and res.get("certified") is True
-        and type(res.get("target_balance")) is int
-        and res.get("target_balance") >= target_points
-        for res in reservations.values()
-    )
-
-    rdm = mi_points_ledger.latest_redemption_summary(account, today=today)
-    verified_rdms = list(rdm.get("verified_redemptions", [])) if isinstance(rdm, dict) else []
-    has_supporting_redemption = any(
-        type(item.get("balance_before")) is int
-        and item["balance_before"] >= target_points
-        for item in verified_rdms
-        if isinstance(item, dict)
-    )
-
     ledger = account.get(mi_points_ledger.LEDGER_KEY)
-    has_verified_ledger = False
-    if isinstance(ledger, dict):
-        years = ledger.get("calendar_years", {})
-        month_year_str = str(month_key[:4])
-        ys = years.get(month_year_str) if isinstance(years, dict) else None
-        year_baseline_ok = (
-            isinstance(ys, dict)
-            and ys.get("baseline_verified") is True
-            and ys.get("reconciliation_required") is False
-        )
-        cur_bal = parse_points(account.get("last_known_points"))
-        obs_on = points_balance_observed_on(account)
-        if ledger.get("point_lots_reconciled") is True and (
-            (cur_bal is not None and cur_bal >= target_points and obs_on is not None)
-            or year_baseline_ok
-        ):
-            has_verified_ledger = True
+    if not isinstance(ledger, dict) or ledger.get("point_lots_reconciled") is not True:
+        return None
+    if mi_points_ledger.has_unattributed_decrease_without_redemption(account, today=today):
+        return None
 
-    if not (has_existing_res or has_supporting_redemption or has_verified_ledger):
+    # Year baseline and ledger adjustments must be verified and free of unexplained spikes up to window_end.
+    years = ledger.get("calendar_years", {})
+    ys = years.get(str(ready_dt.year)) if isinstance(years, dict) else None
+    if not (
+        isinstance(ys, dict)
+        and ys.get("baseline_verified") is True
+        and ys.get("reconciliation_required") is False
+    ):
+        return None
+    reasons = ys.get("reconciliation_reasons", [])
+    if isinstance(reasons, list) and "unattributed_positive_balance_movement" in reasons:
+        return None
+    raw_rec_through = ys.get("reconciled_through_date")
+    if not isinstance(raw_rec_through, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw_rec_through):
+        return None
+    try:
+        rec_through = date.fromisoformat(raw_rec_through)
+    except ValueError:
+        return None
+    if rec_through > today:
+        return None
+
+    for adj in ledger.get("balance_adjustments", []) if isinstance(ledger.get("balance_adjustments"), list) else []:
+        if not isinstance(adj, dict):
+            return None
+        try:
+            adj_d = date.fromisoformat(str(adj.get("observed_on") or ""))
+        except ValueError:
+            return None
+        if adj_d <= window_end and adj.get("attribution", "unknown") == "unknown" and (adj.get("delta_points") or 0) > 0:
+            return None
+
+    # Verify reconciled lots and their creation/expiry dates relative to ready_dt.
+    lots = ledger.get("verified_point_lots")
+    if not isinstance(lots, list):
+        return None
+    valid_lots_at_ready = 0
+    lots_earliest_credited: date | None = None
+    for lot in lots:
+        if not isinstance(lot, dict):
+            return None
+        pts = lot.get("remaining_points")
+        if type(pts) is not int or pts <= 0:
+            return None
+        try:
+            cred_d = date.fromisoformat(str(lot.get("credited_on") or ""))
+            exp_d = date.fromisoformat(str(lot.get("estimated_expires_on") or ""))
+        except ValueError:
+            return None
+        if cred_d > today or exp_d < cred_d:
+            return None
+        if cred_d <= ready_dt and exp_d > ready_dt:
+            valid_lots_at_ready += pts
+            if lots_earliest_credited is None or cred_d < lots_earliest_credited:
+                lots_earliest_credited = cred_d
+
+    # Compute year credits through window_end from baseline + post-baseline verified Daily Fire events.
+    baseline_pts = int(ys.get("baseline_credited_points") or 0)
+    year_ev_pts = 0
+    for ev in ledger.get("events", []) if isinstance(ledger.get("events"), list) else []:
+        if not isinstance(ev, dict):
+            continue
+        try:
+            ev_d = date.fromisoformat(str(ev.get("credited_on") or ""))
+        except ValueError:
+            continue
+        pts = ev.get("points")
+        if ev_d.year == ready_dt.year and rec_through < ev_d <= window_end and type(pts) is int and pts > 0:
+            year_ev_pts += pts
+    year_credits_by_window = baseline_pts + year_ev_pts
+
+    observations = _historical_observations_for_account(account, today)
+
+    # Check if an existing reservation agrees cleanly on account, month, and exact ready_date.
+    reservations = state.get("cycle_reservations", {}) if isinstance(state, dict) else {}
+    if isinstance(reservations, dict):
+        for res in reservations.values():
+            if (
+                isinstance(res, dict)
+                and res.get("account_id") == raw_aid
+                and res.get("month") == month_key
+                and res.get("certified") is True
+            ):
+                ev_res = res.get("ledger_evidence") or {}
+                if ev_res.get("ready_date") and ev_res.get("ready_date") != ready_dt.isoformat():
+                    return None
+
+    # Find chronologically compatible non-cancelled verified redemption(s) for this completion, if redeemed.
+    explicit_tx_id = rec.get("redemption_transaction_id") or rec.get("transaction_id")
+    rdm_summary = mi_points_ledger.latest_redemption_summary(account, today=today)
+    verified_rdms = list(rdm_summary.get("verified_redemptions", [])) if isinstance(rdm_summary, dict) else []
+
+    matching_rdm_date: date | None = None
+    matching_rdm_tx_id: str | None = None
+    candidate_rdms: list[tuple[date, dict[str, Any]]] = []
+    for item in verified_rdms:
+        if not isinstance(item, dict):
+            continue
+        net_pts = int(item.get("net_redeemed_points", item.get("redeemed_points", 0)) or 0)
+        b_before = item.get("balance_before")
+        if net_pts <= 0 or type(b_before) is not int or b_before < target_points:
+            continue
+        if item.get("allocation_month") is not None and str(item["allocation_month"]) != month_key:
+            continue
+        try:
+            rd_d = date.fromisoformat(str(item.get("redeemed_on") or ""))
+        except ValueError:
+            continue
+        if rd_d < ready_dt or rd_d > today:
+            continue
+        if explicit_tx_id is not None and str(item.get("transaction_id") or "") != str(explicit_tx_id):
+            continue
+        if rd_d == today and isinstance(rdm_summary, dict) and rdm_summary.get("transaction_id") == item.get("transaction_id"):
+            if rdm_summary.get("same_day_ordering_verified") is False:
+                continue
+        candidate_rdms.append((rd_d, item))
+
+    if explicit_tx_id is not None and not candidate_rdms:
+        return None
+
+    # If unredeemed lots still hold >= target_points at ready_dt, validate directly with historical observations.
+    if valid_lots_at_ready >= target_points and explicit_tx_id is None:
+        if not _has_historical_balance_evidence_for_window(
+            observations,
+            month_start=month_start,
+            ready_dt=ready_dt,
+            window_end=window_end,
+            target_points=target_points,
+            matching_rdm_date=None,
+            valid_lots_at_ready=valid_lots_at_ready,
+            lots_earliest_credited=lots_earliest_credited,
+        ):
+            return None
+        return {
+            "month": month_key,
+            "account_id": raw_aid,
+            "verified_balance": raw_bal,
+            "ready_date": ready_dt.isoformat(),
+        }
+
+    # Otherwise, completion points must be substantiated by a chronologically linked verified redemption.
+    for rd_d, item in candidate_rdms:
+        # Either the redemption happened in [ready_dt, window_end], OR a pre-redemption observation
+        # in [ready_dt, window_end] proved >= target_points before rd_d with no earlier redemption in between.
+        earlier_rdms_in_gap = any(
+            ready_dt <= date.fromisoformat(str(other.get("redeemed_on"))) < rd_d
+            and other.get("transaction_id") != item.get("transaction_id")
+            for other in verified_rdms
+            if isinstance(other, dict) and other.get("redeemed_on")
+        )
+        if earlier_rdms_in_gap:
+            continue
+        in_window_rdm = ready_dt <= rd_d <= window_end
+        if not in_window_rdm:
+            # Later-date redemption requires explicit historical balance proof inside [ready_dt, window_end]
+            # before rd_d AND non-zero verified ledger credits by window_end.
+            has_in_win_obs = any(
+                ready_dt <= obs_d <= window_end and pts >= target_points
+                for obs_d, pts, src in observations
+                if src != "redemption_before"
+            )
+            if not has_in_win_obs:
+                continue
+        if _has_historical_balance_evidence_for_window(
+            observations,
+            month_start=month_start,
+            ready_dt=ready_dt,
+            window_end=window_end,
+            target_points=target_points,
+            matching_rdm_date=rd_d,
+            valid_lots_at_ready=valid_lots_at_ready,
+            lots_earliest_credited=lots_earliest_credited,
+        ) and (year_credits_by_window > 0 or valid_lots_at_ready > 0):
+            matching_rdm_date = rd_d
+            matching_rdm_tx_id = str(item.get("transaction_id") or "")
+            break
+
+    if matching_rdm_date is None:
         return None
 
     return {
         "month": month_key,
         "account_id": raw_aid,
         "verified_balance": raw_bal,
-        "ready_date": str(rec.get("ready_date") or f"{month_key}-01"),
+        "ready_date": ready_dt.isoformat(),
+        "supporting_redemption_tx_id": matching_rdm_tx_id,
     }
+
+
+def _redemption_matches_reservation(
+    res: dict[str, Any],
+    rdm_item: dict[str, Any],
+    rdm_idx: int,
+    *,
+    rdm_summary: dict[str, Any] | None,
+    src_idx_map: dict[str, tuple[int, date]],
+    prev_closed_idx: int | None,
+    prev_closed_date: date | None,
+    used_tx_ids: set[str],
+    has_unattributed_drop: bool,
+    target_points: int,
+    today: date,
+) -> bool:
+    """Strictly check transaction identity and chronological continuity between a cycle and redemption."""
+    if has_unattributed_drop:
+        return False
+    tx_id = str(rdm_item.get("transaction_id") or "").strip()
+    if not tx_id or tx_id in used_tx_ids:
+        return False
+    net_pts = int(rdm_item.get("net_redeemed_points", rdm_item.get("redeemed_points", 0)) or 0)
+    if net_pts <= 0:
+        return False
+    req_target = int(res.get("target_balance") or target_points)
+    b_before = rdm_item.get("balance_before")
+    if type(b_before) is not int or b_before < req_target:
+        return False
+
+    # Explicit cycle / month tags on a redemption must match this reservation.
+    if rdm_item.get("cycle_id") is not None and str(rdm_item["cycle_id"]) != str(res.get("cycle_id") or ""):
+        return False
+    if type(rdm_item.get("cycle_number")) is int and rdm_item["cycle_number"] != res.get("cycle_number"):
+        return False
+    if rdm_item.get("allocation_month") is not None and str(rdm_item["allocation_month"]) != str(res.get("month") or ""):
+        return False
+
+    try:
+        rd_dt = date.fromisoformat(str(rdm_item.get("redeemed_on") or ""))
+    except ValueError:
+        return False
+    if rd_dt > today:
+        return False
+
+    # Strict same-day ordering verification when available.
+    if (
+        isinstance(rdm_summary, dict)
+        and rdm_summary.get("transaction_id") == tx_id
+        and rdm_summary.get("same_day_ordering_verified") is False
+    ):
+        return False
+
+    # Require explicit completion readiness / reservation chronology: redemption cannot precede readiness.
+    ev = res.get("ledger_evidence") or {}
+    month_key = str(res.get("month") or "")
+    try:
+        month_start = date(int(month_key[:4]), int(month_key[5:7]), 1)
+    except (TypeError, ValueError):
+        return False
+    window_end = month_start + timedelta(days=TARGET_WINDOW_DAYS - 1)
+    ready_dt = _parse_iso_ready_date_in_window(ev.get("ready_date"), month_key, max(today, window_end))
+    if ready_dt is None:
+        return False
+
+    anchor_dt = ready_dt
+    raw_reserved_on = res.get("reserved_on")
+    if isinstance(raw_reserved_on, str) and re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw_reserved_on):
+        try:
+            anchor_dt = max(anchor_dt, date.fromisoformat(raw_reserved_on))
+        except ValueError:
+            return False
+    if rd_dt < anchor_dt:
+        return False
+
+    raw_rd_at = rdm_item.get("redeemed_at")
+    raw_anchor_at = ev.get("ready_at") or res.get("reserved_at")
+    if isinstance(raw_rd_at, str) and isinstance(raw_anchor_at, str):
+        try:
+            rd_ts = datetime.fromisoformat(raw_rd_at.replace("Z", "+00:00"))
+            anchor_ts = datetime.fromisoformat(raw_anchor_at.replace("Z", "+00:00"))
+        except ValueError:
+            return False
+        if rd_ts.tzinfo is not None and anchor_ts.tzinfo is not None and rd_ts <= anchor_ts:
+            return False
+
+    # Opening source redemption for this cycle cannot also close this cycle or precede it.
+    src_tx_id = str(ev.get("source_redemption_tx_id") or "").strip()
+    if src_tx_id:
+        if tx_id == src_tx_id:
+            return False
+        if src_tx_id in src_idx_map:
+            src_idx, src_dt = src_idx_map[src_tx_id]
+            if rdm_idx <= src_idx or rd_dt < src_dt:
+                return False
+
+    # Prior closed reservation on this account must strictly precede any next closing redemption.
+    if prev_closed_idx is not None:
+        if rdm_idx <= prev_closed_idx:
+            return False
+        if prev_closed_date is not None and rd_dt < prev_closed_date:
+            return False
+
+    return True
 
 
 def sync_cycle_reservations(
@@ -3644,17 +4064,17 @@ def sync_cycle_reservations(
     """Persist and reconcile historical monthly cycle reservations independently of the 12-month window.
 
     Reservations survive once their month leaves the 12-month rolling forecast, and
-    only genuinely verified redemption transactions close a reserved cycle and open
-    a distinct next cycle starting from ``balance_after``.
+    only genuinely verified redemption transactions chronologically linked to that cycle
+    close it and open a distinct next cycle starting from ``balance_after``.
     """
     reservations = state.get("cycle_reservations")
     if not isinstance(reservations, dict):
         reservations = {}
         state["cycle_reservations"] = reservations
 
-    # Collect existing reservations keyed by cycle_id and validate legacy completed records.
+    # Collect existing reservations keyed by cycle_id with valid metadata and readiness date.
     normalized: dict[str, dict[str, Any]] = {}
-    for key, val in reservations.items():
+    for _, val in reservations.items():
         if not isinstance(val, dict):
             continue
         aid = val.get("account_id")
@@ -3663,6 +4083,15 @@ def sync_cycle_reservations(
             continue
         cycle_num = val.get("cycle_number")
         if type(cycle_num) is not int or cycle_num < 0:
+            continue
+        if type(val.get("target_balance")) is not int or int(val["target_balance"]) < target_points:
+            continue
+        ev_val = val.get("ledger_evidence")
+        if not isinstance(ev_val, dict):
+            continue
+        m_start = date(int(month_k[:4]), int(month_k[5:7]), 1)
+        m_end = m_start + timedelta(days=TARGET_WINDOW_DAYS - 1)
+        if _parse_iso_ready_date_in_window(ev_val.get("ready_date"), month_k, max(today, m_end)) is None:
             continue
         cycle_id = str(val.get("cycle_id") or f"acct:{aid}:cycle:{cycle_num}")
         entry = dict(val)
@@ -3685,53 +4114,157 @@ def sync_cycle_reservations(
         if valid_rec is not None:
             validated_completed[m_k] = valid_rec
 
-    # Ensure each validated completion record has a persistent cycle reservation without
-    # fabricating balances or reassigning already-bound months.
     accounts = state.get("accounts", {}) if isinstance(state, dict) else {}
-    for aid in ROTATION_ACCOUNT_IDS:
+
+    def _reconcile_account_closures(aid: int) -> tuple[dict[str, tuple[int, dict[str, Any]]], int]:
         acct = accounts.get(str(aid), {}) if isinstance(accounts, dict) else {}
         rdm = mi_points_ledger.latest_redemption_summary(acct, today=today)
         rdms = sorted(
             list(rdm.get("verified_redemptions", [])) if isinstance(rdm, dict) else [],
-            key=lambda item: str(item.get("redeemed_on", "")),
+            key=lambda item: (str(item.get("redeemed_on", "")), str(item.get("redeemed_at") or ""), str(item.get("transaction_id") or "")),
         )
+        has_drop = mi_points_ledger.has_unattributed_decrease_without_redemption(acct, today=today)
+        tx_pos_map: dict[str, tuple[int, date]] = {}
+        for idx, item in enumerate(rdms):
+            tid = str(item.get("transaction_id") or "").strip()
+            if tid and tid not in tx_pos_map:
+                try:
+                    tx_pos_map[tid] = (idx, date.fromisoformat(str(item.get("redeemed_on") or "")))
+                except ValueError:
+                    pass
+
+        aid_res = sorted(
+            (res for res in normalized.values() if res.get("account_id") == aid),
+            key=lambda res: (int(res["cycle_number"]), str(res["month"])),
+        )
+        used_tx_ids: set[str] = set()
+        prev_closed_idx: int | None = None
+        prev_closed_date: date | None = None
+        matched_by_cid: dict[str, tuple[int, dict[str, Any]]] = {}
+
+        for res in aid_res:
+            chosen_idx: int | None = None
+            chosen_item: dict[str, Any] | None = None
+
+            # Preserve existing verified closure binding first if still valid and unique.
+            existing_tx = str(res.get("closed_by_redemption_id") or "").strip() if res.get("redeemed") is True else ""
+            if existing_tx:
+                for idx, item in enumerate(rdms):
+                    if str(item.get("transaction_id") or "").strip() != existing_tx:
+                        continue
+                    if _redemption_matches_reservation(
+                        res, item, idx,
+                        rdm_summary=rdm,
+                        src_idx_map=tx_pos_map,
+                        prev_closed_idx=prev_closed_idx,
+                        prev_closed_date=prev_closed_date,
+                        used_tx_ids=used_tx_ids,
+                        has_unattributed_drop=has_drop,
+                        target_points=target_points,
+                        today=today,
+                    ):
+                        chosen_idx = idx
+                        chosen_item = item
+                    break
+
+            # Otherwise bind the first unused, chronologically linked target-cycle redemption.
+            if chosen_item is None:
+                for idx, item in enumerate(rdms):
+                    if _redemption_matches_reservation(
+                        res, item, idx,
+                        rdm_summary=rdm,
+                        src_idx_map=tx_pos_map,
+                        prev_closed_idx=prev_closed_idx,
+                        prev_closed_date=prev_closed_date,
+                        used_tx_ids=used_tx_ids,
+                        has_unattributed_drop=has_drop,
+                        target_points=target_points,
+                        today=today,
+                    ):
+                        chosen_idx = idx
+                        chosen_item = item
+                        break
+
+            if chosen_item is not None and chosen_idx is not None:
+                tx_id = str(chosen_item["transaction_id"]).strip()
+                used_tx_ids.add(tx_id)
+                prev_closed_idx = chosen_idx
+                prev_closed_date = date.fromisoformat(str(chosen_item["redeemed_on"]))
+                res["redeemed"] = True
+                res["status"] = "CLOSED_BY_REDEMPTION"
+                res["closed_by_redemption_id"] = tx_id
+                res["closed_on"] = chosen_item.get("redeemed_on")
+                res["post_redemption_balance"] = chosen_item.get("balance_after")
+                matched_by_cid[str(res["cycle_id"])] = (chosen_idx, chosen_item)
+            else:
+                res["redeemed"] = False
+                if res.get("status") == "CLOSED_BY_REDEMPTION":
+                    res["status"] = "COMPLETED"
+                res["closed_by_redemption_id"] = None
+                res["closed_on"] = None
+                res["post_redemption_balance"] = None
+
+        return matched_by_cid, len(rdms)
+
+    # First reconcile existing persisted reservations before creating any new records from completed_monthly_allocations.
+    for aid in ROTATION_ACCOUNT_IDS:
+        _reconcile_account_closures(aid)
         aid_comp_months = sorted(
             m_k for m_k, vrec in validated_completed.items() if vrec["account_id"] == aid
         )
-        existing_for_aid = {
-            res["month"]: cid
-            for cid, res in normalized.items()
-            if res.get("account_id") == aid
-        }
-        next_cnum = max(
-            [-1]
-            + [
-                int(res["cycle_number"])
-                for res in normalized.values()
-                if res.get("account_id") == aid and type(res.get("cycle_number")) is int
-            ]
-        ) + 1
-        r_cursor = 0
         for m_k in aid_comp_months:
-            if m_k in existing_for_aid:
+            existing_months = {
+                res["month"] for res in normalized.values() if res.get("account_id") == aid
+            }
+            if m_k in existing_months:
                 continue
-            month_start_iso = f"{m_k}-01"
-            while r_cursor < len(rdms) and str(rdms[r_cursor].get("redeemed_on", "")) < month_start_iso:
-                r_cursor += 1
-            if r_cursor < len(rdms):
-                cnum = r_cursor
-                r_cursor += 1
+            vrec = validated_completed[m_k]
+            v_ready_dt = date.fromisoformat(vrec["ready_date"])
+
+            # A new completed cycle can only start if no earlier cycle for aid remains unredeemed.
+            prior_aid_res = sorted(
+                (res for res in normalized.values() if res.get("account_id") == aid),
+                key=lambda res: (int(res["cycle_number"]), str(res["month"])),
+            )
+            if prior_aid_res:
+                last_res = prior_aid_res[-1]
+                if last_res.get("redeemed") is not True or not last_res.get("closed_on"):
+                    continue
+                try:
+                    if date.fromisoformat(str(last_res["closed_on"])) > v_ready_dt:
+                        continue
+                except ValueError:
+                    continue
+                cnum = int(last_res["cycle_number"]) + 1
+                start_bal = (
+                    int(last_res["post_redemption_balance"])
+                    if type(last_res.get("post_redemption_balance")) is int
+                    else vrec["verified_balance"]
+                )
+                src_rdm_id = last_res.get("closed_by_redemption_id")
             else:
-                cnum = max(next_cnum, len(rdms))
-            next_cnum = max(next_cnum, cnum + 1)
+                acct = accounts.get(str(aid), {}) if isinstance(accounts, dict) else {}
+                rdm = mi_points_ledger.latest_redemption_summary(acct, today=today)
+                prior_rdms = [
+                    item
+                    for item in (rdm.get("verified_redemptions", []) if isinstance(rdm, dict) else [])
+                    if isinstance(item, dict)
+                    and int(item.get("net_redeemed_points", item.get("redeemed_points", 0)) or 0) > 0
+                    and type(item.get("balance_before")) is int
+                    and item["balance_before"] >= target_points
+                    and str(item.get("redeemed_on") or "") < vrec["ready_date"]
+                ]
+                cnum = len(prior_rdms)
+                start_bal = (
+                    int(prior_rdms[-1]["balance_after"])
+                    if prior_rdms and type(prior_rdms[-1].get("balance_after")) is int
+                    else vrec["verified_balance"]
+                )
+                src_rdm_id = prior_rdms[-1].get("transaction_id") if prior_rdms else None
+
             cid = f"acct:{aid}:cycle:{cnum}"
             if cid in normalized:
                 continue
-            start_bal = (
-                int(rdms[cnum - 1]["balance_after"])
-                if cnum > 0 and cnum - 1 < len(rdms) and type(rdms[cnum - 1].get("balance_after")) is int
-                else validated_completed[m_k]["verified_balance"]
-            )
             normalized[cid] = {
                 "cycle_id": cid,
                 "cycle_number": cnum,
@@ -3747,49 +4280,18 @@ def sync_cycle_reservations(
                 "provisional": False,
                 "certified": True,
                 "ledger_evidence": {
-                    "ready_date": validated_completed[m_k]["ready_date"],
-                    "verified_balance": validated_completed[m_k]["verified_balance"],
+                    "ready_date": vrec["ready_date"],
+                    "verified_balance": vrec["verified_balance"],
                     "source": "validated_completed_allocation",
+                    "source_redemption_tx_id": src_rdm_id,
                 },
                 "redeemed": False,
                 "closed_by_redemption_id": None,
                 "closed_on": None,
                 "post_redemption_balance": None,
-                "reserved_on": validated_completed[m_k]["ready_date"],
+                "reserved_on": vrec["ready_date"],
             }
-
-    # Reconcile redemption closure strictly chronologically 1-to-1 against verified redemptions.
-    for aid in ROTATION_ACCOUNT_IDS:
-        acct = accounts.get(str(aid), {}) if isinstance(accounts, dict) else {}
-        rdm = mi_points_ledger.latest_redemption_summary(acct, today=today)
-        rdms = sorted(
-            list(rdm.get("verified_redemptions", [])) if isinstance(rdm, dict) else [],
-            key=lambda item: str(item.get("redeemed_on", "")),
-        )
-        aid_res = sorted(
-            (res for res in normalized.values() if res.get("account_id") == aid),
-            key=lambda res: (int(res["cycle_number"]), str(res["month"])),
-        )
-        r_idx = 0
-        for res in aid_res:
-            month_start_iso = f"{res['month']}-01"
-            while r_idx < len(rdms) and str(rdms[r_idx].get("redeemed_on", "")) < month_start_iso:
-                r_idx += 1
-            if r_idx < len(rdms):
-                matched = rdms[r_idx]
-                r_idx += 1
-                res["redeemed"] = True
-                res["status"] = "CLOSED_BY_REDEMPTION"
-                res["closed_by_redemption_id"] = matched.get("transaction_id")
-                res["closed_on"] = matched.get("redeemed_on")
-                res["post_redemption_balance"] = matched.get("balance_after")
-            else:
-                res["redeemed"] = False
-                if res.get("status") == "CLOSED_BY_REDEMPTION":
-                    res["status"] = "COMPLETED"
-                res["closed_by_redemption_id"] = None
-                res["closed_on"] = None
-                res["post_redemption_balance"] = None
+            _reconcile_account_closures(aid)
 
     state["cycle_reservations"] = normalized
     return normalized
@@ -3846,7 +4348,16 @@ def update_dynamic_monthly_calendar(
         assessments_for_month: dict[int, dict[str, Any]] = {}
         eligible_candidates: dict[int, dict[str, Any]] = {}
         res_rec = reserved_by_month.get(month_key)
-        if res_rec is not None and res_rec.get("certified") is True:
+        res_ready_dt = (
+            _parse_iso_ready_date_in_window(
+                (res_rec.get("ledger_evidence") or {}).get("ready_date"),
+                month_key,
+                max(today, window_end),
+            )
+            if isinstance(res_rec, dict) and res_rec.get("certified") is True
+            else None
+        )
+        if res_rec is not None and res_ready_dt is not None:
             res_aid = int(res_rec["account_id"])
             for account_id in ROTATION_ACCOUNT_IDS:
                 assessments_for_month[account_id] = assess_account_readiness(
@@ -3877,7 +4388,7 @@ def update_dynamic_monthly_calendar(
                 "plan_status": "FEASIBLE",
                 "primary_blocker": None,
                 "certification_blockers": [],
-                "certified_ready_date": str(ev.get("ready_date") or f"{month_key}-01"),
+                "certified_ready_date": res_ready_dt.isoformat(),
                 "projected_valid_balance": verified_bal,
                 "points_needed": max(0, int(target_points) - verified_bal),
                 "cycle_key": res_cycle_key,
@@ -3951,9 +4462,24 @@ def update_dynamic_monthly_calendar(
             if existing_res is None and type(m0_obs_bal) is int and m0_ass.get("certified_ready"):
                 acct_m0 = state.get("accounts", {}).get(str(m0_winner), {})
                 rdm_m0 = mi_points_ledger.latest_redemption_summary(acct_m0, today=today)
-                rdms_m0 = list(rdm_m0.get("verified_redemptions", [])) if isinstance(rdm_m0, dict) else []
+                rdms_m0 = [
+                    item
+                    for item in (rdm_m0.get("verified_redemptions", []) if isinstance(rdm_m0, dict) else [])
+                    if isinstance(item, dict)
+                    and int(item.get("net_redeemed_points", item.get("redeemed_points", 0)) or 0) > 0
+                    and type(item.get("balance_before")) is int
+                    and item["balance_before"] >= target_points
+                ]
                 cnum_m0 = int(m0_ass.get("cycle_number") or 0)
-                if cnum_m0 > 0 and cnum_m0 - 1 < len(rdms_m0) and type(rdms_m0[cnum_m0 - 1].get("balance_after")) is int:
+                prev_res_m0 = reservations.get(f"acct:{m0_winner}:cycle:{cnum_m0 - 1}") if cnum_m0 > 0 else None
+                if (
+                    isinstance(prev_res_m0, dict)
+                    and prev_res_m0.get("redeemed") is True
+                    and type(prev_res_m0.get("post_redemption_balance")) is int
+                ):
+                    start_bal_m0 = int(prev_res_m0["post_redemption_balance"])
+                    source_rdm_id = prev_res_m0.get("closed_by_redemption_id")
+                elif cnum_m0 > 0 and cnum_m0 - 1 < len(rdms_m0) and type(rdms_m0[cnum_m0 - 1].get("balance_after")) is int:
                     start_bal_m0 = int(rdms_m0[cnum_m0 - 1]["balance_after"])
                     source_rdm_id = rdms_m0[cnum_m0 - 1].get("transaction_id")
                 else:

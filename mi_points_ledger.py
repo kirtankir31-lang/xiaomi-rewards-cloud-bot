@@ -1420,6 +1420,8 @@ def record_redemption_transaction(
     transaction_id: str | None = None,
     redeemed_at: str | datetime | None = None,
     same_day_order: str | None = None,
+    cycle_id: str | None = None,
+    allocation_month: str | None = None,
     verified_post_redemption_lots: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Record an owner-verified partial or full redemption atomically.
@@ -1507,10 +1509,20 @@ def record_redemption_transaction(
         "source": source_text[:240],
         **checkout_evidence,
     }
-    if parsed_redeemed_at is not None:
+    if redeemed_at is not None:
         entry["redeemed_at"] = parsed_redeemed_at
     if same_day_order is not None:
         entry["same_day_order"] = same_day_order
+    if cycle_id is not None:
+        if not isinstance(cycle_id, str) or not cycle_id.strip():
+            raise ValueError("cycle_id must be a non-empty string when provided.")
+        entry["cycle_id"] = cycle_id.strip()
+    if allocation_month is not None:
+        if not isinstance(allocation_month, str) or not re.fullmatch(
+            r"\d{4}-(?:0[1-9]|1[0-2])", allocation_month.strip()
+        ):
+            raise ValueError("allocation_month must match YYYY-MM when provided.")
+        entry["allocation_month"] = allocation_month.strip()
 
     # Work on an isolated copy until every invariant and wallet check succeeds.
     staged = copy.deepcopy(account_state)
@@ -2020,7 +2032,7 @@ def latest_redemption_summary(
 
     if not valid_redemptions:
         return None
-    valid_redemptions.sort(key=lambda row: (row[0], row[1]))
+    valid_redemptions.sort(key=lambda row: (row[0], str(row[2].get("redeemed_at") or ""), row[1]))
     latest_date, _, latest = valid_redemptions[-1]
     balance_before = int(latest["balance_before"])
     balance_after = int(latest["balance_after"])
@@ -2091,20 +2103,24 @@ def latest_redemption_summary(
                 same_day_ordering_verified = False
                 same_day_ordering_status = "SAME_DAY_CREDIT_ORDER_UNVERIFIED"
 
-    cancelled_for_latest = 0
+    cancelled_by_tx: dict[str, int] = {}
     for item in ledger.get("cancellations", []) if isinstance(ledger.get("cancellations"), list) else []:
-        if (
-            isinstance(item, dict)
-            and item.get("original_transaction_id") == latest.get("transaction_id")
-        ):
-            if cutoff is not None:
-                try:
-                    if _parse_date(item.get("cancelled_on")) > cutoff:
-                        continue
-                except (TypeError, ValueError):
+        if not isinstance(item, dict):
+            continue
+        orig_tx = item.get("original_transaction_id")
+        if not isinstance(orig_tx, str) or not orig_tx.strip():
+            continue
+        if cutoff is not None:
+            try:
+                if _parse_date(item.get("cancelled_on")) > cutoff:
                     continue
-            if type(item.get("restored_points")) is int:
-                cancelled_for_latest += int(item["restored_points"])
+            except (TypeError, ValueError):
+                continue
+        if type(item.get("restored_points")) is int and int(item["restored_points"]) > 0:
+            tx_key = orig_tx.strip()
+            cancelled_by_tx[tx_key] = cancelled_by_tx.get(tx_key, 0) + int(item["restored_points"])
+
+    cancelled_for_latest = cancelled_by_tx.get(str(latest.get("transaction_id") or "").strip(), 0)
 
     return {
         "transaction_id": latest.get("transaction_id"),
@@ -2115,9 +2131,19 @@ def latest_redemption_summary(
             {
                 "transaction_id": item.get("transaction_id"),
                 "redeemed_on": r_date.isoformat(),
+                "redeemed_at": item.get("redeemed_at"),
                 "redeemed_points": int(item["redeemed_points"]),
+                "cancelled_points": cancelled_by_tx.get(str(item.get("transaction_id") or "").strip(), 0),
+                "net_redeemed_points": max(
+                    0,
+                    int(item["redeemed_points"])
+                    - cancelled_by_tx.get(str(item.get("transaction_id") or "").strip(), 0),
+                ),
                 "balance_before": int(item["balance_before"]),
                 "balance_after": int(item["balance_after"]),
+                "order_reference": item.get("order_reference"),
+                "cycle_id": item.get("cycle_id"),
+                "allocation_month": item.get("allocation_month"),
             }
             for r_date, _, item in valid_redemptions
         ],
