@@ -1481,12 +1481,16 @@ class RecurringMonthlyAllocationTests(unittest.TestCase):
             transaction_id="rdm-cancelled",
             **self._checkout("XMIN-CANC-1", 2500),
         )
-        acct_tag["mi_points_ledger"].setdefault("cancellations", []).append({
-            "cancellation_id": "canc-1",
-            "original_transaction_id": "rdm-cancelled",
-            "cancelled_on": "2027-08-11",
-            "restored_points": 2500,
-        })
+        manager.mi_points_ledger.record_redemption_cancellation(
+            acct_tag,
+            cancelled_on="2027-08-11",
+            original_transaction_id="rdm-cancelled",
+            restored_points=2500,
+            balance_before=2500,
+            balance_after=5000,
+            cancellation_id="canc-1",
+            source="Full cancellation restoration",
+        )
         state_unrelated = {
             "accounts": {"1": acct_tag},
             "cycle_reservations": {
@@ -1704,6 +1708,266 @@ class RecurringMonthlyAllocationTests(unittest.TestCase):
                 a1_far = [s for s in far_restarted["monthly_allocations"] if s["account_id"] == 1]
                 self.assertEqual(len(a1_far), 1)
                 self.assertEqual(a1_far[0]["cycle_key"], "acct:1:cycle:1")
+
+    def test_partial_and_multiple_cancellations_without_double_counting_and_wallet_bounds_A_to_J(self):
+        import copy
+        import tempfile
+        from pathlib import Path
+
+        def reserve_m0_dec(bal=5000, obs="2026-12-05"):
+            a = self._make_certified_account(balance=bal, observed_on=obs, weekly_rate=170, credited_2026=bal, credited_2027=0, credited_2028=0)
+            a["points_history"] = [
+                {"date": (date.fromisoformat(obs) - timedelta(days=28)).isoformat(), "points": max(0, bal - 680)},
+                {"date": obs, "points": bal},
+            ]
+            st = {"version": 1, "accounts": {"1": a}}
+            with patch.dict(os.environ, self._env_all_nine(), clear=True):
+                manager.update_dynamic_monthly_calendar(st, date.fromisoformat(obs), 5000, 170)
+            return st
+
+        # A. Redeem 2,000 from 5,000 -> 3,000, then verified 500 partial cancellation -> effective 3,500 & 1,500 remaining!
+        st_a = reserve_m0_dec()
+        a1 = st_a["accounts"]["1"]
+        manager.mi_points_ledger.record_redemption_transaction(
+            a1, redeemed_on="2026-12-10", redeemed_points=2000, balance_before=5000, balance_after=3000,
+            source="Voucher redemption", transaction_id="rdm-a-2000", **self._checkout("XMIN-A-2000", 2000),
+            verified_post_redemption_lots=[{"credited_on": "2026-01-01", "expires_on": "2041-12-31", "remaining_points": 3000}],
+        )
+        manager.mi_points_ledger.record_point_redemption_cancellation(
+            a1, cancelled_on="2026-12-12", original_transaction_id="rdm-a-2000", restored_points=500,
+            balance_before=3000, balance_after=3500, cancellation_id="cnl-a-500",
+            source="Partial refund 500",
+            verified_post_cancellation_lots=[{"credited_on": "2026-01-01", "expires_on": "2041-12-31", "remaining_points": 3500}],
+        )
+        manager.sync_cycle_reservations(st_a, date(2026, 12, 13), 5000)
+        res_a = st_a["cycle_reservations"]["acct:1:cycle:0"]
+        self.assertTrue(res_a["redeemed"])
+        self.assertEqual(res_a["original_post_redemption_balance"], 3000)
+        self.assertEqual(res_a["cancelled_points"], 500)
+        self.assertEqual(res_a["net_redeemed_points"], 1500)
+        self.assertEqual(res_a["post_redemption_balance"], 3500)
+        self.assertEqual(manager.adaptive_planner.recurring_accumulation_requirement(res_a["post_redemption_balance"], 5000)["required_additional_points"], 1500)
+
+        # B. Multiple partial cancellations of same original redemption (3,000 + 300 + 400 = 3,700; net 1,300; gap 1,300).
+        st_b = reserve_m0_dec()
+        b1 = st_b["accounts"]["1"]
+        manager.mi_points_ledger.record_redemption_transaction(
+            b1, redeemed_on="2026-12-10", redeemed_points=2000, balance_before=5000, balance_after=3000,
+            source="Voucher redemption", transaction_id="rdm-b-2000", **self._checkout("XMIN-B-2000", 2000),
+            verified_post_redemption_lots=[{"credited_on": "2026-01-01", "expires_on": "2041-12-31", "remaining_points": 3000}],
+        )
+        manager.mi_points_ledger.record_redemption_cancellation(
+            b1, cancelled_on="2026-12-11", cancelled_at="2026-12-11T10:00:00+05:30",
+            original_transaction_id="rdm-b-2000", restored_points=300, balance_before=3000, balance_after=3300,
+            cancellation_id="cnl-b-1", source="Partial item 1 refund",
+        )
+        manager.mi_points_ledger.record_redemption_cancellation(
+            b1, cancelled_on="2026-12-12", cancelled_at="2026-12-12T10:00:00+05:30",
+            original_transaction_id="rdm-b-2000", restored_points=400, balance_before=3300, balance_after=3700,
+            cancellation_id="cnl-b-2", source="Partial item 2 refund",
+            verified_post_cancellation_lots=[{"credited_on": "2026-01-01", "expires_on": "2041-12-31", "remaining_points": 3700}],
+        )
+        manager.sync_cycle_reservations(st_b, date(2026, 12, 13), 5000)
+        res_b = st_b["cycle_reservations"]["acct:1:cycle:0"]
+        self.assertTrue(res_b["redeemed"])
+        self.assertEqual(res_b["closed_by_redemption_id"], "rdm-b-2000")
+        self.assertEqual(res_b["original_post_redemption_balance"], 3000)
+        self.assertEqual(res_b["cancelled_points"], 700)
+        self.assertEqual(res_b["net_redeemed_points"], 1300)
+        self.assertEqual(res_b["post_redemption_balance"], 3700)
+        self.assertEqual(manager.adaptive_planner.recurring_accumulation_requirement(res_b["post_redemption_balance"], 5000)["required_additional_points"], 1300)
+
+        # C. Full cancellation: original cycle remains unclosed and new cycle does NOT open!
+        st_c = reserve_m0_dec()
+        c1 = st_c["accounts"]["1"]
+        manager.mi_points_ledger.record_redemption_transaction(
+            c1, redeemed_on="2026-12-10", redeemed_points=2000, balance_before=5000, balance_after=3000,
+            source="Voucher redemption", transaction_id="rdm-c-2000", **self._checkout("XMIN-C-2000", 2000),
+            verified_post_redemption_lots=[{"credited_on": "2026-01-01", "expires_on": "2041-12-31", "remaining_points": 3000}],
+        )
+        manager.mi_points_ledger.record_redemption_cancellation(
+            c1, cancelled_on="2026-12-12", original_transaction_id="rdm-c-2000", restored_points=2000,
+            balance_before=3000, balance_after=5000, cancellation_id="cnl-c-full", source="Full cancellation",
+            verified_post_cancellation_lots=[{"credited_on": "2026-01-01", "expires_on": "2041-12-31", "remaining_points": 5000}],
+        )
+        c1["points_updated_utc"] = "2026-12-13T04:00:00Z"
+        c1["last_session_verified_at"] = "2026-12-13T04:00:00+05:30"
+        manager.sync_cycle_reservations(st_c, date(2026, 12, 13), 5000)
+        res_c = st_c["cycle_reservations"]["acct:1:cycle:0"]
+        self.assertFalse(res_c["redeemed"])
+        self.assertIsNone(res_c["closed_by_redemption_id"])
+        with patch.dict(os.environ, self._env_all_nine(), clear=True):
+            ok_c, blk_c = manager.account_monthly_slot_eligibility(1, st_c, date(2026, 12, 13), date(2027, 1, 1), 5000)
+        self.assertFalse(ok_c)
+        self.assertEqual(blk_c, "CYCLE_ALREADY_RESERVED")
+
+        # D. Partial cancellation AFTER intervening Daily Fire credits + credit afterwards: ZERO double-counting!
+        st_d = reserve_m0_dec()
+        d1 = st_d["accounts"]["1"]
+        manager.mi_points_ledger.record_redemption_transaction(
+            d1, redeemed_on="2026-12-10", redeemed_points=2000, balance_before=5000, balance_after=3000,
+            source="Voucher redemption", transaction_id="rdm-d-2000", **self._checkout("XMIN-D-2000", 2000),
+            verified_post_redemption_lots=[{"credited_on": "2026-01-01", "expires_on": "2041-12-31", "remaining_points": 3000}],
+        )
+        # Intervening Daily Fire credits: Dec 11 (+10 -> 3010) and Dec 12 (+10 -> 3020)
+        manager.mi_points_ledger.record_verified_daily_fire_credit(
+            d1, credited_on="2026-12-11", before_points=3000, after_points=3010,
+            result_name="DAILY_CLAIM_VERIFIED_POINTS_INCREASED", expected_credit_points=10,
+        )
+        manager.mi_points_ledger.record_verified_daily_fire_credit(
+            d1, credited_on="2026-12-12", before_points=3010, after_points=3020,
+            result_name="DAILY_CLAIM_VERIFIED_POINTS_INCREASED", expected_credit_points=10,
+        )
+        d1["last_known_points"] = 3020
+        # Dec 13: partial cancellation +500 (3020 -> 3520)
+        manager.mi_points_ledger.record_redemption_cancellation(
+            d1, cancelled_on="2026-12-13", original_transaction_id="rdm-d-2000", restored_points=500,
+            balance_before=3020, balance_after=3520, cancellation_id="cnl-d-500", source="Partial refund after +20 credits",
+        )
+        # Dec 14: another Daily Fire +10 (3520 -> 3530)
+        manager.mi_points_ledger.record_verified_daily_fire_credit(
+            d1, credited_on="2026-12-14", before_points=3520, after_points=3530,
+            result_name="DAILY_CLAIM_VERIFIED_POINTS_INCREASED", expected_credit_points=10,
+        )
+        d1["last_known_points"] = 3530
+        rdm_sum_d = manager.mi_points_ledger.latest_redemption_summary(d1, today=date(2026, 12, 14))
+        self.assertTrue(rdm_sum_d["cancellation_timeline_verified"])
+        self.assertEqual(rdm_sum_d["balance_after"], 3000)
+        self.assertEqual(rdm_sum_d["effective_post_redemption_balance"], 3500)
+        self.assertEqual(rdm_sum_d["verified_credits_after_redemption"], 30)  # +20 + +10 = +30 ONCE!
+        self.assertEqual(rdm_sum_d["expected_balance_from_redemption"], 3530)  # Never 3,550!
+        manager.sync_cycle_reservations(st_d, date(2026, 12, 14), 5000)
+        res_d = st_d["cycle_reservations"]["acct:1:cycle:0"]
+        self.assertTrue(res_d["redeemed"])
+        self.assertEqual(res_d["original_post_redemption_balance"], 3000)
+        self.assertEqual(res_d["post_redemption_balance"], 3500)
+        self.assertEqual(res_d["subsequent_cycle_credits"], 30)
+        self.assertEqual(res_d["current_reconciled_balance"], 3530)
+        self.assertEqual(5000 - res_d["current_reconciled_balance"], 1470)
+
+        # E. Conflicting balances, timestamps, IDs, or dates -> fail closed!
+        # E1. Cancellation timestamp <= redeemed_at fails atomically in record_redemption_cancellation:
+        st_e = reserve_m0_dec()
+        e1 = st_e["accounts"]["1"]
+        manager.mi_points_ledger.record_redemption_transaction(
+            e1, redeemed_on="2026-12-10", redeemed_at="2026-12-10T12:00:00+05:30",
+            redeemed_points=2000, balance_before=5000, balance_after=3000,
+            source="Timed redemption", transaction_id="rdm-e-2000", **self._checkout("XMIN-E-2000", 2000),
+        )
+        snap_before_err = copy.deepcopy(e1)
+        with self.assertRaises(ValueError):
+            manager.mi_points_ledger.record_redemption_cancellation(
+                e1, cancelled_on="2026-12-10", cancelled_at="2026-12-10T09:00:00+05:30",
+                original_transaction_id="rdm-e-2000", restored_points=500, balance_before=3000, balance_after=3500,
+                cancellation_id="cnl-e-earlyts", source="Conflicting timestamp",
+            )
+        self.assertEqual(e1, snap_before_err)
+        # E2. Conflicting cancellation balance_before fails atomically & in sync_cycle_reservations:
+        with self.assertRaises(ValueError):
+            manager.mi_points_ledger.record_redemption_cancellation(
+                e1, cancelled_on="2026-12-12", original_transaction_id="rdm-e-2000", restored_points=500,
+                balance_before=2900, balance_after=3400, cancellation_id="cnl-e-badbal", source="Conflicting balance",
+            )
+        self.assertEqual(e1, snap_before_err)
+        # E3. Unknown original_transaction_id / date before redeemed_on / injected mismatched wallet fails closed in sync:
+        for corrupt_cnl in (
+            {"cancellation_id": "bad-orig", "original_transaction_id": "rdm-missing", "cancelled_on": "2026-12-12", "restored_points": 500, "balance_before": 3000, "balance_after": 3500, "source": "x"},
+            {"cancellation_id": "bad-date", "original_transaction_id": "rdm-e-2000", "cancelled_on": "2026-12-09", "restored_points": 500, "balance_before": 3000, "balance_after": 3500, "source": "x"},
+            {"cancellation_id": "bad-chain", "original_transaction_id": "rdm-e-2000", "cancelled_on": "2026-12-12", "restored_points": 500, "balance_before": 2800, "balance_after": 3300, "source": "x"},
+        ):
+            with self.subTest(corrupt_cnl=corrupt_cnl["cancellation_id"]):
+                st_bad = copy.deepcopy(st_e)
+                st_bad["accounts"]["1"]["mi_points_ledger"]["cancellations"] = [corrupt_cnl]
+                manager.sync_cycle_reservations(st_bad, date(2026, 12, 13), 5000)
+                self.assertFalse(st_bad["cycle_reservations"]["acct:1:cycle:0"]["redeemed"])
+
+        # F. Cancellation belonging to ANOTHER redemption tx MUST NOT alter this cycle's post_redemption_balance.
+        st_f = reserve_m0_dec()
+        f1 = st_f["accounts"]["1"]
+        # First pre-ready small redemption 2026-12-02 (4000->3000 -> cancelled 3000->3500), then cycle:0 closing 5000->3000:
+        f1["last_known_points"] = 4000
+        manager.mi_points_ledger.record_redemption_transaction(
+            f1, redeemed_on="2026-12-02", redeemed_points=1000, balance_before=4000, balance_after=3000,
+            source="Earlier pre-ready redemption", transaction_id="rdm-f-other", **self._checkout("XMIN-F-OTH", 1000),
+        )
+        manager.mi_points_ledger.record_redemption_cancellation(
+            f1, cancelled_on="2026-12-03", original_transaction_id="rdm-f-other", restored_points=500,
+            balance_before=3000, balance_after=3500, cancellation_id="cnl-f-other", source="Other tx cancellation",
+        )
+        f1["last_known_points"] = 5000
+        manager.mi_points_ledger.record_redemption_transaction(
+            f1, redeemed_on="2026-12-10", redeemed_points=2000, balance_before=5000, balance_after=3000,
+            source="Cycle 0 closing redemption", transaction_id="rdm-f-cycle0", **self._checkout("XMIN-F-C0", 2000),
+            verified_post_redemption_lots=[{"credited_on": "2026-01-01", "expires_on": "2041-12-31", "remaining_points": 3000}],
+        )
+        manager.sync_cycle_reservations(st_f, date(2026, 12, 13), 5000)
+        res_f = st_f["cycle_reservations"]["acct:1:cycle:0"]
+        self.assertTrue(res_f["redeemed"])
+        self.assertEqual(res_f["closed_by_redemption_id"], "rdm-f-cycle0")
+        self.assertEqual(res_f["cancelled_points"], 0)
+        self.assertEqual(res_f["post_redemption_balance"], 3000)
+
+        # G & H. Enforce 5,000 wallet max & historical evidence (reject 5001, 5200, 10000, negative, missing, bool, unverified 5000).
+        cert_ok = self._make_certified_account(balance=5000, observed_on="2026-12-05", weekly_rate=170, credited_2026=5000)
+        cert_ok["points_history"] = [{"date": "2026-12-05", "points": 5000}]
+        for bad_bal in (5001, 5200, 10000, -1, None, True, False, 4999):
+            with self.subTest(bad_bal=bad_bal):
+                st_g = {"accounts": {"1": copy.deepcopy(cert_ok)}, "completed_monthly_allocations": {"2026-12": {"account_id": 1, "ready_date": "2026-12-05", "verified_balance": bad_bal}}}
+                self.assertIsNone(manager._validate_completed_allocation_record("2026-12", st_g["completed_monthly_allocations"]["2026-12"], st_g, date(2026, 12, 10), 5000))
+                manager.sync_cycle_reservations(st_g, date(2026, 12, 10), 5000)
+                self.assertEqual(st_g["cycle_reservations"], {})
+        # Downstream guard rejects manually tampered >5000 verified_balance injected directly into cycle_reservations:
+        tampered_st = {
+            "accounts": {"1": copy.deepcopy(cert_ok)},
+            "cycle_reservations": {
+                "acct:1:cycle:0": {
+                    "cycle_id": "acct:1:cycle:0", "cycle_number": 0, "account_id": 1,
+                    "month": "2026-12", "year": 2026, "month_number": 12,
+                    "target_balance": 5000, "certified": True, "redeemed": False,
+                    "ledger_evidence": {"ready_date": "2026-12-05", "verified_balance": 5200},
+                }
+            },
+        }
+        manager.sync_cycle_reservations(tampered_st, date(2026, 12, 10), 5000)
+        self.assertEqual(tampered_st["cycle_reservations"], {})
+        # H. Fabricated 5,000 completion record with no historical evidence rejected:
+        st_h = {"accounts": {"1": {"last_known_points": 5000}}, "completed_monthly_allocations": {"2026-12": {"account_id": 1, "ready_date": "2026-12-05", "verified_balance": 5000}}}
+        self.assertIsNone(manager._validate_completed_allocation_record("2026-12", st_h["completed_monthly_allocations"]["2026-12"], st_h, date(2026, 12, 10), 5000))
+
+        # I & J. Save state, reload, rebuild rolling forecast after partial cancellation + 10x idempotent sync calls!
+        with tempfile.TemporaryDirectory() as tmp:
+            state_path = Path(tmp) / "state.json"
+            with patch.object(manager, "STATE_FILE", state_path), patch.dict(os.environ, self._env_all_nine(), clear=True):
+                st_ij = reserve_m0_dec()
+                ij1 = st_ij["accounts"]["1"]
+                ij1["mi_points_ledger"]["calendar_years"]["2027"] = {**ij1["mi_points_ledger"]["calendar_years"]["2027"], "reconciled_through_date": "2027-01-01"}
+                manager.mi_points_ledger.record_redemption_transaction(
+                    ij1, redeemed_on="2026-12-10", redeemed_points=2000, balance_before=5000, balance_after=3000,
+                    source="Voucher redemption", transaction_id="rdm-ij-2000", **self._checkout("XMIN-IJ-2000", 2000),
+                    verified_post_redemption_lots=[{"credited_on": "2026-01-01", "expires_on": "2041-12-31", "remaining_points": 3000}],
+                )
+                manager.mi_points_ledger.record_redemption_cancellation(
+                    ij1, cancelled_on="2026-12-12", original_transaction_id="rdm-ij-2000", restored_points=500,
+                    balance_before=3000, balance_after=3500, cancellation_id="cnl-ij-500", source="Partial cancellation 500",
+                    verified_post_cancellation_lots=[{"credited_on": "2026-01-01", "expires_on": "2041-12-31", "remaining_points": 3500}],
+                )
+                ij1["points_history"] = [{"date": "2026-11-12", "points": 4320}, {"date": "2026-12-10", "points": 5000}]
+                # J. 10x repeated sync calls are strictly idempotent:
+                for _ in range(10):
+                    manager.sync_cycle_reservations(st_ij, date(2026, 12, 13), 5000)
+                self.assertEqual(list(st_ij["cycle_reservations"].keys()), ["acct:1:cycle:0"])
+                # I. Save -> reload -> rolling rebuild preserves 3,500 effective balance & 1,500 gap -> cycle:1 allocates!
+                manager.save_state(st_ij)
+                reloaded = manager.load_state()
+                reloaded["accounts"]["1"]["points_updated_utc"] = "2026-12-13T04:00:00Z"
+                reloaded["accounts"]["1"]["last_session_verified_at"] = "2026-12-13T04:00:00+05:30"
+                manager.update_dynamic_monthly_calendar(reloaded, date(2026, 12, 13), 5000, 170)
+                c0_reloaded = reloaded["cycle_reservations"]["acct:1:cycle:0"]
+                self.assertEqual(c0_reloaded["post_redemption_balance"], 3500)
+                self.assertEqual(c0_reloaded["closed_by_redemption_id"], "rdm-ij-2000")
+                a1_slots_ij = [s for s in reloaded["monthly_allocations"] if s["account_id"] == 1 and s.get("cycle_key") == "acct:1:cycle:1"]
+                self.assertEqual(len(a1_slots_ij), 1)
+                self.assertEqual(a1_slots_ij[0]["month"], "2027-02")  # 1,500 pts from 3,500 @ 170/wk = 62d -> 2027-02-13 (in 2027-02-01..2027-02-14)!
 
 
 if __name__ == "__main__":

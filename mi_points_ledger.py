@@ -1741,6 +1741,14 @@ def record_redemption_cancellation(
         raise ValueError(
             "Cancellation date cannot precede the original redemption date."
         )
+    orig_day = _parse_date(orig_tx["redeemed_on"])
+    if parsed_cancelled_at is not None and orig_tx.get("redeemed_at") is not None:
+        orig_at = _parse_aware_datetime(orig_tx["redeemed_at"], expected_date=orig_day)
+        c_at = _parse_aware_datetime(parsed_cancelled_at, expected_date=day)
+        if c_at <= orig_at:
+            raise ValueError(
+                "Cancellation timestamp must be strictly after the original redemption timestamp."
+            )
     already_cancelled = sum(
         int(item["restored_points"])
         for item in cancellations
@@ -1761,6 +1769,25 @@ def record_redemption_cancellation(
 
     cancellations.append(entry)
     staged["last_known_points"] = balance_after
+
+    all_redemptions_by_id: dict[str, tuple[date, dict[str, Any]]] = {}
+    valid_rdms: list[tuple[date, int, dict[str, Any]]] = []
+    for r_idx, r_item in enumerate(ledger.get("redemptions", [])):
+        val_r = _validate_stored_redemption_entry(r_item)
+        if val_r is None:
+            raise ValueError("Redemption ledger is invalid; original account state was left unchanged.")
+        all_redemptions_by_id[str(val_r[1]["transaction_id"]).strip()] = val_r
+        if val_r[0] <= day:
+            valid_rdms.append((val_r[0], r_idx, val_r[1]))
+    valid_rdms.sort(key=lambda row: (row[0], str(row[2].get("redeemed_at") or ""), row[1]))
+    orig_pos = next(i for i, row in enumerate(valid_rdms) if str(row[2].get("transaction_id")).strip() == orig_id)
+    acct_res = _chronological_redemption_accounting(
+        staged, ledger, valid_rdms, all_redemptions_by_id, orig_pos, cutoff=day
+    )
+    if not acct_res["cancellation_timeline_verified"]:
+        raise ValueError(
+            "Cancellation conflicts with verified chronological wallet timeline; original account state was left unchanged."
+        )
 
     if normalized_lots is not None:
         ledger["verified_point_lots"] = normalized_lots
@@ -1792,6 +1819,9 @@ def record_redemption_cancellation(
     account_state.clear()
     account_state.update(staged)
     return {"recorded": True, "cancellation": copy.deepcopy(entry)}
+
+
+record_point_redemption_cancellation = record_redemption_cancellation
 
 
 def record_point_expiry_event(
@@ -2008,59 +2038,151 @@ def _validated_events(ledger: dict[str, Any]) -> list[tuple[date, dict[str, Any]
     return parsed
 
 
-def latest_redemption_summary(
-    account_state: dict[str, Any], *, today: str | date | None = None
-) -> dict[str, Any] | None:
-    """Return the latest valid recorded redemption and verified post-redemption credits."""
-    ledger = account_state.get(LEDGER_KEY)
-    if not isinstance(ledger, dict):
-        return None
-    redemptions = ledger.get("redemptions")
-    if not isinstance(redemptions, list) or not redemptions:
-        return None
-    cutoff = _parse_date(today) if today is not None else None
+def _validated_cancellation_rows(
+    ledger: dict[str, Any],
+    all_redemptions_by_id: dict[str, tuple[date, dict[str, Any]]],
+    *,
+    cutoff: date | None = None,
+) -> tuple[list[tuple[date, str, dict[str, Any]]], bool]:
+    """Validate all persisted cancellation rows strictly against linked redemptions and bounds."""
+    cancellations_raw = ledger.get("cancellations", [])
+    if cancellations_raw is None:
+        return [], True
+    if not isinstance(cancellations_raw, list):
+        return [], False
 
-    valid_redemptions: list[tuple[date, int, dict[str, Any]]] = []
-    for idx, item in enumerate(redemptions):
-        validated = _validate_stored_redemption_entry(item)
-        if validated is None:
-            return None
-        redeemed_on, valid_item = validated
-        if cutoff is not None and redeemed_on > cutoff:
-            continue
-        valid_redemptions.append((redeemed_on, idx, valid_item))
+    seen_ids: set[str] = set()
+    cum_per_tx: dict[str, int] = {}
+    valid_rows: list[tuple[date, str, dict[str, Any]]] = []
+    for item in cancellations_raw:
+        if type(item) is not dict:
+            return [], False
+        c_id = item.get("cancellation_id")
+        orig_id = item.get("original_transaction_id")
+        restored = item.get("restored_points")
+        b_before = item.get("balance_before")
+        b_after = item.get("balance_after")
+        src = item.get("source")
+        try:
+            c_day = _parse_date(item.get("cancelled_on"))
+        except (TypeError, ValueError):
+            return [], False
+        if (
+            type(c_id) is not str
+            or not c_id.strip()
+            or c_id.strip() in seen_ids
+            or type(orig_id) is not str
+            or not orig_id.strip()
+            or orig_id.strip() not in all_redemptions_by_id
+            or type(restored) is not int
+            or restored <= 0
+            or type(b_before) is not int
+            or type(b_after) is not int
+            or not 0 <= b_before <= ANNUAL_ACCUMULATION_CAP
+            or not 0 <= b_after <= ANNUAL_ACCUMULATION_CAP
+            or b_after - b_before != restored
+            or type(src) is not str
+            or not src.strip()
+        ):
+            return [], False
+        orig_day, orig_row = all_redemptions_by_id[orig_id.strip()]
+        if c_day < orig_day:
+            return [], False
+        raw_c_at = item.get("cancelled_at")
+        c_at_key = ""
+        if raw_c_at is not None:
+            try:
+                c_dt = _parse_aware_datetime(raw_c_at, expected_date=c_day)
+            except ValueError:
+                return [], False
+            c_at_key = c_dt.isoformat()
+            if orig_row.get("redeemed_at") is not None:
+                try:
+                    orig_dt = _parse_aware_datetime(orig_row["redeemed_at"], expected_date=orig_day)
+                except ValueError:
+                    return [], False
+                if c_dt <= orig_dt:
+                    return [], False
+        total_for_tx = cum_per_tx.get(orig_id.strip(), 0) + restored
+        if total_for_tx > int(orig_row["redeemed_points"]):
+            return [], False
+        seen_ids.add(c_id.strip())
+        cum_per_tx[orig_id.strip()] = total_for_tx
+        if cutoff is None or c_day <= cutoff:
+            valid_rows.append((c_day, c_at_key, item))
 
-    if not valid_redemptions:
-        return None
-    valid_redemptions.sort(key=lambda row: (row[0], str(row[2].get("redeemed_at") or ""), row[1]))
-    latest_date, _, latest = valid_redemptions[-1]
-    balance_before = int(latest["balance_before"])
-    balance_after = int(latest["balance_after"])
+    valid_rows.sort(key=lambda row: (row[0], row[1], str(row[2].get("cancellation_id") or "")))
+    return valid_rows, True
+
+
+def _chronological_redemption_accounting(
+    account_state: dict[str, Any],
+    ledger: dict[str, Any],
+    valid_redemptions: list[tuple[date, int, dict[str, Any]]],
+    all_redemptions_by_id: dict[str, tuple[date, dict[str, Any]]],
+    target_row_idx: int,
+    *,
+    cutoff: date | None = None,
+) -> dict[str, Any]:
+    """Chronologically compute effective post-redemption wallet balance without double-counting credits."""
+    rd_date, _, target_item = valid_redemptions[target_row_idx]
+    target_tx_id = str(target_item.get("transaction_id") or "").strip()
+    balance_before = int(target_item["balance_before"])
+    balance_after = int(target_item["balance_after"])
+    redeemed_pts = int(target_item["redeemed_points"])
 
     credits_after = 0
+    other_adjustments_after = 0
+    expirations_after = 0
     same_day_ordering_verified = True
     same_day_ordering_status = "UNAMBIGUOUS"
-    validated = _validated_events(ledger)
-    if validated is None:
-        return None
-    for event_date, event in validated:
+
+    validated_events = _validated_events(ledger)
+    if validated_events is None:
+        return {
+            "cancelled_points": 0,
+            "net_redeemed_points": redeemed_pts,
+            "effective_post_redemption_balance": None,
+            "subsequent_cycle_credits": None,
+            "subsequent_other_adjustments": 0,
+            "subsequent_expirations": 0,
+            "same_day_ordering_verified": False,
+            "same_day_ordering_status": "LEDGER_EVENTS_INVALID",
+            "cancellation_integrity_verified": False,
+            "cancellation_timeline_verified": False,
+            "expected_current_balance": None,
+        }
+
+    cancel_rows, cancel_integrity_ok = _validated_cancellation_rows(
+        ledger, all_redemptions_by_id, cutoff=cutoff
+    )
+
+    # Collect post-redemption Daily Fire events cleanly using strict same-day rules.
+    post_events: list[tuple[date, str | None, int, int, int]] = []
+    for event_date, event in validated_events:
         if cutoff is not None and event_date > cutoff:
             continue
-        if event_date > latest_date:
-            credits_after += int(event["points"])
-        elif event_date == latest_date:
+        if event_date > rd_date:
+            ev_pts = int(event["points"])
+            credits_after += ev_pts
+            post_events.append((
+                event_date,
+                str(event["credited_at"]) if event.get("credited_at") is not None else None,
+                ev_pts,
+                int(event["before_points"]),
+                int(event["after_points"]),
+            ))
+        elif event_date == rd_date:
             ev_before = int(event["before_points"])
             ev_after = int(event["after_points"])
             ev_points = int(event["points"])
-
-            # Explicit timestamp comparison takes precedence when both are present.
             ev_at_raw = event.get("credited_at")
-            rd_at_raw = latest.get("redeemed_at")
-            same_day_order = latest.get("same_day_order")
+            rd_at_raw = target_item.get("redeemed_at")
+            same_day_order = target_item.get("same_day_order")
             if ev_at_raw is not None and rd_at_raw is not None:
                 try:
-                    ev_at = _parse_aware_datetime(ev_at_raw, expected_date=latest_date)
-                    rd_at = _parse_aware_datetime(rd_at_raw, expected_date=latest_date)
+                    ev_at = _parse_aware_datetime(ev_at_raw, expected_date=rd_date)
+                    rd_at = _parse_aware_datetime(rd_at_raw, expected_date=rd_date)
                 except ValueError:
                     same_day_ordering_verified = False
                     same_day_ordering_status = "SAME_DAY_CREDIT_ORDER_UNVERIFIED"
@@ -2073,9 +2195,6 @@ def latest_redemption_summary(
                         same_day_ordering_verified = False
                         same_day_ordering_status = "SAME_DAY_CREDIT_ORDER_UNVERIFIED"
                 else:
-                    # A same-day credit asserted as post-redemption must not contradict
-                    # the redemption's wallet before/after evidence (e.g. ev_after ==
-                    # balance_before or ev_before != balance_after without prior credit).
                     if (
                         same_day_order == "after_daily_credit"
                         or ev_after == balance_before
@@ -2085,9 +2204,15 @@ def latest_redemption_summary(
                         same_day_ordering_status = "SAME_DAY_CREDIT_ORDER_UNVERIFIED"
                     else:
                         credits_after += ev_points
+                        post_events.append((
+                            event_date,
+                            ev_at.isoformat(),
+                            ev_points,
+                            ev_before,
+                            ev_after,
+                        ))
             elif same_day_order in VALID_SAME_DAY_ORDERS:
                 if same_day_order == "after_daily_credit":
-                    # Pre-redemption Daily Fire credit happened first; never add to post-redemption credits.
                     pass
                 else:
                     if ev_after == balance_before or ev_before != balance_after or ev_after <= balance_after:
@@ -2095,62 +2220,313 @@ def latest_redemption_summary(
                         same_day_ordering_status = "SAME_DAY_CREDIT_ORDER_UNVERIFIED"
                     else:
                         credits_after += ev_points
+                        post_events.append((
+                            event_date,
+                            None,
+                            ev_points,
+                            ev_before,
+                            ev_after,
+                        ))
             elif ev_after == balance_before:
-                # Wallet delta landed directly at the pre-redemption balance -> credit occurred first.
                 pass
             else:
-                # Without reliable same-day ordering evidence, fail closed rather than guessing.
                 same_day_ordering_verified = False
                 same_day_ordering_status = "SAME_DAY_CREDIT_ORDER_UNVERIFIED"
 
-    cancelled_by_tx: dict[str, int] = {}
-    for item in ledger.get("cancellations", []) if isinstance(ledger.get("cancellations"), list) else []:
-        if not isinstance(item, dict):
-            continue
-        orig_tx = item.get("original_transaction_id")
-        if not isinstance(orig_tx, str) or not orig_tx.strip():
-            continue
-        if cutoff is not None:
-            try:
-                if _parse_date(item.get("cancelled_on")) > cutoff:
-                    continue
-            except (TypeError, ValueError):
-                continue
-        if type(item.get("restored_points")) is int and int(item["restored_points"]) > 0:
-            tx_key = orig_tx.strip()
-            cancelled_by_tx[tx_key] = cancelled_by_tx.get(tx_key, 0) + int(item["restored_points"])
+    cancelled_for_tx = sum(
+        int(c_item["restored_points"])
+        for _, _, c_item in cancel_rows
+        if str(c_item.get("original_transaction_id") or "").strip() == target_tx_id
+    )
+    net_redeemed = max(0, redeemed_pts - cancelled_for_tx)
+    effective_post_bal = balance_after + cancelled_for_tx
+    timeline_ok = bool(cancel_integrity_ok and 0 <= effective_post_bal <= ANNUAL_ACCUMULATION_CAP)
 
-    cancelled_for_latest = cancelled_by_tx.get(str(latest.get("transaction_id") or "").strip(), 0)
+    # Collect post-redemption expirations, non-shadow adjustments, cancellations, and subsequent redemptions.
+    movements_by_day: dict[date, list[dict[str, Any]]] = {}
+
+    for ev_d, ev_at_iso, ev_pts, ev_b, ev_a in post_events:
+        movements_by_day.setdefault(ev_d, []).append({
+            "kind": "event", "ts": ev_at_iso, "delta": ev_pts, "before": ev_b, "after": ev_a, "orig_id": None,
+        })
+
+    # Track prior redemption IDs on the same day so we don't mix cancellations from an earlier same-day tx.
+    prior_same_day_tx_ids = {
+        str(row[2].get("transaction_id") or "").strip()
+        for idx_i, row in enumerate(valid_redemptions)
+        if idx_i < target_row_idx and row[0] == rd_date
+    }
+    later_tx_dates = {
+        str(row[2].get("transaction_id") or "").strip(): (row[0], str(row[2].get("redeemed_at") or ""))
+        for idx_i, row in enumerate(valid_redemptions)
+        if idx_i > target_row_idx
+    }
+    target_rd_at = str(target_item.get("redeemed_at") or "")
+    for c_d, c_at_iso, c_item in cancel_rows:
+        if c_d < rd_date:
+            continue
+        c_orig_id = str(c_item.get("original_transaction_id") or "").strip()
+        if c_orig_id in prior_same_day_tx_ids:
+            if not (c_at_iso and target_rd_at and c_at_iso > target_rd_at):
+                continue
+        if c_d == rd_date and c_orig_id == target_tx_id and c_at_iso and target_rd_at and c_at_iso <= target_rd_at:
+            timeline_ok = False
+        movements_by_day.setdefault(c_d, []).append({
+            "kind": "cancellation",
+            "ts": c_at_iso or None,
+            "delta": int(c_item["restored_points"]),
+            "before": int(c_item["balance_before"]),
+            "after": int(c_item["balance_after"]),
+            "orig_id": c_orig_id,
+        })
+
+    expirations_raw = ledger.get("expirations", [])
+    if isinstance(expirations_raw, list):
+        for exp_item in expirations_raw:
+            if type(exp_item) is not dict:
+                timeline_ok = False
+                continue
+            try:
+                e_d = _parse_date(exp_item.get("expired_on"))
+            except (TypeError, ValueError):
+                timeline_ok = False
+                continue
+            if cutoff is not None and e_d > cutoff:
+                continue
+            if e_d < rd_date:
+                continue
+            e_pts = exp_item.get("expired_points")
+            e_b = exp_item.get("balance_before")
+            e_a = exp_item.get("balance_after")
+            if (
+                type(e_pts) is not int or e_pts <= 0
+                or type(e_b) is not int or type(e_a) is not int
+                or e_b - e_a != e_pts
+                or exp_item.get("expiry_evidence_basis") != "exact_xiaomi_record"
+            ):
+                timeline_ok = False
+                continue
+            if e_d == rd_date and e_a == balance_before:
+                continue
+            expirations_after += e_pts
+            movements_by_day.setdefault(e_d, []).append({
+                "kind": "expiry", "ts": None, "delta": -e_pts, "before": e_b, "after": e_a, "orig_id": None,
+            })
+    elif expirations_raw is not None:
+        timeline_ok = False
+
+    adjustments_raw = ledger.get("balance_adjustments", [])
+    if isinstance(adjustments_raw, list):
+        for adj_item in adjustments_raw:
+            if not isinstance(adj_item, dict):
+                timeline_ok = False
+                continue
+            try:
+                adj_d = _parse_date(adj_item.get("observed_on"))
+            except (TypeError, ValueError):
+                timeline_ok = False
+                continue
+            if cutoff is not None and adj_d > cutoff:
+                continue
+            if adj_d < rd_date:
+                continue
+            attr = str(adj_item.get("attribution") or "unknown")
+            if attr in ("redemption", "cancellation_restoration", "expiry"):
+                continue
+            delta_pts = adj_item.get("delta_points")
+            if type(delta_pts) is not int:
+                timeline_ok = False
+                continue
+            if attr == "unknown":
+                timeline_ok = False
+                continue
+            if adj_d == rd_date and delta_pts < 0:
+                continue
+            other_adjustments_after += delta_pts
+            movements_by_day.setdefault(adj_d, []).append({
+                "kind": "adjustment", "ts": None, "delta": delta_pts, "before": None, "after": None, "orig_id": None,
+            })
+
+    for o_idx, (o_d, _, o_item) in enumerate(valid_redemptions):
+        if o_idx <= target_row_idx:
+            continue
+        if o_d < rd_date:
+            continue
+        o_pts = int(o_item["redeemed_points"])
+        o_b = int(o_item["balance_before"])
+        o_a = int(o_item["balance_after"])
+        o_ts = str(o_item["redeemed_at"]) if o_item.get("redeemed_at") is not None else None
+        movements_by_day.setdefault(o_d, []).append({
+            "kind": "redemption",
+            "ts": o_ts,
+            "delta": -o_pts,
+            "before": o_b,
+            "after": o_a,
+            "orig_id": str(o_item.get("transaction_id") or "").strip(),
+        })
+
+    # Replay wallet transitions day by day from balance_after through cutoff.
+    running = balance_after
+    for d in sorted(movements_by_day):
+        pending = list(movements_by_day[d])
+        while pending:
+            ts_items = [m for m in pending if m["ts"] is not None]
+            matched_idx: int | None = None
+            if ts_items:
+                earliest_ts = min(m["ts"] for m in ts_items)
+                # Prefer timestamped earliest item when it matches running directly.
+                for idx_m, m in enumerate(pending):
+                    if m["ts"] == earliest_ts and (m["before"] is None or m["before"] == running):
+                        matched_idx = idx_m
+                        break
+            if matched_idx is None:
+                # Otherwise match an un-timestamped item whose before == running, or timestamped exact match.
+                for idx_m, m in enumerate(pending):
+                    if m["before"] is not None and m["before"] == running:
+                        # Do not allow an untimestamped item to jump ahead of an earlier timestamped item on same day.
+                        if m["ts"] is None or m["ts"] == min((x["ts"] for x in ts_items), default=m["ts"]):
+                            matched_idx = idx_m
+                            break
+            if matched_idx is None:
+                for idx_m, m in enumerate(pending):
+                    if m["before"] is None:
+                        matched_idx = idx_m
+                        break
+            if matched_idx is None:
+                timeline_ok = False
+                break
+            chosen = pending.pop(matched_idx)
+            running += int(chosen["delta"])
+            if not 0 <= running <= ANNUAL_ACCUMULATION_CAP:
+                timeline_ok = False
+                break
+        if not timeline_ok:
+            break
+
+    # When ledger has cancellations, verify wallet snapshot matches replayed balance if no post-cutoff rows exist.
+    has_any_cancellations = bool(ledger.get("cancellations"))
+    if has_any_cancellations and timeline_ok:
+        wallet_bal = account_state.get("last_known_points")
+        has_future_activity = False
+        if cutoff is not None:
+            for item in ledger.get("cancellations", []) if isinstance(ledger.get("cancellations"), list) else []:
+                if isinstance(item, dict) and item.get("cancelled_on"):
+                    try:
+                        if _parse_date(item.get("cancelled_on")) > cutoff:
+                            has_future_activity = True
+                    except ValueError:
+                        pass
+            for _, ev_item in validated_events:
+                if _parse_date(ev_item["credited_on"]) > cutoff:
+                    has_future_activity = True
+            for r_item in ledger.get("redemptions", []):
+                val_r = _validate_stored_redemption_entry(r_item)
+                if val_r is not None and val_r[0] > cutoff:
+                    has_future_activity = True
+        if not has_future_activity and type(wallet_bal) is int and wallet_bal != running:
+            timeline_ok = False
+
+    if not timeline_ok:
+        effective_out = None
+        expected_out = None
+    else:
+        effective_out = effective_post_bal
+        expected_out = running if same_day_ordering_verified else None
+
+    return {
+        "cancelled_points": cancelled_for_tx,
+        "net_redeemed_points": net_redeemed,
+        "effective_post_redemption_balance": effective_out,
+        "subsequent_cycle_credits": credits_after if same_day_ordering_verified else None,
+        "subsequent_other_adjustments": other_adjustments_after,
+        "subsequent_expirations": expirations_after,
+        "same_day_ordering_verified": same_day_ordering_verified,
+        "same_day_ordering_status": same_day_ordering_status,
+        "cancellation_integrity_verified": cancel_integrity_ok,
+        "cancellation_timeline_verified": bool(timeline_ok and same_day_ordering_verified),
+        "expected_current_balance": expected_out,
+    }
+
+
+def latest_redemption_summary(
+    account_state: dict[str, Any], *, today: str | date | None = None
+) -> dict[str, Any] | None:
+    """Return the latest valid recorded redemption and chronological post-redemption balance."""
+    ledger = account_state.get(LEDGER_KEY)
+    if not isinstance(ledger, dict):
+        return None
+    redemptions = ledger.get("redemptions")
+    if not isinstance(redemptions, list) or not redemptions:
+        return None
+    cutoff = _parse_date(today) if today is not None else None
+
+    all_redemptions_by_id: dict[str, tuple[date, dict[str, Any]]] = {}
+    valid_redemptions: list[tuple[date, int, dict[str, Any]]] = []
+    for idx, item in enumerate(redemptions):
+        validated = _validate_stored_redemption_entry(item)
+        if validated is None:
+            return None
+        redeemed_on, valid_item = validated
+        tx_key = str(valid_item.get("transaction_id") or "").strip()
+        if tx_key in all_redemptions_by_id:
+            return None
+        all_redemptions_by_id[tx_key] = (redeemed_on, valid_item)
+        if cutoff is not None and redeemed_on > cutoff:
+            continue
+        valid_redemptions.append((redeemed_on, idx, valid_item))
+
+    if not valid_redemptions:
+        return None
+    valid_redemptions.sort(key=lambda row: (row[0], str(row[2].get("redeemed_at") or ""), row[1]))
+
+    per_redemption_rows: list[dict[str, Any]] = []
+    latest_accounting: dict[str, Any] | None = None
+    for row_idx, (r_date, _, item) in enumerate(valid_redemptions):
+        acct = _chronological_redemption_accounting(
+            account_state, ledger, valid_redemptions, all_redemptions_by_id, row_idx, cutoff=cutoff
+        )
+        per_redemption_rows.append({
+            "transaction_id": item.get("transaction_id"),
+            "redeemed_on": r_date.isoformat(),
+            "redeemed_at": item.get("redeemed_at"),
+            "redeemed_points": int(item["redeemed_points"]),
+            "cancelled_points": acct["cancelled_points"],
+            "net_redeemed_points": acct["net_redeemed_points"],
+            "balance_before": int(item["balance_before"]),
+            "balance_after": int(item["balance_after"]),
+            "effective_post_redemption_balance": acct["effective_post_redemption_balance"],
+            "subsequent_cycle_credits": acct["subsequent_cycle_credits"],
+            "subsequent_other_adjustments": acct["subsequent_other_adjustments"],
+            "subsequent_expirations": acct["subsequent_expirations"],
+            "expected_current_balance": acct["expected_current_balance"],
+            "cancellation_timeline_verified": acct["cancellation_timeline_verified"],
+            "order_reference": item.get("order_reference"),
+            "cycle_id": item.get("cycle_id"),
+            "allocation_month": item.get("allocation_month"),
+        })
+        if row_idx == len(valid_redemptions) - 1:
+            latest_accounting = acct
+
+    latest_date, _, latest = valid_redemptions[-1]
+    assert latest_accounting is not None
+    balance_before = int(latest["balance_before"])
+    balance_after = int(latest["balance_after"])
+    cancelled_for_latest = int(latest_accounting["cancelled_points"])
+    net_redeemed_latest = int(latest_accounting["net_redeemed_points"])
 
     return {
         "transaction_id": latest.get("transaction_id"),
         "redeemed_on": latest_date.isoformat(),
         "redeemed_points": int(latest["redeemed_points"]),
         "redemption_count": len(valid_redemptions),
-        "verified_redemptions": [
-            {
-                "transaction_id": item.get("transaction_id"),
-                "redeemed_on": r_date.isoformat(),
-                "redeemed_at": item.get("redeemed_at"),
-                "redeemed_points": int(item["redeemed_points"]),
-                "cancelled_points": cancelled_by_tx.get(str(item.get("transaction_id") or "").strip(), 0),
-                "net_redeemed_points": max(
-                    0,
-                    int(item["redeemed_points"])
-                    - cancelled_by_tx.get(str(item.get("transaction_id") or "").strip(), 0),
-                ),
-                "balance_before": int(item["balance_before"]),
-                "balance_after": int(item["balance_after"]),
-                "order_reference": item.get("order_reference"),
-                "cycle_id": item.get("cycle_id"),
-                "allocation_month": item.get("allocation_month"),
-            }
-            for r_date, _, item in valid_redemptions
-        ],
+        "verified_redemptions": per_redemption_rows,
         "cancelled_points": cancelled_for_latest,
-        "net_redeemed_points": max(0, int(latest["redeemed_points"]) - cancelled_for_latest),
+        "net_redeemed_points": net_redeemed_latest,
         "balance_before": balance_before,
         "balance_after": balance_after,
+        "effective_post_redemption_balance": latest_accounting["effective_post_redemption_balance"],
+        "cancellation_integrity_verified": latest_accounting["cancellation_integrity_verified"],
+        "cancellation_timeline_verified": latest_accounting["cancellation_timeline_verified"],
         "source": latest.get("source"),
         "order_reference": latest.get("order_reference"),
         "displayed_max_redeemable_points": latest.get("displayed_max_redeemable_points"),
@@ -2162,12 +2538,10 @@ def latest_redemption_summary(
         "excluded_total_value": latest.get("excluded_total_value"),
         "redeemed_at": latest.get("redeemed_at"),
         "same_day_order": latest.get("same_day_order"),
-        "same_day_ordering_verified": same_day_ordering_verified,
-        "same_day_ordering_status": same_day_ordering_status,
-        "verified_credits_after_redemption": credits_after if same_day_ordering_verified else None,
-        "expected_balance_from_redemption": (
-            balance_after + credits_after if same_day_ordering_verified else None
-        ),
+        "same_day_ordering_verified": latest_accounting["same_day_ordering_verified"],
+        "same_day_ordering_status": latest_accounting["same_day_ordering_status"],
+        "verified_credits_after_redemption": latest_accounting["subsequent_cycle_credits"],
+        "expected_balance_from_redemption": latest_accounting["expected_current_balance"],
     }
 
 

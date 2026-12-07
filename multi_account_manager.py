@@ -2346,6 +2346,9 @@ def observe_balance_change(
         )
         if (
             redemption is not None
+            and redemption.get("cancellation_integrity_verified", True)
+            and redemption.get("cancellation_timeline_verified", True)
+            and int(redemption.get("net_redeemed_points", redemption.get("redeemed_points", 0)) or 0) > 0
             and redemption.get("same_day_ordering_verified", True)
             and not balance_decreased
             and not unattributed_drop
@@ -3741,8 +3744,9 @@ def _validate_completed_allocation_record(
     if type(raw_aid) is not int or raw_aid not in ROTATION_ACCOUNT_IDS:
         return None
 
+    max_wallet_cap = min(5000, mi_points_ledger.ANNUAL_ACCUMULATION_CAP)
     raw_bal = rec.get("verified_balance")
-    if type(raw_bal) is not int or raw_bal < target_points:
+    if type(raw_bal) is not int or not (target_points <= raw_bal <= max_wallet_cap):
         return None
 
     ready_dt = _parse_iso_ready_date_in_window(rec.get("ready_date"), month_key, today)
@@ -3890,7 +3894,7 @@ def _validate_completed_allocation_record(
             month_start=month_start,
             ready_dt=ready_dt,
             window_end=window_end,
-            target_points=target_points,
+            target_points=raw_bal,
             matching_rdm_date=None,
             valid_lots_at_ready=valid_lots_at_ready,
             lots_earliest_credited=lots_earliest_credited,
@@ -3931,7 +3935,7 @@ def _validate_completed_allocation_record(
             month_start=month_start,
             ready_dt=ready_dt,
             window_end=window_end,
-            target_points=target_points,
+            target_points=raw_bal,
             matching_rdm_date=rd_d,
             valid_lots_at_ready=valid_lots_at_ready,
             lots_earliest_credited=lots_earliest_credited,
@@ -3969,11 +3973,22 @@ def _redemption_matches_reservation(
     """Strictly check transaction identity and chronological continuity between a cycle and redemption."""
     if has_unattributed_drop:
         return False
+    if isinstance(rdm_summary, dict) and (
+        rdm_summary.get("cancellation_integrity_verified") is False
+        or rdm_summary.get("cancellation_timeline_verified") is False
+    ):
+        return False
+    if rdm_item.get("cancellation_timeline_verified") is False:
+        return False
     tx_id = str(rdm_item.get("transaction_id") or "").strip()
     if not tx_id or tx_id in used_tx_ids:
         return False
     net_pts = int(rdm_item.get("net_redeemed_points", rdm_item.get("redeemed_points", 0)) or 0)
     if net_pts <= 0:
+        return False
+    eff_post_bal = rdm_item.get("effective_post_redemption_balance", rdm_item.get("balance_after"))
+    max_wallet_cap = min(5000, mi_points_ledger.ANNUAL_ACCUMULATION_CAP)
+    if type(eff_post_bal) is not int or not (0 <= eff_post_bal <= max_wallet_cap):
         return False
     req_target = int(res.get("target_balance") or target_points)
     b_before = rdm_item.get("balance_before")
@@ -4089,6 +4104,20 @@ def sync_cycle_reservations(
         ev_val = val.get("ledger_evidence")
         if not isinstance(ev_val, dict):
             continue
+        max_wallet_cap = min(5000, mi_points_ledger.ANNUAL_ACCUMULATION_CAP)
+        ev_vbal = ev_val.get("verified_balance")
+        if ev_vbal is not None and (
+            type(ev_vbal) is not int
+            or not (0 <= ev_vbal <= max_wallet_cap)
+            or (val.get("status") == "COMPLETED" and ev_vbal < target_points)
+        ):
+            continue
+        sb_val = val.get("cycle_starting_balance")
+        if sb_val is not None and (type(sb_val) is not int or not (0 <= sb_val <= max_wallet_cap)):
+            continue
+        pb_val = val.get("post_redemption_balance")
+        if pb_val is not None and (type(pb_val) is not int or not (0 <= pb_val <= max_wallet_cap)):
+            continue
         m_start = date(int(month_k[:4]), int(month_k[5:7]), 1)
         m_end = m_start + timedelta(days=TARGET_WINDOW_DAYS - 1)
         if _parse_iso_ready_date_in_window(ev_val.get("ready_date"), month_k, max(today, m_end)) is None:
@@ -4187,22 +4216,60 @@ def sync_cycle_reservations(
 
             if chosen_item is not None and chosen_idx is not None:
                 tx_id = str(chosen_item["transaction_id"]).strip()
-                used_tx_ids.add(tx_id)
-                prev_closed_idx = chosen_idx
-                prev_closed_date = date.fromisoformat(str(chosen_item["redeemed_on"]))
-                res["redeemed"] = True
-                res["status"] = "CLOSED_BY_REDEMPTION"
-                res["closed_by_redemption_id"] = tx_id
-                res["closed_on"] = chosen_item.get("redeemed_on")
-                res["post_redemption_balance"] = chosen_item.get("balance_after")
-                matched_by_cid[str(res["cycle_id"])] = (chosen_idx, chosen_item)
+                orig_after = int(chosen_item["balance_after"])
+                cancelled_pts = int(chosen_item.get("cancelled_points") or 0)
+                net_rdm_pts = int(chosen_item.get("net_redeemed_points") or 0)
+                eff_post_bal = chosen_item.get("effective_post_redemption_balance", orig_after)
+                max_wallet_cap = min(5000, mi_points_ledger.ANNUAL_ACCUMULATION_CAP)
+                if (
+                    net_rdm_pts <= 0
+                    or type(eff_post_bal) is not int
+                    or not (0 <= eff_post_bal <= max_wallet_cap)
+                ):
+                    res["redeemed"] = False
+                    if res.get("status") == "CLOSED_BY_REDEMPTION":
+                        res["status"] = "COMPLETED"
+                    res["closed_by_redemption_id"] = None
+                    res["closed_on"] = None
+                    res["original_post_redemption_balance"] = None
+                    res["cancelled_points"] = None
+                    res["net_redeemed_points"] = None
+                    res["post_redemption_balance"] = None
+                    res["subsequent_cycle_credits"] = None
+                    res["subsequent_other_adjustments"] = None
+                    res["subsequent_expirations"] = None
+                    res["current_reconciled_balance"] = None
+                else:
+                    used_tx_ids.add(tx_id)
+                    prev_closed_idx = chosen_idx
+                    prev_closed_date = date.fromisoformat(str(chosen_item["redeemed_on"]))
+                    res["redeemed"] = True
+                    res["status"] = "CLOSED_BY_REDEMPTION"
+                    res["closed_by_redemption_id"] = tx_id
+                    res["closed_on"] = chosen_item.get("redeemed_on")
+                    res["original_post_redemption_balance"] = orig_after
+                    res["cancelled_points"] = cancelled_pts
+                    res["net_redeemed_points"] = net_rdm_pts
+                    res["post_redemption_balance"] = eff_post_bal
+                    res["subsequent_cycle_credits"] = chosen_item.get("subsequent_cycle_credits")
+                    res["subsequent_other_adjustments"] = chosen_item.get("subsequent_other_adjustments")
+                    res["subsequent_expirations"] = chosen_item.get("subsequent_expirations")
+                    res["current_reconciled_balance"] = chosen_item.get("expected_current_balance")
+                    matched_by_cid[str(res["cycle_id"])] = (chosen_idx, chosen_item)
             else:
                 res["redeemed"] = False
                 if res.get("status") == "CLOSED_BY_REDEMPTION":
                     res["status"] = "COMPLETED"
                 res["closed_by_redemption_id"] = None
                 res["closed_on"] = None
+                res["original_post_redemption_balance"] = None
+                res["cancelled_points"] = None
+                res["net_redeemed_points"] = None
                 res["post_redemption_balance"] = None
+                res["subsequent_cycle_credits"] = None
+                res["subsequent_other_adjustments"] = None
+                res["subsequent_expirations"] = None
+                res["current_reconciled_balance"] = None
 
         return matched_by_cid, len(rdms)
 
@@ -4255,9 +4322,14 @@ def sync_cycle_reservations(
                     and str(item.get("redeemed_on") or "") < vrec["ready_date"]
                 ]
                 cnum = len(prior_rdms)
+                prior_eff_bal = (
+                    prior_rdms[-1].get("effective_post_redemption_balance", prior_rdms[-1].get("balance_after"))
+                    if prior_rdms
+                    else None
+                )
                 start_bal = (
-                    int(prior_rdms[-1]["balance_after"])
-                    if prior_rdms and type(prior_rdms[-1].get("balance_after")) is int
+                    int(prior_eff_bal)
+                    if prior_rdms and type(prior_eff_bal) is int and 0 <= prior_eff_bal <= min(5000, mi_points_ledger.ANNUAL_ACCUMULATION_CAP)
                     else vrec["verified_balance"]
                 )
                 src_rdm_id = prior_rdms[-1].get("transaction_id") if prior_rdms else None
@@ -4348,13 +4420,20 @@ def update_dynamic_monthly_calendar(
         assessments_for_month: dict[int, dict[str, Any]] = {}
         eligible_candidates: dict[int, dict[str, Any]] = {}
         res_rec = reserved_by_month.get(month_key)
+        res_ev = (res_rec.get("ledger_evidence") or {}) if isinstance(res_rec, dict) else {}
+        res_vbal_raw = res_ev.get("verified_balance")
+        max_wallet_cap = min(5000, mi_points_ledger.ANNUAL_ACCUMULATION_CAP)
+        res_vbal_valid = (
+            res_vbal_raw is None
+            or (type(res_vbal_raw) is int and 0 <= res_vbal_raw <= max_wallet_cap)
+        )
         res_ready_dt = (
             _parse_iso_ready_date_in_window(
-                (res_rec.get("ledger_evidence") or {}).get("ready_date"),
+                res_ev.get("ready_date"),
                 month_key,
                 max(today, window_end),
             )
-            if isinstance(res_rec, dict) and res_rec.get("certified") is True
+            if isinstance(res_rec, dict) and res_rec.get("certified") is True and res_vbal_valid
             else None
         )
         if res_rec is not None and res_ready_dt is not None:
@@ -4371,10 +4450,14 @@ def update_dynamic_monthly_calendar(
             res_base = dict(assessments_for_month.get(res_aid, {}))
             ev = res_rec.get("ledger_evidence") or {}
             verified_bal = ev.get("verified_balance")
-            if type(verified_bal) is not int:
+            if type(verified_bal) is not int or not (0 <= verified_bal <= max_wallet_cap):
                 verified_bal = parse_points(res_base.get("projected_valid_balance"))
-            if verified_bal is None or verified_bal < target_points:
-                verified_bal = int(res_rec.get("target_balance") or target_points) if res_rec.get("redeemed") else 0
+            if verified_bal is None or verified_bal < target_points or verified_bal > max_wallet_cap:
+                raw_tbal = res_rec.get("target_balance")
+                if res_rec.get("redeemed") and type(raw_tbal) is int and target_points <= raw_tbal <= max_wallet_cap:
+                    verified_bal = raw_tbal
+                else:
+                    verified_bal = 0
             res_cycle_key = (
                 f"acct:{res_aid}:completed:{month_key}"
                 if res_rec.get("redeemed") is True
@@ -4479,11 +4562,16 @@ def update_dynamic_monthly_calendar(
                 ):
                     start_bal_m0 = int(prev_res_m0["post_redemption_balance"])
                     source_rdm_id = prev_res_m0.get("closed_by_redemption_id")
-                elif cnum_m0 > 0 and cnum_m0 - 1 < len(rdms_m0) and type(rdms_m0[cnum_m0 - 1].get("balance_after")) is int:
-                    start_bal_m0 = int(rdms_m0[cnum_m0 - 1]["balance_after"])
-                    source_rdm_id = rdms_m0[cnum_m0 - 1].get("transaction_id")
+                elif cnum_m0 > 0 and cnum_m0 - 1 < len(rdms_m0):
+                    prev_eff = rdms_m0[cnum_m0 - 1].get("effective_post_redemption_balance", rdms_m0[cnum_m0 - 1].get("balance_after"))
+                    if type(prev_eff) is int and 0 <= prev_eff <= min(5000, mi_points_ledger.ANNUAL_ACCUMULATION_CAP):
+                        start_bal_m0 = int(prev_eff)
+                        source_rdm_id = rdms_m0[cnum_m0 - 1].get("transaction_id")
+                    else:
+                        start_bal_m0 = min(int(m0_obs_bal), min(5000, mi_points_ledger.ANNUAL_ACCUMULATION_CAP))
+                        source_rdm_id = None
                 else:
-                    start_bal_m0 = int(m0_obs_bal)
+                    start_bal_m0 = min(int(m0_obs_bal), min(5000, mi_points_ledger.ANNUAL_ACCUMULATION_CAP))
                     source_rdm_id = None
                 reservations[str(m0_key)] = {
                     "cycle_id": str(m0_key),
@@ -4501,7 +4589,7 @@ def update_dynamic_monthly_calendar(
                     "certified": True,
                     "ledger_evidence": {
                         "ready_date": m0_ass.get("certified_ready_date"),
-                        "verified_balance": int(m0_obs_bal),
+                        "verified_balance": min(int(m0_obs_bal), min(5000, mi_points_ledger.ANNUAL_ACCUMULATION_CAP)),
                         "projected_valid_balance": int(m0_ass.get("projected_valid_balance") or 0),
                         "annual_ledger_status": m0_ass.get("annual_ledger_status"),
                         "source_redemption_tx_id": source_rdm_id,
