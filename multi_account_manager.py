@@ -500,6 +500,8 @@ def fresh_diagnostic_claim_decision(
     if record.get("daily_fire_control_present") is not True:
         return None
     if record.get("xiaomi_streak_source") == "rewardcenter_api":
+        if _state_date(record.get("xiaomi_streak_observed_at")) != today:
+            return None
         if type(record.get("xiaomi_has_signed_today")) is not bool:
             return None
         if record.get("xiaomi_has_signed_today") is True:
