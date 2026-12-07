@@ -130,6 +130,10 @@ def record_redemption_in_state_file(
     balance_before: int,
     balance_after: int,
     source: str,
+    order_reference: str | None = None,
+    eligible_items: list[dict[str, Any]] | None = None,
+    excluded_items: list[dict[str, Any]] | None = None,
+    displayed_max_redeemable_points: int | None = None,
     transaction_id: str | None = None,
     redeemed_at: str | None = None,
     same_day_order: str | None = None,
@@ -185,6 +189,10 @@ def record_redemption_in_state_file(
         balance_before=balance_before,
         balance_after=balance_after,
         source=source,
+        order_reference=order_reference,
+        eligible_items=eligible_items,
+        excluded_items=excluded_items,
+        displayed_max_redeemable_points=displayed_max_redeemable_points,
         transaction_id=transaction_id,
         redeemed_at=redeemed_at,
         same_day_order=same_day_order,
@@ -227,6 +235,34 @@ def build_parser() -> argparse.ArgumentParser:
         help="Wallet balance immediately after redemption; must match fresh saved state.",
     )
     parser.add_argument("--source", required=True, help="Owner reference to the checked Xiaomi redemption record")
+    parser.add_argument(
+        "--order-reference",
+        required=True,
+        help="Xiaomi order reference/ID displayed on checkout or order history.",
+    )
+    parser.add_argument(
+        "--eligible-items-json",
+        type=Path,
+        required=True,
+        help="JSON array of eligible Xiaomi product line items and values ([{\"name\": ..., \"value\": ...}]).",
+    )
+    parser.add_argument(
+        "--excluded-items-json",
+        type=Path,
+        default=None,
+        help="JSON array of excluded checkout items and values ([{\"name\": ..., \"value\": ..., \"reason\": ...}]).",
+    )
+    parser.add_argument(
+        "--no-excluded-items",
+        action="store_true",
+        help="Explicitly confirm that zero excluded products were present in checkout when omitting --excluded-items-json.",
+    )
+    parser.add_argument(
+        "--displayed-max-redeemable-points",
+        type=int,
+        required=True,
+        help="Exact maximum redeemable Mi Points limit displayed by Xiaomi checkout.",
+    )
     parser.add_argument("--transaction-id", default=None, help="Optional unique Xiaomi redemption transaction ID")
     parser.add_argument(
         "--redeemed-at",
@@ -262,6 +298,17 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
+        eligible_items = json.loads(args.eligible_items_json.read_text(encoding="utf-8"))
+        if args.excluded_items_json is not None and args.no_excluded_items:
+            raise ValueError("Supply either --excluded-items-json or --no-excluded-items, not both.")
+        if args.excluded_items_json is not None:
+            excluded_items = json.loads(args.excluded_items_json.read_text(encoding="utf-8"))
+        elif args.no_excluded_items:
+            excluded_items = []
+        else:
+            raise ValueError(
+                "Missing excluded-items checkout evidence: supply --excluded-items-json or --no-excluded-items."
+            )
         lots = (
             json.loads(args.point_lots_json.read_text(encoding="utf-8"))
             if args.point_lots_json is not None
@@ -275,6 +322,10 @@ def main(argv: list[str] | None = None) -> int:
             balance_before=args.balance_before,
             balance_after=args.balance_after,
             source=args.source,
+            order_reference=args.order_reference,
+            eligible_items=eligible_items,
+            excluded_items=excluded_items,
+            displayed_max_redeemable_points=args.displayed_max_redeemable_points,
             transaction_id=args.transaction_id,
             redeemed_at=args.redeemed_at,
             same_day_order=args.same_day_order,
@@ -289,15 +340,21 @@ def main(argv: list[str] | None = None) -> int:
     if result["_applied"]:
         status_word = "APPLIED" if result["recorded"] else f"UNCHANGED ({result['reason']})"
         print(
-            f"{status_word} account {result['account_id']}: redeemed {redemption['redeemed_points']} pts "
+            f"{status_word} account {result['account_id']}: redeemed {redemption['redeemed_points']}/"
+            f"{redemption['displayed_max_redeemable_points']} pts "
             f"({redemption['balance_before']} -> {redemption['balance_after']}) on {redemption['redeemed_on']}; "
+            f"order={redemption['order_reference']}; eligible_total={redemption['eligible_total_value']}; "
+            f"excluded_count={len(redemption['excluded_items'])}; "
             f"point_lots_reconciled={result['point_lots_reconciled']}; tx={redemption['transaction_id']}."
         )
         print(f"Pre-redemption backup: {result['_backup_path']}")
     else:
         print(
-            f"DRY RUN VALIDATED account {result['account_id']}: would record {redemption['redeemed_points']} pts "
+            f"DRY RUN VALIDATED account {result['account_id']}: would record {redemption['redeemed_points']}/"
+            f"{redemption['displayed_max_redeemable_points']} pts "
             f"({redemption['balance_before']} -> {redemption['balance_after']}) on {redemption['redeemed_on']}; "
+            f"order={redemption['order_reference']}; eligible_total={redemption['eligible_total_value']}; "
+            f"excluded_count={len(redemption['excluded_items'])}; "
             f"remaining_gap_to_5000={result['remaining_points_to_5000']}; "
             f"point_lots_reconciled={result['point_lots_reconciled']}."
         )

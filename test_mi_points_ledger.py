@@ -13,6 +13,24 @@ from scripts.record_mi_points_redemption import (
     record_redemption_in_state_file,
 )
 
+def sample_checkout_evidence(
+    order_ref: str = "XMIN-ORDER-001",
+    max_points: int = 5000,
+    eligible: list[dict] | None = None,
+    excluded: list[dict] | None = None,
+) -> dict:
+    return {
+        "order_reference": order_ref,
+        "eligible_items": (
+            eligible
+            if eligible is not None
+            else [{"name": "Xiaomi Fast Charger Bundle", "value": 4999}]
+        ),
+        "excluded_items": excluded if excluded is not None else [],
+        "displayed_max_redeemable_points": max_points,
+    }
+
+
 def reconcile_for_test(account, year, credited, through, source):
     account.setdefault("last_known_points", 0)
     balance = int(account["last_known_points"])
@@ -1146,6 +1164,7 @@ class MiPointsLedgerTests(unittest.TestCase):
             balance_after=2500,
             transaction_id="rdm-1",
             source="Xiaomi voucher",
+            **sample_checkout_evidence("XMIN-RDM-1", max_points=2500),
         )
         self.assertEqual(tx["redemption"]["redeemed_points"], 2500)
         # Idempotent repeat with identical details keeps one entry.
@@ -1157,6 +1176,7 @@ class MiPointsLedgerTests(unittest.TestCase):
             balance_after=2500,
             transaction_id="rdm-1",
             source="Xiaomi voucher",
+            **sample_checkout_evidence("XMIN-RDM-1", max_points=2500),
         )
         self.assertEqual(len(account["mi_points_ledger"]["redemptions"]), 1)
         # Historical cumulative calendar-year gross baseline stays intact even after redemption.
@@ -1194,6 +1214,7 @@ class MiPointsLedgerTests(unittest.TestCase):
                 balance_after=1000,
                 transaction_id="rdm-bad",
                 source="mismatch",
+                **sample_checkout_evidence("XMIN-BAD-1", max_points=1000),
             )
 
     def test_latest_redemption_summary_and_verified_rate_from_ledger(self):
@@ -1207,6 +1228,7 @@ class MiPointsLedgerTests(unittest.TestCase):
             balance_after=2500,
             transaction_id="rdm-partial",
             source="Xiaomi voucher",
+            **sample_checkout_evidence("XMIN-PARTIAL-SUMMARY", max_points=2500),
         )
         ledger.record_verified_daily_fire_credit(
             account,
@@ -1258,6 +1280,7 @@ class MiPointsLedgerTests(unittest.TestCase):
             balance_after=3200,
             transaction_id="rdm-matched",
             source="Xiaomi voucher",
+            **sample_checkout_evidence("XMIN-MATCHED-1", max_points=1800),
         )
         self.assertFalse(ledger.has_unattributed_decrease_without_redemption(account))
 
@@ -1397,6 +1420,7 @@ class MiPointsLedgerTests(unittest.TestCase):
             balance_after=2500,
             transaction_id="tx-dup-check",
             source="Xiaomi voucher",
+            **sample_checkout_evidence("XMIN-DUP-1", max_points=2500),
             verified_post_redemption_lots=[{
                 "credited_on": "2026-08-01",
                 "remaining_points": 2500,
@@ -1415,6 +1439,7 @@ class MiPointsLedgerTests(unittest.TestCase):
             balance_after=2500,
             transaction_id="tx-dup-check",
             source="Xiaomi voucher",
+            **sample_checkout_evidence("XMIN-DUP-1", max_points=2500),
             verified_post_redemption_lots=[{
                 "credited_on": "2026-08-01",
                 "remaining_points": 2500,
@@ -1435,6 +1460,7 @@ class MiPointsLedgerTests(unittest.TestCase):
                 balance_after=4000,
                 transaction_id="tx-dup-check",
                 source="Different amount",
+                **sample_checkout_evidence("XMIN-DUP-2", max_points=1000),
             )
         self.assertEqual(account, after_first)
 
@@ -1457,6 +1483,7 @@ class MiPointsLedgerTests(unittest.TestCase):
             balance_after=2500,
             transaction_id="tx-pre-bal",
             source="Xiaomi voucher",
+            **sample_checkout_evidence("XMIN-SAME-1", max_points=2500),
         )
         summary_pre_bal = ledger.latest_redemption_summary(acct_pre_bal)
         self.assertTrue(summary_pre_bal["same_day_ordering_verified"])
@@ -1482,6 +1509,7 @@ class MiPointsLedgerTests(unittest.TestCase):
             balance_after=2500,
             transaction_id="tx-ambig",
             source="Xiaomi voucher",
+            **sample_checkout_evidence("XMIN-SAME-2", max_points=2500),
         )
         summary_ambig = ledger.latest_redemption_summary(acct_ambiguous)
         self.assertFalse(summary_ambig["same_day_ordering_verified"])
@@ -1508,6 +1536,7 @@ class MiPointsLedgerTests(unittest.TestCase):
             balance_after=2500,
             transaction_id="tx-ts-pre",
             source="Xiaomi voucher",
+            **sample_checkout_evidence("XMIN-SAME-3", max_points=2500),
             redeemed_at="2027-08-07T14:30:00+05:30",
         )
         summary_ts_pre = ledger.latest_redemption_summary(acct_ts_pre)
@@ -1524,6 +1553,7 @@ class MiPointsLedgerTests(unittest.TestCase):
             balance_after=2500,
             transaction_id="tx-ts-post",
             source="Xiaomi voucher",
+            **sample_checkout_evidence("XMIN-SAME-4", max_points=2500),
             redeemed_at="2027-08-07T00:05:00+05:30",
         )
         ledger.record_verified_daily_fire_credit(
@@ -1559,6 +1589,7 @@ class MiPointsLedgerTests(unittest.TestCase):
             balance_after=2500,
             transaction_id="tx-flag",
             source="Xiaomi voucher",
+            **sample_checkout_evidence("XMIN-SAME-5", max_points=2500),
             same_day_order="after_daily_credit",
         )
         summary_flag = ledger.latest_redemption_summary(acct_flag)
@@ -1610,6 +1641,7 @@ class MiPointsLedgerTests(unittest.TestCase):
                 balance_before=5000,
                 balance_after=2500,
                 source="Xiaomi voucher checked 2027-08-07",
+                **sample_checkout_evidence("XMIN-CLI-1", max_points=2500),
                 transaction_id="cli-rdm-1",
                 verified_post_redemption_lots=lots_payload,
                 confirm_point_lots_reconciled=True,
@@ -1631,6 +1663,7 @@ class MiPointsLedgerTests(unittest.TestCase):
                 balance_before=5000,
                 balance_after=2500,
                 source="Xiaomi voucher checked 2027-08-07",
+                **sample_checkout_evidence("XMIN-CLI-1", max_points=2500),
                 transaction_id="cli-rdm-1",
                 verified_post_redemption_lots=lots_payload,
                 confirm_point_lots_reconciled=True,
@@ -1643,6 +1676,7 @@ class MiPointsLedgerTests(unittest.TestCase):
             saved = json.loads(state_path.read_text(encoding="utf-8"))
             acc2_ledger = saved["accounts"]["2"]["mi_points_ledger"]
             self.assertEqual(len(acc2_ledger["redemptions"]), 1)
+            self.assertEqual(acc2_ledger["redemptions"][0]["order_reference"], "XMIN-CLI-1")
             self.assertTrue(acc2_ledger["point_lots_reconciled"])
             self.assertEqual(acc2_ledger["calendar_years"]["2027"]["baseline_credited_points"], 3000)
 
@@ -1657,12 +1691,13 @@ class MiPointsLedgerTests(unittest.TestCase):
                     balance_before=5000,
                     balance_after=2500,
                     source="stale check",
+                    **sample_checkout_evidence("XMIN-CLI-STALE", max_points=2500),
                     as_of_date=date(2027, 8, 8),
                     apply=True,
                 )
             self.assertEqual(state_path.read_text(encoding="utf-8"), before_err)
 
-            # CLI entrypoint works cleanly in dry-run mode on real argv.
+            # CLI entrypoint works cleanly in dry-run mode on real argv with checkout files.
             from datetime import datetime, timezone
             now_ist_day = datetime.now(ledger._IST).date().isoformat()
             live_state = json.loads(state_path.read_text(encoding="utf-8"))
@@ -1670,6 +1705,11 @@ class MiPointsLedgerTests(unittest.TestCase):
             live_state["accounts"]["2"]["points_updated_utc"] = datetime.now(timezone.utc).isoformat()
             state_path.write_text(json.dumps(live_state, indent=2) + "\n", encoding="utf-8")
             before_cli = state_path.read_text(encoding="utf-8")
+            eligible_path = root / "eligible.json"
+            eligible_path.write_text(
+                json.dumps([{"name": "Xiaomi Type-C Cable", "value": 699}]),
+                encoding="utf-8",
+            )
             rc = record_redemption_cli_main([
                 "--state-file", str(state_path),
                 "--account-id", "2",
@@ -1677,6 +1717,10 @@ class MiPointsLedgerTests(unittest.TestCase):
                 "--redeemed-points", "500",
                 "--balance-before", "2500",
                 "--balance-after", "2000",
+                "--order-reference", "XMIN-CLI-ARGV-1",
+                "--eligible-items-json", str(eligible_path),
+                "--no-excluded-items",
+                "--displayed-max-redeemable-points", "500",
                 "--source", "cli dry-run argv check",
             ])
             self.assertEqual(rc, 0)
@@ -1704,6 +1748,7 @@ class MiPointsLedgerTests(unittest.TestCase):
             balance_after=2500,
             transaction_id="tx-pre-late-obs",
             source="Xiaomi voucher",
+            **sample_checkout_evidence("XMIN-OBS-LATE", max_points=2500),
             redeemed_at="2027-08-07T12:00:00+05:30",
         )
         summary_obs = ledger.latest_redemption_summary(acct_obs)
@@ -1731,6 +1776,7 @@ class MiPointsLedgerTests(unittest.TestCase):
             balance_after=2500,
             transaction_id="tx-pre-conflict-ts",
             source="Xiaomi voucher",
+            **sample_checkout_evidence("XMIN-CONFLICT-TS", max_points=2500),
             redeemed_at="2027-08-07T12:00:00+05:30",
         )
         summary_conflict = ledger.latest_redemption_summary(acct_conflict)
@@ -1770,6 +1816,7 @@ class MiPointsLedgerTests(unittest.TestCase):
             balance_after=2500,
             transaction_id="tx-mismatch-d1",
             source="Mismatching amount",
+            **sample_checkout_evidence("XMIN-D1-MIS", max_points=2000),
         )
         self.assertTrue(ledger.has_unattributed_decrease_without_redemption(mismatched, today="2027-08-08"))
 
@@ -1783,6 +1830,7 @@ class MiPointsLedgerTests(unittest.TestCase):
             balance_after=2500,
             transaction_id="tx-match-d1",
             source="Owner verified Day D redemption recorded on Day D+1",
+            **sample_checkout_evidence("XMIN-D1-MATCH", max_points=2500),
             verified_post_redemption_lots=[{
                 "credited_on": "2027-01-01",
                 "expires_on": "2041-12-31",
@@ -1830,6 +1878,7 @@ class MiPointsLedgerTests(unittest.TestCase):
                     balance_before=5000,
                     balance_after=2500,
                     source="Concurrent conflict test",
+                    **sample_checkout_evidence("XMIN-CONC-1", max_points=2500),
                     as_of_date=date(2027, 8, 8),
                     apply=True,
                     _before_replace_hook=simulate_concurrent_write,
@@ -1867,6 +1916,7 @@ class MiPointsLedgerTests(unittest.TestCase):
             balance_after=0,
             transaction_id="rdm-full-2027-1",
             source="Xiaomi voucher full redemption",
+            **sample_checkout_evidence("XMIN-FULL-2027-1", max_points=5000),
             verified_post_redemption_lots=[],
         )
         reopened = ledger.annual_claim_budget(account, today="2027-06-02", required_credit_points=5000)
@@ -1902,6 +1952,7 @@ class MiPointsLedgerTests(unittest.TestCase):
             balance_after=2500,
             transaction_id="rdm-partial-2027-1",
             source="Xiaomi voucher partial redemption",
+            **sample_checkout_evidence("XMIN-PART-2027-1", max_points=2500),
             verified_post_redemption_lots=[{
                 "credited_on": "2027-02-01",
                 "expires_on": "2041-12-31",
@@ -1953,6 +2004,7 @@ class MiPointsLedgerTests(unittest.TestCase):
             balance_after=0,
             transaction_id="rdm-cycle-1",
             source="Cycle 1 full redemption",
+            **sample_checkout_evidence("XMIN-CYC-1", max_points=5000),
             verified_post_redemption_lots=[],
         )
         # Reconcile after Cycle 2 earns 5,000 again (gross cumulative = 10,000!).
@@ -1995,6 +2047,7 @@ class MiPointsLedgerTests(unittest.TestCase):
             balance_after=2500,
             transaction_id="rdm-cycle-2",
             source="Cycle 2 partial redemption",
+            **sample_checkout_evidence("XMIN-CYC-2", max_points=2500),
             verified_post_redemption_lots=[{
                 "credited_on": "2027-04-01",
                 "expires_on": "2041-12-31",
@@ -2086,6 +2139,7 @@ class MiPointsLedgerTests(unittest.TestCase):
             balance_after=2500,
             transaction_id="rdm-to-cancel",
             source="Xiaomi voucher order",
+            **sample_checkout_evidence("XMIN-CANCEL-1", max_points=2500),
             verified_post_redemption_lots=[{
                 "credited_on": "2027-02-01",
                 "expires_on": "2041-12-31",
@@ -2135,6 +2189,289 @@ class MiPointsLedgerTests(unittest.TestCase):
                 source="Invalid excess cancellation",
             )
         self.assertEqual(cancel_account, before_bad)
+
+    def test_checkout_validation_records_mixed_cart_partial_and_full_without_altering_gross_credits(self):
+        # Test mixed eligible + excluded cart, partial & full redemption, unrounded totals, and immutable gross credits.
+        account = {"last_known_points": 5000}
+        ledger.reconcile_calendar_year(
+            account,
+            year=2027,
+            credited_points_before_tracking=4890,
+            reconciled_through="2027-07-01",
+            source="Owner verified pre-redemption year credits",
+            current_balance_points=5000,
+            verified_point_lots=[{
+                "credited_on": "2027-02-01",
+                "expires_on": "2041-12-31",
+                "remaining_points": 5000,
+            }],
+        )
+        ledger.record_verified_daily_fire_credit(
+            account,
+            credited_on="2027-07-02",
+            before_points=4890,
+            after_points=5000,
+            result_name="DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            expected_credit_points=110,
+        )
+        # Note: daily event set points 4890->5000 so total tracked = 110, gross = 5000.
+
+        eligible_cart = [
+            {"name": "Xiaomi Dual-Port Fast Charger", "value": 999.50, "quantity": 1, "sku": "XM-CHG-1"},
+            {"name": "Xiaomi Braided Cable", "value": 349.25, "quantity": 1, "category": "Accessories"},
+        ]
+        excluded_cart = [
+            {
+                "name": "Redmi Smartphone Pro",
+                "value": 19999,
+                "reason": "Smartphone category excluded from Mi Points checkout discount",
+            }
+        ]
+        partial = ledger.record_redemption_transaction(
+            account,
+            redeemed_on="2027-08-07",
+            redeemed_points=1200,
+            balance_before=5000,
+            balance_after=3800,
+            source="Xiaomi order checkout summary checked",
+            order_reference="XMIN-MIXED-001",
+            eligible_items=eligible_cart,
+            excluded_items=excluded_cart,
+            displayed_max_redeemable_points=1200,
+            transaction_id="rdm-mixed-1",
+            verified_post_redemption_lots=[{
+                "credited_on": "2027-02-01",
+                "expires_on": "2041-12-31",
+                "remaining_points": 3800,
+            }],
+        )
+        rdm = partial["redemption"]
+        self.assertEqual(rdm["order_reference"], "XMIN-MIXED-001")
+        self.assertEqual(rdm["displayed_max_redeemable_points"], 1200)
+        self.assertEqual(rdm["redeemed_points"], 1200)
+        self.assertEqual(rdm["eligible_total_value"], 1348.75)
+        self.assertEqual(rdm["excluded_total_value"], 19999)
+        self.assertEqual(len(rdm["excluded_items"]), 1)
+
+        # Gross earned credits stay completely untouched at 5,000.
+        budget_partial = ledger.annual_claim_budget(account, today="2027-08-07", required_credit_points=10)
+        self.assertTrue(budget_partial["allowed"])
+        self.assertEqual(budget_partial["gross_calendar_year_credits"], 5000)
+        self.assertEqual(budget_partial["baseline_credited_points"], 4890)
+        self.assertEqual(budget_partial["tracked_credited_points"], 110)
+        self.assertEqual(budget_partial["remaining_wallet_capacity"], 1200)
+        self.assertEqual(budget_partial["remaining_annual_headroom"], 1200)
+
+        # Full remaining-wallet redemption (3800 -> 0) opens full 5000 wallet space, gross still untouched.
+        full = ledger.record_redemption_transaction(
+            account,
+            redeemed_on="2027-08-10",
+            redeemed_points=3800,
+            balance_before=3800,
+            balance_after=0,
+            source="Second order full balance redemption",
+            order_reference="XMIN-FULL-002",
+            eligible_items=[{"name": "Xiaomi Smart Band", "value": 3999}],
+            excluded_items=[],
+            displayed_max_redeemable_points=4000,
+            transaction_id="rdm-full-2",
+            verified_post_redemption_lots=[],
+        )
+        self.assertEqual(full["redemption"]["displayed_max_redeemable_points"], 4000)
+        self.assertEqual(full["redemption"]["redeemed_points"], 3800)
+        summary = ledger.latest_redemption_summary(account, today="2027-08-10")
+        self.assertEqual(summary["order_reference"], "XMIN-FULL-002")
+        self.assertEqual(summary["displayed_max_redeemable_points"], 4000)
+        self.assertEqual(summary["excluded_items"], [])
+        budget_full = ledger.annual_claim_budget(account, today="2027-08-10", required_credit_points=5000)
+        self.assertTrue(budget_full["allowed"])
+        self.assertEqual(budget_full["gross_calendar_year_credits"], 5000)
+        self.assertEqual(budget_full["verified_net_redeemed_points"], 5000)
+        self.assertEqual(budget_full["remaining_wallet_capacity"], 5000)
+
+    def test_checkout_validation_rejects_over_limit_excluded_only_missing_evidence_and_cli(self):
+        base_account = {"last_known_points": 5000}
+        ledger.reconcile_calendar_year(
+            base_account,
+            year=2027,
+            credited_points_before_tracking=5000,
+            reconciled_through="2027-08-01",
+            source="Owner verified",
+            current_balance_points=5000,
+            verified_point_lots=[{
+                "credited_on": "2027-01-01",
+                "expires_on": "2041-12-31",
+                "remaining_points": 5000,
+            }],
+        )
+
+        invalid_checkout_cases = (
+            (
+                "over_displayed_limit",
+                {
+                    "redeemed_points": 2500,
+                    "balance_before": 5000,
+                    "balance_after": 2500,
+                    "order_reference": "XMIN-OVER-1",
+                    "eligible_items": [{"name": "Charger", "value": 1999}],
+                    "excluded_items": [],
+                    "displayed_max_redeemable_points": 2000,
+                },
+                "exceeds Xiaomi checkout's displayed_max_redeemable_points",
+            ),
+            (
+                "zero_displayed_limit",
+                {
+                    "redeemed_points": 100,
+                    "balance_before": 5000,
+                    "balance_after": 4900,
+                    "order_reference": "XMIN-ZERO-1",
+                    "eligible_items": [{"name": "Cable", "value": 299}],
+                    "excluded_items": [{"name": "Tablet", "value": 24999, "reason": "Excluded"}],
+                    "displayed_max_redeemable_points": 0,
+                },
+                "exceeds Xiaomi checkout's displayed_max_redeemable_points",
+            ),
+            (
+                "excluded_products_only_no_eligible_items",
+                {
+                    "redeemed_points": 500,
+                    "balance_before": 5000,
+                    "balance_after": 4500,
+                    "order_reference": "XMIN-EXCL-ONLY",
+                    "eligible_items": [],
+                    "excluded_items": [{"name": "Smartphone", "value": 15999, "reason": "Excluded"}],
+                    "displayed_max_redeemable_points": 500,
+                },
+                "at least one verified product line item",
+            ),
+            (
+                "missing_order_reference",
+                {
+                    "redeemed_points": 500,
+                    "balance_before": 5000,
+                    "balance_after": 4500,
+                    "order_reference": "   ",
+                    "eligible_items": [{"name": "Power Bank", "value": 1499}],
+                    "excluded_items": [],
+                    "displayed_max_redeemable_points": 500,
+                },
+                "order_reference is required",
+            ),
+            (
+                "missing_excluded_items_list",
+                {
+                    "redeemed_points": 500,
+                    "balance_before": 5000,
+                    "balance_after": 4500,
+                    "order_reference": "XMIN-NO-EXCL-LIST",
+                    "eligible_items": [{"name": "Power Bank", "value": 1499}],
+                    "excluded_items": None,
+                    "displayed_max_redeemable_points": 500,
+                },
+                "excluded_items must be a list",
+            ),
+            (
+                "missing_displayed_max_redeemable_points",
+                {
+                    "redeemed_points": 500,
+                    "balance_before": 5000,
+                    "balance_after": 4500,
+                    "order_reference": "XMIN-NO-MAX",
+                    "eligible_items": [{"name": "Power Bank", "value": 1499}],
+                    "excluded_items": [],
+                    "displayed_max_redeemable_points": None,
+                },
+                "displayed_max_redeemable_points must be a non-negative integer",
+            ),
+            (
+                "invalid_bool_displayed_max",
+                {
+                    "redeemed_points": 1,
+                    "balance_before": 5000,
+                    "balance_after": 4999,
+                    "order_reference": "XMIN-BOOL-MAX",
+                    "eligible_items": [{"name": "Cable", "value": 199}],
+                    "excluded_items": [],
+                    "displayed_max_redeemable_points": True,
+                },
+                "displayed_max_redeemable_points must be a non-negative integer",
+            ),
+            (
+                "invalid_eligible_item_non_positive_value",
+                {
+                    "redeemed_points": 500,
+                    "balance_before": 5000,
+                    "balance_after": 4500,
+                    "order_reference": "XMIN-BAD-VAL",
+                    "eligible_items": [{"name": "Cable", "value": 0}],
+                    "excluded_items": [],
+                    "displayed_max_redeemable_points": 500,
+                },
+                "positive value",
+            ),
+        )
+        for label, extra_kwargs, expected_regex in invalid_checkout_cases:
+            with self.subTest(label=label):
+                acct = copy.deepcopy(base_account)
+                before = copy.deepcopy(acct)
+                with self.assertRaisesRegex(ValueError, expected_regex):
+                    ledger.record_redemption_transaction(
+                        acct,
+                        redeemed_on="2027-08-07",
+                        source="Xiaomi checkout check",
+                        **extra_kwargs,
+                    )
+                self.assertEqual(acct, before)
+
+        # CLI & state helper reject missing checkout evidence and over-limit without modifying disk.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            state_path = root / "state.json"
+            state_data = copy.deepcopy(base_account)
+            state_data["last_known_points"] = 2500
+            state_data["points_updated_utc"] = "2027-08-07T04:00:00Z"
+            disk_payload = {"accounts": {"2": state_data}}
+            state_path.write_text(json.dumps(disk_payload, indent=2) + "\n", encoding="utf-8")
+            raw_before = state_path.read_text(encoding="utf-8")
+
+            with self.assertRaisesRegex(ValueError, "exceeds Xiaomi checkout's displayed_max_redeemable_points"):
+                record_redemption_in_state_file(
+                    state_path,
+                    account_id=2,
+                    redeemed_on="2027-08-07",
+                    redeemed_points=2500,
+                    balance_before=5000,
+                    balance_after=2500,
+                    source="Over limit CLI check",
+                    order_reference="XMIN-CLI-OVER",
+                    eligible_items=[{"name": "Speaker", "value": 2499}],
+                    excluded_items=[],
+                    displayed_max_redeemable_points=2000,
+                    as_of_date=date(2027, 8, 7),
+                    apply=True,
+                )
+            self.assertEqual(state_path.read_text(encoding="utf-8"), raw_before)
+            self.assertEqual(list(root.glob("*.pre-redemption.*.bak")), [])
+
+            # CLI argv fails cleanly if neither --excluded-items-json nor --no-excluded-items is given.
+            eligible_path = root / "eligible.json"
+            eligible_path.write_text(json.dumps([{"name": "Speaker", "value": 2499}]), encoding="utf-8")
+            with self.assertRaises(SystemExit) as sys_err:
+                record_redemption_cli_main([
+                    "--state-file", str(state_path),
+                    "--account-id", "2",
+                    "--redeemed-on", "2027-08-07",
+                    "--redeemed-points", "2500",
+                    "--balance-before", "5000",
+                    "--balance-after", "2500",
+                    "--order-reference", "XMIN-CLI-NOEXCL",
+                    "--eligible-items-json", str(eligible_path),
+                    "--displayed-max-redeemable-points", "2500",
+                    "--source", "Missing excluded flag",
+                ])
+            self.assertNotEqual(sys_err.exception.code, 0)
+            self.assertEqual(state_path.read_text(encoding="utf-8"), raw_before)
 
 if __name__ == "__main__":
     unittest.main()

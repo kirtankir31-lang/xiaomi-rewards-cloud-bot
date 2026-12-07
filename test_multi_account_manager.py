@@ -11,6 +11,19 @@ import multi_account_manager as manager
 import save_session
 
 
+def sample_checkout_evidence(
+    order_ref: str = "XMIN-MGR-001",
+    max_points: int = 5000,
+    eligible_value: int = 4999,
+) -> dict[str, object]:
+    return {
+        "order_reference": order_ref,
+        "eligible_items": [{"name": "Xiaomi Accessory Bundle", "value": eligible_value}],
+        "excluded_items": [],
+        "displayed_max_redeemable_points": max_points,
+    }
+
+
 class MultiAccountManagerTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
@@ -1081,6 +1094,7 @@ class MultiAccountManagerTests(unittest.TestCase):
             balance_before=5000,
             balance_after=2500,
             source="test: partial 2500 redemption",
+            **sample_checkout_evidence("XMIN-PARTIAL-A5", max_points=2500),
             verified_post_redemption_lots=[{
                 "credited_on": "2026-10-01",
                 "expires_on": "2041-12-31",
@@ -1098,6 +1112,7 @@ class MultiAccountManagerTests(unittest.TestCase):
             balance_before=5000,
             balance_after=0,
             source="test: full 5000 redemption",
+            **sample_checkout_evidence("XMIN-FULL-A8", max_points=5000),
             verified_post_redemption_lots=[],
         )
 
@@ -1163,6 +1178,7 @@ class MultiAccountManagerTests(unittest.TestCase):
             balance_before=5000,
             balance_after=3200,
             source="test: verified partial redemption",
+            **sample_checkout_evidence("XMIN-PARTIAL-A4", max_points=2000),
             verified_post_redemption_lots=[{
                 "credited_on": "2027-01-01",
                 "expires_on": "2041-12-31",
@@ -1631,6 +1647,7 @@ class MultiAccountManagerTests(unittest.TestCase):
                 balance_after=after_pts,
                 transaction_id=f"tx-{redeemed_pts}",
                 source="test voucher redemption",
+                **sample_checkout_evidence(f"XMIN-GAP-{redeemed_pts}", max_points=5000),
                 verified_post_redemption_lots=(
                     [{
                         "credited_on": "2026-06-01",
@@ -1699,6 +1716,7 @@ class MultiAccountManagerTests(unittest.TestCase):
             balance_after=3200,
             transaction_id="tx-1",
             source="test redemption 1",
+            **sample_checkout_evidence("XMIN-ADD-1", max_points=2000),
         )
         manager.mi_points_ledger.record_redemption_transaction(
             account,
@@ -1708,6 +1726,7 @@ class MultiAccountManagerTests(unittest.TestCase):
             balance_after=2500,
             transaction_id="tx-2",
             source="test redemption 2",
+            **sample_checkout_evidence("XMIN-ADD-2", max_points=1000),
             verified_post_redemption_lots=[{
                 "credited_on": "2026-06-01",
                 "expires_on": "2041-12-31",
@@ -1739,6 +1758,7 @@ class MultiAccountManagerTests(unittest.TestCase):
             balance_after=3200,
             transaction_id="tx-partial",
             source="test partial redemption",
+            **sample_checkout_evidence("XMIN-POS-1", max_points=2000),
         )
         account["last_known_points"] = 4000
         manager.mi_points_ledger.reconcile_calendar_year(
@@ -1795,6 +1815,7 @@ class MultiAccountManagerTests(unittest.TestCase):
             balance_after=3200,
             transaction_id="tx-partial-gate",
             source="test fixture voucher",
+            **sample_checkout_evidence("XMIN-GATE-1", max_points=2000),
             verified_post_redemption_lots=[{
                 "credited_on": "2025-01-01",
                 "expires_on": "2041-12-31",
@@ -2989,6 +3010,7 @@ class MultiAccountManagerTests(unittest.TestCase):
             balance_after=2500,
             transaction_id="tx-ambig-mgr",
             source="Xiaomi voucher",
+            **sample_checkout_evidence("XMIN-AMBIG-1", max_points=2500),
             verified_post_redemption_lots=[{
                 "credited_on": "2027-01-01",
                 "expires_on": "2041-12-31",
@@ -3057,6 +3079,7 @@ class MultiAccountManagerTests(unittest.TestCase):
             balance_after=2500,
             transaction_id="tx-delayed-d1",
             source="Xiaomi voucher checked on D+1",
+            **sample_checkout_evidence("XMIN-DELAY-1", max_points=2500),
             verified_post_redemption_lots=[{
                 "credited_on": "2027-01-01",
                 "expires_on": "2041-12-31",
@@ -3097,6 +3120,7 @@ class MultiAccountManagerTests(unittest.TestCase):
             balance_after=2500,
             transaction_id="tx-pre-4990-mgr",
             source="Xiaomi voucher",
+            **sample_checkout_evidence("XMIN-OBS-1", max_points=2500),
             redeemed_at="2027-08-07T12:00:00+05:30",
             verified_post_redemption_lots=[{
                 "credited_on": "2027-01-01",
@@ -3355,6 +3379,7 @@ class MultiAccountManagerTests(unittest.TestCase):
             balance_after=2500,
             transaction_id="rdm-2027-partial",
             source="Owner verified voucher redemption",
+            **sample_checkout_evidence("XMIN-CYCLE-1", max_points=2500),
             verified_post_redemption_lots=[{
                 "credited_on": "2027-02-01",
                 "expires_on": "2041-12-31",

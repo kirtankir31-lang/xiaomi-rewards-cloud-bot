@@ -179,13 +179,18 @@ python .\scripts\record_mi_points_redemption.py `
   --redeemed-points 2500 `
   --balance-before 5000 `
   --balance-after 2500 `
-  --source "Xiaomi wallet voucher history checked on 2027-08-07" `
+  --order-reference XMIN-20270807-001 `
+  --eligible-items-json .\local_eligible_items.json `
+  --excluded-items-json .\local_excluded_items.json `
+  --displayed-max-redeemable-points 2500 `
+  --source "Xiaomi wallet voucher/order history checked on 2027-08-07" `
   --point-lots-json .\local_post_redemption_lots.json `
   --confirm-point-lots-reconciled
+# Use --no-excluded-items instead of --excluded-items-json if checkout had zero excluded items.
 # Review dry-run output, then rerun the exact command with --apply to save.
 ```
 
-If a redemption happens on the same calendar day as a Daily Fire credit, supply `--redeemed-at` (timezone-aware ISO datetime) or `--same-day-order after_daily_credit|before_daily_credit` so post-redemption credits are classified strictly rather than guessed.
+The recorder requires the Xiaomi order reference, non-empty eligible product line items and values, explicit excluded items (or `--no-excluded-items`), Xiaomi's displayed maximum redeemable points limit, and actual redeemed points. It rejects any transaction exceeding the displayed checkout limit or lacking sufficient checkout evidence, without inventing any rounding formula. If a redemption happens on the same calendar day as a Daily Fire credit, supply `--redeemed-at` (timezone-aware ISO datetime) or `--same-day-order after_daily_credit|before_daily_credit` so post-redemption credits are classified strictly rather than guessed.
 
 ### Owner reconciliation utility
 

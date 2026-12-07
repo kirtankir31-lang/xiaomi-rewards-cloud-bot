@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import copy
 from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
+import math
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -563,6 +565,178 @@ def _validate_and_normalize_supplied_lots(
     return normalized_lots
 
 
+def _normalize_checkout_items(
+    raw_items: Any,
+    *,
+    require_non_empty: bool,
+    require_positive_value: bool,
+    item_label: str,
+    default_reason: str | None = None,
+) -> tuple[list[dict[str, Any]], int | float]:
+    """Validate Xiaomi checkout product line items without applying any rounding formula."""
+    if not isinstance(raw_items, list):
+        raise ValueError(f"{item_label} must be a list of product line-item objects.")
+    if require_non_empty and not raw_items:
+        raise ValueError(
+            f"{item_label} must contain at least one verified product line item."
+        )
+    normalized: list[dict[str, Any]] = []
+    exact_total = Decimal("0")
+    for raw_item in raw_items:
+        if type(raw_item) is not dict:
+            raise ValueError(f"Each entry in {item_label} must be an object.")
+        raw_name = raw_item.get("name")
+        if raw_name is None:
+            raw_name = raw_item.get("product")
+        if raw_name is None:
+            raw_name = raw_item.get("title")
+        if not isinstance(raw_name, str) or not raw_name.strip():
+            raise ValueError(f"Each entry in {item_label} requires a non-empty product name.")
+        name_text = raw_name.strip()[:160]
+
+        raw_value = raw_item.get("value")
+        for key in ("eligible_value", "amount", "price"):
+            if raw_value is None:
+                raw_value = raw_item.get(key)
+        if (
+            type(raw_value) not in (int, float)
+            or isinstance(raw_value, bool)
+            or not math.isfinite(raw_value)
+        ):
+            raise ValueError(f"Each entry in {item_label} requires a finite numeric value.")
+        if require_positive_value and raw_value <= 0:
+            raise ValueError(f"Each entry in {item_label} must have a positive value.")
+        if not require_positive_value and raw_value < 0:
+            raise ValueError(f"Each entry in {item_label} cannot have a negative value.")
+
+        item_dec = Decimal(str(raw_value))
+        exact_total += item_dec
+        clean_value: int | float = (
+            int(raw_value) if isinstance(raw_value, int) else float(raw_value)
+        )
+        normalized_item: dict[str, Any] = {
+            "name": name_text,
+            "value": clean_value,
+        }
+        qty = raw_item.get("quantity")
+        if qty is not None:
+            if type(qty) is not int or qty <= 0:
+                raise ValueError(f"Optional quantity in {item_label} must be a positive integer.")
+            normalized_item["quantity"] = qty
+        for opt_key in ("sku", "category"):
+            opt_val = raw_item.get(opt_key)
+            if opt_val is not None:
+                if not isinstance(opt_val, str) or not opt_val.strip():
+                    raise ValueError(f"Optional {opt_key} in {item_label} must be a non-empty string.")
+                normalized_item[opt_key] = opt_val.strip()[:80]
+        if default_reason is not None:
+            raw_reason = raw_item.get("reason")
+            if raw_reason is None:
+                raw_reason = raw_item.get("exclusion_reason")
+            if raw_reason is None:
+                normalized_item["reason"] = default_reason
+            elif not isinstance(raw_reason, str) or not raw_reason.strip():
+                raise ValueError(f"Excluded item reason in {item_label} cannot be blank when supplied.")
+            else:
+                normalized_item["reason"] = raw_reason.strip()[:200]
+        normalized.append(normalized_item)
+
+    total_value: int | float = (
+        int(exact_total) if exact_total == exact_total.to_integral_value() else float(exact_total)
+    )
+    return normalized, total_value
+
+
+def _validate_checkout_redemption_evidence(
+    *,
+    redeemed_points: int,
+    order_reference: Any,
+    eligible_items: Any,
+    excluded_items: Any,
+    displayed_max_redeemable_points: Any,
+) -> dict[str, Any]:
+    """Validate required Xiaomi checkout evidence and enforce the displayed max points limit."""
+    if not isinstance(order_reference, str) or not order_reference.strip():
+        raise ValueError(
+            "Xiaomi order_reference is required as checkout evidence for redemption recording."
+        )
+    order_ref = order_reference.strip()
+    if len(order_ref) > 120:
+        raise ValueError("order_reference must be 120 characters or fewer.")
+
+    if type(displayed_max_redeemable_points) is not int or displayed_max_redeemable_points < 0:
+        raise ValueError(
+            "displayed_max_redeemable_points must be a non-negative integer from Xiaomi checkout."
+        )
+    if redeemed_points > displayed_max_redeemable_points:
+        raise ValueError(
+            f"redeemed_points ({redeemed_points}) exceeds Xiaomi checkout's "
+            f"displayed_max_redeemable_points ({displayed_max_redeemable_points})."
+        )
+
+    normalized_eligible, eligible_total = _normalize_checkout_items(
+        eligible_items,
+        require_non_empty=True,
+        require_positive_value=True,
+        item_label="eligible_items",
+    )
+    normalized_excluded, excluded_total = _normalize_checkout_items(
+        excluded_items,
+        require_non_empty=False,
+        require_positive_value=False,
+        item_label="excluded_items",
+        default_reason="Excluded at Xiaomi checkout",
+    )
+    return {
+        "order_reference": order_ref,
+        "eligible_items": normalized_eligible,
+        "eligible_total_value": eligible_total,
+        "excluded_items": normalized_excluded,
+        "excluded_total_value": excluded_total,
+        "displayed_max_redeemable_points": displayed_max_redeemable_points,
+    }
+
+
+def _validate_stored_redemption_entry(item: Any) -> tuple[date, dict[str, Any]] | None:
+    """Validate one persisted redemption row including Xiaomi checkout evidence."""
+    if type(item) is not dict:
+        return None
+    tx_id = item.get("transaction_id")
+    rd_pts = item.get("redeemed_points")
+    b_before = item.get("balance_before")
+    b_after = item.get("balance_after")
+    src = item.get("source")
+    try:
+        rd_day = _parse_date(item.get("redeemed_on"))
+    except (TypeError, ValueError):
+        return None
+    if (
+        type(tx_id) is not str
+        or not tx_id.strip()
+        or type(rd_pts) is not int
+        or rd_pts <= 0
+        or type(b_before) is not int
+        or type(b_after) is not int
+        or b_before > ANNUAL_ACCUMULATION_CAP
+        or b_after < 0
+        or b_before - b_after != rd_pts
+        or type(src) is not str
+        or not src.strip()
+    ):
+        return None
+    try:
+        _validate_checkout_redemption_evidence(
+            redeemed_points=rd_pts,
+            order_reference=item.get("order_reference"),
+            eligible_items=item.get("eligible_items"),
+            excluded_items=item.get("excluded_items"),
+            displayed_max_redeemable_points=item.get("displayed_max_redeemable_points"),
+        )
+    except ValueError:
+        return None
+    return rd_day, item
+
+
 def _verified_year_cycle_movements(
     ledger: dict[str, Any],
     *,
@@ -575,33 +749,14 @@ def _verified_year_cycle_movements(
         return None, "REDEMPTION_LEDGER_INVALID"
     redemptions_by_id: dict[str, tuple[date, dict[str, Any]]] = {}
     for item in redemptions_raw:
-        if type(item) is not dict:
+        validated = _validate_stored_redemption_entry(item)
+        if validated is None:
             return None, "REDEMPTION_LEDGER_INVALID"
-        tx_id = item.get("transaction_id")
-        rd_pts = item.get("redeemed_points")
-        b_before = item.get("balance_before")
-        b_after = item.get("balance_after")
-        src = item.get("source")
-        try:
-            rd_day = _parse_date(item.get("redeemed_on"))
-        except (TypeError, ValueError):
+        rd_day, valid_item = validated
+        tx_key = str(valid_item["transaction_id"]).strip()
+        if tx_key in redemptions_by_id:
             return None, "REDEMPTION_LEDGER_INVALID"
-        if (
-            type(tx_id) is not str
-            or not tx_id.strip()
-            or tx_id.strip() in redemptions_by_id
-            or type(rd_pts) is not int
-            or rd_pts <= 0
-            or type(b_before) is not int
-            or type(b_after) is not int
-            or b_before > ANNUAL_ACCUMULATION_CAP
-            or b_after < 0
-            or b_before - b_after != rd_pts
-            or type(src) is not str
-            or not src.strip()
-        ):
-            return None, "REDEMPTION_LEDGER_INVALID"
-        redemptions_by_id[tx_id.strip()] = (rd_day, item)
+        redemptions_by_id[tx_key] = (rd_day, valid_item)
 
     cancellations_raw = ledger.get("cancellations", [])
     if cancellations_raw is None:
@@ -1190,6 +1345,10 @@ def record_redemption_transaction(
     balance_before: int,
     balance_after: int,
     source: str,
+    order_reference: str | None = None,
+    eligible_items: list[dict[str, Any]] | None = None,
+    excluded_items: list[dict[str, Any]] | None = None,
+    displayed_max_redeemable_points: int | None = None,
     transaction_id: str | None = None,
     redeemed_at: str | datetime | None = None,
     same_day_order: str | None = None,
@@ -1197,9 +1356,13 @@ def record_redemption_transaction(
 ) -> dict[str, Any]:
     """Record an owner-verified partial or full redemption atomically.
 
+    Requires Xiaomi checkout evidence (order reference, eligible product line
+    items and values, excluded items, and Xiaomi's displayed maximum redeemable
+    points) and rejects transactions exceeding the displayed checkout limit.
     Every input and supplied point lot is fully validated before mutating
     ``account_state``. On any validation error or conflicting duplicate ID, the
-    original ``account_state`` remains completely unchanged.
+    original ``account_state`` remains completely unchanged and cumulative gross
+    earned credits are never modified.
     """
     if not isinstance(account_state, dict):
         raise ValueError("account_state must be a dictionary.")
@@ -1226,6 +1389,14 @@ def record_redemption_transaction(
     if not isinstance(source, str) or not source.strip():
         raise ValueError("A redemption verification source is required.")
     source_text = source.strip()
+
+    checkout_evidence = _validate_checkout_redemption_evidence(
+        redeemed_points=redeemed_points,
+        order_reference=order_reference,
+        eligible_items=eligible_items,
+        excluded_items=excluded_items,
+        displayed_max_redeemable_points=displayed_max_redeemable_points,
+    )
 
     if transaction_id is not None:
         if not isinstance(transaction_id, str) or not transaction_id.strip():
@@ -1264,6 +1435,7 @@ def record_redemption_transaction(
         "balance_before": balance_before,
         "balance_after": balance_after,
         "source": source_text[:240],
+        **checkout_evidence,
     }
     if parsed_redeemed_at is not None:
         entry["redeemed_at"] = parsed_redeemed_at
@@ -1288,6 +1460,19 @@ def record_redemption_transaction(
         raise ValueError(
             f"Conflicting redemption transaction ID {tx_id!r} already exists; "
             "original account state was left unchanged."
+        )
+    conflicting_order = next(
+        (
+            item for item in redemptions
+            if isinstance(item, dict)
+            and item.get("order_reference") == checkout_evidence["order_reference"]
+        ),
+        None,
+    )
+    if conflicting_order is not None:
+        raise ValueError(
+            f"Conflicting redemption for order_reference {checkout_evidence['order_reference']!r} "
+            "already exists; original account state was left unchanged."
         )
 
     wallet_snapshot = staged.get("last_known_points")
@@ -1735,27 +1920,13 @@ def latest_redemption_summary(
 
     valid_redemptions: list[tuple[date, int, dict[str, Any]]] = []
     for idx, item in enumerate(redemptions):
-        if type(item) is not dict:
+        validated = _validate_stored_redemption_entry(item)
+        if validated is None:
             return None
-        try:
-            redeemed_on = _parse_date(item.get("redeemed_on"))
-            redeemed_points = item.get("redeemed_points")
-            balance_before = item.get("balance_before")
-            balance_after = item.get("balance_after")
-        except (TypeError, ValueError):
-            return None
-        if (
-            type(redeemed_points) is not int
-            or redeemed_points <= 0
-            or type(balance_before) is not int
-            or type(balance_after) is not int
-            or balance_before - balance_after != redeemed_points
-            or balance_after < 0
-        ):
-            return None
+        redeemed_on, valid_item = validated
         if cutoff is not None and redeemed_on > cutoff:
             continue
-        valid_redemptions.append((redeemed_on, idx, item))
+        valid_redemptions.append((redeemed_on, idx, valid_item))
 
     if not valid_redemptions:
         return None
@@ -1854,6 +2025,12 @@ def latest_redemption_summary(
         "balance_before": balance_before,
         "balance_after": balance_after,
         "source": latest.get("source"),
+        "order_reference": latest.get("order_reference"),
+        "displayed_max_redeemable_points": latest.get("displayed_max_redeemable_points"),
+        "eligible_items": copy.deepcopy(latest.get("eligible_items")),
+        "eligible_total_value": latest.get("eligible_total_value"),
+        "excluded_items": copy.deepcopy(latest.get("excluded_items")),
+        "excluded_total_value": latest.get("excluded_total_value"),
         "redeemed_at": latest.get("redeemed_at"),
         "same_day_order": latest.get("same_day_order"),
         "same_day_ordering_verified": same_day_ordering_verified,
@@ -1921,30 +2098,16 @@ def has_unattributed_decrease_without_redemption(
             return True
         if isinstance(redemptions, list):
             for item in redemptions:
-                if type(item) is not dict:
+                validated = _validate_stored_redemption_entry(item)
+                if validated is None:
                     return True
-                try:
-                    rd_date = _parse_date(item.get("redeemed_on"))
-                except (TypeError, ValueError):
-                    return True
-                rd_pts = item.get("redeemed_points")
-                b_before = item.get("balance_before")
-                b_after = item.get("balance_after")
-                tx_id = item.get("transaction_id")
-                if (
-                    type(rd_pts) is not int
-                    or rd_pts <= 0
-                    or type(b_before) is not int
-                    or type(b_after) is not int
-                    or b_before - b_after != rd_pts
-                    or b_after < 0
-                ):
-                    return True
+                rd_date, valid_item = validated
                 if cutoff is not None and rd_date > cutoff:
                     continue
-                valid_redemptions.append(item)
+                valid_redemptions.append(valid_item)
+                tx_id = valid_item.get("transaction_id")
                 if isinstance(tx_id, str) and tx_id.strip():
-                    valid_by_id[tx_id.strip()] = item
+                    valid_by_id[tx_id.strip()] = valid_item
 
     valid_expiries_by_id: dict[str, dict[str, Any]] = {}
     if isinstance(ledger, dict):
