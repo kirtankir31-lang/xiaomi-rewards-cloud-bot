@@ -3435,5 +3435,292 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertTrue(full_assessment["operational_for_daily_claims"])
         self.assertTrue(full_assessment["has_verified_target_balance"])
 
+    def test_streak_memory_seven_consecutive_bonus_rollover_and_day8_to_day13(self):
+        sm = manager.streak_memory
+        acct = {}
+        # Start from confirmed missed Day 0, then 7 consecutive IST claims through Day 7 (+100 weekly bonus).
+        sm.record_confirmed_missed_day(acct, missed_on="2026-11-30", reason="missed before cycle")
+        for day_num in range(1, 7):
+            d = date(2026, 12, day_num)
+            res = sm.record_verified_daily_claim(
+                acct, claimed_at=f"{d.isoformat()}T00:15:00+05:30", source="DAILY_CLAIM_VERIFIED_POINTS_INCREASED"
+            )
+            self.assertTrue(res["recorded"])
+            snap = sm.reconstruct_streak_from_history(acct, as_of_date=d)
+            self.assertEqual(snap["status"], "KNOWN")
+            self.assertEqual(snap["streak_days"], day_num)
+
+        # Heading into Day 7 (Dec 7) before clicking: offline reconstructed streak=6 protects seventh-day bonus!
+        day7 = date(2026, 12, 7)
+        pre_day7 = sm.reconstruct_streak_from_history(acct, as_of_date=day7)
+        self.assertEqual(pre_day7["status"], "KNOWN")
+        self.assertEqual(pre_day7["streak_days"], 6)
+        self.assertEqual(pre_day7["next_claim_streak_day"], 7)
+        self.assertTrue(manager.should_force_seventh_day_claim(acct, day7))
+        self.assertEqual(
+            manager.adaptive_daily_claim_decision(acct, day7),
+            (True, "PROTECT_SEVENTH_DAY_BONUS", 170),
+        )
+
+        # Claim Day 7 + verify seventh-day +100 weekly bonus (total +110 Daily Fire delta).
+        sm.record_verified_daily_claim(acct, claimed_at="2026-12-07T00:15:00+05:30", source="DAILY_CLAIM_VERIFIED_POINTS_INCREASED")
+        bonus = sm.record_verified_weekly_bonus(
+            acct,
+            credited_at="2026-12-07T00:15:00+05:30",
+            bonus_points=100,
+            expected_credit_points=110,
+            source="daily_fire_seventh_day_claim",
+        )
+        self.assertTrue(bonus["recorded"])
+        on_day7 = sm.reconstruct_streak_from_history(acct, as_of_date=day7)
+        self.assertEqual(on_day7["streak_days"], 7)
+        self.assertTrue(on_day7["cycle_completed_today"])
+
+        # Day 8 pre-claim starts next cycle at 0 until Day 8 claim succeeds.
+        day8 = date(2026, 12, 8)
+        pre_day8 = sm.reconstruct_streak_from_history(acct, as_of_date=day8)
+        self.assertEqual(pre_day8["status"], "KNOWN")
+        self.assertEqual(pre_day8["streak_days"], 0)
+        self.assertEqual(pre_day8["next_claim_streak_day"], 1)
+        self.assertTrue(pre_day8["cycle_completed_before_today"])
+
+        # Exact Day 8–13 example: Day8=1, Day9=2, Day10=3, Day11 missed=0, Day12=1, Day13=2.
+        expected_sequence = (
+            (date(2026, 12, 8), "claimed", 1),
+            (date(2026, 12, 9), "claimed", 2),
+            (date(2026, 12, 10), "claimed", 3),
+            (date(2026, 12, 11), "missed", 0),
+            (date(2026, 12, 12), "claimed", 1),
+            (date(2026, 12, 13), "claimed", 2),
+        )
+        for cur_date, action, expected_streak in expected_sequence:
+            if action == "claimed":
+                sm.record_verified_daily_claim(acct, claimed_at=f"{cur_date.isoformat()}T00:15:00+05:30")
+            else:
+                sm.record_confirmed_missed_day(acct, missed_on=cur_date, reason="Confirmed missed claim")
+            state_cur = sm.reconstruct_streak_from_history(acct, as_of_date=cur_date)
+            self.assertEqual(state_cur["status"], "KNOWN")
+            self.assertEqual(state_cur["streak_days"], expected_streak)
+
+    def test_streak_memory_missing_first_day_after_bonus_and_multiple_missed_days(self):
+        sm = manager.streak_memory
+        acct = {}
+        sm.record_verified_daily_claim(acct, claimed_at="2026-12-07T00:15:00+05:30")
+        sm.record_verified_weekly_bonus(
+            acct, credited_at="2026-12-07T00:15:00+05:30", bonus_points=100, source="daily_fire_seventh_day_claim"
+        )
+        # Missing first day right after weekly bonus (Dec 8) resets to 0.
+        sm.record_confirmed_missed_day(acct, missed_on="2026-12-08")
+        self.assertEqual(sm.reconstruct_streak_from_history(acct, as_of_date="2026-12-08")["streak_days"], 0)
+        # Multiple consecutive missed days (Dec 9, Dec 10).
+        sm.record_confirmed_missed_day(acct, missed_on="2026-12-09")
+        sm.record_confirmed_missed_day(acct, missed_on="2026-12-10")
+        self.assertEqual(sm.reconstruct_streak_from_history(acct, as_of_date="2026-12-10")["streak_days"], 0)
+        # Successful claim on Dec 11 restarts at Day 1.
+        sm.record_verified_daily_claim(acct, claimed_at="2026-12-11T00:15:00+05:30")
+        day11 = sm.reconstruct_streak_from_history(acct, as_of_date="2026-12-11")
+        self.assertEqual(day11["status"], "KNOWN")
+        self.assertEqual(day11["streak_days"], 1)
+
+    def test_streak_memory_deduplicates_and_rejects_arbitrary_100_point_bonus(self):
+        sm = manager.streak_memory
+        acct = {}
+        sm.record_confirmed_missed_day(acct, missed_on="2026-12-07")
+        first = sm.record_verified_daily_claim(acct, claimed_at="2026-12-08T00:15:00+05:30", claim_id="c-1")
+        dup = sm.record_verified_daily_claim(acct, claimed_at="2026-12-08T01:15:00+05:30", claim_id="c-2")
+        self.assertTrue(first["recorded"])
+        self.assertFalse(dup["recorded"])
+        self.assertEqual(dup["reason"], "duplicate_daily_claim")
+        self.assertEqual(sm.reconstruct_streak_from_history(acct, as_of_date="2026-12-08")["streak_days"], 1)
+
+    def test_streak_memory_bonus_deduplication_and_anti_spoof_adjustment_isolation(self):
+        sm = manager.streak_memory
+        acct = {}
+        sm.record_verified_daily_claim(acct, claimed_at="2026-12-07T00:15:00+05:30")
+        b1 = sm.record_verified_weekly_bonus(
+            acct, credited_at="2026-12-07T00:15:00+05:30", bonus_points=100, source="daily_fire_seventh_day_claim", bonus_id="b-1"
+        )
+        b2 = sm.record_verified_weekly_bonus(
+            acct, credited_at="2026-12-07T01:15:00+05:30", bonus_points=100, source="daily_fire_seventh_day_claim", bonus_id="b-2"
+        )
+        self.assertTrue(b1["recorded"])
+        self.assertFalse(b2["recorded"])
+        self.assertEqual(b2["reason"], "duplicate_weekly_bonus")
+
+        # Arbitrary +100 balance adjustment must never be accepted as a weekly bonus.
+        with self.assertRaisesRegex(ValueError, "arbitrary balance changes are rejected"):
+            sm.record_verified_weekly_bonus(
+                acct, credited_at="2026-12-08T00:15:00+05:30", bonus_points=100, source="unattributed_balance_adjustment"
+            )
+        manager.mi_points_ledger.record_unattributed_balance_change(
+            acct, observed_on="2026-12-08", delta_points=100, reason="Unexplained +100 wallet credit"
+        )
+        sm.record_verified_daily_claim(acct, claimed_at="2026-12-08T00:15:00+05:30")
+        day8_rec = acct["streak_memory"]["daily_records"]["2026-12-08"]
+        self.assertFalse(day8_rec["weekly_bonus_verified"])
+        sm.record_verified_daily_claim(acct, claimed_at="2026-12-09T00:15:00+05:30")
+        self.assertEqual(sm.reconstruct_streak_from_history(acct, as_of_date="2026-12-09")["streak_days"], 2)
+
+    def test_streak_memory_manual_api_claims_and_incomplete_history_unknown(self):
+        sm = manager.streak_memory
+        # Incomplete history returns UNKNOWN (never assumes missing days were missed).
+        empty_acct = {}
+        self.assertEqual(sm.reconstruct_streak_from_history(empty_acct, as_of_date="2026-12-10")["status"], "UNKNOWN")
+
+        gap_acct = {}
+        sm.record_confirmed_missed_day(gap_acct, missed_on="2026-12-07")
+        sm.record_verified_daily_claim(gap_acct, claimed_at="2026-12-08T00:15:00+05:30")
+        # 2026-12-09 intentionally missing (neither claimed nor confirmed missed).
+        sm.record_verified_daily_claim(gap_acct, claimed_at="2026-12-10T00:15:00+05:30")
+        unknown_gap = sm.reconstruct_streak_from_history(gap_acct, as_of_date="2026-12-10")
+        self.assertEqual(unknown_gap["status"], "UNKNOWN")
+        self.assertIsNone(unknown_gap["streak_days"])
+
+        # Manual claims detected through Xiaomi API update persistent history accurately.
+        manual_acct = {}
+        sm.record_confirmed_missed_day(manual_acct, missed_on="2026-12-07")
+        recon = sm.reconcile_live_streak_observation(
+            manual_acct,
+            has_signed_today=True,
+            streak_days=1,
+            observed_at="2026-12-08T10:00:00+05:30",
+        )
+        self.assertFalse(recon["conflict"])
+        self.assertTrue(sm.is_day_claimed(manual_acct, "2026-12-08"))
+        self.assertEqual(sm.reconstruct_streak_from_history(manual_acct, as_of_date="2026-12-08")["streak_days"], 1)
+
+        # Manual Day 7 via API sets weekly_bonus_verified and rolls Day 9 to 0 before claim.
+        day7_acct = {}
+        sm.record_confirmed_missed_day(day7_acct, missed_on="2026-12-01")
+        for d in range(2, 8):
+            sm.record_verified_daily_claim(day7_acct, claimed_at=f"2026-12-0{d}T00:15:00+05:30")
+        recon7 = sm.reconcile_live_streak_observation(
+            day7_acct,
+            has_signed_today=True,
+            streak_days=7,
+            observed_at="2026-12-08T12:00:00+05:30",
+        )
+        self.assertFalse(recon7["conflict"])
+        self.assertTrue(day7_acct["streak_memory"]["daily_records"]["2026-12-08"]["weekly_bonus_verified"])
+        self.assertEqual(sm.reconstruct_streak_from_history(day7_acct, as_of_date="2026-12-09")["streak_days"], 0)
+
+    def test_streak_memory_live_conflict_override_preserves_discrepancy_and_fails_safely(self):
+        sm = manager.streak_memory
+        acct = {
+            "adaptive_pacing": {
+                "calendar": {
+                    "segments": [{
+                        "start_date": "2026-12-08",
+                        "end_date": "2026-12-14",
+                        "tier": 60,
+                        "planned_claim_dates": ["2026-12-11"],
+                    }]
+                }
+            }
+        }
+        sm.record_confirmed_missed_day(acct, missed_on="2026-12-07")
+        for d in (8, 9, 10):
+            sm.record_verified_daily_claim(acct, claimed_at=f"2026-12-{d:02d}T00:15:00+05:30")
+        # Historical pre-claim streak on Dec 11 is 3, but live Xiaomi API says 6 with has_signed_today=False!
+        recon = sm.reconcile_live_streak_observation(
+            acct,
+            has_signed_today=False,
+            streak_days=6,
+            observed_at="2026-12-11T00:15:00+05:30",
+        )
+        self.assertTrue(recon["conflict"])
+        self.assertEqual(len(acct["streak_memory"]["discrepancies"]), 1)
+        self.assertTrue(acct["streak_memory"]["conflict_active"])
+
+        # Same-day live Xiaomi API remains authoritative (Day 7 bonus still protected).
+        acct.update({
+            "xiaomi_streak_source": "rewardcenter_api",
+            "xiaomi_streak_observed_at": "2026-12-11T00:15:00+05:30",
+            "xiaomi_streak_observed_date": "2026-12-11",
+            "xiaomi_has_signed_today": False,
+            "xiaomi_streak_days": 6,
+        })
+        self.assertEqual(
+            manager.adaptive_daily_claim_decision(acct, date(2026, 12, 11)),
+            (True, "PROTECT_SEVENTH_DAY_BONUS", 170),
+        )
+
+        # Next day (Dec 12) with live API unavailable: conflicting history fails safely cleanly!
+        next_day_recon = sm.reconstruct_streak_from_history(acct, as_of_date=date(2026, 12, 12))
+        self.assertEqual(next_day_recon["status"], "CONFLICT")
+        self.assertIsNone(next_day_recon["streak_days"])
+        self.assertEqual(
+            manager.adaptive_daily_claim_decision(acct, date(2026, 12, 12)),
+            (False, "STREAK_HISTORY_CONFLICT_HOLD", None),
+        )
+
+    def test_streak_memory_current_day_protection_and_ist_midnight_boundaries(self):
+        sm = manager.streak_memory
+        acct = {
+            "session_health": "healthy",
+            "last_session_verified_at": "2026-12-07T00:00:00+05:30",
+            "session_fingerprint": "fp",
+            "claim_probation": {"session_fingerprint": "fp", "successful_days": ["2026-12-01"] * 7},
+        }
+        sm.record_confirmed_missed_day(acct, missed_on="2026-12-06")
+        # 18:29:59Z on Dec 7 == 23:59:59+05:30 IST on 2026-12-07; 18:30:01Z == 00:00:01+05:30 IST on 2026-12-08!
+        sm.record_verified_daily_claim(acct, claimed_at="2026-12-07T18:29:59Z")
+        sm.record_verified_daily_claim(acct, claimed_at="2026-12-07T18:30:01Z")
+        self.assertIn("2026-12-07", acct["streak_memory"]["daily_records"])
+        self.assertIn("2026-12-08", acct["streak_memory"]["daily_records"])
+        self.assertEqual(
+            acct["streak_memory"]["daily_records"]["2026-12-07"]["claimed_at"],
+            "2026-12-07T23:59:59+05:30",
+        )
+        self.assertEqual(
+            acct["streak_memory"]["daily_records"]["2026-12-08"]["claimed_at"],
+            "2026-12-08T00:00:01+05:30",
+        )
+        self.assertEqual(sm.reconstruct_streak_from_history(acct, as_of_date="2026-12-08")["streak_days"], 2)
+
+        # Current-day already-claimed blocks duplicate retries on Dec 8.
+        self.assertEqual(
+            manager.adaptive_daily_claim_decision(acct, date(2026, 12, 8)),
+            (False, "XIAOMI_ALREADY_SIGNED_TODAY", None),
+        )
+        self.assertTrue(
+            manager.should_skip_repeat_account_run(
+                mode="claim", account_state=acct, today=date(2026, 12, 8), probation_complete=True
+            )
+        )
+
+        # Historical streak alone NEVER proves Dec 9's claim is available without current-day verification.
+        avail_dec9 = sm.current_day_claim_availability(acct, date(2026, 12, 9))
+        self.assertIsNone(avail_dec9["claim_available"])
+        self.assertEqual(avail_dec9["reason"], "CURRENT_DAY_VERIFICATION_REQUIRED")
+
+    def test_streak_memory_is_independent_across_all_nine_accounts(self):
+        sm = manager.streak_memory
+        state = {"accounts": {str(aid): {"last_known_points": 5000} for aid in manager.ROTATION_ACCOUNT_IDS}}
+        # Set up distinct streak lengths per account 1..9 without cross-account leakage.
+        for account_id in manager.ROTATION_ACCOUNT_IDS:
+            acct = state["accounts"][str(account_id)]
+            if account_id == 9:
+                # Leave account 9 incomplete (UNKNOWN).
+                continue
+            sm.record_confirmed_missed_day(acct, missed_on="2026-12-01")
+            streak_len = (account_id % 7) + 1
+            for offset in range(1, streak_len + 1):
+                day_str = (date(2026, 12, 1) + timedelta(days=offset)).isoformat()
+                sm.record_verified_daily_claim(acct, claimed_at=f"{day_str}T00:15:00+05:30")
+
+        for account_id in manager.ROTATION_ACCOUNT_IDS:
+            acct = state["accounts"][str(account_id)]
+            if account_id == 9:
+                res = sm.reconstruct_streak_from_history(acct, as_of_date="2026-12-05")
+                self.assertEqual(res["status"], "UNKNOWN")
+                self.assertIsNone(res["streak_days"])
+            else:
+                streak_len = (account_id % 7) + 1
+                target_day = date(2026, 12, 1) + timedelta(days=streak_len)
+                res = sm.reconstruct_streak_from_history(acct, as_of_date=target_day)
+                self.assertEqual(res["status"], "KNOWN")
+                self.assertEqual(res["streak_days"], streak_len)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

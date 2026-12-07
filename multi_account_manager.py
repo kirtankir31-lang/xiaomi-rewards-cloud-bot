@@ -29,6 +29,8 @@ import adaptive_streak_planner as adaptive_planner
 
 import mi_points_ledger
 
+import streak_memory
+
 ROOT = Path(__file__).resolve().parent
 CLAIM_SCRIPT = ROOT / "claim.py"
 STATE_FILE = ROOT / "data" / "multi_account_state.json"
@@ -384,27 +386,42 @@ def should_force_seventh_day_claim(account_state: dict[str, Any], today: date) -
     means today's next consecutive claim is day seven. Older/ambiguous data
     is never guessed; a read-only diagnostic refreshes it first.
     """
-    try:
-        streak = int(account_state.get("xiaomi_streak_days"))
-    except (TypeError, ValueError):
-        return False
-    if streak != 6:
-        return False
-
-    commitment = _state_date(account_state.get("xiaomi_seventh_day_commitment_date"))
-    if commitment == today:
-        return True
-
     observed_on = _state_date(
         account_state.get("xiaomi_streak_observed_at")
         or account_state.get("xiaomi_streak_observed_date")
     )
     signed = account_state.get("xiaomi_has_signed_today")
     if observed_on == today:
-        return signed is False
+        try:
+            streak = int(account_state.get("xiaomi_streak_days"))
+        except (TypeError, ValueError):
+            return False
+        return streak == 6 and signed is False
+
+    commitment = _state_date(account_state.get("xiaomi_seventh_day_commitment_date"))
+    if commitment == today:
+        try:
+            streak = int(account_state.get("xiaomi_streak_days"))
+        except (TypeError, ValueError):
+            streak = None
+        if streak == 6:
+            return True
+
     if observed_on == today - timedelta(days=1):
-        return signed is True
-    return False
+        try:
+            streak = int(account_state.get("xiaomi_streak_days"))
+        except (TypeError, ValueError):
+            streak = None
+        if streak == 6 and signed is True:
+            return True
+
+    effective = streak_memory.resolve_effective_streak_state(account_state, today)
+    return bool(
+        effective.get("source") == "reconstructed_history"
+        and effective.get("status") == "KNOWN"
+        and effective.get("streak_days") == 6
+        and effective.get("signed_today") is None
+    )
 
 
 def fresh_diagnostic_proves_seventh_day_due(
@@ -704,8 +721,23 @@ def adaptive_daily_claim_decision(
     ):
         return False, "XIAOMI_ALREADY_SIGNED_TODAY", None
 
+    live_says_unsigned_today = (
+        observed_on == today
+        and account_state.get("xiaomi_streak_source") == "rewardcenter_api"
+        and account_state.get("xiaomi_has_signed_today") is False
+    )
+    if not live_says_unsigned_today and streak_memory.is_day_claimed(account_state, today):
+        return False, "XIAOMI_ALREADY_SIGNED_TODAY", None
+
     if should_force_seventh_day_claim(account_state, today):
         return True, "PROTECT_SEVENTH_DAY_BONUS", 170
+
+    effective_streak = streak_memory.resolve_effective_streak_state(account_state, today)
+    if (
+        observed_on != today
+        and effective_streak.get("status") == "CONFLICT"
+    ):
+        return False, "STREAK_HISTORY_CONFLICT_HOLD", None
 
     if current_balance >= target_points:
         # Continue the Daily Fire streak after the wallet reaches 5,000.
@@ -761,6 +793,16 @@ def adaptive_daily_claim_decision(
              and account_state.get("xiaomi_has_signed_today") is True)
         )
     )
+    if (
+        streak_observation_date != today
+        and effective_streak.get("source") == "reconstructed_history"
+        and effective_streak.get("status") == "KNOWN"
+    ):
+        reconstructed_days = effective_streak.get("streak_days")
+        if reconstructed_days == 5 and effective_streak.get("signed_today") is None:
+            streak_five_is_continuous = True
+        elif type(reconstructed_days) is int and reconstructed_days < 5:
+            streak_five_is_continuous = False
 
     if scheduled_today or catch_up_today:
         if (
@@ -895,10 +937,22 @@ def initialize_account_claim_probation(state: dict[str, Any]) -> None:
 
 def account_signed_today_from_state(account_state: dict[str, Any], today: date) -> bool:
     """Use only same-day persisted Xiaomi/verified-claim evidence to avoid retrying completed accounts."""
+    observed_on = _state_date(
+        account_state.get("xiaomi_streak_observed_at")
+        or account_state.get("xiaomi_streak_observed_date")
+    )
+    if (
+        observed_on == today
+        and account_state.get("xiaomi_streak_source") == "rewardcenter_api"
+        and account_state.get("xiaomi_has_signed_today") is False
+    ):
+        return False
     if (
         account_state.get("xiaomi_has_signed_today") is True
         and _state_date(account_state.get("xiaomi_streak_observed_date")) == today
     ):
+        return True
+    if streak_memory.is_day_claimed(account_state, today):
         return True
     signed_dates = account_state.get("xiaomi_signed_dates", [])
     return isinstance(signed_dates, list) and today.isoformat() in {
@@ -2414,6 +2468,12 @@ def run_one_account(
             }
             signed_set.add(api_observed_date.isoformat())
             previous["xiaomi_signed_dates"] = sorted(signed_set)[-400:]
+        record["streak_memory_reconciliation"] = streak_memory.reconcile_live_streak_observation(
+            previous,
+            has_signed_today=api_has_signed,
+            streak_days=api_streak,
+            observed_at=api_observed_at,
+        )
 
     update_account_session_health(previous, str(record["result"]), health_observed_at)
     if record["result"] in {
@@ -2543,7 +2603,17 @@ def run_one_account(
     # Successful UI/API verification is enough to prevent a duplicate retry
     # even if the post-click API refresh was unavailable.
     if mode == "claim" and is_success_record(record):
-        observed_on_ist = datetime.now(IST).date()
+        claim_confirmed_ist: str | None = None
+        if record.get("claim_confirmed_at"):
+            try:
+                claim_confirmed_ist = streak_memory.parse_ist_datetime(
+                    str(record["claim_confirmed_at"])
+                ).isoformat(timespec="seconds")
+            except ValueError:
+                claim_confirmed_ist = None
+        if claim_confirmed_ist is None:
+            claim_confirmed_ist = datetime.now(IST).isoformat(timespec="seconds")
+        observed_on_ist = streak_memory.parse_ist_date(claim_confirmed_ist)
         signed_dates = previous.get("xiaomi_signed_dates", [])
         if not isinstance(signed_dates, list):
             signed_dates = []
@@ -2557,6 +2627,23 @@ def run_one_account(
         previous["xiaomi_streak_observed_at"] = datetime.now(IST).isoformat(timespec="seconds")
         if previous.get("xiaomi_streak_source") != "rewardcenter_api":
             previous["xiaomi_streak_source"] = "verified_claim_result"
+        streak_memory.record_verified_daily_claim(
+            previous,
+            claimed_at=claim_confirmed_ist,
+            source=str(record["result"]),
+        )
+        if (
+            str(record.get("result")) == "DAILY_CLAIM_VERIFIED_POINTS_INCREASED"
+            and run_points_delta == 110
+            and record.get("expected_daily_fire_credit_points") == 110
+        ):
+            streak_memory.record_verified_weekly_bonus(
+                previous,
+                credited_at=claim_confirmed_ist,
+                bonus_points=100,
+                expected_credit_points=110,
+                source="daily_fire_seventh_day_claim",
+            )
 
         # The live pre-click API observation may reveal a five-day streak
         # even when persisted manager state was stale. If this successful click
