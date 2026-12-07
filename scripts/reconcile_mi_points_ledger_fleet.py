@@ -54,6 +54,9 @@ except ZoneInfoNotFoundError:
     IST = timezone(timedelta(hours=5, minutes=30))
 
 
+MAX_WALLET_POINTS = 5000
+
+
 RECONCILIATION_FIELDS = {
     "account_id",
     "year",
@@ -68,7 +71,7 @@ RECONCILIATION_FIELDS = {
 def _fresh_saved_wallet(account: dict[str, Any], *, today_ist: date, account_id: int) -> int:
     """Require an exact current saved wallet and same-India-day observation."""
     balance = account.get("last_known_points")
-    if type(balance) is not int or not 0 <= balance <= mi_points_ledger.MAX_WALLET_BALANCE:
+    if type(balance) is not int or not 0 <= balance <= MAX_WALLET_POINTS:
         raise ValueError(
             f"Account {account_id}: saved wallet balance is missing or outside 0–5,000."
         )
