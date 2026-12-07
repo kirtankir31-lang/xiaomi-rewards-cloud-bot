@@ -183,14 +183,18 @@ python .\scripts\record_mi_points_redemption.py `
   --eligible-items-json .\local_eligible_items.json `
   --excluded-items-json .\local_excluded_items.json `
   --displayed-max-redeemable-points 2500 `
+  --checkout-evidence-reference "Private checkout screenshot/receipt 2027-08-07 (retained offline)" `
+  --checkout-evidence-file ..\private_receipts\checkout_20270807.png `
   --source "Xiaomi wallet voucher/order history checked on 2027-08-07" `
   --point-lots-json .\local_post_redemption_lots.json `
   --confirm-point-lots-reconciled
 # Use --no-excluded-items instead of --excluded-items-json if checkout had zero excluded items.
+# You can supply --checkout-evidence-sha256 <64-hex> instead of (or verified against) --checkout-evidence-file.
+# Never commit private screenshots, receipts, or personal information to Git.
 # Review dry-run output, then rerun the exact command with --apply to save.
 ```
 
-The recorder requires the Xiaomi order reference, non-empty eligible product line items and values, explicit excluded items (or `--no-excluded-items`), Xiaomi's displayed maximum redeemable points limit, and actual redeemed points. It rejects any transaction exceeding the displayed checkout limit or lacking sufficient checkout evidence, without inventing any rounding formula. If a redemption happens on the same calendar day as a Daily Fire credit, supply `--redeemed-at` (timezone-aware ISO datetime) or `--same-day-order after_daily_credit|before_daily_credit` so post-redemption credits are classified strictly rather than guessed.
+The recorder requires the Xiaomi order reference, non-empty eligible product line items and values, explicit excluded items (or `--no-excluded-items`), Xiaomi's displayed maximum redeemable points limit, a non-sensitive checkout evidence reference plus a 64-character SHA-256 digest (computed or verified from `--checkout-evidence-file`), and actual redeemed points. It rejects any transaction exceeding the displayed checkout limit or lacking/failing checkout evidence verification, without inventing any rounding formula. If a redemption happens on the same calendar day as a Daily Fire credit, supply `--redeemed-at` (timezone-aware ISO datetime) or `--same-day-order after_daily_credit|before_daily_credit` so post-redemption credits are classified strictly rather than guessed.
 
 ### Owner reconciliation utility
 

@@ -134,6 +134,9 @@ def record_redemption_in_state_file(
     eligible_items: list[dict[str, Any]] | None = None,
     excluded_items: list[dict[str, Any]] | None = None,
     displayed_max_redeemable_points: int | None = None,
+    checkout_evidence_reference: str | None = None,
+    checkout_evidence_sha256: str | None = None,
+    checkout_evidence_file: Path | None = None,
     transaction_id: str | None = None,
     redeemed_at: str | None = None,
     same_day_order: str | None = None,
@@ -182,6 +185,24 @@ def record_redemption_in_state_file(
         today_ist=today_ist,
     )
 
+    resolved_evidence_sha256 = checkout_evidence_sha256
+    if checkout_evidence_file is not None:
+        evidence_path = Path(checkout_evidence_file)
+        if not evidence_path.is_file():
+            raise ValueError(
+                f"Checkout evidence file not found: {evidence_path}"
+            )
+        computed_evidence_sha256 = hashlib.sha256(evidence_path.read_bytes()).hexdigest()
+        if resolved_evidence_sha256 is not None:
+            if not isinstance(resolved_evidence_sha256, str) or (
+                resolved_evidence_sha256.strip().lower() != computed_evidence_sha256
+            ):
+                raise ValueError(
+                    "Checkout evidence file SHA-256 does not match --checkout-evidence-sha256; "
+                    "evidence may have been altered."
+                )
+        resolved_evidence_sha256 = computed_evidence_sha256
+
     recorded = mi_points_ledger.record_redemption_transaction(
         staged_account,
         redeemed_on=redemption_day,
@@ -193,6 +214,8 @@ def record_redemption_in_state_file(
         eligible_items=eligible_items,
         excluded_items=excluded_items,
         displayed_max_redeemable_points=displayed_max_redeemable_points,
+        checkout_evidence_reference=checkout_evidence_reference,
+        checkout_evidence_sha256=resolved_evidence_sha256,
         transaction_id=transaction_id,
         redeemed_at=redeemed_at,
         same_day_order=same_day_order,
@@ -263,6 +286,22 @@ def build_parser() -> argparse.ArgumentParser:
         required=True,
         help="Exact maximum redeemable Mi Points limit displayed by Xiaomi checkout.",
     )
+    parser.add_argument(
+        "--checkout-evidence-reference",
+        required=True,
+        help="Non-sensitive reference label for the retained private Xiaomi checkout screenshot or receipt.",
+    )
+    parser.add_argument(
+        "--checkout-evidence-file",
+        type=Path,
+        default=None,
+        help="Optional local path to the private Xiaomi checkout screenshot/receipt file to compute and verify SHA-256 locally.",
+    )
+    parser.add_argument(
+        "--checkout-evidence-sha256",
+        default=None,
+        help="64-character hex SHA-256 digest of the Xiaomi checkout screenshot/receipt (required unless --checkout-evidence-file is passed).",
+    )
     parser.add_argument("--transaction-id", default=None, help="Optional unique Xiaomi redemption transaction ID")
     parser.add_argument(
         "--redeemed-at",
@@ -309,6 +348,10 @@ def main(argv: list[str] | None = None) -> int:
             raise ValueError(
                 "Missing excluded-items checkout evidence: supply --excluded-items-json or --no-excluded-items."
             )
+        if args.checkout_evidence_file is None and not args.checkout_evidence_sha256:
+            raise ValueError(
+                "Missing checkout evidence file integrity proof: supply --checkout-evidence-file or --checkout-evidence-sha256."
+            )
         lots = (
             json.loads(args.point_lots_json.read_text(encoding="utf-8"))
             if args.point_lots_json is not None
@@ -326,6 +369,9 @@ def main(argv: list[str] | None = None) -> int:
             eligible_items=eligible_items,
             excluded_items=excluded_items,
             displayed_max_redeemable_points=args.displayed_max_redeemable_points,
+            checkout_evidence_reference=args.checkout_evidence_reference,
+            checkout_evidence_sha256=args.checkout_evidence_sha256,
+            checkout_evidence_file=args.checkout_evidence_file,
             transaction_id=args.transaction_id,
             redeemed_at=args.redeemed_at,
             same_day_order=args.same_day_order,
@@ -345,6 +391,7 @@ def main(argv: list[str] | None = None) -> int:
             f"({redemption['balance_before']} -> {redemption['balance_after']}) on {redemption['redeemed_on']}; "
             f"order={redemption['order_reference']}; eligible_total={redemption['eligible_total_value']}; "
             f"excluded_count={len(redemption['excluded_items'])}; "
+            f"evidence_sha256={redemption['checkout_evidence_sha256'][:12]}...; "
             f"point_lots_reconciled={result['point_lots_reconciled']}; tx={redemption['transaction_id']}."
         )
         print(f"Pre-redemption backup: {result['_backup_path']}")
@@ -355,6 +402,7 @@ def main(argv: list[str] | None = None) -> int:
             f"({redemption['balance_before']} -> {redemption['balance_after']}) on {redemption['redeemed_on']}; "
             f"order={redemption['order_reference']}; eligible_total={redemption['eligible_total_value']}; "
             f"excluded_count={len(redemption['excluded_items'])}; "
+            f"evidence_sha256={redemption['checkout_evidence_sha256'][:12]}...; "
             f"remaining_gap_to_5000={result['remaining_points_to_5000']}; "
             f"point_lots_reconciled={result['point_lots_reconciled']}."
         )

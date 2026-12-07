@@ -14,13 +14,15 @@ import save_session
 def sample_checkout_evidence(
     order_ref: str = "XMIN-MGR-001",
     max_points: int = 5000,
-    eligible_value: int = 4999,
+    eligible_value: int = 25000,
 ) -> dict[str, object]:
     return {
         "order_reference": order_ref,
-        "eligible_items": [{"name": "Xiaomi Accessory Bundle", "value": eligible_value}],
+        "eligible_items": [{"name": "Xiaomi Home Appliance", "value": eligible_value}],
         "excluded_items": [],
         "displayed_max_redeemable_points": max_points,
+        "checkout_evidence_reference": f"Private checkout receipt {order_ref}",
+        "checkout_evidence_sha256": hashlib.sha256(order_ref.encode("utf-8")).hexdigest(),
     }
 
 

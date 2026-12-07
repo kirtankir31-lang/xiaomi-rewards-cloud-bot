@@ -10,7 +10,11 @@ from __future__ import annotations
 import copy
 from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
+import hashlib
+import hmac
 import math
+from pathlib import Path
+import re
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
@@ -23,6 +27,7 @@ LEDGER_KEY = "mi_points_ledger"
 LEDGER_SCHEMA_VERSION = 1
 ANNUAL_ACCUMULATION_CAP = 5000
 MAX_DAILY_FIRE_CREDIT = 110
+_EVIDENCE_SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 VALID_SAME_DAY_ORDERS = ("after_daily_credit", "before_daily_credit")
 VERIFIED_CLAIM_RESULTS = {
     "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
@@ -654,6 +659,8 @@ def _validate_checkout_redemption_evidence(
     eligible_items: Any,
     excluded_items: Any,
     displayed_max_redeemable_points: Any,
+    checkout_evidence_reference: Any,
+    checkout_evidence_sha256: Any,
 ) -> dict[str, Any]:
     """Validate required Xiaomi checkout evidence and enforce the displayed max points limit."""
     if not isinstance(order_reference, str) or not order_reference.strip():
@@ -663,6 +670,27 @@ def _validate_checkout_redemption_evidence(
     order_ref = order_reference.strip()
     if len(order_ref) > 120:
         raise ValueError("order_reference must be 120 characters or fewer.")
+
+    if not isinstance(checkout_evidence_reference, str) or not checkout_evidence_reference.strip():
+        raise ValueError(
+            "checkout_evidence_reference is required to trace the Xiaomi checkout screenshot or receipt."
+        )
+    evidence_ref = checkout_evidence_reference.strip()
+    if len(evidence_ref) > 240:
+        raise ValueError("checkout_evidence_reference must be 240 characters or fewer.")
+    if "data:" in evidence_ref.lower() and "base64" in evidence_ref.lower():
+        raise ValueError(
+            "checkout_evidence_reference must not embed inline base64 screenshot payloads."
+        )
+
+    if (
+        not isinstance(checkout_evidence_sha256, str)
+        or not _EVIDENCE_SHA256_RE.fullmatch(checkout_evidence_sha256.strip())
+    ):
+        raise ValueError(
+            "checkout_evidence_sha256 must be a valid 64-character hexadecimal SHA-256 digest."
+        )
+    evidence_sha256 = checkout_evidence_sha256.strip().lower()
 
     if type(displayed_max_redeemable_points) is not int or displayed_max_redeemable_points < 0:
         raise ValueError(
@@ -694,7 +722,25 @@ def _validate_checkout_redemption_evidence(
         "excluded_items": normalized_excluded,
         "excluded_total_value": excluded_total,
         "displayed_max_redeemable_points": displayed_max_redeemable_points,
+        "checkout_evidence_reference": evidence_ref,
+        "checkout_evidence_sha256": evidence_sha256,
     }
+
+
+def verify_redemption_checkout_evidence_file(
+    redemption: dict[str, Any], evidence_file: str | Path
+) -> bool:
+    """Verify whether a local Xiaomi checkout screenshot/receipt matches the recorded SHA-256."""
+    if not isinstance(redemption, dict):
+        return False
+    expected = redemption.get("checkout_evidence_sha256")
+    if not isinstance(expected, str) or not _EVIDENCE_SHA256_RE.fullmatch(expected.strip()):
+        return False
+    path = Path(evidence_file)
+    if not path.is_file():
+        return False
+    actual = hashlib.sha256(path.read_bytes()).hexdigest()
+    return hmac.compare_digest(actual.lower(), expected.strip().lower())
 
 
 def _validate_stored_redemption_entry(item: Any) -> tuple[date, dict[str, Any]] | None:
@@ -731,6 +777,8 @@ def _validate_stored_redemption_entry(item: Any) -> tuple[date, dict[str, Any]] 
             eligible_items=item.get("eligible_items"),
             excluded_items=item.get("excluded_items"),
             displayed_max_redeemable_points=item.get("displayed_max_redeemable_points"),
+            checkout_evidence_reference=item.get("checkout_evidence_reference"),
+            checkout_evidence_sha256=item.get("checkout_evidence_sha256"),
         )
     except ValueError:
         return None
@@ -1349,6 +1397,8 @@ def record_redemption_transaction(
     eligible_items: list[dict[str, Any]] | None = None,
     excluded_items: list[dict[str, Any]] | None = None,
     displayed_max_redeemable_points: int | None = None,
+    checkout_evidence_reference: str | None = None,
+    checkout_evidence_sha256: str | None = None,
     transaction_id: str | None = None,
     redeemed_at: str | datetime | None = None,
     same_day_order: str | None = None,
@@ -1396,6 +1446,8 @@ def record_redemption_transaction(
         eligible_items=eligible_items,
         excluded_items=excluded_items,
         displayed_max_redeemable_points=displayed_max_redeemable_points,
+        checkout_evidence_reference=checkout_evidence_reference,
+        checkout_evidence_sha256=checkout_evidence_sha256,
     )
 
     if transaction_id is not None:
@@ -2027,6 +2079,8 @@ def latest_redemption_summary(
         "source": latest.get("source"),
         "order_reference": latest.get("order_reference"),
         "displayed_max_redeemable_points": latest.get("displayed_max_redeemable_points"),
+        "checkout_evidence_reference": latest.get("checkout_evidence_reference"),
+        "checkout_evidence_sha256": latest.get("checkout_evidence_sha256"),
         "eligible_items": copy.deepcopy(latest.get("eligible_items")),
         "eligible_total_value": latest.get("eligible_total_value"),
         "excluded_items": copy.deepcopy(latest.get("excluded_items")),

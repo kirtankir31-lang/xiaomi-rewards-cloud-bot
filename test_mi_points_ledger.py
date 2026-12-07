@@ -1,4 +1,5 @@
 import copy
+import hashlib
 import json
 import tempfile
 import unittest
@@ -18,16 +19,23 @@ def sample_checkout_evidence(
     max_points: int = 5000,
     eligible: list[dict] | None = None,
     excluded: list[dict] | None = None,
+    evidence_ref: str | None = None,
+    evidence_sha256: str | None = None,
 ) -> dict:
     return {
         "order_reference": order_ref,
         "eligible_items": (
             eligible
             if eligible is not None
-            else [{"name": "Xiaomi Fast Charger Bundle", "value": 4999}]
+            else [{"name": "Xiaomi Home Appliance Bundle", "value": 25000}]
         ),
         "excluded_items": excluded if excluded is not None else [],
         "displayed_max_redeemable_points": max_points,
+        "checkout_evidence_reference": evidence_ref or f"Private checkout receipt {order_ref}",
+        "checkout_evidence_sha256": (
+            evidence_sha256
+            or hashlib.sha256(f"evidence:{order_ref}".encode("utf-8")).hexdigest()
+        ),
     }
 
 
@@ -1707,9 +1715,11 @@ class MiPointsLedgerTests(unittest.TestCase):
             before_cli = state_path.read_text(encoding="utf-8")
             eligible_path = root / "eligible.json"
             eligible_path.write_text(
-                json.dumps([{"name": "Xiaomi Type-C Cable", "value": 699}]),
+                json.dumps([{"name": "Xiaomi Smart Accessory", "value": 2500}]),
                 encoding="utf-8",
             )
+            evidence_file = root / "private_checkout_receipt.png"
+            evidence_file.write_bytes(b"mock-xiaomi-checkout-receipt-500-pts")
             rc = record_redemption_cli_main([
                 "--state-file", str(state_path),
                 "--account-id", "2",
@@ -1721,6 +1731,8 @@ class MiPointsLedgerTests(unittest.TestCase):
                 "--eligible-items-json", str(eligible_path),
                 "--no-excluded-items",
                 "--displayed-max-redeemable-points", "500",
+                "--checkout-evidence-reference", "Offline receipt #ARGV-1",
+                "--checkout-evidence-file", str(evidence_file),
                 "--source", "cli dry-run argv check",
             ])
             self.assertEqual(rc, 0)
@@ -2191,7 +2203,8 @@ class MiPointsLedgerTests(unittest.TestCase):
         self.assertEqual(cancel_account, before_bad)
 
     def test_checkout_validation_records_mixed_cart_partial_and_full_without_altering_gross_credits(self):
-        # Test mixed eligible + excluded cart, partial & full redemption, unrounded totals, and immutable gross credits.
+        # Test Xiaomi's published mixed-cart example (₹8,999 + ₹3,499 eligible, ₹5,999 excluded, max 2,500),
+        # plus exact full-redemption case (₹19,000 eligible, max 3,800 redeemed -> 0) and immutable gross credits.
         account = {"last_known_points": 5000}
         ledger.reconcile_calendar_year(
             account,
@@ -2214,44 +2227,55 @@ class MiPointsLedgerTests(unittest.TestCase):
             result_name="DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
             expected_credit_points=110,
         )
-        # Note: daily event set points 4890->5000 so total tracked = 110, gross = 5000.
 
-        eligible_cart = [
-            {"name": "Xiaomi Dual-Port Fast Charger", "value": 999.50, "quantity": 1, "sku": "XM-CHG-1"},
-            {"name": "Xiaomi Braided Cable", "value": 349.25, "quantity": 1, "category": "Accessories"},
-        ]
-        excluded_cart = [
-            {
-                "name": "Redmi Smartphone Pro",
-                "value": 19999,
-                "reason": "Smartphone category excluded from Mi Points checkout discount",
-            }
-        ]
-        partial = ledger.record_redemption_transaction(
-            account,
-            redeemed_on="2027-08-07",
-            redeemed_points=1200,
-            balance_before=5000,
-            balance_after=3800,
-            source="Xiaomi order checkout summary checked",
-            order_reference="XMIN-MIXED-001",
-            eligible_items=eligible_cart,
-            excluded_items=excluded_cart,
-            displayed_max_redeemable_points=1200,
-            transaction_id="rdm-mixed-1",
-            verified_post_redemption_lots=[{
-                "credited_on": "2027-02-01",
-                "expires_on": "2041-12-31",
-                "remaining_points": 3800,
-            }],
-        )
-        rdm = partial["redemption"]
-        self.assertEqual(rdm["order_reference"], "XMIN-MIXED-001")
-        self.assertEqual(rdm["displayed_max_redeemable_points"], 1200)
-        self.assertEqual(rdm["redeemed_points"], 1200)
-        self.assertEqual(rdm["eligible_total_value"], 1348.75)
-        self.assertEqual(rdm["excluded_total_value"], 19999)
-        self.assertEqual(len(rdm["excluded_items"]), 1)
+        with tempfile.TemporaryDirectory() as directory:
+            receipt_partial = Path(directory) / "checkout_mixed_2500.png"
+            receipt_partial.write_bytes(b"xiaomi-checkout-mixed-8999-3499-excl-5999-max-2500")
+            partial_sha = hashlib.sha256(receipt_partial.read_bytes()).hexdigest()
+
+            eligible_cart = [
+                {"name": "Xiaomi Eligible Product A", "value": 8999, "quantity": 1},
+                {"name": "Xiaomi Eligible Product B", "value": 3499, "quantity": 1},
+            ]
+            excluded_cart = [
+                {
+                    "name": "Xiaomi Excluded Product C",
+                    "value": 5999,
+                    "reason": "Product excluded from Mi Points redemption on Xiaomi India checkout",
+                }
+            ]
+            partial = ledger.record_redemption_transaction(
+                account,
+                redeemed_on="2027-08-07",
+                redeemed_points=2500,
+                balance_before=5000,
+                balance_after=2500,
+                source="Xiaomi order checkout summary checked",
+                order_reference="XMIN-MIXED-2500",
+                eligible_items=eligible_cart,
+                excluded_items=excluded_cart,
+                displayed_max_redeemable_points=2500,
+                checkout_evidence_reference="Offline Xiaomi checkout screenshot mixed-2500",
+                checkout_evidence_sha256=partial_sha,
+                transaction_id="rdm-mixed-2500",
+                verified_post_redemption_lots=[{
+                    "credited_on": "2027-02-01",
+                    "expires_on": "2041-12-31",
+                    "remaining_points": 2500,
+                }],
+            )
+            rdm = partial["redemption"]
+            self.assertEqual(rdm["order_reference"], "XMIN-MIXED-2500")
+            self.assertEqual(rdm["displayed_max_redeemable_points"], 2500)
+            self.assertEqual(rdm["redeemed_points"], 2500)
+            self.assertEqual(rdm["eligible_total_value"], 12498)
+            self.assertEqual(rdm["excluded_total_value"], 5999)
+            self.assertEqual(rdm["checkout_evidence_sha256"], partial_sha)
+            self.assertTrue(ledger.verify_redemption_checkout_evidence_file(rdm, receipt_partial))
+
+            # Altering even 1 byte of the retained receipt breaks evidence verification.
+            receipt_partial.write_bytes(b"xiaomi-checkout-mixed-8999-3499-excl-5999-max-2500!")
+            self.assertFalse(ledger.verify_redemption_checkout_evidence_file(rdm, receipt_partial))
 
         # Gross earned credits stay completely untouched at 5,000.
         budget_partial = ledger.annual_claim_budget(account, today="2027-08-07", required_credit_points=10)
@@ -2259,37 +2283,54 @@ class MiPointsLedgerTests(unittest.TestCase):
         self.assertEqual(budget_partial["gross_calendar_year_credits"], 5000)
         self.assertEqual(budget_partial["baseline_credited_points"], 4890)
         self.assertEqual(budget_partial["tracked_credited_points"], 110)
-        self.assertEqual(budget_partial["remaining_wallet_capacity"], 1200)
-        self.assertEqual(budget_partial["remaining_annual_headroom"], 1200)
+        self.assertEqual(budget_partial["remaining_wallet_capacity"], 2500)
+        self.assertEqual(budget_partial["remaining_annual_headroom"], 2500)
 
-        # Full remaining-wallet redemption (3800 -> 0) opens full 5000 wallet space, gross still untouched.
+        # Exact full redemption without rounding ambiguity: 3,800 wallet redeemed in full on ₹19,000 eligible products.
+        full_account = {"last_known_points": 3800}
+        ledger.reconcile_calendar_year(
+            full_account,
+            year=2027,
+            credited_points_before_tracking=3800,
+            reconciled_through="2027-08-09",
+            source="Owner verified 3,800 earned credits",
+            current_balance_points=3800,
+            verified_point_lots=[{
+                "credited_on": "2027-03-01",
+                "expires_on": "2041-12-31",
+                "remaining_points": 3800,
+            }],
+        )
+        full_sha = hashlib.sha256(b"xiaomi-checkout-19000-max-3800").hexdigest()
         full = ledger.record_redemption_transaction(
-            account,
+            full_account,
             redeemed_on="2027-08-10",
             redeemed_points=3800,
             balance_before=3800,
             balance_after=0,
-            source="Second order full balance redemption",
-            order_reference="XMIN-FULL-002",
-            eligible_items=[{"name": "Xiaomi Smart Band", "value": 3999}],
+            source="Exact full wallet redemption on 19,000 eligible order",
+            order_reference="XMIN-FULL-3800",
+            eligible_items=[{"name": "Xiaomi Television 4K", "value": 19000}],
             excluded_items=[],
-            displayed_max_redeemable_points=4000,
-            transaction_id="rdm-full-2",
+            displayed_max_redeemable_points=3800,
+            checkout_evidence_reference="Offline Xiaomi checkout screenshot full-3800",
+            checkout_evidence_sha256=full_sha,
+            transaction_id="rdm-full-3800",
             verified_post_redemption_lots=[],
         )
-        self.assertEqual(full["redemption"]["displayed_max_redeemable_points"], 4000)
+        self.assertEqual(full["redemption"]["eligible_total_value"], 19000)
+        self.assertEqual(full["redemption"]["displayed_max_redeemable_points"], 3800)
         self.assertEqual(full["redemption"]["redeemed_points"], 3800)
-        summary = ledger.latest_redemption_summary(account, today="2027-08-10")
-        self.assertEqual(summary["order_reference"], "XMIN-FULL-002")
-        self.assertEqual(summary["displayed_max_redeemable_points"], 4000)
-        self.assertEqual(summary["excluded_items"], [])
-        budget_full = ledger.annual_claim_budget(account, today="2027-08-10", required_credit_points=5000)
+        summary = ledger.latest_redemption_summary(full_account, today="2027-08-10")
+        self.assertEqual(summary["order_reference"], "XMIN-FULL-3800")
+        self.assertEqual(summary["checkout_evidence_sha256"], full_sha)
+        budget_full = ledger.annual_claim_budget(full_account, today="2027-08-10", required_credit_points=5000)
         self.assertTrue(budget_full["allowed"])
-        self.assertEqual(budget_full["gross_calendar_year_credits"], 5000)
-        self.assertEqual(budget_full["verified_net_redeemed_points"], 5000)
+        self.assertEqual(budget_full["gross_calendar_year_credits"], 3800)
+        self.assertEqual(budget_full["verified_net_redeemed_points"], 3800)
         self.assertEqual(budget_full["remaining_wallet_capacity"], 5000)
 
-    def test_checkout_validation_rejects_over_limit_excluded_only_missing_evidence_and_cli(self):
+    def test_checkout_validation_rejects_over_limit_excluded_only_missing_and_altered_evidence(self):
         base_account = {"last_known_points": 5000}
         ledger.reconcile_calendar_year(
             base_account,
@@ -2304,18 +2345,21 @@ class MiPointsLedgerTests(unittest.TestCase):
                 "remaining_points": 5000,
             }],
         )
+        valid_sha = hashlib.sha256(b"valid-checkout-receipt").hexdigest()
 
         invalid_checkout_cases = (
             (
                 "over_displayed_limit",
                 {
-                    "redeemed_points": 2500,
+                    "redeemed_points": 2501,
                     "balance_before": 5000,
-                    "balance_after": 2500,
+                    "balance_after": 2499,
                     "order_reference": "XMIN-OVER-1",
-                    "eligible_items": [{"name": "Charger", "value": 1999}],
-                    "excluded_items": [],
-                    "displayed_max_redeemable_points": 2000,
+                    "eligible_items": [{"name": "Product A", "value": 8999}, {"name": "Product B", "value": 3499}],
+                    "excluded_items": [{"name": "Excluded Product", "value": 5999, "reason": "Excluded category"}],
+                    "displayed_max_redeemable_points": 2500,
+                    "checkout_evidence_reference": "Offline screenshot over-1",
+                    "checkout_evidence_sha256": valid_sha,
                 },
                 "exceeds Xiaomi checkout's displayed_max_redeemable_points",
             ),
@@ -2326,9 +2370,11 @@ class MiPointsLedgerTests(unittest.TestCase):
                     "balance_before": 5000,
                     "balance_after": 4900,
                     "order_reference": "XMIN-ZERO-1",
-                    "eligible_items": [{"name": "Cable", "value": 299}],
-                    "excluded_items": [{"name": "Tablet", "value": 24999, "reason": "Excluded"}],
+                    "eligible_items": [{"name": "Accessory", "value": 1499}],
+                    "excluded_items": [{"name": "Excluded Tablet", "value": 24999, "reason": "Excluded"}],
                     "displayed_max_redeemable_points": 0,
+                    "checkout_evidence_reference": "Offline screenshot zero-1",
+                    "checkout_evidence_sha256": valid_sha,
                 },
                 "exceeds Xiaomi checkout's displayed_max_redeemable_points",
             ),
@@ -2340,47 +2386,115 @@ class MiPointsLedgerTests(unittest.TestCase):
                     "balance_after": 4500,
                     "order_reference": "XMIN-EXCL-ONLY",
                     "eligible_items": [],
-                    "excluded_items": [{"name": "Smartphone", "value": 15999, "reason": "Excluded"}],
+                    "excluded_items": [{"name": "Excluded Product", "value": 5999, "reason": "Excluded"}],
                     "displayed_max_redeemable_points": 500,
+                    "checkout_evidence_reference": "Offline screenshot excl-only",
+                    "checkout_evidence_sha256": valid_sha,
                 },
                 "at least one verified product line item",
             ),
             (
                 "missing_order_reference",
                 {
-                    "redeemed_points": 500,
+                    "redeemed_points": 2500,
                     "balance_before": 5000,
-                    "balance_after": 4500,
+                    "balance_after": 2500,
                     "order_reference": "   ",
-                    "eligible_items": [{"name": "Power Bank", "value": 1499}],
+                    "eligible_items": [{"name": "Eligible A", "value": 8999}, {"name": "Eligible B", "value": 3499}],
                     "excluded_items": [],
-                    "displayed_max_redeemable_points": 500,
+                    "displayed_max_redeemable_points": 2500,
+                    "checkout_evidence_reference": "Offline screenshot no-order",
+                    "checkout_evidence_sha256": valid_sha,
                 },
                 "order_reference is required",
             ),
             (
+                "missing_checkout_evidence_reference",
+                {
+                    "redeemed_points": 2500,
+                    "balance_before": 5000,
+                    "balance_after": 2500,
+                    "order_reference": "XMIN-NO-REF",
+                    "eligible_items": [{"name": "Eligible A", "value": 12498}],
+                    "excluded_items": [],
+                    "displayed_max_redeemable_points": 2500,
+                    "checkout_evidence_reference": None,
+                    "checkout_evidence_sha256": valid_sha,
+                },
+                "checkout_evidence_reference is required",
+            ),
+            (
+                "missing_checkout_evidence_sha256",
+                {
+                    "redeemed_points": 2500,
+                    "balance_before": 5000,
+                    "balance_after": 2500,
+                    "order_reference": "XMIN-NO-SHA",
+                    "eligible_items": [{"name": "Eligible A", "value": 12498}],
+                    "excluded_items": [],
+                    "displayed_max_redeemable_points": 2500,
+                    "checkout_evidence_reference": "Offline screenshot no-sha",
+                    "checkout_evidence_sha256": None,
+                },
+                "64-character hexadecimal SHA-256",
+            ),
+            (
+                "malformed_checkout_evidence_sha256",
+                {
+                    "redeemed_points": 2500,
+                    "balance_before": 5000,
+                    "balance_after": 2500,
+                    "order_reference": "XMIN-BAD-SHA",
+                    "eligible_items": [{"name": "Eligible A", "value": 12498}],
+                    "excluded_items": [],
+                    "displayed_max_redeemable_points": 2500,
+                    "checkout_evidence_reference": "Offline screenshot bad-sha",
+                    "checkout_evidence_sha256": "deadbeef",
+                },
+                "64-character hexadecimal SHA-256",
+            ),
+            (
+                "inline_data_uri_blocked_in_evidence_reference",
+                {
+                    "redeemed_points": 2500,
+                    "balance_before": 5000,
+                    "balance_after": 2500,
+                    "order_reference": "XMIN-DATA-URI",
+                    "eligible_items": [{"name": "Eligible A", "value": 12498}],
+                    "excluded_items": [],
+                    "displayed_max_redeemable_points": 2500,
+                    "checkout_evidence_reference": "data:image/png;base64,AAAA",
+                    "checkout_evidence_sha256": valid_sha,
+                },
+                "base64",
+            ),
+            (
                 "missing_excluded_items_list",
                 {
-                    "redeemed_points": 500,
+                    "redeemed_points": 2500,
                     "balance_before": 5000,
-                    "balance_after": 4500,
+                    "balance_after": 2500,
                     "order_reference": "XMIN-NO-EXCL-LIST",
-                    "eligible_items": [{"name": "Power Bank", "value": 1499}],
+                    "eligible_items": [{"name": "Eligible A", "value": 12498}],
                     "excluded_items": None,
-                    "displayed_max_redeemable_points": 500,
+                    "displayed_max_redeemable_points": 2500,
+                    "checkout_evidence_reference": "Offline screenshot no-excl",
+                    "checkout_evidence_sha256": valid_sha,
                 },
                 "excluded_items must be a list",
             ),
             (
                 "missing_displayed_max_redeemable_points",
                 {
-                    "redeemed_points": 500,
+                    "redeemed_points": 2500,
                     "balance_before": 5000,
-                    "balance_after": 4500,
+                    "balance_after": 2500,
                     "order_reference": "XMIN-NO-MAX",
-                    "eligible_items": [{"name": "Power Bank", "value": 1499}],
+                    "eligible_items": [{"name": "Eligible A", "value": 12498}],
                     "excluded_items": [],
                     "displayed_max_redeemable_points": None,
+                    "checkout_evidence_reference": "Offline screenshot no-max",
+                    "checkout_evidence_sha256": valid_sha,
                 },
                 "displayed_max_redeemable_points must be a non-negative integer",
             ),
@@ -2391,9 +2505,11 @@ class MiPointsLedgerTests(unittest.TestCase):
                     "balance_before": 5000,
                     "balance_after": 4999,
                     "order_reference": "XMIN-BOOL-MAX",
-                    "eligible_items": [{"name": "Cable", "value": 199}],
+                    "eligible_items": [{"name": "Accessory", "value": 1499}],
                     "excluded_items": [],
                     "displayed_max_redeemable_points": True,
+                    "checkout_evidence_reference": "Offline screenshot bool",
+                    "checkout_evidence_sha256": valid_sha,
                 },
                 "displayed_max_redeemable_points must be a non-negative integer",
             ),
@@ -2407,6 +2523,8 @@ class MiPointsLedgerTests(unittest.TestCase):
                     "eligible_items": [{"name": "Cable", "value": 0}],
                     "excluded_items": [],
                     "displayed_max_redeemable_points": 500,
+                    "checkout_evidence_reference": "Offline screenshot bad-val",
+                    "checkout_evidence_sha256": valid_sha,
                 },
                 "positive value",
             ),
@@ -2424,7 +2542,34 @@ class MiPointsLedgerTests(unittest.TestCase):
                     )
                 self.assertEqual(acct, before)
 
-        # CLI & state helper reject missing checkout evidence and over-limit without modifying disk.
+        # Persisted tampered/altered redemption lacking valid checkout_evidence_sha256 fails closed.
+        tampered_acct = copy.deepcopy(base_account)
+        ledger.record_redemption_transaction(
+            tampered_acct,
+            redeemed_on="2027-08-07",
+            redeemed_points=2500,
+            balance_before=5000,
+            balance_after=2500,
+            source="Verified checkout",
+            order_reference="XMIN-TAMPER-1",
+            eligible_items=[{"name": "Eligible A", "value": 8999}, {"name": "Eligible B", "value": 3499}],
+            excluded_items=[{"name": "Excluded C", "value": 5999, "reason": "Excluded"}],
+            displayed_max_redeemable_points=2500,
+            checkout_evidence_reference="Offline receipt tamper-check",
+            checkout_evidence_sha256=valid_sha,
+            verified_post_redemption_lots=[{
+                "credited_on": "2027-01-01",
+                "expires_on": "2041-12-31",
+                "remaining_points": 2500,
+            }],
+        )
+        tampered_acct["mi_points_ledger"]["redemptions"][0]["checkout_evidence_sha256"] = "altered-not-sha256"
+        tampered_budget = ledger.annual_claim_budget(tampered_acct, today="2027-08-08")
+        self.assertFalse(tampered_budget["allowed"])
+        self.assertEqual(tampered_budget["status"], "REDEMPTION_LEDGER_INVALID")
+        self.assertTrue(ledger.has_unattributed_decrease_without_redemption(tampered_acct, today="2027-08-08"))
+
+        # CLI & state helper reject altered screenshot files, missing evidence, and over-limit writes cleanly.
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             state_path = root / "state.json"
@@ -2434,6 +2579,32 @@ class MiPointsLedgerTests(unittest.TestCase):
             disk_payload = {"accounts": {"2": state_data}}
             state_path.write_text(json.dumps(disk_payload, indent=2) + "\n", encoding="utf-8")
             raw_before = state_path.read_text(encoding="utf-8")
+
+            receipt_file = root / "checkout_screenshot.png"
+            receipt_file.write_bytes(b"actual-checkout-screenshot-bytes")
+            wrong_sha = hashlib.sha256(b"different-altered-bytes").hexdigest()
+
+            with self.assertRaisesRegex(ValueError, "evidence may have been altered"):
+                record_redemption_in_state_file(
+                    state_path,
+                    account_id=2,
+                    redeemed_on="2027-08-07",
+                    redeemed_points=2500,
+                    balance_before=5000,
+                    balance_after=2500,
+                    source="Altered screenshot check",
+                    order_reference="XMIN-CLI-ALTERED",
+                    eligible_items=[{"name": "Product A", "value": 8999}, {"name": "Product B", "value": 3499}],
+                    excluded_items=[{"name": "Excluded C", "value": 5999, "reason": "Excluded"}],
+                    displayed_max_redeemable_points=2500,
+                    checkout_evidence_reference="Offline receipt screenshot",
+                    checkout_evidence_sha256=wrong_sha,
+                    checkout_evidence_file=receipt_file,
+                    as_of_date=date(2027, 8, 7),
+                    apply=True,
+                )
+            self.assertEqual(state_path.read_text(encoding="utf-8"), raw_before)
+            self.assertEqual(list(root.glob("*.pre-redemption.*.bak")), [])
 
             with self.assertRaisesRegex(ValueError, "exceeds Xiaomi checkout's displayed_max_redeemable_points"):
                 record_redemption_in_state_file(
@@ -2445,18 +2616,23 @@ class MiPointsLedgerTests(unittest.TestCase):
                     balance_after=2500,
                     source="Over limit CLI check",
                     order_reference="XMIN-CLI-OVER",
-                    eligible_items=[{"name": "Speaker", "value": 2499}],
+                    eligible_items=[{"name": "Product A", "value": 8999}, {"name": "Product B", "value": 3499}],
                     excluded_items=[],
                     displayed_max_redeemable_points=2000,
+                    checkout_evidence_reference="Offline receipt over-limit",
+                    checkout_evidence_file=receipt_file,
                     as_of_date=date(2027, 8, 7),
                     apply=True,
                 )
             self.assertEqual(state_path.read_text(encoding="utf-8"), raw_before)
             self.assertEqual(list(root.glob("*.pre-redemption.*.bak")), [])
 
-            # CLI argv fails cleanly if neither --excluded-items-json nor --no-excluded-items is given.
+            # CLI argv fails cleanly if neither --checkout-evidence-file nor --checkout-evidence-sha256 is given.
             eligible_path = root / "eligible.json"
-            eligible_path.write_text(json.dumps([{"name": "Speaker", "value": 2499}]), encoding="utf-8")
+            eligible_path.write_text(
+                json.dumps([{"name": "Product A", "value": 8999}, {"name": "Product B", "value": 3499}]),
+                encoding="utf-8",
+            )
             with self.assertRaises(SystemExit) as sys_err:
                 record_redemption_cli_main([
                     "--state-file", str(state_path),
@@ -2465,10 +2641,12 @@ class MiPointsLedgerTests(unittest.TestCase):
                     "--redeemed-points", "2500",
                     "--balance-before", "5000",
                     "--balance-after", "2500",
-                    "--order-reference", "XMIN-CLI-NOEXCL",
+                    "--order-reference", "XMIN-CLI-NOSHA",
                     "--eligible-items-json", str(eligible_path),
+                    "--no-excluded-items",
                     "--displayed-max-redeemable-points", "2500",
-                    "--source", "Missing excluded flag",
+                    "--checkout-evidence-reference", "Offline receipt missing sha",
+                    "--source", "Missing evidence sha256",
                 ])
             self.assertNotEqual(sys_err.exception.code, 0)
             self.assertEqual(state_path.read_text(encoding="utf-8"), raw_before)
