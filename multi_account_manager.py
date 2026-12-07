@@ -28,6 +28,8 @@ import adaptive_streak_planner as adaptive_planner
 
 import mi_points_ledger
 
+import practical_reasoning
+
 import streak_memory
 
 ROOT = Path(__file__).resolve().parent
@@ -634,6 +636,16 @@ def ensure_account_adaptive_plan(
         and planning_start <= existing_deadline
     )
     if plan_valid:
+        if "pacing_comparison" not in existing or "best_achievable_alternative" not in existing:
+            pacing_comparison = adaptive_planner.compare_weekly_pacing_alternatives(
+                start_date=planning_start,
+                preferred_deadline=max(planning_start, preferred_deadline),
+                window_end=max(planning_start, window_end),
+                balance=balance,
+                target=target_points,
+            )
+            existing["pacing_comparison"] = pacing_comparison
+            existing["best_achievable_alternative"] = pacing_comparison["best_achievable_alternative"]
         return existing
 
     aim_calendar = adaptive_planner.build_weekly_calendar(
@@ -664,6 +676,13 @@ def ensure_account_adaptive_plan(
         balance=balance,
         target=target_points,
     )
+    pacing_comparison = adaptive_planner.compare_weekly_pacing_alternatives(
+        start_date=planning_start,
+        preferred_deadline=max(planning_start, preferred_deadline),
+        window_end=max(planning_start, window_end),
+        balance=balance,
+        target=target_points,
+    )
     adaptive = {
         "planner_version": adaptive_planner.PLANNER_VERSION,
         "slot_assigned": slot_assigned,
@@ -678,6 +697,8 @@ def ensure_account_adaptive_plan(
         "window_feasible": bool(hard_calendar.get("feasible")),
         "window_shortfall_points": int(hard_calendar.get("shortfall_points", 0)),
         "calendar": selected_calendar,
+        "pacing_comparison": pacing_comparison,
+        "best_achievable_alternative": pacing_comparison["best_achievable_alternative"],
         "forced_seventh_day_overrides": int(existing.get("forced_seventh_day_overrides", 0)),
         "last_replanned_on": today.isoformat(),
     }
@@ -3027,6 +3048,7 @@ def update_dynamic_monthly_calendar(
     first_slot_blockers: dict[str, int] = {}
     second_slot_blockers: dict[str, int] = {}
 
+    month_specs: list[dict[str, Any]] = []
     for month_offset in range(12):
         month = add_months(first_slot_month, month_offset)
         month_key = month.strftime("%Y-%m")
@@ -3035,14 +3057,9 @@ def update_dynamic_monthly_calendar(
         steady_required_rate = minimum_weekly_rate_for_account_cycle(
             target_points, current_target_day, PRIMARY_ACCOUNT_COUNT
         )
-
-        certified_candidates: list[tuple[int, date, int, int, dict[str, Any]]] = []
-        month_blocker_counts: dict[str, int] = {}
-        theoretical_candidates: list[tuple[date, int, dict[str, Any]]] = []
-
+        assessments_for_month: dict[int, dict[str, Any]] = {}
+        eligible_candidates: dict[int, dict[str, Any]] = {}
         for account_id in ROTATION_ACCOUNT_IDS:
-            if account_id in used_account_ids:
-                continue
             assessment = assess_account_readiness(
                 account_id,
                 state,
@@ -3051,16 +3068,41 @@ def update_dynamic_monthly_calendar(
                 target_month=month,
                 ideal_points_per_week=fallback_points_per_week,
             )
+            assessments_for_month[account_id] = assessment
             if assessment["eligible_for_monthly_slot"] and assessment["certified_ready_date"]:
-                ready_dt = date.fromisoformat(assessment["certified_ready_date"])
-                certified_candidates.append((
-                    0 if assessment["has_verified_target_balance"] else 1,
-                    ready_dt,
-                    -(int(assessment["projected_valid_balance"] or 0)),
-                    account_id,
-                    assessment,
-                ))
-            else:
+                eligible_candidates[account_id] = assessment
+        month_specs.append({
+            "month_offset": month_offset,
+            "month_date": month,
+            "month": month_key,
+            "target_points": target_points,
+            "window_end": window_end,
+            "target_day": current_target_day,
+            "steady_required_rate": steady_required_rate,
+            "assessments": assessments_for_month,
+            "candidates": eligible_candidates,
+        })
+
+    fleet_plan = practical_reasoning.choose_best_monthly_fleet_plan(month_specs)
+    chosen_assignments = fleet_plan.get("chosen_assignments", [])
+    slot_comparisons = fleet_plan.get("slot_comparisons", [])
+
+    for month_offset, spec in enumerate(month_specs):
+        month = spec["month_date"]
+        month_key = spec["month"]
+        window_end = spec["window_end"]
+        current_target_day = spec["target_day"]
+        steady_required_rate = spec["steady_required_rate"]
+        assessments_for_month = spec["assessments"]
+        eligible_candidates = spec["candidates"]
+
+        month_blocker_counts: dict[str, int] = {}
+        theoretical_candidates: list[tuple[date, int, dict[str, Any]]] = []
+        for account_id in ROTATION_ACCOUNT_IDS:
+            if account_id in used_account_ids:
+                continue
+            assessment = assessments_for_month[account_id]
+            if not (assessment["eligible_for_monthly_slot"] and assessment["certified_ready_date"]):
                 blocker_code = str(assessment.get("primary_blocker") or "NOT_CERTIFIABLE")
                 month_blocker_counts[blocker_code] = month_blocker_counts.get(blocker_code, 0) + 1
                 if assessment["operational_for_daily_claims"]:
@@ -3070,9 +3112,18 @@ def update_dynamic_monthly_calendar(
                     if ideal_dt <= window_end:
                         theoretical_candidates.append((ideal_dt, account_id, assessment))
 
-        if certified_candidates:
-            certified_candidates.sort(key=lambda item: (item[0], item[1], item[2], item[3]))
-            _, ready_dt, _, winner_id, winner = certified_candidates[0]
+        winner_id = (
+            chosen_assignments[month_offset]
+            if month_offset < len(chosen_assignments)
+            else None
+        )
+        slot_comp = (
+            slot_comparisons[month_offset]
+            if month_offset < len(slot_comparisons)
+            else {}
+        )
+        if winner_id is not None and winner_id in eligible_candidates:
+            winner = eligible_candidates[winner_id]
             used_account_ids.add(winner_id)
             schedule[str(winner_id)] = {
                 "target_ready_month": month_key,
@@ -3126,6 +3177,7 @@ def update_dynamic_monthly_calendar(
                 "successful_claim_days": probation["successful_days"],
                 "probation_complete": probation["complete"],
                 "probation_required_for_activation": CLAIM_PROBATION_REQUIRED_FOR_ACTIVATION,
+                "alternative_comparison": slot_comp,
             }
             annual_calendar.append(entry)
             if month_offset == 0:
@@ -3181,6 +3233,7 @@ def update_dynamic_monthly_calendar(
                 "successful_claim_days": 0,
                 "probation_complete": False,
                 "probation_required_for_activation": CLAIM_PROBATION_REQUIRED_FOR_ACTIVATION,
+                "alternative_comparison": slot_comp,
             }
             annual_calendar.append(entry)
             if month_offset == 0:
@@ -3317,10 +3370,21 @@ def update_dynamic_monthly_calendar(
         "annual_ledger_approved_accounts": ledger_approved_count,
         "required_accounts": len(ROTATION_ACCOUNT_IDS),
         "configuration_status": configuration_status,
+        "fleet_plan_rationale": fleet_plan.get("fleet_plan_rationale"),
+        "filled_certified_slots": fleet_plan.get("filled_slots"),
+        "greedy_baseline_filled_slots": fleet_plan.get("greedy_baseline_filled_slots"),
+        "slot_comparisons": slot_comparisons[:3],
     }
     state["calendar_version"] = 6
     state["annual_calendar"] = annual_calendar
     state["next_month_candidate"] = next_plan
+    state["fleet_plan_comparison"] = {
+        "rationale": fleet_plan.get("fleet_plan_rationale"),
+        "filled_slots": fleet_plan.get("filled_slots"),
+        "greedy_baseline_filled_slots": fleet_plan.get("greedy_baseline_filled_slots"),
+        "cumulative_expiry_loss_points": fleet_plan.get("cumulative_expiry_loss_points"),
+        "slot_comparisons": slot_comparisons,
+    }
     state["calendar_last_recalculated_on"] = today.isoformat()
     return next_plan
 
@@ -4018,6 +4082,12 @@ def format_manager_telegram_summary(
         lines.append(
             f"⚠️ Fleet-level policy or calendar warnings: {len(fleet_issues)} — details sent separately"
         )
+    reasoning_cycle = state.get("latest_reasoning_cycle") if isinstance(state, dict) else None
+    if isinstance(reasoning_cycle, dict):
+        highlights = practical_reasoning.format_concise_reasoning_highlights(reasoning_cycle)
+        if highlights:
+            lines.extend(["", "🧠 PLAN & ALTERNATIVES"])
+            lines.extend(f"• {item}" for item in highlights)
     return "\n".join(lines)
 
 def automation_runtime_authorized() -> bool:
@@ -4129,10 +4199,15 @@ def main() -> int:
         for item in state.get("annual_calendar", [])[:3]
     ]
     print(f"Dynamic event-driven slots (next 3 windows): {' | '.join(slot_summary_parts) or 'none'}")
+    fleet_comparison = state.get("fleet_plan_comparison") or {}
+    if fleet_comparison.get("rationale"):
+        print(f"Fleet alternative comparison rationale: {fleet_comparison['rationale']}")
     print(
         "Adaptive pacing uses only 10/20/30/40/50/60/170 points per seven-day segment. "
         "Every segment schedules at least one check-in; 170 means seven consecutive claims."
     )
+    account_reasoning_map: dict[int, dict[str, Any]] = {}
+    impossible_deadlines: list[dict[str, Any]] = []
     for account_id in ACCOUNT_IDS:
         account_plan = adaptive_plans[account_id]
         account_state = state.get("accounts", {}).get(str(account_id), {})
@@ -4140,6 +4215,70 @@ def main() -> int:
         calendar = account_plan.get("calendar", {})
         segment = adaptive_planner.weekly_segment_for_date(calendar, today)
         segment_tier = segment.get("tier") if segment else None
+        storage_cfg, enabled_cfg = account_configuration(account_id)
+        session_verified, _ = account_session_verification_status(account_id, state)
+        readiness = assess_account_readiness(
+            account_id,
+            state,
+            today,
+            target_points=target_points,
+            ideal_points_per_week=fallback_points_per_week,
+        )
+        req_credit = required_credit_points_for_daily_decision(
+            account_state, today, reason, tier
+        )
+        ann_budget = account_annual_credit_budget(
+            account_state, today, required_credit_points=req_credit
+        )
+        situation = practical_reasoning.assess_account_situation(
+            account_id=account_id,
+            label=account_display_name(account_id),
+            account_state=account_state,
+            today=today,
+            configured=bool(storage_cfg),
+            enabled=enabled_cfg,
+            needs_reauth=account_requires_manual_reauth(state, account_id),
+            session_degraded=account_state.get("session_health") == "degraded",
+            session_verified=session_verified,
+            probation_complete=claim_probation_gate_satisfied(state, account_id, today),
+            expected_previous_balance=parse_points(account_state.get("last_known_points")),
+            observed_balance=parse_points(account_state.get("last_known_points")),
+            balance_observed_on=points_balance_observed_on(account_state),
+            redemption_summary=mi_points_ledger.latest_redemption_summary(account_state, today=today),
+            annual_budget=ann_budget,
+            readiness=readiness,
+        )
+        calculation = practical_reasoning.calculate_account_outlook(
+            today=today,
+            target_points=target_points,
+            account_state=account_state,
+            adaptive_plan=account_plan,
+            readiness=readiness,
+            weekly_tier=tier,
+            scheduled_claim=decision,
+            decision_reason=reason,
+            required_credit_points=req_credit,
+        )
+        account_reasoning_map[account_id] = {
+            "account_id": account_id,
+            "label": account_display_name(account_id),
+            "situation": situation,
+            "calculation": calculation,
+            "pre_action_safety": {},
+            "post_action_verification": {},
+        }
+        if calculation.get("deadline_impossible") and bool(storage_cfg):
+            best_alt = calculation.get("best_achievable_alternative") or {}
+            impossible_deadlines.append({
+                "account_id": account_id,
+                "label": account_display_name(account_id),
+                "shortfall_points": calculation.get("window_shortfall_points", 0),
+                "best_achievable_alternative": best_alt,
+            })
+            print(
+                f"  [{account_display_name(account_id)}] Impossible deadline noticed honestly: "
+                f"{best_alt.get('honest_reason', 'window unachievable')}"
+            )
         print(
             f"  {account_display_name(account_id)} adaptive pace={segment_tier} "
             f"today={'CLAIM' if decision else 'MONITOR/WAIT'} ({reason}); "
@@ -4239,6 +4378,40 @@ def main() -> int:
             )
         else:
             account_mode = "claim"
+
+        acct_entry = account_reasoning_map.get(account_id, {})
+        acct_sit = acct_entry.get("situation", {})
+        safety_checklist = practical_reasoning.evaluate_pre_action_safety(
+            manager_mode=mode,
+            release_gate_open=release_gate_open,
+            configured=bool(storage),
+            enabled=enabled,
+            needs_reauth=needs_reauth,
+            session_degraded=is_degraded,
+            session_verified=account_session_verification_status(account_id, state)[0],
+            probation_complete=probation_complete,
+            scheduled_claim=scheduled_claim,
+            decision_reason=decision_reason,
+            weekly_tier=selected_tier,
+            streak_days=acct_sit.get("xiaomi_streak_days"),
+            has_signed_today=acct_sit.get("xiaomi_has_signed_today"),
+            live_status_required=(selected_tier is None or selected_tier < adaptive_planner.MAX_WEEKLY_POINTS),
+            annual_budget_allowed=annual_budget_allowed,
+            balance_fresh=bool(acct_sit.get("balance_fresh")),
+            expected_baseline_balance=acct_sit.get("observed_balance"),
+            unreconciled_drop=mi_points_ledger.has_unattributed_decrease_without_redemption(
+                account_state, today=today
+            ),
+            wallet_delta_status=acct_sit.get("wallet_delta_assessment") or {},
+        )
+        if account_mode == "claim" and not safety_checklist["all_passed"]:
+            account_mode = "diagnostic"
+            print(
+                f"[{account_display_name(account_id)}] Safety checklist held claim "
+                f"before dispatch: {safety_checklist['blocking_gates']}."
+            )
+        if account_id in account_reasoning_map:
+            account_reasoning_map[account_id]["pre_action_safety"] = safety_checklist
 
         diagnostic_preflight_eligible = (
             mode == "claim"
@@ -4362,6 +4535,24 @@ def main() -> int:
                     "after a fresh next-day diagnostic."
                 )
 
+        if account_id in account_reasoning_map:
+            replan_scheduled = bool(
+                account_state.get("adaptive_replan_after")
+            )
+            account_reasoning_map[account_id]["post_action_verification"] = (
+                practical_reasoning.verify_post_action_outcome(
+                    account_id=account_id,
+                    label=account_display_name(account_id),
+                    planned_action=(
+                        "CLAIM" if scheduled_claim else "MONITOR/WAIT"
+                    ),
+                    decision_reason=decision_reason,
+                    record=result,
+                    safety_checklist=safety_checklist,
+                    replan_scheduled=replan_scheduled,
+                )
+            )
+
         results.append(result)
 
         launched = bool(result.get("browser_launched"))
@@ -4403,6 +4594,30 @@ def main() -> int:
         state, schedule, today, target_points, fallback_points_per_week
     )
     adaptive_plans = prepare_all_adaptive_plans(state, today, target_points)
+
+    fleet_comp_after = state.get("fleet_plan_comparison") or {}
+    reasoning_cycle = {
+        "date": today.isoformat(),
+        "mode": mode,
+        "release_gate_open": release_gate_open,
+        "pipeline_stages": list(practical_reasoning.PIPELINE_STAGES),
+        "fleet_plan_rationale": fleet_comp_after.get("rationale"),
+        "slot_comparisons": (fleet_comp_after.get("slot_comparisons") or [])[:4],
+        "impossible_deadlines": impossible_deadlines,
+        "accounts": [account_reasoning_map[aid] for aid in ACCOUNT_IDS if aid in account_reasoning_map],
+    }
+    state["latest_reasoning_cycle"] = reasoning_cycle
+    try:
+        (MANAGER_ARTIFACTS_DIR / "reasoning_audit.json").write_text(
+            json.dumps(reasoning_cycle, indent=2, default=str),
+            encoding="utf-8",
+        )
+        (MANAGER_ARTIFACTS_DIR / "reasoning_report.md").write_text(
+            practical_reasoning.format_reasoning_report(reasoning_cycle),
+            encoding="utf-8",
+        )
+    except OSError:
+        pass
 
     reminder = monthly_setup_reminder(state, today)
     summary_message = format_manager_telegram_summary(

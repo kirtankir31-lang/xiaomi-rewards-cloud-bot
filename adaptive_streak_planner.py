@@ -528,3 +528,206 @@ def steady_state_rotation_allocation(
         "feasible": calendar["feasible"],
         "shortfall_points": calendar["shortfall_points"],
     }
+
+
+def _first_window_month_for_ready_date(ready_date: date, window_days: int = 14) -> date:
+    """Return the first monthly 1st..window_days cycle that contains ready_date."""
+    month_start = date(ready_date.year, ready_date.month, 1)
+    if ready_date.day <= window_days:
+        return month_start
+    if month_start.month == 12:
+        return date(month_start.year + 1, 1, 1)
+    return date(month_start.year, month_start.month + 1, 1)
+
+
+def _calendar_option_metrics(label: str, calendar: dict[str, object]) -> dict[str, object]:
+    """Summarize one concrete DP calendar for side-by-side practical comparison."""
+    segments = calendar.get("segments", [])
+    tiers = [int(seg["tier"]) for seg in segments if isinstance(seg, dict)]
+    planned_points = int(calendar.get("planned_points", 0))
+    required_points = int(calendar.get("required_points", 0))
+    claim_dates = calendar.get("claim_dates", [])
+    return {
+        "option": label,
+        "deadline": str(calendar.get("deadline", "")),
+        "feasible": bool(calendar.get("feasible")),
+        "required_points": required_points,
+        "planned_points": planned_points,
+        "shortfall_points": int(calendar.get("shortfall_points", 0)),
+        "overshoot_points": max(0, planned_points - required_points) if calendar.get("feasible") else 0,
+        "weekly_tiers": tiers,
+        "full_streak_170_weeks": sum(1 for tier in tiers if tier == MAX_WEEKLY_POINTS),
+        "claim_days_count": len(claim_dates) if isinstance(claim_dates, list) else 0,
+    }
+
+
+def calculate_best_achievable_alternative(
+    *,
+    start_date: date,
+    window_end: date,
+    balance: int,
+    target: int,
+    max_horizon_days: int = 400,
+    window_days: int = 14,
+) -> dict[str, object]:
+    """Compute the honest maximum outcome and earliest feasible target date."""
+    safe_balance = max(0, int(balance))
+    safe_target = max(0, int(target))
+    effective_window_end = max(start_date, window_end)
+    window_calendar = build_weekly_calendar(
+        start_date=start_date,
+        deadline=effective_window_end,
+        balance=safe_balance,
+        target=safe_target,
+    )
+    max_earnable = int(window_calendar.get("planned_points", 0))
+    shortfall = int(window_calendar.get("shortfall_points", 0))
+    projected_by_window = safe_balance + max_earnable
+    if window_calendar.get("feasible"):
+        return {
+            "window_achievable": True,
+            "window_end": effective_window_end.isoformat(),
+            "required_points": max(0, safe_target - safe_balance),
+            "max_earnable_points_by_window": max_earnable,
+            "projected_points_at_window_end": projected_by_window,
+            "shortfall_points": 0,
+            "earliest_achievable_date": effective_window_end.isoformat(),
+            "earliest_viable_window_month": _first_window_month_for_ready_date(
+                effective_window_end, window_days=window_days
+            ).strftime("%Y-%m"),
+            "honest_reason": "Target is mathematically achievable inside the current monthly window.",
+        }
+
+    # Find the earliest post-window calendar date where discrete DP closes the gap.
+    low = max(1, (effective_window_end - start_date).days + 1)
+    high = max(low, int(max_horizon_days))
+    max_cal = build_weekly_calendar(
+        start_date=start_date,
+        deadline=start_date + timedelta(days=high),
+        balance=safe_balance,
+        target=safe_target,
+    )
+    if not max_cal.get("feasible"):
+        return {
+            "window_achievable": False,
+            "window_end": effective_window_end.isoformat(),
+            "required_points": max(0, safe_target - safe_balance),
+            "max_earnable_points_by_window": max_earnable,
+            "projected_points_at_window_end": projected_by_window,
+            "shortfall_points": shortfall,
+            "earliest_achievable_date": None,
+            "earliest_viable_window_month": None,
+            "honest_reason": (
+                f"Target cannot be met by {effective_window_end.isoformat()} "
+                f"(shortfall {shortfall} pts; max projected {projected_by_window:,}/{safe_target:,}) "
+                f"or within the {high}-day horizon."
+            ),
+        }
+
+    best_offset = high
+    lo, hi = low, high
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        probe = build_weekly_calendar(
+            start_date=start_date,
+            deadline=start_date + timedelta(days=mid),
+            balance=safe_balance,
+            target=safe_target,
+        )
+        if probe.get("feasible"):
+            best_offset = mid
+            hi = mid - 1
+        else:
+            lo = mid + 1
+
+    earliest_date = start_date + timedelta(days=best_offset)
+    viable_month = _first_window_month_for_ready_date(earliest_date, window_days=window_days)
+    return {
+        "window_achievable": False,
+        "window_end": effective_window_end.isoformat(),
+        "required_points": max(0, safe_target - safe_balance),
+        "max_earnable_points_by_window": max_earnable,
+        "projected_points_at_window_end": projected_by_window,
+        "shortfall_points": shortfall,
+        "earliest_achievable_date": earliest_date.isoformat(),
+        "earliest_viable_window_month": viable_month.strftime("%Y-%m"),
+        "honest_reason": (
+            f"Current window ending {effective_window_end.isoformat()} is unachievable even at max discrete pace "
+            f"(shortfall {shortfall} pts; max projected {projected_by_window:,}/{safe_target:,}). "
+            f"Best achievable target date is {earliest_date.isoformat()} "
+            f"(first viable monthly window {viable_month.strftime('%Y-%m')})."
+        ),
+    }
+
+
+def compare_weekly_pacing_alternatives(
+    *,
+    start_date: date,
+    preferred_deadline: date,
+    window_end: date,
+    balance: int,
+    target: int,
+) -> dict[str, object]:
+    """Compare practical discrete-tier schedules and explain why one wins."""
+    safe_pref = max(start_date, preferred_deadline)
+    safe_window = max(start_date, window_end)
+    aim_cal = build_weekly_calendar(
+        start_date=start_date,
+        deadline=safe_pref,
+        balance=balance,
+        target=target,
+    )
+    options: list[dict[str, object]] = [_calendar_option_metrics("preferred_aim_day", aim_cal)]
+    chosen_option = "preferred_aim_day"
+
+    recovery_cal: dict[str, object] | None = None
+    if safe_window > safe_pref:
+        recovery_cal = build_weekly_calendar(
+            start_date=start_date,
+            deadline=safe_window,
+            balance=balance,
+            target=target,
+        )
+        options.append(_calendar_option_metrics("full_window_recovery", recovery_cal))
+        if not aim_cal.get("feasible") and recovery_cal.get("feasible"):
+            chosen_option = "full_window_recovery"
+
+    best_alternative = calculate_best_achievable_alternative(
+        start_date=start_date,
+        window_end=safe_window,
+        balance=balance,
+        target=target,
+    )
+    if chosen_option == "preferred_aim_day" and aim_cal.get("feasible"):
+        aim_summary = options[0]
+        if recovery_cal is not None:
+            rec_summary = options[1]
+            rationale = (
+                f"Selected preferred aim-day schedule ({safe_pref.isoformat()}) over extending to window end "
+                f"({safe_window.isoformat()}) because aim-day already closes the {aim_summary['required_points']}-pt gap "
+                f"with {aim_summary['full_streak_170_weeks']} 170-pt weeks and {aim_summary['overshoot_points']} overshoot pts "
+                f"(vs window-end {rec_summary['full_streak_170_weeks']} 170-pt weeks)."
+            )
+        else:
+            rationale = (
+                f"Selected aim-day schedule ({safe_pref.isoformat()}) closing {aim_summary['required_points']} pts "
+                f"with discrete tiers {aim_summary['weekly_tiers']}."
+            )
+    elif chosen_option == "full_window_recovery" and recovery_cal is not None:
+        aim_summary = options[0]
+        rec_summary = options[1]
+        rationale = (
+            f"Preferred aim-day ({safe_pref.isoformat()}) falls short by {aim_summary['shortfall_points']} pts; "
+            f"selected full-window recovery ({safe_window.isoformat()}) because it reaches target safely with "
+            f"{rec_summary['full_streak_170_weeks']} 170-pt weeks and {rec_summary['overshoot_points']} overshoot pts."
+        )
+    else:
+        chosen_option = "best_achievable_alternative"
+        rationale = str(best_alternative["honest_reason"])
+
+    return {
+        "chosen_option": chosen_option,
+        "options_evaluated": options,
+        "best_achievable_alternative": best_alternative,
+        "rationale": rationale,
+    }
