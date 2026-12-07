@@ -96,6 +96,15 @@ class PacedClaimSafetyTests(unittest.TestCase):
             adaptive_account_claim_gate(
                 controller_enabled=True,
                 global_release=True,
+                annual_budget_allowed=False,
+                observed_balance=None,
+            ),
+            "CLAIM_ACTION_ALLOWED",
+        )
+        self.assertEqual(
+            adaptive_account_claim_gate(
+                controller_enabled=True,
+                global_release=True,
                 annual_budget_allowed=True,
                 observed_balance=100,
             ),
@@ -143,7 +152,7 @@ class PacedClaimSafetyTests(unittest.TestCase):
                 wallet_reserve_points="110",
                 expected_credit_points=10,
             ),
-            "WALLET_CAPACITY_UNAVAILABLE_HOLD",
+            "WALLET_CAPACITY_UNKNOWN_CHECK_LIVE_BUTTON",
         )
 
 
@@ -272,10 +281,10 @@ class PacedClaimSafetyTests(unittest.TestCase):
             "ALLOW_UNKNOWN_STREAK_FOR_MAXIMUM_PLAN",
         )
 
-    def test_day_six_budget_hold_is_quiet_and_does_not_spam_telegram(self):
+    def test_legacy_day_six_budget_hold_is_quiet_and_does_not_spam_telegram(self):
         self.assertFalse(
             should_send_telegram_notification(
-                "STREAK_SAFE_FOR_SCHEDULED_CLAIM"
+                "SEVENTH_DAY_COMMITMENT_BUDGET_UNAVAILABLE_HOLD"
             )
         )
 
