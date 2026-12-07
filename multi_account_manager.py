@@ -487,52 +487,27 @@ def fresh_diagnostic_claim_decision(
     weekly_tier: int | None,
     target_points: int = 5000,
 ) -> str | None:
-    """Authorize a scheduled click from fresh read-only Xiaomi streak evidence.
+    """Authorize a same-run claim only when the diagnostic saw Xiaomi's live button.
 
-    A full wallet or a closed annual-credit budget does not cancel the daily
-    check-in action. It only means an expected reward may not be credited.
+    Calendar pacing, wallet balance, and point-ledger completeness do not suppress
+    an available Daily Claim control. The subsequent claim-mode run rechecks the
+    live control, signed-today state, visibility, enabled state, and selector.
     """
     if record.get("result") != "DIAGNOSTIC_ONLY":
         return None
-    balance_verified = False
-    for balance_key in ("before_points", "after_points"):
-        try:
-            observed_balance = int(record.get(balance_key))
-        except (TypeError, ValueError):
-            continue
-        if observed_balance < 0:
+    if record.get("daily_fire_state") != "AVAILABLE":
+        return None
+    if record.get("daily_fire_control_present") is not True:
+        return None
+    if record.get("xiaomi_streak_source") == "rewardcenter_api":
+        if type(record.get("xiaomi_has_signed_today")) is not bool:
             return None
-        balance_verified = True
-        break
-    if not balance_verified:
-        return None
-    if record.get("xiaomi_streak_source") != "rewardcenter_api":
-        return None
-    if _state_date(record.get("xiaomi_streak_observed_at")) != today:
-        return None
-    if type(record.get("xiaomi_has_signed_today")) is not bool:
-        return None
-    if type(record.get("xiaomi_streak_days")) is not int:
-        return None
-
-    if record["xiaomi_has_signed_today"]:
-        return None
-    streak = record["xiaomi_streak_days"]
-    if not 0 <= streak <= 7:
-        return None
-    if streak == 6:
-        return "PROTECT_SEVENTH_DAY_BONUS"
-    if not scheduled_claim:
-        return None
-    if weekly_tier not in adaptive_planner.WEEKLY_POINT_TIERS:
-        return None
-    if streak == 5 and weekly_tier < adaptive_planner.MAX_WEEKLY_POINTS:
-        return "BREAK_STREAK_BEFORE_UNPLANNED_SEVENTH_DAY_BONUS"
-    if streak == 5 and weekly_tier == adaptive_planner.MAX_WEEKLY_POINTS:
-        return "SIXTH_DAY_CLAIM_COMMIT_TO_SEVENTH_DAY"
-    if weekly_tier == adaptive_planner.MAX_WEEKLY_POINTS:
-        return "FOLLOW_WEEKLY_TIER_170_CALENDAR"
-    return f"FOLLOW_WEEKLY_TIER_{weekly_tier}_CALENDAR"
+        if record.get("xiaomi_has_signed_today") is True:
+            return None
+        streak = record.get("xiaomi_streak_days")
+        if type(streak) is not int or not 0 <= streak <= 7:
+            return None
+    return "DAILY_FIRE_BUTTON_DRIVEN_CLAIM"
 
 
 def account_adaptive_deadline(
@@ -2432,6 +2407,10 @@ def run_one_account(
         record["balance_snapshot_gate"] = diagnostic.get(
             "balance_snapshot_gate"
         )
+        record["daily_fire_state"] = diagnostic.get("daily_fire_state")
+        record["daily_fire_control_present"] = parse_diagnostic_bool(
+            diagnostic.get("daily_fire_control_present")
+        )
         record["expected_daily_fire_credit_points"] = parse_diagnostic_int(
             diagnostic.get("expected_daily_fire_credit_points")
         )
@@ -3580,16 +3559,22 @@ def collect_manager_issues(
                 "Xiaomi streak reading. Check the Actions retry runs; do not change "
                 "the session unless the diagnostic also reports a login problem."
             )
-        elif result_name in {
-            "BALANCE_SNAPSHOT_MISMATCH_REQUIRES_RECONCILIATION",
-            "BALANCE_EXPECTATION_UNAVAILABLE_HOLD",
-            "BALANCE_SNAPSHOT_CHANGED_BEFORE_CLICK_HOLD",
-        }:
-            title = "Live wallet differs from the reconciled balance snapshot"
+        elif (
+            str(record.get("balance_snapshot_gate") or "") in {
+                "BALANCE_SNAPSHOT_MISMATCH_OBSERVED",
+                "BALANCE_EXPECTATION_UNAVAILABLE_OBSERVED",
+            }
+            or result_name in {
+                "BALANCE_SNAPSHOT_MISMATCH_REQUIRES_RECONCILIATION",
+                "BALANCE_EXPECTATION_UNAVAILABLE_HOLD",
+                "BALANCE_SNAPSHOT_CHANGED_BEFORE_CLICK_HOLD",
+            }
+        ):
+            title = "Wallet balance needs ledger reconciliation"
             action = (
-                "No claim click was sent. The manager has recorded the latest visible "
-                "wallet balance, but the point-lot/annual ledger is held until you "
-                "reconcile Xiaomi's actual credit, redemption and expiry history."
+                "A balance change does not block an available Daily Claim button. "
+                "Reconcile Xiaomi's actual credit, redemption and expiry records "
+                "before certifying this points ledger."
             )
         elif is_failure_record(record):
             title = "Claim or session check failed"
@@ -3675,15 +3660,22 @@ def collect_manager_issues(
         month = str(candidate.get("current_slot_month") or candidate.get("month") or "current")
         reason = str(candidate.get("slot_replacement_reason") or "No account passed the monthly readiness checks.")
         blocker = str(candidate.get("current_slot_blocker_status") or "UNCLASSIFIED_READINESS_BLOCK")
+        if blocker == "POINT_LOTS_UNRECONCILED":
+            action = (
+                f"Monthly slot {month} is not certified because point-lot history "
+                "is still unreconciled across the primary accounts. This is an "
+                "accounting-readiness warning, not a login/session failure."
+            )
+        else:
+            action = (
+                f"Monthly slot {month} is not certified. Main blocker: {blocker}. "
+                "Review the affected account's readiness details before certification."
+            )
         issues.append({
             "account_id": 0,
             "label": "FLEET",
             "title": "Monthly slot is not currently certifiable",
-            "action": (
-                f"Monthly slot {month} is not certified. Primary blocker: {blocker}. "
-                f"{reason} Review the specific point-lot, expiry, annual-credit, balance, "
-                "pace, or session blocker before marking the slot ready."
-            ),
+            "action": action,
             "fingerprint": f"MONTHLY_SLOT_NOT_CERTIFIABLE|{month}|{blocker}|{reason}",
         })
 
@@ -3720,17 +3712,37 @@ def collect_manager_issues(
 
 
 def format_manager_issue_alert(issues: list[dict[str, Any]]) -> str:
-    """Format one compact alert containing only new actionable account issues."""
-    count = len(issues)
+    """Format account issues and fleet warnings without counting the fleet as an account."""
+    account_issues = [
+        issue for issue in issues
+        if int(issue.get("account_id", 0)) in ROTATION_ACCOUNT_IDS
+    ]
+    fleet_issues = [
+        issue for issue in issues
+        if int(issue.get("account_id", 0)) not in ROTATION_ACCOUNT_IDS
+    ]
+    summary_parts = []
+    if account_issues:
+        count = len(account_issues)
+        summary_parts.append(f"{count} account issue{'s' if count != 1 else ''}")
+    if fleet_issues:
+        count = len(fleet_issues)
+        summary_parts.append(f"{count} fleet warning{'s' if count != 1 else ''}")
+    summary = " + ".join(summary_parts) if summary_parts else "No active issues"
+
     lines = [
-        "⚠️ XIAOMI ACCOUNT ALERT",
-        f"{count} account{'s' if count != 1 else ''} need{'s' if count == 1 else ''} attention",
+        "⚠️ XIAOMI OPERATIONS ALERT",
+        f"{len(issues)} issue{'s' if len(issues) != 1 else ''}: {summary}",
         "",
     ]
     for issue in issues:
-        lines.append(
-            f"{issue['label']} (A{issue['account_id']}) — {issue['title']}"
-        )
+        account_id = int(issue.get("account_id", 0))
+        if account_id in ROTATION_ACCOUNT_IDS:
+            lines.append(
+                f"ACCOUNT — {issue['label']} (A{account_id}) — {issue['title']}"
+            )
+        else:
+            lines.append(f"FLEET — {issue['title']}")
         lines.append(issue["action"])
         lines.append("")
     run_url = manager_run_url()
@@ -4141,8 +4153,9 @@ def main() -> int:
         segment = adaptive_planner.weekly_segment_for_date(calendar, today)
         segment_tier = segment.get("tier") if segment else None
         print(
-            f"  {account_display_name(account_id)} adaptive pace={segment_tier} "
-            f"today={'CLAIM' if decision else 'MONITOR/WAIT'} ({reason}); "
+            f"  {account_display_name(account_id)} adaptive forecast tier={segment_tier} "
+            f"planner_target={'TODAY' if decision else 'LATER'} ({reason}); "
+            "execution=CHECK_LIVE_DAILY_CLAIM_BUTTON; "
             f"day-14-feasible={account_plan.get('window_feasible')} "
             f"shortfall={account_plan.get('window_shortfall_points', 0)}"
         )
@@ -4231,11 +4244,13 @@ def main() -> int:
                 "whether a reward claim is due."
             )
         elif waiting_for_pacing:
-            account_mode = "diagnostic"
-            pacing_wait_count += 1
+            # The adaptive calendar is a forecast, not a claim veto. Open Xiaomi
+            # and let its live Daily Claim button decide whether today's action
+            # is available; do not skip an available button because of pacing.
+            account_mode = "claim"
             print(
-                f"[{account_display_name(account_id)}] Adaptive pacing wait: no claim click; "
-                f"read-only check. Today decision={decision_reason}; planned tier={selected_tier}."
+                f"[{account_display_name(account_id)}] Planner target is later "
+                f"(tier={selected_tier}, {decision_reason}); checking the live Daily Claim button."
             )
         else:
             account_mode = "claim"
