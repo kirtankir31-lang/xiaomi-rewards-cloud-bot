@@ -2,8 +2,10 @@
 """Owner-operated redemption recording utility for one Xiaomi account.
 
 Records an actual owner-verified partial or full Mi Points redemption in
-``data/multi_account_state.json`` without inventing transactions or restoring
-calendar-year earning headroom.
+``data/multi_account_state.json`` without inventing transactions or fabricating
+earned credits. A verified redemption reopens same-calendar-year earning
+capacity up to the remaining space below the 5,000-point wallet ceiling while
+preserving immutable cumulative calendar-year gross credit history.
 
 Safety guarantees:
 - Dry-run by default; requires explicit ``--apply`` to modify disk.

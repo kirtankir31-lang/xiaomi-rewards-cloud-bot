@@ -1159,11 +1159,31 @@ class MiPointsLedgerTests(unittest.TestCase):
             source="Xiaomi voucher",
         )
         self.assertEqual(len(account["mi_points_ledger"]["redemptions"]), 1)
-        # Redemption never resets calendar-year annual credited allowance.
+        # Historical cumulative calendar-year gross baseline stays intact even after redemption.
         self.assertEqual(
             account["mi_points_ledger"]["calendar_years"]["2027"]["baseline_credited_points"],
             4000,
         )
+        # Reconciled partial redemption reopens capacity up to remaining wallet space.
+        ledger.reconcile_calendar_year(
+            account,
+            year=2027,
+            credited_points_before_tracking=4000,
+            reconciled_through="2027-08-07",
+            source="Owner verified post-redemption wallet lots",
+            current_balance_points=2500,
+            verified_point_lots=[{
+                "credited_on": "2026-08-01",
+                "remaining_points": 2500,
+                "expires_on": "2041-12-31",
+            }],
+        )
+        budget = ledger.annual_claim_budget(account, today="2027-08-07")
+        self.assertTrue(budget["allowed"])
+        self.assertEqual(budget["gross_calendar_year_credits"], 4000)
+        self.assertEqual(budget["verified_net_redeemed_points"], 2500)
+        self.assertEqual(budget["remaining_wallet_capacity"], 2500)
+        self.assertEqual(budget["remaining_annual_headroom"], 2500)
         # Conflicting balance_after raises.
         with self.assertRaisesRegex(ValueError, "balance_after must equal balance_before - redeemed_points"):
             ledger.record_redemption_transaction(
@@ -1818,6 +1838,303 @@ class MiPointsLedgerTests(unittest.TestCase):
             self.assertEqual(state_path.read_text(encoding="utf-8"), concurrent_payload)
             self.assertEqual(list(root.glob("*.pre-redemption.*.bak")), [])
             self.assertEqual(list(root.glob("*.tmp")), [])
+
+    def test_full_redemption_reopens_full_same_year_earning_cycle_preserving_gross_audit(self):
+        account = {"last_known_points": 5000}
+        ledger.reconcile_calendar_year(
+            account,
+            year=2027,
+            credited_points_before_tracking=5000,
+            reconciled_through="2027-06-01",
+            source="Owner verified first 5,000 earned in 2027",
+            current_balance_points=5000,
+            verified_point_lots=[{
+                "credited_on": "2027-02-01",
+                "expires_on": "2041-12-31",
+                "remaining_points": 5000,
+            }],
+        )
+        before_redeem = ledger.annual_claim_budget(account, today="2027-06-01", required_credit_points=10)
+        self.assertFalse(before_redeem["allowed"])
+        self.assertEqual(before_redeem["remaining_annual_headroom"], 0)
+        self.assertEqual(before_redeem["remaining_wallet_capacity"], 0)
+
+        ledger.record_redemption_transaction(
+            account,
+            redeemed_on="2027-06-02",
+            redeemed_points=5000,
+            balance_before=5000,
+            balance_after=0,
+            transaction_id="rdm-full-2027-1",
+            source="Xiaomi voucher full redemption",
+            verified_post_redemption_lots=[],
+        )
+        reopened = ledger.annual_claim_budget(account, today="2027-06-02", required_credit_points=5000)
+        self.assertTrue(reopened["allowed"], repr(reopened))
+        self.assertEqual(reopened["status"], "CAP_HEADROOM_AVAILABLE")
+        self.assertEqual(reopened["gross_calendar_year_credits"], 5000)
+        self.assertEqual(reopened["total_accounted_for"], 5000)
+        self.assertEqual(reopened["verified_net_redeemed_points"], 5000)
+        self.assertEqual(reopened["remaining_wallet_capacity"], 5000)
+        self.assertEqual(reopened["remaining_annual_headroom"], 5000)
+        self.assertTrue(reopened["redemption_cycle_reopened"])
+
+    def test_partial_redemption_opens_only_remaining_wallet_space(self):
+        account = {"last_known_points": 5000}
+        ledger.reconcile_calendar_year(
+            account,
+            year=2027,
+            credited_points_before_tracking=5000,
+            reconciled_through="2027-06-01",
+            source="Owner verified first 5,000 earned in 2027",
+            current_balance_points=5000,
+            verified_point_lots=[{
+                "credited_on": "2027-02-01",
+                "expires_on": "2041-12-31",
+                "remaining_points": 5000,
+            }],
+        )
+        ledger.record_redemption_transaction(
+            account,
+            redeemed_on="2027-06-02",
+            redeemed_points=2500,
+            balance_before=5000,
+            balance_after=2500,
+            transaction_id="rdm-partial-2027-1",
+            source="Xiaomi voucher partial redemption",
+            verified_post_redemption_lots=[{
+                "credited_on": "2027-02-01",
+                "expires_on": "2041-12-31",
+                "remaining_points": 2500,
+            }],
+        )
+        ok_budget = ledger.annual_claim_budget(account, today="2027-06-03", required_credit_points=2500)
+        self.assertTrue(ok_budget["allowed"])
+        self.assertEqual(ok_budget["remaining_wallet_capacity"], 2500)
+        self.assertEqual(ok_budget["remaining_annual_headroom"], 2500)
+        self.assertEqual(ok_budget["gross_calendar_year_credits"], 5000)
+
+        over_budget = ledger.annual_claim_budget(account, today="2027-06-03", required_credit_points=2501)
+        self.assertFalse(over_budget["allowed"])
+        self.assertEqual(over_budget["status"], "ANNUAL_CAP_HEADROOM_INSUFFICIENT")
+
+    def test_multiple_redemption_and_refill_cycles_in_same_year_preserve_gross_audit(self):
+        account = {"last_known_points": 5000}
+        ledger.reconcile_calendar_year(
+            account,
+            year=2027,
+            credited_points_before_tracking=5000,
+            reconciled_through="2027-03-01",
+            source="Cycle 1 earned 5,000",
+            current_balance_points=5000,
+            verified_point_lots=[{
+                "credited_on": "2027-01-01",
+                "expires_on": "2041-12-31",
+                "remaining_points": 5000,
+            }],
+        )
+        # Check-in lapse while wallet full fabricates 0 credits.
+        lapsed = ledger.record_uncredited_daily_fire_observation(
+            account,
+            credited_on="2027-03-02",
+            before_points=5000,
+            after_points=5000,
+            expected_credit_points=10,
+        )
+        self.assertTrue(lapsed["recorded"])
+        self.assertEqual(len(account["mi_points_ledger"]["events"]), 0)
+
+        # Redemption 1: 5000 -> 0.
+        ledger.record_redemption_transaction(
+            account,
+            redeemed_on="2027-03-03",
+            redeemed_points=5000,
+            balance_before=5000,
+            balance_after=0,
+            transaction_id="rdm-cycle-1",
+            source="Cycle 1 full redemption",
+            verified_post_redemption_lots=[],
+        )
+        # Reconcile after Cycle 2 earns 5,000 again (gross cumulative = 10,000!).
+        account["last_known_points"] = 5000
+        ledger.reconcile_calendar_year(
+            account,
+            year=2027,
+            credited_points_before_tracking=10000,
+            reconciled_through="2027-09-01",
+            source="Cycle 2 cumulative gross verified 10,000",
+            current_balance_points=5000,
+            verified_point_lots=[{
+                "credited_on": "2027-04-01",
+                "expires_on": "2041-12-31",
+                "remaining_points": 5000,
+            }],
+        )
+        # Unbacked baseline above 5,000 + net_redeemed is still rejected.
+        with self.assertRaisesRegex(ValueError, "5,000 plus verified net redeemed"):
+            ledger.reconcile_calendar_year(
+                account,
+                year=2027,
+                credited_points_before_tracking=10001,
+                reconciled_through="2027-09-02",
+                source="Invalid inflated baseline",
+                current_balance_points=5000,
+                verified_point_lots=[{
+                    "credited_on": "2027-04-01",
+                    "expires_on": "2041-12-31",
+                    "remaining_points": 5000,
+                }],
+            )
+
+        # Redemption 2: 5000 -> 2500.
+        ledger.record_redemption_transaction(
+            account,
+            redeemed_on="2027-09-03",
+            redeemed_points=2500,
+            balance_before=5000,
+            balance_after=2500,
+            transaction_id="rdm-cycle-2",
+            source="Cycle 2 partial redemption",
+            verified_post_redemption_lots=[{
+                "credited_on": "2027-04-01",
+                "expires_on": "2041-12-31",
+                "remaining_points": 2500,
+            }],
+        )
+        # Post-redemption Daily Fire +10 in Cycle 3.
+        credit = ledger.record_verified_daily_fire_credit(
+            account,
+            credited_on="2027-09-05",
+            before_points=2500,
+            after_points=2510,
+            result_name="DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            expected_credit_points=10,
+        )
+        self.assertTrue(credit["recorded"])
+
+        budget = ledger.annual_claim_budget(account, today="2027-09-06", required_credit_points=2490)
+        self.assertTrue(budget["allowed"], repr(budget))
+        self.assertEqual(budget["gross_calendar_year_credits"], 10010)
+        self.assertEqual(budget["total_accounted_for"], 10010)
+        self.assertEqual(budget["verified_net_redeemed_points"], 7500)
+        self.assertEqual(budget["verified_credits_after_redemption"], 10)
+        self.assertEqual(budget["current_balance_points"], 2510)
+        self.assertEqual(budget["remaining_wallet_capacity"], 2490)
+        self.assertEqual(budget["remaining_annual_headroom"], 2490)
+
+    def test_expiry_and_cancellation_restoration_never_create_credits_or_headroom(self):
+        # 1. Expiry alone must never reopen same-year earning headroom.
+        expiry_account = {"last_known_points": 5000}
+        ledger.reconcile_calendar_year(
+            expiry_account,
+            year=2027,
+            credited_points_before_tracking=5000,
+            reconciled_through="2027-06-01",
+            source="Cycle 1 earned 5,000",
+            current_balance_points=5000,
+            verified_point_lots=[{
+                "credited_on": "2027-02-01",
+                "expires_on": "2041-12-31",
+                "remaining_points": 5000,
+            }],
+        )
+        ledger.record_point_expiry_event(
+            expiry_account,
+            expired_on="2027-06-15",
+            expired_points=500,
+            balance_before=5000,
+            balance_after=4500,
+            source="Monthly lot expiry notice",
+            verified_post_expiry_lots=[{
+                "credited_on": "2027-02-01",
+                "expires_on": "2041-12-31",
+                "remaining_points": 4500,
+            }],
+        )
+        after_expiry = ledger.annual_claim_budget(expiry_account, today="2027-06-16", required_credit_points=10)
+        self.assertFalse(after_expiry["allowed"])
+        self.assertEqual(after_expiry["gross_calendar_year_credits"], 5000)
+        self.assertEqual(after_expiry["verified_net_redeemed_points"], 0)
+        self.assertEqual(after_expiry["verified_expired_points"], 500)
+        self.assertEqual(after_expiry["remaining_wallet_capacity"], 500)
+        self.assertEqual(after_expiry["remaining_annual_headroom"], 0)
+        self.assertEqual(after_expiry["status"], "ANNUAL_CAP_HEADROOM_INSUFFICIENT")
+
+        # 2. Cancellation restoration must restore balance without adding earned credits,
+        #    and must shrink net redeemed headroom back down atomically.
+        cancel_account = copy.deepcopy(expiry_account)
+        # Use fresh 5,000 non-expired account for clean redemption + cancellation test.
+        cancel_account = {"last_known_points": 5000}
+        ledger.reconcile_calendar_year(
+            cancel_account,
+            year=2027,
+            credited_points_before_tracking=5000,
+            reconciled_through="2027-06-01",
+            source="Cycle 1 earned 5,000",
+            current_balance_points=5000,
+            verified_point_lots=[{
+                "credited_on": "2027-02-01",
+                "expires_on": "2041-12-31",
+                "remaining_points": 5000,
+            }],
+        )
+        ledger.record_redemption_transaction(
+            cancel_account,
+            redeemed_on="2027-06-02",
+            redeemed_points=2500,
+            balance_before=5000,
+            balance_after=2500,
+            transaction_id="rdm-to-cancel",
+            source="Xiaomi voucher order",
+            verified_post_redemption_lots=[{
+                "credited_on": "2027-02-01",
+                "expires_on": "2041-12-31",
+                "remaining_points": 2500,
+            }],
+        )
+        self.assertEqual(
+            ledger.annual_claim_budget(cancel_account, today="2027-06-03")["remaining_annual_headroom"],
+            2500,
+        )
+        ledger.record_redemption_cancellation(
+            cancel_account,
+            cancelled_on="2027-06-04",
+            original_transaction_id="rdm-to-cancel",
+            restored_points=2500,
+            balance_before=2500,
+            balance_after=5000,
+            cancellation_id="cnl-1",
+            source="Xiaomi order cancelled and points restored",
+            verified_post_cancellation_lots=[{
+                "credited_on": "2027-02-01",
+                "expires_on": "2041-12-31",
+                "remaining_points": 5000,
+            }],
+        )
+        after_cancel = ledger.annual_claim_budget(cancel_account, today="2027-06-05", required_credit_points=10)
+        self.assertFalse(after_cancel["allowed"])
+        self.assertEqual(after_cancel["gross_calendar_year_credits"], 5000)
+        self.assertEqual(after_cancel["verified_redeemed_points"], 2500)
+        self.assertEqual(after_cancel["verified_cancelled_points"], 2500)
+        self.assertEqual(after_cancel["verified_net_redeemed_points"], 0)
+        self.assertEqual(after_cancel["remaining_wallet_capacity"], 0)
+        self.assertEqual(after_cancel["remaining_annual_headroom"], 0)
+        self.assertEqual(cancel_account["mi_points_ledger"]["events"], [])
+
+        # Cancelling more than the original redemption must fail atomically.
+        before_bad = copy.deepcopy(cancel_account)
+        with self.assertRaisesRegex(ValueError, "cannot exceed remaining uncancelled"):
+            ledger.record_redemption_cancellation(
+                cancel_account,
+                cancelled_on="2027-06-06",
+                original_transaction_id="rdm-to-cancel",
+                restored_points=100,
+                balance_before=4900,
+                balance_after=5000,
+                cancellation_id="cnl-over",
+                source="Invalid excess cancellation",
+            )
+        self.assertEqual(cancel_account, before_bad)
 
 if __name__ == "__main__":
     unittest.main()

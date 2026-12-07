@@ -38,8 +38,7 @@ Account enable variables remain individually configurable. VIKAS (A8) defaults t
 - When the wallet cannot accept the expected +10 or +110 reward, the manager records that the reward may lapse but still permits the eligible check-in action.
 - If Xiaomi confirms the check-in and the wallet has no net increase, the event is recorded as an **uncredited check-in observation**. It is never added to credited-point totals or expiry lots.
 - Only a verified expected wallet delta is recorded as a credited Daily Fire event.
-- The annual-credit ledger remains conservative for now. A redemption or other balance decrease does not automatically restore annual headroom; the bot does not infer the cause from a balance alone.
-- When the first account reaches 5,000, compare the actual Xiaomi wallet/history behaviour with the account's subsequent check-in and redemption records. Revisit the annual-credit accounting rule only after that observation.
+- **Same-calendar-year re-earning after verified redemptions (owner-confirmed rule):** cumulative calendar-year gross credits remain preserved immutably for audit, while an owner-recorded verified redemption reopens same-year earning capacity up to the remaining space below the 5,000-point wallet ceiling (`5,000 -> 0` opens up to `5,000`; `5,000 -> 2,500` opens up to `2,500`). Multiple redemption/refill cycles are supported within the same calendar year. Unverified redemptions, expired points, and cancellation restorations never create fake headroom or new earned credits.
 
 Missing annual baselines and point-lot reconciliation can make future refill forecasts unavailable or conservative. They do **not** independently suppress an otherwise eligible Daily Fire check-in action.
 

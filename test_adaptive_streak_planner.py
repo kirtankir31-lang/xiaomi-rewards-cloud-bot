@@ -320,6 +320,31 @@ class StreakPlannerTests(unittest.TestCase):
         self.assertTrue(result["mathematically_feasible"])
         self.assertEqual(result["shortfall_points"], 0)
 
+    def test_redemption_reopened_capacity_permits_twelve_5000_cycles_across_nine_accounts(self):
+        result = planner.validate_fresh_monthly_target_capacity(
+            monthly_target=5000,
+            fresh_targets_per_year=12,
+            account_count=9,
+            annual_cap_per_account=5000,
+            wallet_cap_per_account=5000,
+            redemption_reopens_capacity=True,
+        )
+        self.assertTrue(result["mathematically_feasible"])
+        self.assertTrue(result["target_within_wallet_cap"])
+        self.assertEqual(result["annual_required_points"], 60000)
+        self.assertEqual(result["annual_cap_ceiling_points"], 9 * 8850)
+        self.assertEqual(result["shortfall_points"], 0)
+
+        above_wallet = planner.validate_fresh_monthly_target_capacity(
+            monthly_target=5100,
+            fresh_targets_per_year=12,
+            account_count=9,
+            wallet_cap_per_account=5000,
+            redemption_reopens_capacity=True,
+        )
+        self.assertFalse(above_wallet["target_within_wallet_cap"])
+        self.assertFalse(above_wallet["mathematically_feasible"])
+
     def test_exact_discrete_refill_compositions_for_273_274_275_days(self):
         expected = {
             273: {10: 8, 20: 0, 30: 0, 40: 1, 50: 0, 60: 2, 170: 28},

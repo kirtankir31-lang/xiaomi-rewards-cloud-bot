@@ -33,7 +33,7 @@ An eligible daily check-in is not blocked just because:
 - the expected +10 or +110 credit may not fit below the wallet ceiling; or
 - the annual-credit ledger is closed or unreconciled.
 
-If the wallet does not increase after Xiaomi confirms the check-in, the manager records an uncredited observation, not a point-credit event. Only verified wallet increases are counted as credits. The annual-credit ledger continues to use the conservative calendar-year accounting model until the first account reaches 5,000 and its real Xiaomi credit/redemption behaviour can be checked against transaction history. Do not assume a redemption resets the annual allowance.
+If the wallet does not increase after Xiaomi confirms the check-in, the manager records an uncredited observation, not a point-credit event. Only verified wallet increases are counted as credits. By owner-verified requirement, redeeming Mi Points reopens same-calendar-year earning capacity up to the remaining space below the 5,000-point wallet ceiling once the actual redemption transaction is recorded (`scripts/record_mi_points_redemption.py`). Cumulative gross calendar-year credits are kept intact for audit; unverified redemptions, expiry events, and cancellation restorations never create fake headroom or earned credits.
 
 ## Session and streak safeguards
 

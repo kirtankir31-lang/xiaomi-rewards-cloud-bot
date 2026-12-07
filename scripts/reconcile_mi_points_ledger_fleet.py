@@ -154,9 +154,9 @@ def reconcile_fleet_state_file(
         seen_accounts.add(account_id)
         if type(year) is not int or year < 2000:
             raise ValueError(f"Account {account_id}: year must be a valid integer year.")
-        if type(credited) is not int or not 0 <= credited <= mi_points_ledger.ANNUAL_ACCUMULATION_CAP:
+        if type(credited) is not int or credited < 0:
             raise ValueError(
-                f"Account {account_id}: credited_points_through_date must be between 0 and 5,000."
+                f"Account {account_id}: credited_points_through_date must be a non-negative integer."
             )
         if type(current_balance) is not int or not 0 <= current_balance <= MAX_WALLET_POINTS:
             raise ValueError(

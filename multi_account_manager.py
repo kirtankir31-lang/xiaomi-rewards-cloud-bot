@@ -1530,6 +1530,7 @@ def assess_account_readiness(
         blockers.append("REDEMPTION_NOT_RECORDED")
 
     measured_rate = estimate_account_weekly_rate(account, today)
+    current_year_budget = account_annual_credit_budget(account, today, required_credit_points=1)
     annual_budget: dict[str, Any]
     certified_ready_date: date | None = None
 
@@ -1653,6 +1654,26 @@ def assess_account_readiness(
         "ledger_reconciled": ledger_reconciled,
         "annual_ledger_status": annual_budget.get("status"),
         "annual_points_remaining": annual_budget.get("remaining_annual_headroom"),
+        "gross_calendar_year_credits": (
+            annual_budget.get("gross_calendar_year_credits")
+            if annual_budget.get("gross_calendar_year_credits") is not None
+            else current_year_budget.get("gross_calendar_year_credits")
+        ),
+        "verified_net_redeemed_points": (
+            annual_budget.get("verified_net_redeemed_points")
+            if annual_budget.get("verified_net_redeemed_points") is not None
+            else current_year_budget.get("verified_net_redeemed_points")
+        ),
+        "remaining_wallet_capacity": (
+            max(0, 5000 - current_balance)
+            if current_balance is not None
+            else annual_budget.get("remaining_wallet_capacity")
+        ),
+        "verified_credits_after_redemption": (
+            redemption.get("verified_credits_after_redemption")
+            if isinstance(redemption, dict)
+            else 0
+        ),
         "expiry_projection": month_balance,
         "theoretical_forecast": theoretical_forecast,
     }
@@ -3438,34 +3459,31 @@ def collect_manager_issues(
             "fingerprint": f"WINDOW_INFEASIBLE|{month}|{shortfall}",
         })
 
-    # Xiaomi India's published Mi Points terms state a 5,000-point
-    # per-account calendar-year accumulation cap and a 5,000-point balance
-    # cap. Until the Daily Fire treatment and account eligibility are clarified
-    # with Xiaomi, surface the arithmetic limit rather than presenting any
-    # refill calendar as an assured monthly-redemption supply.
+    # Owner-verified rule: redeeming Mi Points reopens same-calendar-year earning
+    # eligibility up to the remaining space below the 5,000-point wallet cap.
+    # Evaluate fleet capacity under redemption-reopened cycles rather than a
+    # permanently non-reopenable 5,000-point calendar-year ceiling.
     policy_capacity = adaptive_planner.validate_fresh_monthly_target_capacity(
         monthly_target=5000,
         fresh_targets_per_year=12,
         account_count=len(ROTATION_ACCOUNT_IDS),
         annual_cap_per_account=5000,
+        wallet_cap_per_account=5000,
+        redemption_reopens_capacity=True,
     )
     if not policy_capacity["mathematically_feasible"]:
         issues.append({
             "account_id": 0,
             "label": "FLEET",
-            "title": "Fresh monthly 5,000-point cycles exceed the published annual cap ceiling",
+            "title": "Fresh monthly 5,000-point cycles exceed sustainable fleet capacity",
             "action": (
                 f"Twelve fresh monthly targets require {policy_capacity['annual_required_points']:,} "
-                f"points/year. The theoretical ceiling for {len(ROTATION_ACCOUNT_IDS)} "
-                f"separately eligible accounts at 5,000 points/account/year is "
-                f"{policy_capacity['annual_cap_ceiling_points']:,}, a shortfall of "
-                f"{policy_capacity['shortfall_points']:,} points ({policy_capacity['shortfall_cycles']} "
-                "full 5,000-point cycles). This assumes each account is independently "
-                "eligible; it is not authorization to pool or multiply accounts. "
-                "A balance carried forward is not a fresh monthly earning cycle. "
-                "Xiaomi's India terms do not expressly clarify Daily Fire's treatment "
-                "in the annual cap, so do not treat this calendar as policy-cleared "
-                "until Xiaomi confirms the rule in writing."
+                f"points/year. Under redemption-reopened cycles across {len(ROTATION_ACCOUNT_IDS)} "
+                f"separately eligible accounts (5,000-point wallet cap per cycle), maximum annual "
+                f"pace capacity is {policy_capacity['annual_cap_ceiling_points']:,} points, a "
+                f"shortfall of {policy_capacity['shortfall_points']:,} points "
+                f"({policy_capacity['shortfall_cycles']} cycles). Each account remains independently "
+                "operated and requires verified redemptions to reopen wallet capacity."
             ),
             "fingerprint": (
                 "XIAOMI_ANNUAL_CAP|"

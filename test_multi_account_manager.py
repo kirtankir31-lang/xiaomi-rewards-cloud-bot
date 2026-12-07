@@ -2584,17 +2584,21 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertIn("MONTHLY_SLOT_NOT_CERTIFIABLE", by_id[0]["fingerprint"])
 
     def test_fresh_monthly_annual_cap_policy_conflict_is_alerted(self):
-        issues = manager.collect_manager_issues([], {"accounts": {}})
+        # Nine primary accounts with redemption-reopened cycles sustain 12x5,000/yr cleanly.
+        issues_nine = manager.collect_manager_issues([], {"accounts": {}})
+        self.assertFalse(
+            any(item["fingerprint"].startswith("XIAOMI_ANNUAL_CAP|") for item in issues_nine)
+        )
+        # Reducing fleet size below sustainable pace ceiling raises the capacity alert.
+        with patch.object(manager, "ROTATION_ACCOUNT_IDS", (1, 2, 3, 4)):
+            issues_four = manager.collect_manager_issues([], {"accounts": {}})
         policy = next(
-            item for item in issues
+            item for item in issues_four
             if item["fingerprint"].startswith("XIAOMI_ANNUAL_CAP|")
         )
         self.assertEqual(policy["account_id"], 0)
         self.assertIn("60,000", policy["action"])
-        self.assertIn("45,000", policy["action"])
-        self.assertIn("15,000", policy["action"])
-        self.assertIn("not authorization", policy["action"])
-        self.assertIn("in writing", policy["action"])
+        self.assertIn("shortfall", policy["action"])
 
     def test_issue_alert_identifies_logged_out_session_and_missing_secret(self):
         results = [
@@ -2621,14 +2625,7 @@ class MultiAccountManagerTests(unittest.TestCase):
         state["accounts"]["7"]["session_health"] = "healthy"
         recovered = [{"account_id": 7, "configured": True, "enabled": True, "result": "DIAGNOSTIC_ONLY"}]
         self.assertFalse(manager.send_manager_issue_alerts(recovered, state))
-        self.assertNotIn("7", state["telegram_issue_state"])
-        # The fleet-level annual-cap warning is independent of account-7's
-        # recovered login issue and remains active until the policy assumption
-        # or target changes.
-        self.assertEqual(
-            state["telegram_issue_state"],
-            {"fleet:XIAOMI_ANNUAL_CAP|60000|45000": "XIAOMI_ANNUAL_CAP|60000|45000"},
-        )
+        self.assertEqual(state["telegram_issue_state"], {})
 
     def test_distinct_account_and_fleet_alerts_are_tracked_independently(self):
         state = {
@@ -2650,11 +2647,13 @@ class MultiAccountManagerTests(unittest.TestCase):
         results = [
             {"account_id": 7, "configured": True, "enabled": True, "result": "LOGIN_REQUIRED"}
         ]
-        with patch.object(manager, "send_telegram", return_value=True) as send:
+        with patch.object(manager, "ROTATION_ACCOUNT_IDS", (1, 2, 3, 7)), patch.object(
+            manager, "send_telegram", return_value=True
+        ) as send:
             self.assertTrue(manager.send_manager_issue_alerts(results, state))
             first_message = send.call_args.args[0]
             self.assertIn("VIMAL (A7) — Session logged out", first_message)
-            self.assertIn("Fresh monthly 5,000-point cycles exceed the published annual cap ceiling", first_message)
+            self.assertIn("Fresh monthly 5,000-point cycles exceed sustainable fleet capacity", first_message)
             self.assertIn("Monthly slot is not currently certifiable", first_message)
             self.assertIn("Primary blocker: UNCLASSIFIED_READINESS_BLOCK", first_message)
             self.assertIn("5,000-point readiness window is mathematically at risk", first_message)
@@ -2668,9 +2667,14 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertEqual(sum(key.startswith("account:7:") for key in keys), 2)
 
     def test_legacy_single_fleet_alert_key_migrates_without_duplicate_notification(self):
-        fingerprint = "XIAOMI_ANNUAL_CAP|60000|45000"
+        fingerprint = "MONTHLY_SLOT_NOT_CERTIFIABLE|2027-06|UNCLASSIFIED_READINESS_BLOCK|No verified replacement is ready."
         state = {
             "accounts": {},
+            "next_month_candidate": {
+                "current_slot_available": False,
+                "current_slot_month": "2027-06",
+                "slot_replacement_reason": "No verified replacement is ready.",
+            },
             "telegram_issue_state": {"0": fingerprint},
         }
         with patch.object(manager, "send_telegram", return_value=True) as send:
@@ -3320,6 +3324,89 @@ class MultiAccountManagerTests(unittest.TestCase):
         )
         self.assertIn("No claim click was sent", issue["action"])
         self.assertIn("reconcile Xiaomi's actual", issue["action"])
+
+    def test_post_redemption_same_year_refill_certifies_above_5000_gross_credits(self):
+        self.set_empty_account_env()
+        today = date(2027, 7, 10)
+        os.environ["MI_STORAGE_STATE_ACCOUNT4_B64"] = "SESSION_4"
+        os.environ["ENABLE_DAILY_CLAIM_ACCOUNT4"] = "true"
+        state = {"accounts": {}}
+        self.mark_calendar_ready(state, 4, 5000, observed_on="2027-05-31")
+        account = state["accounts"]["4"]
+        # Historical 5,000 gross credits accumulated earlier in 2027, then redeemed 5,000 -> 2,500.
+        manager.mi_points_ledger.reconcile_calendar_year(
+            account,
+            year=2027,
+            credited_points_before_tracking=5000,
+            reconciled_through="2027-05-31",
+            source="Cycle 1 earned 5,000 before June redemption",
+            current_balance_points=5000,
+            verified_point_lots=[{
+                "credited_on": "2027-02-01",
+                "expires_on": "2041-12-31",
+                "remaining_points": 5000,
+            }],
+        )
+        manager.mi_points_ledger.record_redemption_transaction(
+            account,
+            redeemed_on="2027-06-01",
+            redeemed_points=2500,
+            balance_before=5000,
+            balance_after=2500,
+            transaction_id="rdm-2027-partial",
+            source="Owner verified voucher redemption",
+            verified_post_redemption_lots=[{
+                "credited_on": "2027-02-01",
+                "expires_on": "2041-12-31",
+                "remaining_points": 2500,
+            }],
+        )
+        # Earn verified credits in Cycle 2 across 35 days (total gross > 5,000, pace ~154/week).
+        bal = 2500
+        for day_offset, pts in (
+            (1, 10), (2, 10), (7, 110),
+            (8, 10), (9, 10), (14, 110),
+            (15, 10), (16, 10), (21, 110),
+            (22, 10), (23, 10), (28, 110),
+            (29, 10), (30, 10), (35, 110),
+        ):
+            credit_day = (date(2027, 6, 1) + timedelta(days=day_offset)).isoformat()
+            manager.mi_points_ledger.record_verified_daily_fire_credit(
+                account,
+                credited_on=credit_day,
+                before_points=bal,
+                after_points=bal + pts,
+                result_name="DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+                expected_credit_points=pts,
+            )
+            bal += pts
+            account["last_known_points"] = bal
+        account["points_updated_utc"] = "2027-07-10T04:00:00Z"
+
+        assessment = manager.assess_account_readiness(
+            4, state, today, target_points=5000, target_month=date(2027, 11, 1)
+        )
+        self.assertTrue(assessment["eligible_for_monthly_slot"], repr(assessment))
+        self.assertEqual(assessment["readiness_status"], "CERTIFIED_ON_TRACK")
+        self.assertEqual(assessment["gross_calendar_year_credits"], 5650)
+        self.assertEqual(assessment["verified_net_redeemed_points"], 2500)
+        self.assertEqual(assessment["verified_credits_after_redemption"], 650)
+        self.assertEqual(assessment["remaining_wallet_capacity"], 1850)
+        self.assertEqual(assessment["points_needed"], 1850)
+
+        # Daily check-in also stays active at full 5,000 balance regardless of annual ledger.
+        account["last_known_points"] = 5000
+        account["mi_points_ledger"]["verified_point_lots"] = [{
+            "credited_on": "2027-07-01",
+            "estimated_expires_on": "2041-12-31",
+            "expiry_date_is_estimate": False,
+            "remaining_points": 5000,
+        }]
+        full_assessment = manager.assess_account_readiness(
+            4, state, today, target_points=5000, target_month=date(2027, 11, 1)
+        )
+        self.assertTrue(full_assessment["operational_for_daily_claims"])
+        self.assertTrue(full_assessment["has_verified_target_balance"])
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
