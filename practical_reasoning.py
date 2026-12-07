@@ -98,20 +98,6 @@ def classify_wallet_delta(
     }
 
 
-def _candidate_sort_key(account_id: int, assessment: dict[str, Any]) -> tuple[Any, ...]:
-    exp_proj = assessment.get("expiry_projection") or {}
-    expiry_loss = int(exp_proj.get("points_expired_before_window") or 0) + int(
-        exp_proj.get("points_expiring_during_window") or 0
-    )
-    return (
-        0 if assessment.get("has_verified_target_balance") else 1,
-        str(assessment.get("certified_ready_date") or "9999-99-99"),
-        expiry_loss,
-        -(int(assessment.get("projected_valid_balance") or 0)),
-        int(account_id),
-    )
-
-
 def _runner_up_reason(
     winner_id: int,
     winner: dict[str, Any],
@@ -138,114 +124,126 @@ def _runner_up_reason(
     return f"Tied on verified readiness metrics; deterministic tie-break selected A{winner_id} over A{alt_id}."
 
 
+def _slot_quality_key(assessment: dict[str, Any]) -> tuple[int, str, int]:
+    """Meaningful per-slot readiness metrics (verified target, ready date, valid points)."""
+    return (
+        0 if assessment.get("has_verified_target_balance") else 1,
+        str(assessment.get("certified_ready_date") or "9999-99-99"),
+        -(int(assessment.get("projected_valid_balance") or 0)),
+    )
+
+
+def _slot_expiry_loss(assessment: dict[str, Any]) -> int:
+    exp_proj = assessment.get("expiry_projection") or {}
+    return int(exp_proj.get("points_expired_before_window") or 0) + int(
+        exp_proj.get("points_expiring_during_window") or 0
+    )
+
+
 def choose_best_monthly_fleet_plan(
     month_entries: Sequence[dict[str, Any]],
-    *,
-    beam_width: int = 24,
-    branch_limit: int = 4,
 ) -> dict[str, Any]:
-    """Compare multi-month fleet alternatives across all accounts without fixed priorities.
+    """Exact bitmask DP optimizer for multi-month assignments across all nine accounts.
 
-    Objective hierarchy (strictly mathematical, preserving business rules):
-    1. Maximize total certified monthly slots filled across the horizon.
-    2. Maximize contiguous certified slots from month 0 onward.
-    3. Minimize cumulative expiry waste inside assigned windows.
-    4. Prefer already-verified target readiness, earliest ready date, and highest
-       valid projected balance (breaking ties deterministically by account_id).
+    Evaluates all feasible bitmask assignments over the 9 primary accounts and 12
+    monthly horizons without beam truncation or fixed account rankings.
+
+    Exact lexicographic minimization objective order:
+    1. Maximize total certified monthly slots filled (-filled).
+    2. Maximize contiguous early monthly readiness (-contiguous_from_month_0).
+    3. Minimize cumulative expiry-related point loss (expiry_loss_sum).
+    4. Prefer verified readiness and earlier achievable dates across slots.
+    5. Deterministic account-ID tie-break only when all meaningful criteria match.
     """
     if not month_entries:
         return {
+            "algorithm": "exact_bitmask_dp",
             "chosen_assignments": [],
+            "filled_slots": 0,
+            "greedy_baseline_filled_slots": 0,
+            "cumulative_expiry_loss_points": 0,
             "slot_comparisons": [],
             "fleet_plan_rationale": "No monthly slots evaluated.",
             "alternatives_evaluated_count": 0,
         }
 
-    # Each beam state: (used_set, assignment_tuple, expiry_loss_sum, tie_vector)
-    beam: list[tuple[frozenset[int], tuple[int | None, ...], int, tuple[Any, ...]]] = [
-        (frozenset(), (), 0, ())
-    ]
-    per_month_sorted: list[list[tuple[int, dict[str, Any]]]] = []
+    num_months = len(month_entries)
+    distinct_ids = sorted({
+        int(aid)
+        for entry in month_entries
+        for aid in (entry.get("candidates") or {}).keys()
+    })
+    bit_by_id = {aid: (1 << idx) for idx, aid in enumerate(distinct_ids)}
 
-    for m_idx, entry in enumerate(month_entries):
+    per_month_sorted: list[list[tuple[int, dict[str, Any]]]] = []
+    for entry in month_entries:
         raw_candidates: dict[int, dict[str, Any]] = entry.get("candidates") or {}
         sorted_cands = sorted(
             raw_candidates.items(),
-            key=lambda item: _candidate_sort_key(item[0], item[1]),
+            key=lambda item: (*_slot_quality_key(item[1]), _slot_expiry_loss(item[1]), int(item[0])),
         )
         per_month_sorted.append(sorted_cands)
 
-        # Include top candidates plus any candidate whose eligibility disappears in later months
-        later_months = month_entries[m_idx + 1 :]
-        scarce_ids: set[int] = set()
-        for cid, _ in sorted_cands:
-            future_count = sum(
-                1 for later in later_months if cid in (later.get("candidates") or {})
+    empty_quality = (9, "9999-99-99", 0)
+    memo: dict[tuple[int, int, bool], tuple[tuple[Any, ...], tuple[int | None, ...]]] = {}
+
+    def solve(m_idx: int, used_mask: int, prefix_unbroken: bool) -> tuple[tuple[Any, ...], tuple[int | None, ...]]:
+        if m_idx == num_months:
+            return (0, 0, 0, (), ()), ()
+        state_key = (m_idx, used_mask, prefix_unbroken)
+        cached = memo.get(state_key)
+        if cached is not None:
+            return cached
+
+        sorted_cands = per_month_sorted[m_idx]
+        available = [
+            (aid, ass) for aid, ass in sorted_cands
+            if (used_mask & bit_by_id[aid]) == 0
+        ]
+
+        best_score: tuple[Any, ...] | None = None
+        best_path: tuple[int | None, ...] = ()
+
+        if not available:
+            tail_score, tail_path = solve(m_idx + 1, used_mask, False)
+            _, _, t_loss, t_qual, t_ids = tail_score
+            best_score = (
+                tail_score[0],
+                0,
+                t_loss,
+                (empty_quality,) + t_qual,
+                (999,) + t_ids,
             )
-            if future_count < len(later_months):
-                scarce_ids.add(cid)
+            best_path = (None,) + tail_path
+        else:
+            for aid, ass in available:
+                next_mask = used_mask | bit_by_id[aid]
+                tail_score, tail_path = solve(m_idx + 1, next_mask, prefix_unbroken)
+                t_neg_filled, t_neg_contig, t_loss, t_qual, t_ids = tail_score
+                neg_filled = t_neg_filled - 1
+                neg_contig = (t_neg_contig - 1) if prefix_unbroken else 0
+                loss = t_loss + _slot_expiry_loss(ass)
+                candidate_score = (
+                    neg_filled,
+                    neg_contig,
+                    loss,
+                    (_slot_quality_key(ass),) + t_qual,
+                    (int(aid),) + t_ids,
+                )
+                if best_score is None or candidate_score < best_score:
+                    best_score = candidate_score
+                    best_path = (int(aid),) + tail_path
 
-        next_beam: list[tuple[frozenset[int], tuple[int | None, ...], int, tuple[Any, ...]]] = []
-        for used, path, exp_sum, tie_vec in beam:
-            available = [(cid, cass) for cid, cass in sorted_cands if cid not in used]
-            if not available:
-                next_beam.append((
-                    used,
-                    path + (None,),
-                    exp_sum,
-                    tie_vec + ((9, "9999-99-99", 0, 0, 999),),
-                ))
-                continue
+        result = (best_score, best_path)  # type: ignore[assignment]
+        memo[state_key] = result
+        return result
 
-            chosen_branch: list[tuple[int, dict[str, Any]]] = []
-            seen_branch: set[int] = set()
-            for cid, cass in available[:branch_limit]:
-                chosen_branch.append((cid, cass))
-                seen_branch.add(cid)
-            for cid, cass in available:
-                if cid in scarce_ids and cid not in seen_branch and len(chosen_branch) < branch_limit + 2:
-                    chosen_branch.append((cid, cass))
-                    seen_branch.add(cid)
+    best_score, best_path_tuple = solve(0, 0, True)
+    best_path = list(best_path_tuple)
+    best_filled = -int(best_score[0])
+    best_loss = int(best_score[2])
 
-            for cid, cass in chosen_branch:
-                key = _candidate_sort_key(cid, cass)
-                next_beam.append((
-                    used | {cid},
-                    path + (cid,),
-                    exp_sum + int(key[2]),
-                    tie_vec + (key,),
-                ))
-
-        def _beam_score(state_item: tuple[frozenset[int], tuple[int | None, ...], int, tuple[Any, ...]]) -> tuple[Any, ...]:
-            _, path_seq, loss, t_vec = state_item
-            filled = sum(1 for item in path_seq if item is not None)
-            contiguous = 0
-            for item in path_seq:
-                if item is None:
-                    break
-                contiguous += 1
-            return (-filled, -contiguous, loss, t_vec)
-
-        next_beam.sort(key=_beam_score)
-        # Keep unique prefixes (same assignment suffix order preserved) up to beam_width
-        beam = next_beam[:beam_width]
-
-    def _final_score(state_item: tuple[frozenset[int], tuple[int | None, ...], int, tuple[Any, ...]]) -> tuple[Any, ...]:
-        _, path_seq, loss, t_vec = state_item
-        filled = sum(1 for item in path_seq if item is not None)
-        contiguous = 0
-        for item in path_seq:
-            if item is None:
-                break
-            contiguous += 1
-        return (-filled, -contiguous, loss, t_vec)
-
-    beam.sort(key=_final_score)
-    best_used, best_path, best_loss, _ = beam[0]
-    _ = best_used
-
-    # Also build the naive greedy assignment baseline so we can explain explicitly
-    # whenever global lookahead beats greedy single-month picking.
+    # Naive greedy baseline to explain when global DP optimization beats single-month greedy selection.
     greedy_used: set[int] = set()
     greedy_path: list[int | None] = []
     for sorted_cands in per_month_sorted:
@@ -253,9 +251,7 @@ def choose_best_monthly_fleet_plan(
         if pick is not None:
             greedy_used.add(pick)
         greedy_path.append(pick)
-
     greedy_filled = sum(1 for cid in greedy_path if cid is not None)
-    best_filled = sum(1 for cid in best_path if cid is not None)
 
     slot_comparisons: list[dict[str, Any]] = []
     rationale_notes: list[str] = []
@@ -310,7 +306,7 @@ def choose_best_monthly_fleet_plan(
 
         if rerouted_to_preserve_slots and greedy_choice is not None:
             slot_reason = (
-                f"Lookahead selected A{winner_id} for {month_key} instead of greedy choice A{greedy_choice} "
+                f"Exact bitmask DP selected A{winner_id} for {month_key} instead of greedy choice A{greedy_choice} "
                 f"so {best_filled} slots fill across the horizon (vs {greedy_filled} greedy)."
             )
             rationale_notes.append(slot_reason)
@@ -348,16 +344,20 @@ def choose_best_monthly_fleet_plan(
     fleet_rationale = (
         " | ".join(rationale_notes[:2])
         if rationale_notes
-        else f"Evaluated {len(beam)} fleet schedule(s); filled {best_filled}/{len(month_entries)} slots (expiry risk {best_loss} pts)."
+        else (
+            f"Exact bitmask DP evaluated {len(memo)} reachable state(s); "
+            f"filled {best_filled}/{len(month_entries)} slots (expiry loss {best_loss} pts)."
+        )
     )
     return {
-        "chosen_assignments": list(best_path),
+        "algorithm": "exact_bitmask_dp",
+        "chosen_assignments": best_path,
         "filled_slots": best_filled,
         "greedy_baseline_filled_slots": greedy_filled,
         "cumulative_expiry_loss_points": best_loss,
         "slot_comparisons": slot_comparisons,
         "fleet_plan_rationale": fleet_rationale,
-        "alternatives_evaluated_count": len(beam),
+        "alternatives_evaluated_count": len(memo),
     }
 
 
@@ -373,10 +373,14 @@ def assess_account_situation(
     session_degraded: bool,
     session_verified: bool,
     probation_complete: bool,
-    expected_previous_balance: int | None,
-    observed_balance: int | None,
-    balance_observed_on: date | None,
-    redemption_summary: dict[str, Any] | None,
+    saved_expected_balance: int | None = None,
+    persisted_observed_balance: int | None = None,
+    persisted_balance_observed_on: date | None = None,
+    fresh_child_observed_balance: int | None = None,
+    fresh_child_observed_on: date | None = None,
+    fresh_child_after_balance: int | None = None,
+    child_run_completed: bool = False,
+    redemption_summary: dict[str, Any] | None = None,
     annual_budget: dict[str, Any],
     readiness: dict[str, Any],
 ) -> dict[str, Any]:
@@ -389,12 +393,49 @@ def assess_account_situation(
         if observed_streak_date == today_key
         else None
     )
-    balance_fresh = balance_observed_on == today and observed_balance is not None
-    delta_info = classify_wallet_delta(
-        expected_previous_balance,
-        observed_balance if balance_fresh else None,
-        has_signed_today=has_signed_today if isinstance(has_signed_today, bool) else None,
-    )
+
+    if fresh_child_observed_on == today and fresh_child_observed_balance is not None:
+        balance_provenance = "fresh_child_browser_observation"
+        balance_fresh = True
+        delta_info = classify_wallet_delta(
+            saved_expected_balance,
+            fresh_child_observed_balance,
+            has_signed_today=has_signed_today if isinstance(has_signed_today, bool) else None,
+        )
+    elif child_run_completed:
+        balance_provenance = "fresh_child_observation_missing"
+        balance_fresh = False
+        delta_info = classify_wallet_delta(
+            saved_expected_balance,
+            None,
+            has_signed_today=has_signed_today if isinstance(has_signed_today, bool) else None,
+        )
+    else:
+        balance_provenance = (
+            "persisted_prior_snapshot" if persisted_observed_balance is not None else "unavailable"
+        )
+        balance_fresh = bool(
+            persisted_balance_observed_on == today and persisted_observed_balance is not None
+        )
+        baseline_valid = (
+            type(saved_expected_balance) is int and saved_expected_balance >= 0
+        )
+        delta_info = {
+            "status": (
+                "AWAITING_LIVE_CHILD_OBSERVATION"
+                if baseline_valid
+                else "BASELINE_BALANCE_MISSING_OR_INVALID"
+            ),
+            "delta": None,
+            "likely_manual_claim": False,
+            "proof_of_daily_claim": False,
+            "hold_unclaimed_action": not baseline_valid,
+            "summary": (
+                "Pre-run saved baseline present; awaiting fresh child-browser observation (never comparing persisted balance to itself)."
+                if baseline_valid
+                else "Saved balance baseline is missing or invalid; fail closed."
+            ),
+        }
 
     verified_facts: list[str] = []
     unverified_or_missing: list[str] = []
@@ -411,8 +452,14 @@ def assess_account_situation(
     if session_degraded:
         unverified_or_missing.append("Session marked degraded after repeated failures")
 
-    if balance_fresh:
-        verified_facts.append(f"Wallet {observed_balance} pts observed on {today_key}")
+    if balance_provenance == "fresh_child_browser_observation":
+        verified_facts.append(
+            f"Fresh child-browser live wallet {fresh_child_observed_balance} pts observed on {today_key}"
+        )
+    elif balance_provenance == "fresh_child_observation_missing":
+        unverified_or_missing.append("Child browser run did not detect a live wallet balance")
+    elif balance_fresh:
+        verified_facts.append(f"Earlier persisted wallet {persisted_observed_balance} pts on {today_key}")
     else:
         unverified_or_missing.append("Fresh same-day live wallet balance not yet verified")
 
@@ -448,7 +495,16 @@ def assess_account_situation(
             else None
         ),
         "xiaomi_streak_source": account_state.get("xiaomi_streak_source"),
-        "observed_balance": observed_balance,
+        "saved_expected_balance": saved_expected_balance,
+        "persisted_observed_balance": persisted_observed_balance,
+        "fresh_child_observed_balance": fresh_child_observed_balance,
+        "fresh_child_after_balance": fresh_child_after_balance,
+        "balance_observation_provenance": balance_provenance,
+        "observed_balance": (
+            fresh_child_observed_balance
+            if balance_provenance == "fresh_child_browser_observation"
+            else None if child_run_completed else persisted_observed_balance
+        ),
         "balance_fresh": balance_fresh,
         "wallet_delta_assessment": delta_info,
         "probation_complete": probation_complete,
@@ -475,7 +531,14 @@ def calculate_account_outlook(
     raw_balance = account_state.get("last_known_points")
     has_now = raw_balance if type(raw_balance) is int and raw_balance >= 0 else 0
     exp_proj = readiness.get("expiry_projection") or {}
-    projected_valid = int(readiness.get("projected_valid_balance") or has_now)
+    raw_projected_valid = readiness.get("projected_valid_balance")
+    if raw_projected_valid is not None and type(raw_projected_valid) is not bool:
+        try:
+            projected_valid = max(0, int(raw_projected_valid))
+        except (TypeError, ValueError):
+            projected_valid = has_now
+    else:
+        projected_valid = has_now
     needs_points = max(0, int(target_points) - projected_valid)
 
     calendar = adaptive_plan.get("calendar") if isinstance(adaptive_plan.get("calendar"), dict) else {}
@@ -504,7 +567,7 @@ def calculate_account_outlook(
     expiring_before = int(exp_proj.get("points_expired_before_window") or 0)
     expiring_during = int(exp_proj.get("points_expiring_during_window") or 0)
     headroom_below_5000 = max(0, 5000 - has_now)
-    planned_award = int(required_credit_points or 10)
+    planned_award = int(required_credit_points) if required_credit_points is not None else 10
     credit_may_lapse = has_now + planned_award > 5000
 
     window_end_raw = str(adaptive_plan.get("window_end") or "")
@@ -582,6 +645,7 @@ def evaluate_pre_action_safety(
             and not unreconciled_drop
         )
     )
+    seventh_day_override = decision_reason == "PROTECT_SEVENTH_DAY_BONUS"
     checks = {
         "1_authorized_and_healthy_session": (
             manager_mode == "claim"
@@ -594,12 +658,21 @@ def evaluate_pre_action_safety(
             and probation_complete
         ),
         "2_live_claim_status_verifiable_policy": (
-            not live_status_required or has_signed_today is not None or decision_reason != "UNKNOWN"
+            (not live_status_required) or isinstance(has_signed_today, bool)
         ),
-        "3_weekly_plan_permits": bool(scheduled_claim),
+        "3_weekly_plan_permits": bool(scheduled_claim) or seventh_day_override,
         "4_streak_and_seventh_day_safe": not (
             decision_reason == "BREAK_STREAK_BEFORE_UNPLANNED_SEVENTH_DAY_BONUS"
-            or (streak_days == 5 and (weekly_tier is None or weekly_tier < 170) and decision_reason != "SIXTH_DAY_CLAIM_COMMIT_TO_SEVENTH_DAY")
+            or (
+                streak_days == 5
+                and (weekly_tier is None or weekly_tier < 170)
+                and decision_reason != "SIXTH_DAY_CLAIM_COMMIT_TO_SEVENTH_DAY"
+            )
+            or (
+                streak_days == 6
+                and not seventh_day_override
+                and weekly_tier != 170
+            )
         ),
         "5_monthly_and_annual_constraints_evaluated": isinstance(annual_budget_allowed, bool),
         "6_wallet_information_reliable": wallet_reliable,

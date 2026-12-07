@@ -540,25 +540,82 @@ def _first_window_month_for_ready_date(ready_date: date, window_days: int = 14) 
     return date(month_start.year, month_start.month + 1, 1)
 
 
-def _calendar_option_metrics(label: str, calendar: dict[str, object]) -> dict[str, object]:
+def _period_lengths_for_range(start_date: date, end_date: date) -> list[int]:
+    if end_date < start_date:
+        return []
+    lengths: list[int] = []
+    cursor = start_date
+    while cursor <= end_date:
+        length = min(7, (end_date - cursor).days + 1)
+        lengths.append(length)
+        cursor += timedelta(days=length)
+    return lengths
+
+
+def _max_possible_discrete_points(start_date: date, end_date: date) -> int:
+    """Compute the true maximum discrete earnable points in [start_date..end_date]."""
+    lengths = _period_lengths_for_range(start_date, end_date)
+    if not lengths:
+        return 0
+    unreachable_gap = len(lengths) * MAX_WEEKLY_POINTS + 1
+    return allocate_weekly_tiers(unreachable_gap, lengths).planned_points
+
+
+def _calendar_option_metrics(
+    label: str,
+    calendar: dict[str, object],
+    *,
+    start_date: date,
+    deadline: date,
+) -> dict[str, object]:
     """Summarize one concrete DP calendar for side-by-side practical comparison."""
     segments = calendar.get("segments", [])
     tiers = [int(seg["tier"]) for seg in segments if isinstance(seg, dict)]
     planned_points = int(calendar.get("planned_points", 0))
     required_points = int(calendar.get("required_points", 0))
     claim_dates = calendar.get("claim_dates", [])
+    max_possible = _max_possible_discrete_points(start_date, deadline)
     return {
         "option": label,
         "deadline": str(calendar.get("deadline", "")),
         "feasible": bool(calendar.get("feasible")),
         "required_points": required_points,
+        "minimum_planned_points": planned_points,
         "planned_points": planned_points,
+        "max_possible_points": max_possible,
         "shortfall_points": int(calendar.get("shortfall_points", 0)),
         "overshoot_points": max(0, planned_points - required_points) if calendar.get("feasible") else 0,
         "weekly_tiers": tiers,
         "full_streak_170_weeks": sum(1 for tier in tiers if tier == MAX_WEEKLY_POINTS),
         "claim_days_count": len(claim_dates) if isinstance(claim_dates, list) else 0,
     }
+
+
+def _find_earliest_feasible_date(
+    *,
+    start_date: date,
+    low_offset: int,
+    high_offset: int,
+    balance: int,
+    target: int,
+) -> date:
+    """Binary-search the earliest integer day offset in [low_offset..high_offset] where DP closes the gap."""
+    best_offset = high_offset
+    lo, hi = low_offset, high_offset
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        probe = build_weekly_calendar(
+            start_date=start_date,
+            deadline=start_date + timedelta(days=mid),
+            balance=balance,
+            target=target,
+        )
+        if probe.get("feasible"):
+            best_offset = mid
+            hi = mid - 1
+        else:
+            lo = mid + 1
+    return start_date + timedelta(days=best_offset)
 
 
 def calculate_best_achievable_alternative(
@@ -570,32 +627,75 @@ def calculate_best_achievable_alternative(
     max_horizon_days: int = 400,
     window_days: int = 14,
 ) -> dict[str, object]:
-    """Compute the honest maximum outcome and earliest feasible target date."""
+    """Compute true earliest achievable date, planned vs max credits, and fallback."""
     safe_balance = max(0, int(balance))
     safe_target = max(0, int(target))
     effective_window_end = max(start_date, window_end)
+    required_gap = max(0, safe_target - safe_balance)
     window_calendar = build_weekly_calendar(
         start_date=start_date,
         deadline=effective_window_end,
         balance=safe_balance,
         target=safe_target,
     )
-    max_earnable = int(window_calendar.get("planned_points", 0))
+    min_planned_points = int(window_calendar.get("planned_points", 0))
+    max_possible_points = _max_possible_discrete_points(start_date, effective_window_end)
     shortfall = int(window_calendar.get("shortfall_points", 0))
-    projected_by_window = safe_balance + max_earnable
-    if window_calendar.get("feasible"):
+    planned_projected = safe_balance + min_planned_points
+    max_projected = safe_balance + max_possible_points
+
+    if required_gap == 0:
+        viable_month = _first_window_month_for_ready_date(start_date, window_days=window_days)
         return {
             "window_achievable": True,
+            "target_already_met": True,
             "window_end": effective_window_end.isoformat(),
-            "required_points": max(0, safe_target - safe_balance),
-            "max_earnable_points_by_window": max_earnable,
-            "projected_points_at_window_end": projected_by_window,
+            "required_points": 0,
+            "minimum_planned_points_for_window": min_planned_points,
+            "max_earnable_points_by_window": max_possible_points,
+            "planned_projected_points_at_window_end": planned_projected,
+            "max_projected_points_at_window_end": max_projected,
+            "projected_points_at_window_end": safe_balance,
             "shortfall_points": 0,
-            "earliest_achievable_date": effective_window_end.isoformat(),
-            "earliest_viable_window_month": _first_window_month_for_ready_date(
-                effective_window_end, window_days=window_days
-            ).strftime("%Y-%m"),
-            "honest_reason": "Target is mathematically achievable inside the current monthly window.",
+            "earliest_achievable_date": start_date.isoformat(),
+            "earliest_viable_window_month": viable_month.strftime("%Y-%m"),
+            "honest_reason": (
+                f"Target {safe_target:,} is already met at {start_date.isoformat()} "
+                f"({safe_balance:,} pts; minimum maintenance plan adds {min_planned_points} pts, "
+                f"maximum possible by {effective_window_end.isoformat()} is {max_possible_points} pts)."
+            ),
+        }
+
+    if window_calendar.get("feasible"):
+        window_span = (effective_window_end - start_date).days
+        earliest_in_window = _find_earliest_feasible_date(
+            start_date=start_date,
+            low_offset=0,
+            high_offset=window_span,
+            balance=safe_balance,
+            target=safe_target,
+        )
+        viable_month = _first_window_month_for_ready_date(
+            earliest_in_window, window_days=window_days
+        )
+        return {
+            "window_achievable": True,
+            "target_already_met": False,
+            "window_end": effective_window_end.isoformat(),
+            "required_points": required_gap,
+            "minimum_planned_points_for_window": min_planned_points,
+            "max_earnable_points_by_window": max_possible_points,
+            "planned_projected_points_at_window_end": planned_projected,
+            "max_projected_points_at_window_end": max_projected,
+            "projected_points_at_window_end": planned_projected,
+            "shortfall_points": 0,
+            "earliest_achievable_date": earliest_in_window.isoformat(),
+            "earliest_viable_window_month": viable_month.strftime("%Y-%m"),
+            "honest_reason": (
+                f"Target is achievable by {earliest_in_window.isoformat()} inside the current window "
+                f"(gap {required_gap} pts; minimum planned by window end={min_planned_points} pts -> "
+                f"{planned_projected:,}, max possible={max_possible_points} pts -> {max_projected:,})."
+            ),
         }
 
     # Find the earliest post-window calendar date where discrete DP closes the gap.
@@ -610,50 +710,48 @@ def calculate_best_achievable_alternative(
     if not max_cal.get("feasible"):
         return {
             "window_achievable": False,
+            "target_already_met": False,
             "window_end": effective_window_end.isoformat(),
-            "required_points": max(0, safe_target - safe_balance),
-            "max_earnable_points_by_window": max_earnable,
-            "projected_points_at_window_end": projected_by_window,
+            "required_points": required_gap,
+            "minimum_planned_points_for_window": min_planned_points,
+            "max_earnable_points_by_window": max_possible_points,
+            "planned_projected_points_at_window_end": planned_projected,
+            "max_projected_points_at_window_end": max_projected,
+            "projected_points_at_window_end": max_projected,
             "shortfall_points": shortfall,
             "earliest_achievable_date": None,
             "earliest_viable_window_month": None,
             "honest_reason": (
                 f"Target cannot be met by {effective_window_end.isoformat()} "
-                f"(shortfall {shortfall} pts; max projected {projected_by_window:,}/{safe_target:,}) "
+                f"(shortfall {shortfall} pts; max projected {max_projected:,}/{safe_target:,}) "
                 f"or within the {high}-day horizon."
             ),
         }
 
-    best_offset = high
-    lo, hi = low, high
-    while lo <= hi:
-        mid = (lo + hi) // 2
-        probe = build_weekly_calendar(
-            start_date=start_date,
-            deadline=start_date + timedelta(days=mid),
-            balance=safe_balance,
-            target=safe_target,
-        )
-        if probe.get("feasible"):
-            best_offset = mid
-            hi = mid - 1
-        else:
-            lo = mid + 1
-
-    earliest_date = start_date + timedelta(days=best_offset)
+    earliest_date = _find_earliest_feasible_date(
+        start_date=start_date,
+        low_offset=low,
+        high_offset=high,
+        balance=safe_balance,
+        target=safe_target,
+    )
     viable_month = _first_window_month_for_ready_date(earliest_date, window_days=window_days)
     return {
         "window_achievable": False,
+        "target_already_met": False,
         "window_end": effective_window_end.isoformat(),
-        "required_points": max(0, safe_target - safe_balance),
-        "max_earnable_points_by_window": max_earnable,
-        "projected_points_at_window_end": projected_by_window,
+        "required_points": required_gap,
+        "minimum_planned_points_for_window": min_planned_points,
+        "max_earnable_points_by_window": max_possible_points,
+        "planned_projected_points_at_window_end": planned_projected,
+        "max_projected_points_at_window_end": max_projected,
+        "projected_points_at_window_end": max_projected,
         "shortfall_points": shortfall,
         "earliest_achievable_date": earliest_date.isoformat(),
         "earliest_viable_window_month": viable_month.strftime("%Y-%m"),
         "honest_reason": (
             f"Current window ending {effective_window_end.isoformat()} is unachievable even at max discrete pace "
-            f"(shortfall {shortfall} pts; max projected {projected_by_window:,}/{safe_target:,}). "
+            f"(shortfall {shortfall} pts; max projected {max_projected:,}/{safe_target:,}). "
             f"Best achievable target date is {earliest_date.isoformat()} "
             f"(first viable monthly window {viable_month.strftime('%Y-%m')})."
         ),
@@ -677,7 +775,11 @@ def compare_weekly_pacing_alternatives(
         balance=balance,
         target=target,
     )
-    options: list[dict[str, object]] = [_calendar_option_metrics("preferred_aim_day", aim_cal)]
+    options: list[dict[str, object]] = [
+        _calendar_option_metrics(
+            "preferred_aim_day", aim_cal, start_date=start_date, deadline=safe_pref
+        )
+    ]
     chosen_option = "preferred_aim_day"
 
     recovery_cal: dict[str, object] | None = None
@@ -688,7 +790,11 @@ def compare_weekly_pacing_alternatives(
             balance=balance,
             target=target,
         )
-        options.append(_calendar_option_metrics("full_window_recovery", recovery_cal))
+        options.append(
+            _calendar_option_metrics(
+                "full_window_recovery", recovery_cal, start_date=start_date, deadline=safe_window
+            )
+        )
         if not aim_cal.get("feasible") and recovery_cal.get("feasible"):
             chosen_option = "full_window_recovery"
 
@@ -704,21 +810,25 @@ def compare_weekly_pacing_alternatives(
             rec_summary = options[1]
             rationale = (
                 f"Selected preferred aim-day schedule ({safe_pref.isoformat()}) over extending to window end "
-                f"({safe_window.isoformat()}) because aim-day already closes the {aim_summary['required_points']}-pt gap "
-                f"with {aim_summary['full_streak_170_weeks']} 170-pt weeks and {aim_summary['overshoot_points']} overshoot pts "
+                f"({safe_window.isoformat()}) because aim-day closes the {aim_summary['required_points']}-pt gap "
+                f"with {aim_summary['minimum_planned_points']} planned pts "
+                f"(max possible {aim_summary['max_possible_points']} pts), "
+                f"{aim_summary['full_streak_170_weeks']} 170-pt weeks and {aim_summary['overshoot_points']} overshoot pts "
                 f"(vs window-end {rec_summary['full_streak_170_weeks']} 170-pt weeks)."
             )
         else:
             rationale = (
                 f"Selected aim-day schedule ({safe_pref.isoformat()}) closing {aim_summary['required_points']} pts "
-                f"with discrete tiers {aim_summary['weekly_tiers']}."
+                f"with planned {aim_summary['minimum_planned_points']} pts ({aim_summary['weekly_tiers']}, "
+                f"max possible {aim_summary['max_possible_points']} pts)."
             )
     elif chosen_option == "full_window_recovery" and recovery_cal is not None:
         aim_summary = options[0]
         rec_summary = options[1]
         rationale = (
             f"Preferred aim-day ({safe_pref.isoformat()}) falls short by {aim_summary['shortfall_points']} pts; "
-            f"selected full-window recovery ({safe_window.isoformat()}) because it reaches target safely with "
+            f"selected full-window recovery ({safe_window.isoformat()}) with {rec_summary['minimum_planned_points']} "
+            f"planned pts (max possible {rec_summary['max_possible_points']} pts), "
             f"{rec_summary['full_streak_170_weeks']} 170-pt weeks and {rec_summary['overshoot_points']} overshoot pts."
         )
     else:

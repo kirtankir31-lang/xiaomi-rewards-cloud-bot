@@ -4097,6 +4097,64 @@ def automation_runtime_authorized() -> bool:
     return enabled == "true" and terms_confirmed == "true"
 
 
+def _build_reasoning_situation(
+    account_id: int,
+    state: dict[str, Any],
+    today: date,
+    readiness: dict[str, Any],
+    ann_budget: dict[str, Any],
+    *,
+    saved_expected_balance: int | None = None,
+    record: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Build or refresh an account's OBSERVE->VALIDATE situation with exact provenance."""
+    account_state = state.get("accounts", {}).get(str(account_id), {})
+    if not isinstance(account_state, dict):
+        account_state = {}
+    storage_cfg, enabled_cfg = account_configuration(account_id)
+    session_verified, _ = account_session_verification_status(account_id, state)
+    persisted_bal = parse_points(account_state.get("last_known_points"))
+    persisted_date = points_balance_observed_on(account_state)
+    expected_bal = saved_expected_balance if saved_expected_balance is not None else persisted_bal
+    fresh_bal: int | None = None
+    fresh_after: int | None = None
+    fresh_date: date | None = None
+    child_completed = False
+    if isinstance(record, dict):
+        if record.get("expected_balance_points") is not None:
+            expected_bal = parse_points(record.get("expected_balance_points"))
+        if bool(record.get("browser_launched")):
+            child_completed = True
+            child_before = parse_points(record.get("before_points"))
+            child_after = parse_points(record.get("after_points"))
+            fresh_bal = child_before if child_before is not None else child_after
+            fresh_after = child_after
+            if fresh_bal is not None:
+                fresh_date = today
+    return practical_reasoning.assess_account_situation(
+        account_id=account_id,
+        label=account_display_name(account_id),
+        account_state=account_state,
+        today=today,
+        configured=bool(storage_cfg),
+        enabled=enabled_cfg,
+        needs_reauth=account_requires_manual_reauth(state, account_id),
+        session_degraded=account_state.get("session_health") == "degraded",
+        session_verified=session_verified,
+        probation_complete=claim_probation_gate_satisfied(state, account_id, today),
+        saved_expected_balance=expected_bal,
+        persisted_observed_balance=persisted_bal,
+        persisted_balance_observed_on=persisted_date,
+        fresh_child_observed_balance=fresh_bal,
+        fresh_child_observed_on=fresh_date,
+        fresh_child_after_balance=fresh_after,
+        child_run_completed=child_completed,
+        redemption_summary=mi_points_ledger.latest_redemption_summary(account_state, today=today),
+        annual_budget=ann_budget,
+        readiness=readiness,
+    )
+
+
 def main() -> int:
     if not automation_runtime_authorized():
         print(
@@ -4230,23 +4288,13 @@ def main() -> int:
         ann_budget = account_annual_credit_budget(
             account_state, today, required_credit_points=req_credit
         )
-        situation = practical_reasoning.assess_account_situation(
-            account_id=account_id,
-            label=account_display_name(account_id),
-            account_state=account_state,
-            today=today,
-            configured=bool(storage_cfg),
-            enabled=enabled_cfg,
-            needs_reauth=account_requires_manual_reauth(state, account_id),
-            session_degraded=account_state.get("session_health") == "degraded",
-            session_verified=session_verified,
-            probation_complete=claim_probation_gate_satisfied(state, account_id, today),
-            expected_previous_balance=parse_points(account_state.get("last_known_points")),
-            observed_balance=parse_points(account_state.get("last_known_points")),
-            balance_observed_on=points_balance_observed_on(account_state),
-            redemption_summary=mi_points_ledger.latest_redemption_summary(account_state, today=today),
-            annual_budget=ann_budget,
-            readiness=readiness,
+        situation = _build_reasoning_situation(
+            account_id,
+            state,
+            today,
+            readiness,
+            ann_budget,
+            saved_expected_balance=parse_points(account_state.get("last_known_points")),
         )
         calculation = practical_reasoning.calculate_account_outlook(
             today=today,
@@ -4381,6 +4429,7 @@ def main() -> int:
 
         acct_entry = account_reasoning_map.get(account_id, {})
         acct_sit = acct_entry.get("situation", {})
+        pre_run_saved_balance = acct_sit.get("saved_expected_balance")
         safety_checklist = practical_reasoning.evaluate_pre_action_safety(
             manager_mode=mode,
             release_gate_open=release_gate_open,
@@ -4398,7 +4447,7 @@ def main() -> int:
             live_status_required=(selected_tier is None or selected_tier < adaptive_planner.MAX_WEEKLY_POINTS),
             annual_budget_allowed=annual_budget_allowed,
             balance_fresh=bool(acct_sit.get("balance_fresh")),
-            expected_baseline_balance=acct_sit.get("observed_balance"),
+            expected_baseline_balance=pre_run_saved_balance,
             unreconciled_drop=mi_points_ledger.has_unattributed_decrease_without_redemption(
                 account_state, today=today
             ),
@@ -4413,6 +4462,8 @@ def main() -> int:
         if account_id in account_reasoning_map:
             account_reasoning_map[account_id]["pre_action_safety"] = safety_checklist
 
+        effective_scheduled_claim = scheduled_claim
+        effective_decision_reason = decision_reason
         diagnostic_preflight_eligible = (
             mode == "claim"
             and release_gate_open
@@ -4472,7 +4523,7 @@ def main() -> int:
                     "avoid an unplanned 170-point week; the plan will recalculate tomorrow."
                 )
             elif fresh_reason:
-                _, refreshed_decision_reason, refreshed_tier = adaptive_daily_claim_decision(
+                refreshed_sched, refreshed_decision_reason, refreshed_tier = adaptive_daily_claim_decision(
                     account_state, today
                 )
                 if fresh_reason == "PROTECT_SEVENTH_DAY_BONUS":
@@ -4493,6 +4544,51 @@ def main() -> int:
                     refreshed_tier if refreshed_tier is not None else selected_tier,
                     refreshed_required_credit_points,
                 )
+                refreshed_readiness = assess_account_readiness(
+                    account_id,
+                    state,
+                    today,
+                    target_points=target_points,
+                    ideal_points_per_week=fallback_points_per_week,
+                )
+                refreshed_situation = _build_reasoning_situation(
+                    account_id,
+                    state,
+                    today,
+                    refreshed_readiness,
+                    refreshed_annual_budget,
+                    saved_expected_balance=pre_run_saved_balance,
+                    record=result,
+                )
+                if account_id in account_reasoning_map:
+                    account_reasoning_map[account_id]["situation"] = refreshed_situation
+                refreshed_eff_tier = refreshed_tier if refreshed_tier is not None else selected_tier
+                refreshed_safety = practical_reasoning.evaluate_pre_action_safety(
+                    manager_mode=mode,
+                    release_gate_open=release_gate_open,
+                    configured=bool(storage),
+                    enabled=enabled,
+                    needs_reauth=needs_reauth,
+                    session_degraded=is_degraded,
+                    session_verified=account_session_verification_status(account_id, state)[0],
+                    probation_complete=probation_complete,
+                    scheduled_claim=(refreshed_sched or fresh_reason == "PROTECT_SEVENTH_DAY_BONUS"),
+                    decision_reason=refreshed_decision_reason or fresh_reason,
+                    weekly_tier=refreshed_eff_tier,
+                    streak_days=refreshed_situation.get("xiaomi_streak_days"),
+                    has_signed_today=refreshed_situation.get("xiaomi_has_signed_today"),
+                    live_status_required=(refreshed_eff_tier is None or refreshed_eff_tier < adaptive_planner.MAX_WEEKLY_POINTS),
+                    annual_budget_allowed=bool(refreshed_annual_budget.get("allowed")),
+                    balance_fresh=bool(refreshed_situation.get("balance_fresh")),
+                    expected_baseline_balance=pre_run_saved_balance,
+                    unreconciled_drop=mi_points_ledger.has_unattributed_decrease_without_redemption(
+                        account_state, today=today
+                    ),
+                    wallet_delta_status=refreshed_situation.get("wallet_delta_assessment") or {},
+                )
+                if account_id in account_reasoning_map:
+                    account_reasoning_map[account_id]["pre_action_safety"] = refreshed_safety
+                safety_checklist = refreshed_safety
                 if not diagnostic_preflight_release_allowed(
                     account_state,
                     today,
@@ -4504,11 +4600,19 @@ def main() -> int:
                         "global release gate is closed."
                     )
                     fresh_reason = None
+                elif not refreshed_safety["all_passed"]:
+                    print(
+                        f"[{account_display_name(account_id)}] Refreshed safety checklist held same-run claim: "
+                        f"{refreshed_safety['blocking_gates']}."
+                    )
+                    fresh_reason = None
                 else:
                     print(
                         f"[{account_display_name(account_id)}] Fresh Xiaomi diagnostic "
                         f"authorizes same-run action: {fresh_reason}."
                     )
+                    effective_scheduled_claim = True
+                    effective_decision_reason = refreshed_decision_reason or fresh_reason
                     result = run_one_account(
                         account_id, state, "claim", timeout_seconds,
                         decision_reason=fresh_reason,
@@ -4536,6 +4640,25 @@ def main() -> int:
                 )
 
         if account_id in account_reasoning_map:
+            final_readiness = assess_account_readiness(
+                account_id,
+                state,
+                today,
+                target_points=target_points,
+                ideal_points_per_week=fallback_points_per_week,
+            )
+            final_ann_budget = account_annual_credit_budget(
+                account_state, today, required_credit_points=required_credit_points
+            )
+            account_reasoning_map[account_id]["situation"] = _build_reasoning_situation(
+                account_id,
+                state,
+                today,
+                final_readiness,
+                final_ann_budget,
+                saved_expected_balance=pre_run_saved_balance,
+                record=result,
+            )
             replan_scheduled = bool(
                 account_state.get("adaptive_replan_after")
             )
@@ -4544,9 +4667,9 @@ def main() -> int:
                     account_id=account_id,
                     label=account_display_name(account_id),
                     planned_action=(
-                        "CLAIM" if scheduled_claim else "MONITOR/WAIT"
+                        "CLAIM" if effective_scheduled_claim else "MONITOR/WAIT"
                     ),
-                    decision_reason=decision_reason,
+                    decision_reason=effective_decision_reason,
                     record=result,
                     safety_checklist=safety_checklist,
                     replan_scheduled=replan_scheduled,
