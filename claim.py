@@ -142,19 +142,33 @@ def adaptive_expected_balance_gate(
     expected_balance,
     observed_balance,
 ) -> str:
-    """Reject a click if the live wallet differs from the manager's ledger snapshot."""
+    """Classify wallet movement for diagnostics; never decide Daily Fire eligibility.
+
+    An exact +10 is a strong heuristic for a manual Daily Claim, but the live
+    Points Center must confirm that the action is already complete. Any other
+    delta may be a purchase or Xiaomi bonus. In every case the live Fire-button
+    state, not this balance comparison, decides whether to click.
+    """
     if not controller_enabled:
         return "LEGACY_CONTROLLER_NOT_GATED"
     try:
-        expected = int(str(expected_balance).replace(",", "").strip())
         observed = int(str(observed_balance).replace(",", "").strip())
     except (TypeError, ValueError):
-        return "BALANCE_EXPECTATION_UNAVAILABLE_HOLD"
-    if expected < 0 or observed < 0:
-        return "BALANCE_EXPECTATION_UNAVAILABLE_HOLD"
-    if observed != expected:
-        return "BALANCE_SNAPSHOT_MISMATCH_REQUIRES_RECONCILIATION"
-    return "BALANCE_SNAPSHOT_MATCH"
+        return "BALANCE_OBSERVATION_UNAVAILABLE_CHECK_LIVE_BUTTON"
+    if observed < 0:
+        return "BALANCE_OBSERVATION_UNAVAILABLE_CHECK_LIVE_BUTTON"
+    try:
+        expected = int(str(expected_balance).replace(",", "").strip())
+    except (TypeError, ValueError):
+        return "BALANCE_BASELINE_UNAVAILABLE_CHECK_LIVE_BUTTON"
+    if expected < 0:
+        return "BALANCE_BASELINE_UNAVAILABLE_CHECK_LIVE_BUTTON"
+    delta = observed - expected
+    if delta == 10:
+        return "EXACT_PLUS_10_LIKELY_MANUAL_CLAIM_CHECK_LIVE_BUTTON"
+    if delta == 0:
+        return "BALANCE_SNAPSHOT_MATCH"
+    return "NON_10_BALANCE_CHANGE_CHECK_LIVE_BUTTON"
 
 
 def target_balance_claim_decision(balance, target_points: int = 5000) -> str:
@@ -573,49 +587,24 @@ def paced_claim_safety_decision(
     force_seventh_day_claim: bool = False,
     seventh_day_commitment_budget_allowed: bool = True,
 ) -> str:
-    """Guard a paced click against duplicate claims and accidental bonus streaks.
+    """Use live Xiaomi status to detect duplicates, never to impose calendar pauses.
 
-    The validated Xiaomi API is authoritative. A streak of six requires a
-    seventh-day claim regardless of pace. A streak of five means that today's
-    click would create a six-day run; that is allowed only for an intentional
-    170-point full-streak segment. Unknown live streak state fails closed for
-    slow plans, while an intentional 170 plan may proceed.
+    The inspected Daily Fire control is the click-availability authority. A
+    valid live API response that says today's claim is already complete blocks
+    a duplicate click; a six-day streak identifies the seventh-day reward.
+    Weekly-tier pacing and an unverified points budget do not suppress a
+    visible, available Daily Fire control.
     """
     status = validate_rewardcenter_api_status(api_status)
     if status is None:
-        if (
-            allow_sixth_consecutive_claim
-            and not force_seventh_day_claim
-            and not seventh_day_commitment_budget_allowed
-        ):
-            return "SEVENTH_DAY_COMMITMENT_BUDGET_UNAVAILABLE_HOLD"
-        return (
-            "LIVE_STREAK_STATUS_UNAVAILABLE_HOLD"
-            if force_seventh_day_claim or (
-                require_live_status and not allow_sixth_consecutive_claim
-            )
-            else "ALLOW_UNKNOWN_STREAK_FOR_MAXIMUM_PLAN"
-        )
+        # The page's own three-state Fire-button inspection still must have
+        # confirmed AVAILABLE before dispatch. Missing API data is not a
+        # balance- or calendar-based reason to skip that visible control.
+        return "ALLOW_UNKNOWN_STREAK_FOR_MAXIMUM_PLAN"
     if status["has_signed_today"]:
         return "XIAOMI_ALREADY_SIGNED_TODAY"
-    if force_seventh_day_claim:
-        # A persisted override can become stale between the previous run and
-        # this live check. Only click when Xiaomi still says six completed days.
-        return (
-            "PROTECT_SEVENTH_DAY_BONUS"
-            if status["streak"] == 6
-            else "STALE_SEVENTH_DAY_OVERRIDE_CANCELLED"
-        )
     if status["streak"] == 6:
         return "PROTECT_SEVENTH_DAY_BONUS"
-    if (
-        status["streak"] == 5
-        and allow_sixth_consecutive_claim
-        and not seventh_day_commitment_budget_allowed
-    ):
-        return "SEVENTH_DAY_COMMITMENT_BUDGET_UNAVAILABLE_HOLD"
-    if status["streak"] == 5 and not allow_sixth_consecutive_claim:
-        return "SIXTH_CONSECUTIVE_CLAIM_HELD_FOR_SLOW_PACE"
     return "STREAK_SAFE_FOR_SCHEDULED_CLAIM"
 
 
@@ -1145,25 +1134,10 @@ async def dispatch_claim_gate(
             )
             return ("DAILY_FIRE_CONTROL_NOT_CONFIRMED", gate_details, 0)
 
-        # For adaptive claims, re-read the wallet after every other pre-click
-        # check. If it changed since the manager's reconciled snapshot, stop.
-        if expected_live_balance is not None:
-            latest_balance = await get_points_balance(page)
-            try:
-                expected_number = int(str(expected_live_balance).replace(",", "").strip())
-                latest_number = int(str(latest_balance).replace(",", "").strip())
-            except (TypeError, ValueError):
-                gate_details.append(
-                    "Final pre-click balance recheck failed: expected or live balance was unavailable; refusing to click."
-                )
-                return ("BALANCE_SNAPSHOT_CHANGED_BEFORE_CLICK_HOLD", gate_details, 0)
-            page._adaptive_last_balance_check = latest_number
-            if latest_number != expected_number:
-                gate_details.append(
-                    f"Final pre-click balance recheck failed: wallet changed from "
-                    f"{expected_number} to {latest_number}; refusing to click and requiring ledger reconciliation."
-                )
-                return ("BALANCE_SNAPSHOT_CHANGED_BEFORE_CLICK_HOLD", gate_details, 0)
+        # The live wallet is recorded for reconciliation, but a purchase,
+        # bonus, or manual +10 balance change must not veto an available Fire
+        # button. The immediately refreshed UI/API claim-state checks above
+        # remain the duplicate-claim protection.
 
         # Dispatch exactly one ordinary Playwright click. Do not use force=True.
         await fresh_target.click(timeout=10000)
@@ -1386,7 +1360,19 @@ async def main(exit_on_finish=True):
                         ),
                         observed_balance=before_points,
                     )
+                    non_blocking_balance_states = {
+                        "BALANCE_SNAPSHOT_MATCH",
+                        "EXACT_PLUS_10_LIKELY_MANUAL_CLAIM_CHECK_LIVE_BUTTON",
+                        "NON_10_BALANCE_CHANGE_CHECK_LIVE_BUTTON",
+                        "BALANCE_BASELINE_UNAVAILABLE_CHECK_LIVE_BUTTON",
+                        "BALANCE_OBSERVATION_UNAVAILABLE_CHECK_LIVE_BUTTON",
+                    }
                     if balance_snapshot_gate != "BALANCE_SNAPSHOT_MATCH":
+                        details.append(
+                            f"Wallet observation: {balance_snapshot_gate}; "
+                            "balance movement is not a claim blocker. The live Daily Fire control decides."
+                        )
+                    if balance_snapshot_gate not in non_blocking_balance_states:
                         safety_decision = balance_snapshot_gate
                     else:
                         target_gate = adaptive_account_claim_gate(
