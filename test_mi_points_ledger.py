@@ -556,18 +556,49 @@ class MiPointsLedgerTests(unittest.TestCase):
         self.assertEqual(account["mi_points_ledger"]["events"], [])
 
 
-    def test_wallet_reconciliation_rejects_balance_above_xiaomi_cap(self):
-        account = {"last_known_points": 5100}
-        with self.assertRaisesRegex(ValueError, "5,000-point cap"):
+    def test_wallet_reconciliation_allows_verified_carryover_above_5000_while_enforcing_annual_cap(self):
+        # Actual wallet balance > 5,000 (e.g. 5,001 / 5,200 with reconciled carryover/bonus lots) must be preserved.
+        for bal in (5001, 5100, 5200):
+            with self.subTest(balance=bal):
+                account = {"last_known_points": bal}
+                ledger.reconcile_calendar_year(
+                    account,
+                    year=2027,
+                    credited_points_before_tracking=1000,
+                    reconciled_through="2027-01-01",
+                    source="Owner verified Xiaomi carryover history",
+                    current_balance_points=bal,
+                    verified_point_lots=[
+                        {"credited_on": "2026-06-01", "expires_on": "2028-06-30", "remaining_points": bal}
+                    ],
+                )
+                self.assertEqual(account["last_known_points"], bal)
+                budget = ledger.annual_claim_budget(account, today="2027-01-02", required_credit_points=10)
+                self.assertEqual(budget["current_balance_points"], bal)
+                self.assertEqual(budget["remaining_wallet_capacity"], 0)
+                self.assertEqual(budget["gross_calendar_year_credits"], 1000)
+
+        # Negative balance is rejected atomically, and annual accrual > 5,000 without net redemptions is still blocked.
+        with self.assertRaisesRegex(ValueError, "non-negative"):
             ledger.reconcile_calendar_year(
-                account,
+                {"last_known_points": -1},
                 year=2027,
-                credited_points_before_tracking=1000,
+                credited_points_before_tracking=0,
                 reconciled_through="2027-01-01",
-                source="Owner verified Xiaomi history",
-                current_balance_points=5100,
+                source="Invalid negative balance",
+                current_balance_points=-1,
+                verified_point_lots=[],
+            )
+        with self.assertRaisesRegex(ValueError, "5,000 plus verified net redeemed"):
+            ledger.reconcile_calendar_year(
+                {"last_known_points": 5001},
+                year=2027,
+                credited_points_before_tracking=5001,
+                reconciled_through="2027-01-01",
+                source="Excess unbacked 2027 accrual",
+                current_balance_points=5001,
                 verified_point_lots=[
-                    {"credited_on": "2026-06-01", "remaining_points": 5100}
+                    {"credited_on": "2027-01-01", "expires_on": "2028-01-31", "remaining_points": 5001}
                 ],
             )
 

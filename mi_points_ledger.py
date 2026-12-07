@@ -152,8 +152,8 @@ def _annual_event_points(
             or points not in (10, 110)
             or type(before_points) is not int
             or type(after_points) is not int
-            or not 0 <= before_points <= 5000
-            or not 0 <= after_points <= 5000
+            or before_points < 0
+            or after_points < 0
             or after_points - before_points != points
             or type(observed_delta) is not int
             or observed_delta != points
@@ -315,8 +315,8 @@ def record_uncredited_daily_fire_observation(
     if (
         type(before_points) is not int
         or type(after_points) is not int
-        or not 0 <= before_points <= 5000
-        or not 0 <= after_points <= 5000
+        or before_points < 0
+        or after_points < 0
         or before_points != after_points
     ):
         raise ValueError("An uncredited check-in observation requires an unchanged valid wallet balance.")
@@ -779,7 +779,7 @@ def _validate_stored_redemption_entry(item: Any) -> tuple[date, dict[str, Any]] 
         or rd_pts <= 0
         or type(b_before) is not int
         or type(b_after) is not int
-        or b_before > ANNUAL_ACCUMULATION_CAP
+        or b_before < rd_pts
         or b_after < 0
         or b_before - b_after != rd_pts
         or type(src) is not str
@@ -855,8 +855,8 @@ def _verified_year_cycle_movements(
             or restored <= 0
             or type(b_before) is not int
             or type(b_after) is not int
-            or not 0 <= b_before <= ANNUAL_ACCUMULATION_CAP
-            or not 0 <= b_after <= ANNUAL_ACCUMULATION_CAP
+            or b_before < 0
+            or b_after < 0
             or b_after - b_before != restored
             or type(src) is not str
             or not src.strip()
@@ -902,8 +902,8 @@ def _verified_year_cycle_movements(
             or e_pts <= 0
             or type(b_before) is not int
             or type(b_after) is not int
-            or not 0 <= b_before <= ANNUAL_ACCUMULATION_CAP
-            or not 0 <= b_after <= ANNUAL_ACCUMULATION_CAP
+            or b_before < 0
+            or b_after < 0
             or b_before - b_after != e_pts
             or type(src) is not str
             or not src.strip()
@@ -958,8 +958,8 @@ def reconcile_calendar_year(
         raise ValueError("Point-lot inventory date cannot precede the annual reconciliation cutoff.")
 
     current_balance = int(current_balance_points)
-    if not 0 <= current_balance <= 5000:
-        raise ValueError("Current wallet balance must be between 0 and the 5,000-point cap.")
+    if current_balance < 0:
+        raise ValueError("Current wallet balance must be a non-negative integer.")
     if int(account_state.get("last_known_points", -1)) != current_balance:
         raise ValueError(
             "The supplied current balance does not match saved manager state. "
@@ -1267,7 +1267,7 @@ def annual_claim_budget(
         return {"allowed": False, "status": "POINT_LOTS_UNRECONCILED"}
     try:
         current_balance = account_state.get("last_known_points")
-        if type(current_balance) is not int or not 0 <= current_balance <= 5000:
+        if type(current_balance) is not int or current_balance < 0:
             return {"allowed": False, "status": "WALLET_BALANCE_OUT_OF_RANGE"}
         if any(
             type(item) is not dict
@@ -1443,18 +1443,17 @@ def record_redemption_transaction(
     if (
         type(balance_before) is not int
         or balance_before < redeemed_points
-        or balance_before > ANNUAL_ACCUMULATION_CAP
     ):
         raise ValueError(
-            "balance_before must be an integer between redeemed_points and 5,000."
+            "balance_before must be an integer >= redeemed_points."
         )
     if (
         type(balance_after) is not int
         or balance_after != balance_before - redeemed_points
-        or not 0 <= balance_after <= ANNUAL_ACCUMULATION_CAP
+        or balance_after < 0
     ):
         raise ValueError(
-            "balance_after must equal balance_before - redeemed_points within 0..5,000."
+            "balance_after must equal balance_before - redeemed_points (non-negative)."
         )
     if not isinstance(source, str) or not source.strip():
         raise ValueError("A redemption verification source is required.")
@@ -1653,16 +1652,16 @@ def record_redemption_cancellation(
         raise ValueError("restored_points must be a positive integer.")
     if (
         type(balance_before) is not int
-        or not 0 <= balance_before <= ANNUAL_ACCUMULATION_CAP
+        or balance_before < 0
     ):
-        raise ValueError("balance_before must be an integer within 0..5,000.")
+        raise ValueError("balance_before must be a non-negative integer.")
     if (
         type(balance_after) is not int
         or balance_after != balance_before + restored_points
-        or not 0 <= balance_after <= ANNUAL_ACCUMULATION_CAP
+        or balance_after < 0
     ):
         raise ValueError(
-            "balance_after must equal balance_before + restored_points within 0..5,000."
+            "balance_after must equal a non-negative balance_before + restored_points."
         )
     if not isinstance(source, str) or not source.strip():
         raise ValueError("A cancellation verification source is required.")
@@ -1845,18 +1844,17 @@ def record_point_expiry_event(
     if (
         type(balance_before) is not int
         or balance_before < expired_points
-        or balance_before > ANNUAL_ACCUMULATION_CAP
     ):
         raise ValueError(
-            "balance_before must be an integer between expired_points and 5,000."
+            "balance_before must be an integer >= expired_points."
         )
     if (
         type(balance_after) is not int
         or balance_after != balance_before - expired_points
-        or not 0 <= balance_after <= ANNUAL_ACCUMULATION_CAP
+        or balance_after < 0
     ):
         raise ValueError(
-            "balance_after must equal balance_before - expired_points within 0..5,000."
+            "balance_after must equal a non-negative balance_before - expired_points."
         )
     if not isinstance(source, str) or not source.strip():
         raise ValueError("An expiry verification source is required.")
@@ -2022,8 +2020,8 @@ def _validated_events(ledger: dict[str, Any]) -> list[tuple[date, dict[str, Any]
             or points not in (10, 110)
             or type(before_points) is not int
             or type(after_points) is not int
-            or not 0 <= before_points <= 5000
-            or not 0 <= after_points <= 5000
+            or before_points < 0
+            or after_points < 0
             or after_points - before_points != points
             or type(observed_delta) is not int
             or observed_delta != points
@@ -2078,8 +2076,8 @@ def _validated_cancellation_rows(
             or restored <= 0
             or type(b_before) is not int
             or type(b_after) is not int
-            or not 0 <= b_before <= ANNUAL_ACCUMULATION_CAP
-            or not 0 <= b_after <= ANNUAL_ACCUMULATION_CAP
+            or b_before < 0
+            or b_after < 0
             or b_after - b_before != restored
             or type(src) is not str
             or not src.strip()
@@ -2240,7 +2238,7 @@ def _chronological_redemption_accounting(
     )
     net_redeemed = max(0, redeemed_pts - cancelled_for_tx)
     effective_post_bal = balance_after + cancelled_for_tx
-    timeline_ok = bool(cancel_integrity_ok and 0 <= effective_post_bal <= ANNUAL_ACCUMULATION_CAP)
+    timeline_ok = bool(cancel_integrity_ok and effective_post_bal >= 0)
 
     # Collect post-redemption expirations, non-shadow adjustments, cancellations, and subsequent redemptions.
     movements_by_day: dict[date, list[dict[str, Any]]] = {}
@@ -2397,7 +2395,7 @@ def _chronological_redemption_accounting(
                 break
             chosen = pending.pop(matched_idx)
             running += int(chosen["delta"])
-            if not 0 <= running <= ANNUAL_ACCUMULATION_CAP:
+            if running < 0:
                 timeline_ok = False
                 break
         if not timeline_ok:

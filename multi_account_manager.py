@@ -1661,7 +1661,7 @@ def assess_account_readiness(
         status_code = str(month_balance.get("status") or "POINT_LOTS_UNRECONCILED")
         if status_code not in blockers:
             blockers.append(status_code)
-    elif isinstance(ledger, dict) and ledger.get("point_lots_reconciled") is False:
+    elif not ledger_reconciled:
         blockers.append("POINT_LOTS_UNRECONCILED")
 
     if month_balance.get("verified"):
@@ -3744,9 +3744,8 @@ def _validate_completed_allocation_record(
     if type(raw_aid) is not int or raw_aid not in ROTATION_ACCOUNT_IDS:
         return None
 
-    max_wallet_cap = min(5000, mi_points_ledger.ANNUAL_ACCUMULATION_CAP)
     raw_bal = rec.get("verified_balance")
-    if type(raw_bal) is not int or not (target_points <= raw_bal <= max_wallet_cap):
+    if type(raw_bal) is not int or raw_bal < target_points:
         return None
 
     ready_dt = _parse_iso_ready_date_in_window(rec.get("ready_date"), month_key, today)
@@ -3887,8 +3886,8 @@ def _validate_completed_allocation_record(
     if explicit_tx_id is not None and not candidate_rdms:
         return None
 
-    # If unredeemed lots still hold >= target_points at ready_dt, validate directly with historical observations.
-    if valid_lots_at_ready >= target_points and explicit_tx_id is None:
+    # If unredeemed lots still hold >= raw_bal (>= target_points) at ready_dt, validate directly with historical observations.
+    if valid_lots_at_ready >= raw_bal and explicit_tx_id is None:
         if not _has_historical_balance_evidence_for_window(
             observations,
             month_start=month_start,
@@ -3987,8 +3986,7 @@ def _redemption_matches_reservation(
     if net_pts <= 0:
         return False
     eff_post_bal = rdm_item.get("effective_post_redemption_balance", rdm_item.get("balance_after"))
-    max_wallet_cap = min(5000, mi_points_ledger.ANNUAL_ACCUMULATION_CAP)
-    if type(eff_post_bal) is not int or not (0 <= eff_post_bal <= max_wallet_cap):
+    if type(eff_post_bal) is not int or eff_post_bal < 0:
         return False
     req_target = int(res.get("target_balance") or target_points)
     b_before = rdm_item.get("balance_before")
@@ -4104,19 +4102,18 @@ def sync_cycle_reservations(
         ev_val = val.get("ledger_evidence")
         if not isinstance(ev_val, dict):
             continue
-        max_wallet_cap = min(5000, mi_points_ledger.ANNUAL_ACCUMULATION_CAP)
         ev_vbal = ev_val.get("verified_balance")
         if ev_vbal is not None and (
             type(ev_vbal) is not int
-            or not (0 <= ev_vbal <= max_wallet_cap)
+            or ev_vbal < 0
             or (val.get("status") == "COMPLETED" and ev_vbal < target_points)
         ):
             continue
         sb_val = val.get("cycle_starting_balance")
-        if sb_val is not None and (type(sb_val) is not int or not (0 <= sb_val <= max_wallet_cap)):
+        if sb_val is not None and (type(sb_val) is not int or sb_val < 0):
             continue
         pb_val = val.get("post_redemption_balance")
-        if pb_val is not None and (type(pb_val) is not int or not (0 <= pb_val <= max_wallet_cap)):
+        if pb_val is not None and (type(pb_val) is not int or pb_val < 0):
             continue
         m_start = date(int(month_k[:4]), int(month_k[5:7]), 1)
         m_end = m_start + timedelta(days=TARGET_WINDOW_DAYS - 1)
@@ -4220,12 +4217,7 @@ def sync_cycle_reservations(
                 cancelled_pts = int(chosen_item.get("cancelled_points") or 0)
                 net_rdm_pts = int(chosen_item.get("net_redeemed_points") or 0)
                 eff_post_bal = chosen_item.get("effective_post_redemption_balance", orig_after)
-                max_wallet_cap = min(5000, mi_points_ledger.ANNUAL_ACCUMULATION_CAP)
-                if (
-                    net_rdm_pts <= 0
-                    or type(eff_post_bal) is not int
-                    or not (0 <= eff_post_bal <= max_wallet_cap)
-                ):
+                if net_rdm_pts <= 0 or type(eff_post_bal) is not int or eff_post_bal < 0:
                     res["redeemed"] = False
                     if res.get("status") == "CLOSED_BY_REDEMPTION":
                         res["status"] = "COMPLETED"
@@ -4329,7 +4321,7 @@ def sync_cycle_reservations(
                 )
                 start_bal = (
                     int(prior_eff_bal)
-                    if prior_rdms and type(prior_eff_bal) is int and 0 <= prior_eff_bal <= min(5000, mi_points_ledger.ANNUAL_ACCUMULATION_CAP)
+                    if prior_rdms and type(prior_eff_bal) is int and prior_eff_bal >= 0
                     else vrec["verified_balance"]
                 )
                 src_rdm_id = prior_rdms[-1].get("transaction_id") if prior_rdms else None
@@ -4422,10 +4414,9 @@ def update_dynamic_monthly_calendar(
         res_rec = reserved_by_month.get(month_key)
         res_ev = (res_rec.get("ledger_evidence") or {}) if isinstance(res_rec, dict) else {}
         res_vbal_raw = res_ev.get("verified_balance")
-        max_wallet_cap = min(5000, mi_points_ledger.ANNUAL_ACCUMULATION_CAP)
         res_vbal_valid = (
             res_vbal_raw is None
-            or (type(res_vbal_raw) is int and 0 <= res_vbal_raw <= max_wallet_cap)
+            or (type(res_vbal_raw) is int and res_vbal_raw >= 0)
         )
         res_ready_dt = (
             _parse_iso_ready_date_in_window(
@@ -4450,11 +4441,11 @@ def update_dynamic_monthly_calendar(
             res_base = dict(assessments_for_month.get(res_aid, {}))
             ev = res_rec.get("ledger_evidence") or {}
             verified_bal = ev.get("verified_balance")
-            if type(verified_bal) is not int or not (0 <= verified_bal <= max_wallet_cap):
+            if type(verified_bal) is not int or verified_bal < 0:
                 verified_bal = parse_points(res_base.get("projected_valid_balance"))
-            if verified_bal is None or verified_bal < target_points or verified_bal > max_wallet_cap:
+            if verified_bal is None or verified_bal < target_points:
                 raw_tbal = res_rec.get("target_balance")
-                if res_rec.get("redeemed") and type(raw_tbal) is int and target_points <= raw_tbal <= max_wallet_cap:
+                if res_rec.get("redeemed") and type(raw_tbal) is int and raw_tbal >= target_points:
                     verified_bal = raw_tbal
                 else:
                     verified_bal = 0
@@ -4564,14 +4555,14 @@ def update_dynamic_monthly_calendar(
                     source_rdm_id = prev_res_m0.get("closed_by_redemption_id")
                 elif cnum_m0 > 0 and cnum_m0 - 1 < len(rdms_m0):
                     prev_eff = rdms_m0[cnum_m0 - 1].get("effective_post_redemption_balance", rdms_m0[cnum_m0 - 1].get("balance_after"))
-                    if type(prev_eff) is int and 0 <= prev_eff <= min(5000, mi_points_ledger.ANNUAL_ACCUMULATION_CAP):
+                    if type(prev_eff) is int and prev_eff >= 0:
                         start_bal_m0 = int(prev_eff)
                         source_rdm_id = rdms_m0[cnum_m0 - 1].get("transaction_id")
                     else:
-                        start_bal_m0 = min(int(m0_obs_bal), min(5000, mi_points_ledger.ANNUAL_ACCUMULATION_CAP))
+                        start_bal_m0 = int(m0_obs_bal)
                         source_rdm_id = None
                 else:
-                    start_bal_m0 = min(int(m0_obs_bal), min(5000, mi_points_ledger.ANNUAL_ACCUMULATION_CAP))
+                    start_bal_m0 = int(m0_obs_bal)
                     source_rdm_id = None
                 reservations[str(m0_key)] = {
                     "cycle_id": str(m0_key),
@@ -4589,7 +4580,7 @@ def update_dynamic_monthly_calendar(
                     "certified": True,
                     "ledger_evidence": {
                         "ready_date": m0_ass.get("certified_ready_date"),
-                        "verified_balance": min(int(m0_obs_bal), min(5000, mi_points_ledger.ANNUAL_ACCUMULATION_CAP)),
+                        "verified_balance": int(m0_obs_bal),
                         "projected_valid_balance": int(m0_ass.get("projected_valid_balance") or 0),
                         "annual_ledger_status": m0_ass.get("annual_ledger_status"),
                         "source_redemption_tx_id": source_rdm_id,
