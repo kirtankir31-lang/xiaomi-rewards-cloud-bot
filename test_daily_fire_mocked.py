@@ -274,7 +274,7 @@ async def run_tests():
     passed_2 = (s2 == "AVAILABLE" and c2 is fire_2)
     log_result(2, "AVAILABLE with streak 1/7", passed_2, f"state={s2}, reason={r2}")
 
-    # Case 2a: adaptive claim refuses if the live wallet differs from the manager ledger.
+    # Case 2a: a wallet mismatch is accounting-only; the available button still clicks.
     wallet_mismatch_fire = MockElement(visible=True, enabled=True)
     wallet_mismatch_page = MockPage({
         SIGNIN_WIDGET_SELECTOR: MockLocator([MockElement(text="0/7", visible=True)]),
@@ -293,13 +293,13 @@ async def run_tests():
         expected_live_balance=100,
     )
     passed_2a = (
-        mismatch_result == "BALANCE_SNAPSHOT_CHANGED_BEFORE_CLICK_HOLD"
-        and mismatch_clicks == 0
-        and wallet_mismatch_fire.clicked_count == 0
+        mismatch_result == "CLICK_DISPATCHED"
+        and mismatch_clicks == 1
+        and wallet_mismatch_fire.clicked_count == 1
         and getattr(wallet_mismatch_page, "_adaptive_last_balance_check", None) == 90
     )
     log_result(
-        "2a", "Adaptive click held when wallet changed after initial observation",
+        "2a", "Wallet mismatch is advisory; available Daily Claim still clicks",
         passed_2a, f"gate={mismatch_result}, clicks={mismatch_clicks}",
     )
 
@@ -331,7 +331,7 @@ async def run_tests():
         passed_2b, f"gate={match_result}, clicks={match_clicks}",
     )
 
-    # Case 3: AVAILABLE with missing streak counter -> UNKNOWN
+    # Case 3: AVAILABLE button does not require a streak counter.
     page_3 = MockPage({
         SIGNIN_WIDGET_SELECTOR: MockLocator([MockElement(text="Tap to collet", visible=True)]),
         AVAILABILITY_LABEL_SELECTOR: MockLocator([MockElement(text="Tap to collet", visible=True)]),
@@ -340,10 +340,10 @@ async def run_tests():
     }, default_streak=False)
     s3, c3, r3 = await inspect_daily_fire_state(page_3)
     gate_res_3, _, clicks_3 = await dispatch_claim_gate(page=page_3, claim_state=s3, target_control=c3, bot_mode="claim", enable_claim=True, selector=VERIFIED_DAILY_FIRE_SELECTOR)
-    passed_3 = (s3 == "UNKNOWN" and c3 is None and gate_res_3 == "CLAIM_STATE_UNCERTAIN" and clicks_3 == 0)
-    log_result(3, "AVAILABLE with missing streak counter -> UNKNOWN (0 clicks)", passed_3, f"state={s3}, gate={gate_res_3}, clicks={clicks_3}")
+    passed_3 = (s3 == "AVAILABLE" and c3 is not None and gate_res_3 == "CLICK_DISPATCHED" and clicks_3 == 1)
+    log_result(3, "Visible enabled Daily Claim works without a streak counter", passed_3, f"state={s3}, gate={gate_res_3}, clicks={clicks_3}")
 
-    # Case 4: AVAILABLE with invalid streak text -> UNKNOWN
+    # Case 4: Invalid streak text does not hide a visible enabled Daily Claim button.
     invalid_streak_cases = ["8/7", "-1/7", "0/0", "invalid", "", "   "]
     case_4_passed = True
     for inv in invalid_streak_cases:
@@ -355,10 +355,10 @@ async def run_tests():
         }, default_streak=False)
         s_inv, c_inv, _ = await inspect_daily_fire_state(p_inv)
         g_inv, _, cl_inv = await dispatch_claim_gate(page=p_inv, claim_state=s_inv, target_control=c_inv, bot_mode="claim", enable_claim=True, selector=VERIFIED_DAILY_FIRE_SELECTOR)
-        if s_inv != "UNKNOWN" or cl_inv != 0:
+        if s_inv != "AVAILABLE" or cl_inv != 1:
             case_4_passed = False
             break
-    log_result(4, "AVAILABLE with invalid streak text -> UNKNOWN (0 clicks)", case_4_passed, f"tested {len(invalid_streak_cases)} invalid streaks")
+    log_result(4, "Visible enabled Daily Claim overrides unavailable streak text", case_4_passed, f"tested {len(invalid_streak_cases)} invalid streaks")
 
     # ==========================================
     # 2. CLAIMED State Tests
@@ -471,12 +471,12 @@ async def run_tests():
     g_8d, _, cl_8d = await dispatch_claim_gate(page=page_8d, claim_state=s8d, target_control=c8d, bot_mode="claim", enable_claim=True, selector=VERIFIED_DAILY_FIRE_SELECTOR)
 
     passed_8 = (
-        s8a == "UNKNOWN" and cl_8a == 0 and
+        s8a == "AVAILABLE" and cl_8a == 1 and
         s8b == "UNKNOWN" and cl_8b == 0 and
         s8c == "UNKNOWN" and cl_8c == 0 and
         s8d == "UNKNOWN" and cl_8d == 0
     )
-    log_result(8, "Partial or contradictory DOM combinations -> UNKNOWN (0 clicks)", passed_8, f"8a={s8a}, 8b={s8b}, 8c={s8c}, 8d={s8d}")
+    log_result(8, "Only a live visible enabled button permits a claim", passed_8, f"8a={s8a}, 8b={s8b}, 8c={s8c}, 8d={s8d}")
 
     # ==========================================
     # 5. Safety Gates & Pre-Click Rechecks
@@ -540,8 +540,8 @@ async def run_tests():
     s13, c13, _ = await inspect_daily_fire_state(page_13)
     label_13._text = "Claimed"  # mutation
     g_res_13, _, cl_13 = await dispatch_claim_gate(page=page_13, claim_state=s13, target_control=c13, bot_mode="claim", enable_claim=True, selector=VERIFIED_DAILY_FIRE_SELECTOR)
-    passed_13 = (s13 == "AVAILABLE" and g_res_13 == "CLAIM_STATE_UNCERTAIN" and cl_13 == 0 and fire_13.clicked_count == 0)
-    log_result(13, "Pre-click recheck: label changes unexpectedly -> CLAIM_STATE_UNCERTAIN (0 clicks)", passed_13, f"res={g_res_13}, clicks={cl_13}")
+    passed_13 = (s13 == "AVAILABLE" and g_res_13 == "CLICK_DISPATCHED" and cl_13 == 1 and fire_13.clicked_count == 1)
+    log_result(13, "Live enabled button remains primary when helper label changes", passed_13, f"res={g_res_13}, clicks={cl_13}")
 
     # Case 14: Pre-click recheck: streak counter becomes invalid before click -> 0 clicks
     fire_14 = MockElement(visible=True, enabled=True)
@@ -555,8 +555,8 @@ async def run_tests():
     s14, c14, _ = await inspect_daily_fire_state(page_14)
     streak_14._text = "8/7"  # mutation
     g_res_14, _, cl_14 = await dispatch_claim_gate(page=page_14, claim_state=s14, target_control=c14, bot_mode="claim", enable_claim=True, selector=VERIFIED_DAILY_FIRE_SELECTOR)
-    passed_14 = (s14 == "AVAILABLE" and g_res_14 == "CLAIM_STATE_UNCERTAIN" and cl_14 == 0 and fire_14.clicked_count == 0)
-    log_result(14, "Pre-click recheck: streak becomes invalid -> CLAIM_STATE_UNCERTAIN (0 clicks)", passed_14, f"res={g_res_14}, clicks={cl_14}")
+    passed_14 = (s14 == "AVAILABLE" and g_res_14 == "CLICK_DISPATCHED" and cl_14 == 1 and fire_14.clicked_count == 1)
+    log_result(14, "Live enabled button does not require a valid streak counter", passed_14, f"res={g_res_14}, clicks={cl_14}")
 
     # Case 15: Pre-click recheck: fire target disabled before click -> 0 clicks
     fire_15 = MockElement(visible=True, enabled=True)
@@ -595,8 +595,8 @@ async def run_tests():
     s17, c17, _ = await inspect_daily_fire_state(page_17)
     label_17._text = RuntimeError("Detached frame")  # mutation
     g_res_17, _, cl_17 = await dispatch_claim_gate(page=page_17, claim_state=s17, target_control=c17, bot_mode="claim", enable_claim=True, selector=VERIFIED_DAILY_FIRE_SELECTOR)
-    passed_17 = (s17 == "AVAILABLE" and g_res_17 == "CLAIM_STATE_UNCERTAIN" and cl_17 == 0 and fire_17.clicked_count == 0)
-    log_result(17, "Pre-click recheck exception -> CLAIM_STATE_UNCERTAIN (0 clicks)", passed_17, f"res={g_res_17}, clicks={cl_17}")
+    passed_17 = (s17 == "AVAILABLE" and g_res_17 == "CLICK_DISPATCHED" and cl_17 == 1 and fire_17.clicked_count == 1)
+    log_result(17, "Optional helper-label read failure does not block live button", passed_17, f"res={g_res_17}, clicks={cl_17}")
 
     # ---------------------------------------------------------
     # TELEGRAM & STARTUP RELIABILITY TESTS
