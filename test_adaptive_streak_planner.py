@@ -442,6 +442,23 @@ class StreakPlannerTests(unittest.TestCase):
         self.assertFalse(cap_blocked["achievable"])
         self.assertEqual(cap_blocked["blocked_reason"], "ANNUAL_CAP_HEADROOM_INSUFFICIENT")
 
+    def test_recurring_accumulation_requirement_boundary_above_target(self):
+        expected = [
+            (0, True, False, 5000),
+            (3000, True, False, 2000),
+            (4990, True, False, 10),
+            (4999, True, False, 1),
+            (5000, True, False, 0),
+            (5001, False, True, 0),
+            (5200, False, True, 0),
+        ]
+        for balance, within_threshold, above_target, required in expected:
+            with self.subTest(balance=balance):
+                result = planner.recurring_accumulation_requirement(balance, 5000)
+                self.assertEqual(result["within_recurring_threshold"], within_threshold)
+                self.assertEqual(result["above_target"], above_target)
+                self.assertEqual(result["required_additional_points"], required)
+
 
 if __name__ == "__main__":
     unittest.main()

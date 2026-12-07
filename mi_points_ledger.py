@@ -33,6 +33,27 @@ VERIFIED_CLAIM_RESULTS = {
     "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
     "DAILY_CLAIM_UI_CONFIRMED",
 }
+VERIFIED_CREDIT_ATTRIBUTIONS = frozenset({
+    "daily_fire",
+    "daily_fire_manual",
+    "manual_claim",
+    "purchase",
+    "purchase_credit",
+    "promo",
+    "promotional_credit",
+    "bonus",
+    "verified_bonus",
+    "verified_credit",
+    "other_verified_credit",
+})
+_WEEKLY_CREDIT_INTEGRITY_REASONS = frozenset({
+    "conflicting_daily_fire_credit_observation",
+    "conflicting_uncredited_checkin_observation",
+    "wallet_delta_did_not_match_expected_daily_fire_credit",
+    "claim_result_not_independently_verified",
+    "expected_daily_fire_credit_unknown_from_live_streak",
+    "event_history_invalid_or_missing",
+})
 
 
 def _parse_aware_datetime(
@@ -2402,3 +2423,155 @@ def verified_earning_rate_from_ledger(
     if net_gain <= 0:
         return None
     return round(net_gain * 7.0 / elapsed_days, 1)
+
+
+def record_verified_credit_adjustment(
+    account_state: dict[str, Any],
+    *,
+    observed_on: str | date,
+    delta_points: int,
+    attribution: str,
+    source: str,
+    reference_id: str | None = None,
+) -> dict[str, Any]:
+    """Record a properly classified non-Daily-Fire verified Mi Points credit."""
+    day = _parse_date(observed_on)
+    if type(delta_points) is not int or delta_points <= 0:
+        raise ValueError("Verified credit points must be a positive integer.")
+    attr = str(attribution or "").strip().lower()
+    if attr not in VERIFIED_CREDIT_ATTRIBUTIONS:
+        raise ValueError("Unsupported verified credit attribution.")
+    src = str(source or "").strip()
+    if not src:
+        raise ValueError("Verified credit source is required.")
+    ledger = ensure_account_ledger(account_state, day)
+    adjustments = ledger.setdefault("balance_adjustments", [])
+    if not isinstance(adjustments, list):
+        raise ValueError("Balance-adjustment history is invalid.")
+    ref = str(reference_id).strip() if reference_id is not None else None
+    entry: dict[str, Any] = {
+        "observed_on": day.isoformat(),
+        "delta_points": int(delta_points),
+        "reason": src[:160],
+        "source": src[:240],
+        "attribution": attr,
+        "verified": True,
+    }
+    if ref:
+        entry["reference_id"] = ref
+        for existing in adjustments:
+            if isinstance(existing, dict) and existing.get("reference_id") == ref:
+                if existing == entry:
+                    return {"recorded": False, "reason": "duplicate_credit", "entry": existing}
+                raise ValueError("Conflicting verified credit adjustment for the same reference_id.")
+    adjustments.append(entry)
+    return {"recorded": True, "entry": entry}
+
+
+def verified_weekly_earned_points(
+    account_state: dict[str, Any],
+    *,
+    start_date: str | date,
+    end_date: str | date,
+    today: str | date | None = None,
+) -> int | None:
+    """Return verified Mi Points earned during [start_date, min(end_date, today)], or None if unknown/unreconciled.
+
+    Counts validated Daily Fire ledger events and properly classified verified
+    credit adjustments within the planner-defined weekly period. Never counts
+    wallet-balance differences, unverified bonuses, prior-week credits, or
+    unattributed positive adjustments; returns None when weekly data is missing,
+    incomplete, inconsistent, or unreconciled.
+    """
+    try:
+        start = _parse_date(start_date)
+        end = _parse_date(end_date)
+        cutoff = _parse_date(today) if today is not None else end
+    except (TypeError, ValueError):
+        return None
+    if end < start or cutoff < start:
+        return None
+    effective_end = min(end, cutoff)
+
+    ledger = account_state.get(LEDGER_KEY)
+    if not isinstance(ledger, dict):
+        return None
+    try:
+        tracking_started = _parse_date(ledger.get("tracking_started_on"))
+    except (TypeError, ValueError):
+        return None
+    if tracking_started > start:
+        return None
+
+    validated_events = _validated_events(ledger)
+    if validated_events is None:
+        return None
+
+    if ledger.get("uncredited_checkins") is not None and not isinstance(
+        ledger.get("uncredited_checkins"), list
+    ):
+        return None
+
+    adjustments = ledger.get("balance_adjustments", [])
+    if not isinstance(adjustments, list):
+        return None
+
+    earned = 0
+    for event_date, event in validated_events:
+        if start <= event_date <= effective_end:
+            earned += int(event["points"])
+
+    has_unknown_positive_adj = False
+    for item in adjustments:
+        if type(item) is not dict:
+            return None
+        try:
+            obs_on = _parse_date(item.get("observed_on"))
+        except (TypeError, ValueError):
+            return None
+        delta = item.get("delta_points")
+        if type(delta) is not int:
+            return None
+        if not (start <= obs_on <= effective_end):
+            if delta > 0 and str(item.get("attribution") or "unknown").strip().lower() == "unknown":
+                has_unknown_positive_adj = True
+            continue
+        if delta <= 0:
+            continue
+        attr = str(item.get("attribution") or "unknown").strip().lower()
+        if attr == "cancellation_restoration":
+            continue
+        src = item.get("source")
+        if (
+            attr in VERIFIED_CREDIT_ATTRIBUTIONS
+            and item.get("verified") is True
+            and isinstance(src, str)
+            and src.strip()
+        ):
+            earned += delta
+        else:
+            # Unverified bonus or unexplained positive wallet movement in this weekly cycle.
+            return None
+
+    years_map = ledger.get("calendar_years")
+    if not isinstance(years_map, dict):
+        return None
+    for yr in {start.year, effective_end.year}:
+        year_state = years_map.get(str(yr))
+        if not isinstance(year_state, dict):
+            continue
+        if year_state.get("reconciliation_required") is True:
+            reasons = year_state.get("reconciliation_reasons", [])
+            if not isinstance(reasons, list):
+                return None
+            if any(str(r) in _WEEKLY_CREDIT_INTEGRITY_REASONS for r in reasons):
+                return None
+            if (
+                "unattributed_positive_balance_movement" in reasons
+                and not has_unknown_positive_adj
+            ):
+                # Reconcile reason says an unattributed positive adjustment happened in
+                # this year without any dated adjustment excluding the current week.
+                return None
+
+    return earned

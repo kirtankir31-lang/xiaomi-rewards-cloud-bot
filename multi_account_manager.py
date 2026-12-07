@@ -4562,6 +4562,349 @@ def daily_points_snapshot(
     return previous, current, current - previous
 
 
+def _format_human_date(day: date) -> str:
+    """Format a date cleanly as 'D Month YYYY' across Windows and Linux."""
+    return f"{day.day} {day.strftime('%B')} {day.year}"
+
+
+def account_weekly_pace_summary(
+    account_state: dict[str, Any], today: date
+) -> dict[str, Any]:
+    """Compute planned weekly pace and verified weekly earned Mi Points for today's segment.
+
+    Reads the active discrete weekly segment (10/20/30/40/50/60/170 MP) from
+    ``account_state["adaptive_pacing"]["calendar"]`` and totals verified credit
+    ledger entries strictly within ``[segment.start_date, min(segment.end_date, today)]``.
+    Missing, incomplete, or unreconciled data yields ``None`` (rendered as ``Unknown``).
+    """
+    adaptive = account_state.get("adaptive_pacing")
+    calendar = adaptive.get("calendar") if isinstance(adaptive, dict) else None
+    segment = (
+        adaptive_planner.weekly_segment_for_date(calendar, today)
+        if isinstance(calendar, dict)
+        else None
+    )
+    if not isinstance(segment, dict):
+        return {
+            "planned_weekly_points": None,
+            "verified_weekly_earned": None,
+            "segment_start": None,
+            "segment_end": None,
+            "week_text": "Unknown",
+        }
+
+    seg_start = _state_date(segment.get("start_date"))
+    seg_end = _state_date(segment.get("end_date"))
+    raw_tier = segment.get("tier")
+    if (
+        seg_start is None
+        or seg_end is None
+        or seg_end < seg_start
+        or type(raw_tier) is not int
+        or raw_tier not in adaptive_planner.WEEKLY_POINT_TIERS
+    ):
+        return {
+            "planned_weekly_points": None,
+            "verified_weekly_earned": None,
+            "segment_start": seg_start.isoformat() if seg_start else None,
+            "segment_end": seg_end.isoformat() if seg_end else None,
+            "week_text": "Unknown",
+        }
+
+    verified_earned = mi_points_ledger.verified_weekly_earned_points(
+        account_state,
+        start_date=seg_start,
+        end_date=seg_end,
+        today=today,
+    )
+    earned_text = str(verified_earned) if verified_earned is not None else "Unknown"
+    return {
+        "planned_weekly_points": raw_tier,
+        "verified_weekly_earned": verified_earned,
+        "segment_start": seg_start.isoformat(),
+        "segment_end": seg_end.isoformat(),
+        "week_text": f"{raw_tier} / {earned_text} MP",
+    }
+
+
+def adaptive_next_claim_date(
+    account_state: dict[str, Any],
+    today: date,
+    *,
+    decision_reason: str | None = None,
+) -> date | None:
+    """Return the exact next scheduled claim date after ``today`` from the adaptive calendar."""
+    adaptive = account_state.get("adaptive_pacing")
+    calendar = adaptive.get("calendar") if isinstance(adaptive, dict) else None
+    if not isinstance(calendar, dict):
+        return None
+
+    if decision_reason is None:
+        _, decision_reason, _ = adaptive_daily_claim_decision(account_state, today)
+
+    min_after = today
+    curr_segment = adaptive_planner.weekly_segment_for_date(calendar, today)
+    if (
+        isinstance(decision_reason, str)
+        and decision_reason.startswith("WEEKLY_TIER_")
+        and decision_reason.endswith("_ALREADY_SATISFIED")
+        and isinstance(curr_segment, dict)
+    ):
+        curr_end = _state_date(curr_segment.get("end_date"))
+        if curr_end is not None:
+            min_after = max(today, curr_end)
+
+    candidates: list[date] = []
+    segments = calendar.get("segments", [])
+    if isinstance(segments, list) and segments:
+        for seg in segments:
+            if not isinstance(seg, dict):
+                continue
+            raw_dates = seg.get("planned_claim_dates", [])
+            if not isinstance(raw_dates, list):
+                continue
+            for raw in raw_dates:
+                parsed = _state_date(raw)
+                if parsed is not None and parsed > min_after:
+                    candidates.append(parsed)
+    else:
+        raw_dates = calendar.get("claim_dates", [])
+        if isinstance(raw_dates, list):
+            for raw in raw_dates:
+                parsed = _state_date(raw)
+                if parsed is not None and parsed > min_after:
+                    candidates.append(parsed)
+
+    return min(candidates) if candidates else None
+
+
+def _account_hold_details(
+    account_id: int,
+    account_state: dict[str, Any],
+    record: dict[str, Any],
+    today: date,
+    *,
+    decision_reason: str,
+    bot_claimed_today: bool,
+    already_claimed_before_bot: bool,
+) -> dict[str, str] | None:
+    """Classify temporary safety/reconciliation holds separately from weekly pacing pauses."""
+    run_result = str(record.get("result") or "UNKNOWN")
+    snapshot_gate = str(record.get("balance_snapshot_gate") or "")
+    last_result = str(account_state.get("last_result") or "")
+    reconcile_codes = {
+        "BALANCE_SNAPSHOT_MISMATCH_REQUIRES_RECONCILIATION",
+        "BALANCE_EXPECTATION_UNAVAILABLE_HOLD",
+        "BALANCE_SNAPSHOT_CHANGED_BEFORE_CLICK_HOLD",
+    }
+
+    hold_reason: str | None = None
+    if (
+        run_result in reconcile_codes
+        or snapshot_gate in reconcile_codes
+        or (not record and last_result in reconcile_codes and not bot_claimed_today)
+    ):
+        hold_reason = "Balance reconciliation"
+    elif run_result == "LIVE_STREAK_STATUS_UNAVAILABLE_HOLD" or (
+        not record
+        and last_result == "LIVE_STREAK_STATUS_UNAVAILABLE_HOLD"
+        and not bot_claimed_today
+        and not already_claimed_before_bot
+    ):
+        hold_reason = "Live streak check unavailable"
+    elif run_result == "BALANCE_UNAVAILABLE_HOLD" or snapshot_gate == "BALANCE_UNAVAILABLE_HOLD":
+        hold_reason = "Live balance unavailable"
+    elif (
+        decision_reason == "STREAK_HISTORY_CONFLICT_HOLD"
+        and not bot_claimed_today
+        and not already_claimed_before_bot
+    ):
+        hold_reason = "Streak history conflict"
+    elif run_result == "LOGIN_REQUIRED" or account_requires_manual_reauth(
+        {"accounts": {str(account_id): account_state}}, account_id
+    ):
+        hold_reason = "Session login required"
+    elif run_result == "ERROR_ACCOUNT_TIMEOUT":
+        hold_reason = "Check timed out"
+    elif run_result == "ANDROID_RESTRICTION_DETECTED":
+        hold_reason = "Account restriction detected"
+    elif account_state.get("session_health") == "degraded" and not bot_claimed_today:
+        hold_reason = "Session health hold"
+    elif record and is_failure_record(record):
+        hold_reason = "Claim check failed"
+
+    if hold_reason is None:
+        return None
+
+    explicit_review = _state_date(
+        record.get("next_review_date")
+        or account_state.get("next_review_date")
+        or account_state.get("adaptive_replan_after")
+    )
+    review_date = (
+        explicit_review
+        if explicit_review is not None and explicit_review >= today
+        else today + timedelta(days=1)
+    )
+    explicit_resume = _state_date(
+        record.get("expected_resume_date") or account_state.get("expected_resume_date")
+    )
+    if explicit_resume is not None and explicit_resume > review_date:
+        resume_text = _format_human_date(explicit_resume)
+    else:
+        resume_text = "Pending clearance"
+
+    return {
+        "reason": hold_reason,
+        "next_review": _format_human_date(review_date),
+        "resume": resume_text,
+    }
+
+
+def _format_account_report_lines(
+    account_id: int,
+    account_state: dict[str, Any],
+    record: dict[str, Any],
+    *,
+    previous: int | None,
+    current: int | None,
+    change: int | None,
+    today: date,
+    mode: str,
+    bot_claimed_today: bool,
+    already_claimed_before_bot: bool,
+) -> list[str]:
+    """Render concise per-account status, weekly pace/earned points, and pause/hold details."""
+    label = account_display_name(account_id)
+    pace = account_weekly_pace_summary(account_state, today)
+    week_line = f"  Week: {pace['week_text']}"
+    run_result = str(record.get("result") or "UNKNOWN")
+    decision_scheduled, decision_reason, decision_tier = adaptive_daily_claim_decision(
+        account_state, today
+    )
+
+    hold = _account_hold_details(
+        account_id,
+        account_state,
+        record,
+        today,
+        decision_reason=decision_reason,
+        bot_claimed_today=bot_claimed_today,
+        already_claimed_before_bot=already_claimed_before_bot,
+    )
+    if hold is not None:
+        if current is not None:
+            head = f"• {label} (A{account_id})  {int(current):,} MP · ON HOLD ⚠️"
+        else:
+            head = f"• {label} (A{account_id}) — balance not verified · ON HOLD ⚠️"
+        reason_text = hold["reason"]
+        if bot_claimed_today or already_claimed_before_bot:
+            reason_text = f"{reason_text} (already claimed today)"
+        return [
+            head,
+            week_line,
+            f"  Reason: {reason_text}",
+            f"  Next review: {hold['next_review']}",
+            f"  Resume: {hold['resume']}",
+        ]
+
+    if bot_claimed_today:
+        if previous is not None and change is not None and current is not None:
+            sign = "+" if change > 0 else ""
+            head = (
+                f"• {label} (A{account_id})  {previous:,} → {int(current):,} "
+                f"({sign}{change:,} TODAY · CLAIMED) ✅"
+            )
+        elif current is not None:
+            head = (
+                f"• {label} (A{account_id})  {int(current):,} MP "
+                "(TODAY · CLAIMED · daily change unavailable) ✅"
+            )
+        else:
+            head = f"• {label} (A{account_id}) — balance not verified (TODAY · CLAIMED) ✅"
+        return [head, week_line]
+
+    if already_claimed_before_bot:
+        if current is not None:
+            if previous is not None and change is not None and change != 0:
+                sign = "+" if change > 0 else ""
+                head = (
+                    f"• {label} (A{account_id})  {previous:,} → {int(current):,} "
+                    f"({sign}{change:,} balance change · ALREADY CLAIMED) ✅"
+                )
+            else:
+                head = f"• {label} (A{account_id})  {int(current):,} MP (ALREADY CLAIMED) ✅"
+        else:
+            head = f"• {label} (A{account_id}) — balance not verified (ALREADY CLAIMED) ✅"
+        return [head, week_line]
+
+    pacing_wait_reasons = (
+        decision_reason == "BREAK_STREAK_BEFORE_UNPLANNED_SEVENTH_DAY_BONUS"
+        or decision_reason.startswith("WAIT_FOR_WEEKLY_TIER_")
+        or (
+            decision_reason.startswith("WEEKLY_TIER_")
+            and decision_reason.endswith("_ALREADY_SATISFIED")
+        )
+    )
+    is_paused = run_result in {
+        "SKIPPED_PACING_WAIT",
+        "TARGET_BALANCE_HELD_NO_CLAIM",
+        "SKIPPED_CLAIMS_DISABLED",
+    } or (
+        not decision_scheduled
+        and pacing_wait_reasons
+        and (run_result in {"DIAGNOSTIC_ONLY", "UNKNOWN"} or mode == "claim")
+    )
+    if is_paused:
+        if current is not None:
+            if previous is not None and change is not None and change != 0:
+                sign = "+" if change > 0 else ""
+                head = (
+                    f"• {label} (A{account_id})  {previous:,} → {int(current):,} "
+                    f"({sign}{change:,}) · PAUSED ⏸️"
+                )
+            else:
+                head = f"• {label} (A{account_id})  {int(current):,} MP · PAUSED ⏸️"
+        else:
+            head = f"• {label} (A{account_id}) — balance not verified · PAUSED ⏸️"
+
+        if run_result == "TARGET_BALANCE_HELD_NO_CLAIM":
+            pause_reason = "Claims paused at target balance"
+        elif run_result == "SKIPPED_CLAIMS_DISABLED":
+            pause_reason = "Account claims disabled"
+        elif decision_reason == "BREAK_STREAK_BEFORE_UNPLANNED_SEVENTH_DAY_BONUS":
+            pause_reason = "Planned streak break before 7th-day bonus"
+        elif decision_reason.startswith("WEEKLY_TIER_") and decision_reason.endswith("_ALREADY_SATISFIED"):
+            tier_label = decision_tier if decision_tier is not None else pace["planned_weekly_points"]
+            pause_reason = f"Weekly tier {tier_label} target already met"
+        elif decision_reason.startswith("WAIT_FOR_WEEKLY_TIER_") and decision_tier is not None:
+            pause_reason = f"Weekly pacing wait (tier {decision_tier})"
+        else:
+            pause_reason = "Weekly pacing wait"
+
+        next_claim = adaptive_next_claim_date(
+            account_state, today, decision_reason=decision_reason
+        )
+        next_claim_text = (
+            _format_human_date(next_claim) if next_claim is not None else "Pending schedule"
+        )
+        return [
+            head,
+            week_line,
+            f"  Reason: {pause_reason}",
+            f"  Next claim: {next_claim_text}",
+        ]
+
+    if current is None:
+        head = f"• {label} (A{account_id}) — balance not verified"
+    elif change is not None and previous is not None:
+        sign = "+" if change > 0 else ""
+        head = f"• {label} (A{account_id})  {previous:,} → {int(current):,} ({sign}{change:,})"
+    else:
+        head = f"• {label} (A{account_id})  balance: {int(current):,} MP  (daily change unavailable)"
+    return [head, week_line]
+
+
 def format_manager_telegram_summary(
     results: list[dict[str, Any]],
     state: dict[str, Any],
@@ -4618,6 +4961,8 @@ def format_manager_telegram_summary(
         "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
         "DAILY_CLAIM_UI_CONFIRMED",
     }
+    bot_claimed_by_id: dict[int, bool] = {}
+    already_claimed_by_id: dict[int, bool] = {}
     for account_id in ROTATION_ACCOUNT_IDS:
         account_state = accounts.get(str(account_id), {})
         signed_dates = account_state.get("xiaomi_signed_dates", [])
@@ -4641,11 +4986,24 @@ def format_manager_telegram_summary(
             # Legacy accounts without typed streak history use only explicit
             # check-in result codes from this run as a compatibility fallback.
             daily_successful += run_result in completed_claim_results
-        daily_automated += (
+        is_bot_claimed = (
             today_key in automated_days
             or run_result in automated_claim_results
         )
-
+        daily_automated += is_bot_claimed
+        bot_claimed_by_id[account_id] = is_bot_claimed
+        is_signed_evidence = (
+            today_key in signed_dates
+            if signed_dates
+            else (
+                run_result in already_results
+                or (
+                    account_state.get("xiaomi_has_signed_today") is True
+                    and _state_date(account_state.get("xiaomi_streak_observed_at")) == today
+                )
+            )
+        )
+        already_claimed_by_id[account_id] = (not is_bot_claimed) and is_signed_evidence
 
     snapshots: dict[int, tuple[int | None, int | None, int | None]] = {}
     measured_changes: list[int] = []
@@ -4680,10 +5038,11 @@ def format_manager_telegram_summary(
         )
     ledger_ready_count = 0
     for account_id in ROTATION_ACCOUNT_IDS:
-        account_state = accounts.setdefault(str(account_id), {})
-        ledger_ready_count += bool(
-            account_annual_credit_budget(account_state, today).get("allowed")
-        )
+        account_state = accounts.get(str(account_id), {})
+        if isinstance(account_state, dict):
+            ledger_ready_count += bool(
+                mi_points_ledger.annual_claim_budget(account_state, today=today).get("allowed")
+            )
     global_release_open = adaptive_claims_release_authorized()
     # The annual credit/expiry ledger controls point-credit forecasting, not
     # whether an otherwise eligible Daily Fire check-in may be attempted.
@@ -4703,24 +5062,33 @@ def format_manager_telegram_summary(
         if item.get("account_id") is not None
     }
     for account_id in ROTATION_ACCOUNT_IDS:
-        label = account_display_name(account_id)
+        account_state = accounts.get(str(account_id), {})
+        record = result_by_id.get(account_id, {})
         previous, current, change = snapshots[account_id]
         if current is None:
-            record = result_by_id.get(account_id, {})
-            current = record.get("after_points")
-            if current is None:
-                current = record.get("before_points")
-            if current is None:
-                current = accounts.get(str(account_id), {}).get("last_known_points")
-        if current is None:
-            lines.append(f"• {label} (A{account_id}) — balance not verified")
-        elif change is not None and previous is not None:
-            sign = "+" if change > 0 else ""
-            lines.append(
-                f"• {label} (A{account_id})  {previous:,} → {current:,}  ({sign}{change:,})"
+            for cand_bal in (
+                record.get("after_points"),
+                record.get("before_points"),
+                account_state.get("last_known_points"),
+            ):
+                parsed = parse_points(cand_bal)
+                if parsed is not None:
+                    current = parsed
+                    break
+        lines.extend(
+            _format_account_report_lines(
+                account_id,
+                account_state,
+                record,
+                previous=previous,
+                current=current,
+                change=change,
+                today=today,
+                mode=mode,
+                bot_claimed_today=bot_claimed_by_id.get(account_id, False),
+                already_claimed_before_bot=already_claimed_by_id.get(account_id, False),
             )
-        else:
-            lines.append(f"• {label} (A{account_id})  balance: {int(current):,}  (daily change unavailable)")
+        )
 
     lines.extend([
         "━━━━━━━━━━━━━━━━━━",

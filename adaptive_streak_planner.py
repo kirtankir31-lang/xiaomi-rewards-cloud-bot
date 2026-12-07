@@ -90,7 +90,7 @@ def recurring_accumulation_requirement(
         "target_points": target_points,
         "post_redemption_balance": post_redemption_balance,
         "within_recurring_threshold": post_redemption_balance <= target_points,
-        "above_target": post_redemption_balance >= target_points,
+        "above_target": post_redemption_balance > target_points,
         "required_additional_points": required,
     }
 

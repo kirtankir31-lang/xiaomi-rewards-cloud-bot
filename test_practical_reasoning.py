@@ -965,36 +965,40 @@ class RecurringMonthlyAllocationTests(unittest.TestCase):
         return acct
 
     def test_recurring_threshold_arithmetic_all_six_cases(self):
-        # Cases 1-6: R = max(0, 5000 - B) with <= 5,000 lifecycle threshold.
+        # Cases 1-7: R = max(0, 5000 - B), within <= 5000, above_target > 5000 (5000 reached, not above).
         cases = (
-            (0, 5000, True, True),
+            (0, 5000, True, False),
             (3000, 2000, True, False),
             (4990, 10, True, False),
-            (5000, 0, True, True),
-            (5200, 0, False, True),
             (4999, 1, True, False),
+            (5000, 0, True, False),
+            (5001, 0, False, True),
+            (5200, 0, False, True),
         )
-        for bal, expected_r, expected_thresh, _ in cases:
+        for bal, expected_r, expected_thresh, expected_above in cases:
             with self.subTest(balance=bal):
                 res = planner.recurring_accumulation_requirement(bal, 5000)
                 self.assertEqual(res["required_additional_points"], expected_r)
                 self.assertEqual(res["within_recurring_threshold"], expected_thresh)
-                self.assertEqual(res["above_target"], bal >= 5000)
+                self.assertEqual(res["above_target"], expected_above)
+                self.assertEqual(res["above_target"], bal > 5000)
 
-        # Case 5 verified in full manager forecast: 5,200 remaining never invents new gap.
+        # Cases 5, 5001 & 5200 verified in full manager forecast: never invents new gap and preserves > 5000 semantics.
         today = date(2026, 12, 7)
-        acc_5200 = {
-            "last_known_points": 5200,
-            "points_updated_utc": "2026-12-07T04:00:00Z",
-            "session_health": "healthy",
-            "last_session_verified_at": "2026-12-07T04:00:00+05:30",
-        }
-        with patch.dict(os.environ, self._env_all_nine(), clear=True):
-            fc = manager.forecast_account_first_to_target(
-                1, {"accounts": {"1": acc_5200}}, today, target_points=5000
-            )
-        self.assertEqual(fc["recurring_requirement"]["required_additional_points"], 0)
-        self.assertEqual(fc["mathematical_ready_date"], today.isoformat())
+        for bal, expected_above in ((5000, False), (5001, True), (5200, True)):
+            acc = {
+                "last_known_points": bal,
+                "points_updated_utc": "2026-12-07T04:00:00Z",
+                "session_health": "healthy",
+                "last_session_verified_at": "2026-12-07T04:00:00+05:30",
+            }
+            with patch.dict(os.environ, self._env_all_nine(), clear=True):
+                fc = manager.forecast_account_first_to_target(
+                    1, {"accounts": {"1": acc}}, today, target_points=5000
+                )
+            self.assertEqual(fc["recurring_requirement"]["required_additional_points"], 0)
+            self.assertEqual(fc["recurring_requirement"]["above_target"], expected_above)
+            self.assertEqual(fc["mathematical_ready_date"], today.isoformat())
 
     def test_a1_allocated_month1_and_month10_after_verified_full_redemption(self):
         # Exact lifecycle scenario (Req 4 & Req 10 #7, #11, #13, #14, #15, #16, #17):
