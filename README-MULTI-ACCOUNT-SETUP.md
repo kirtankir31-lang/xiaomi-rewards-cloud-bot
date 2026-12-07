@@ -41,6 +41,7 @@ If the wallet does not increase after Xiaomi confirms the check-in, the manager 
 - No multi-day claim-probation wait is required; historical probation counters are non-blocking telemetry. A new or replaced session still needs one successful read-only cloud diagnostic before its first automated click.
 - Logged-out, manually reauthentication-required, or degraded sessions are not clicked; resolve those account-side issues manually.
 - A streak-six observation protects the seventh-day reward. A planned sixth consecutive claim commits the manager to the next-day seventh-day action.
+- Independent per-account reset-aware streak memory (`streak_memory.py`) records IST claim dates, API-confirmed missed-day resets / reset-boundary events, and verified seventh-day weekly bonuses without mistaking timeouts/pacing waits for missed days or substituting historical state for fresh current-day verification.
 - An already-completed check-in is not repeated during retries.
 - No OTP, CAPTCHA, geolocation, anti-bot, or access-control bypass is permitted.
 
@@ -48,7 +49,7 @@ If the wallet does not increase after Xiaomi confirms the check-in, the manager 
 
 The annual credit ledger counts only observed, verified Daily Fire credits. A wallet balance is not a substitute for annual credit history. The point-lot inventory must sum exactly to the current wallet balance and identify each lot's credit date and expiry. Exact Xiaomi expiry dates take precedence over FAQ-based estimates.
 
-The reconciliation utility `scripts/reconcile_mi_points_ledger.py` is a dry run by default. Use it only with account-history data checked against Xiaomi's own records; `--apply` is required to write the validated reconciliation and a timestamped backup is created.
+The reconciliation utility `scripts/reconcile_mi_points_ledger.py`, redemption recorder `scripts/record_mi_points_redemption.py`, and cancellation/expiry recorder `scripts/record_mi_points_adjustment.py` are dry runs by default. Use them only with account-history/checkout evidence checked against Xiaomi's own records; `--apply` is required to write validated updates atomically with timestamped backups and optimistic concurrency checks.
 
 Unreconciled ledger data affects refill forecasts and annual credit calculations. It does not block otherwise eligible Daily Fire check-in actions.
 

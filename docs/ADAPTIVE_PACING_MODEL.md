@@ -29,9 +29,9 @@ The model strictly separates four distinct states and never conflates them:
 
 ### Theoretical ideal reference versus policy eligibility
 
-At the ideal maximum pace of 170 points per complete seven-day segment, a 5,000-point gap requires `ceil(5000 × 7 ÷ 170) = 206 days` (`7` is the theoretical minimum monthly rotation size on ideal speed arithmetic alone, and `9` accounts cannot supply twelve fresh 5,000-point cycles per year under a 5,000/calendar-year per-account accumulation cap). The 170-points-per-week rate is strictly an ideal mathematical reference, not a guaranteed earning rate.
+At the ideal maximum pace of 170 points per complete seven-day segment, a 5,000-point gap requires `ceil(5000 × 7 ÷ 170) = 206 days`. That 170-points-per-week figure is strictly an ideal mathematical benchmark, not a guaranteed earning rate.
 
-Xiaomi India's published Rewards Club terms currently state both a maximum accumulation of 5,000 points per calendar year and a maximum wallet balance of 5,000; points receivable after either limit is reached may lapse. Redeeming points does not reset that calendar year's accumulation counter. Each real refill forecast therefore depends on the account's actual remaining annual allowance, verified point lots, expiry dates, recorded redemptions, and observed earning history. See the [current Xiaomi India terms](https://www.mi.com/in/support/terms/mi-points/).
+Xiaomi India's published Rewards Club terms state a 5,000-point per-calendar-year limit and a 5,000-point wallet cap ([current Xiaomi India terms](https://www.mi.com/in/support/terms/mi-points/)), while the owner-confirmed operational model verified on live Xiaomi accounts establishes that redeeming Mi Points reopens earning capacity within the same calendar year up to the remaining space below the 5,000-point wallet ceiling (while preserving cumulative gross calendar-year credits immutably for audit). Each real refill forecast therefore depends on the account's actual remaining allowance across verified redemption cycles, verified point lots, expiry dates, recorded redemptions/cancellations/expiries, and observed earning history.
 
 A balance carried forward can satisfy readiness in a monthly window without earning another 5,000 points, provided the underlying point lots remain unexpired through the window. Carrying a balance forward is not a fresh monthly accumulation or a new redemption cycle.
 
@@ -117,6 +117,16 @@ Daily decision rules:
 - For slow tiers, unavailable or malformed live streak status fails closed: do not guess from stale state and do not send an unverified click.
 
 The browser still uses the existing strict three-state DOM gate and unique selector checks. The streak guard does not replace login, availability, or selector validation. No hidden API is synthesized; the manager listens to the reward-center request made by Xiaomi's own page.
+
+### Reset-aware persistent streak memory (`streak_memory.py`)
+
+Each of the nine accounts (`A1..A9`) maintains an independent persistent streak history (`streak_memory`) using `Asia/Kolkata` calendar dates and timestamps:
+
+- Consecutive verified daily claims increment the reconstructed count (`Day 1 .. Day 7`); a confirmed seventh-day claim with verified `+100` weekly bonus evidence (`daily_fire_seventh_day_claim` with `110` points or `rewardcenter_api_day_seven` with `streak == 7`) completes that cycle so the following day rolls over cleanly to Day 1 only after its own successful claim. Arbitrary `+100` wallet changes never qualify as a weekly bonus.
+- When a fresh `rewardcenter_api` check proves a streak reset after a single unrecorded calendar day, `record_confirmed_missed_day()` marks that exact missed date and resets the reconstructed streak to `0`. Across multi-day gaps or mismatched histories where exact missed dates cannot be established without guessing, `reset_boundary_events` stores the IST observation time, prior anchor, fresh Xiaomi values, evidence source, and any discrepancy without inventing missed dates.
+- Timeouts, unavailable API responses, expired sessions, and intentional pacing waits never create missed-day events.
+- Fresh installations and recoveries can store explicit API-derived anchors (`record_api_streak_anchor()`) without fabricating prior claim timestamps, credits, or bonuses; incomplete history returns `UNKNOWN` rather than guessing. Legacy `xiaomi_signed_dates` are imported into verified daily records only when corroborated by verified ledger/probation/API evidence and otherwise retained solely as unverified context (`legacy_unverified_dates`).
+- Fresh same-day `rewardcenter_api` state stays authoritative; disagreements preserve every discrepancy and hold unrefreshed offline fallbacks (`CONFLICT` / `STREAK_HISTORY_CONFLICT_HOLD`) until resolved by verified live claim progression or explicit fresh same-day resolution (`resolve_streak_conflict_from_live_observation()`). Historical streak state never proves today's claim is still unclaimed (`CURRENT_DAY_VERIFICATION_REQUIRED`).
 
 ## 6. Session verification and immediate activation
 

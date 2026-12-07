@@ -4015,5 +4015,62 @@ class MultiAccountManagerTests(unittest.TestCase):
                 {}, credited_at="2026-12-07T00:15:00+05:30", bonus_points=100, source="rewardcenter_api_day_seven", api_streak_days=4
             )
 
+    def test_phase4_and_5_workflow_safeguards_nine_account_readiness_and_no_circular_imports(self):
+        repo_root = Path(__file__).resolve().parent
+        prod_wf = (repo_root / ".github" / "workflows" / "multi-account-manager.yml").read_text(encoding="utf-8")
+        # Concurrency group serializes runs without cancelling active executions.
+        self.assertIn("group: xiaomi-daily-fire-checkin", prod_wf)
+        self.assertIn("cancel-in-progress: false", prod_wf)
+        # Verify 00:15, 01:15, 02:15 IST crons, diagnostic manual default, and persistence script.
+        for cron in ('"45 18 * * *"', '"45 19 * * *"', '"45 20 * * *"'):
+            self.assertIn(cron, prod_wf)
+        self.assertIn("default: diagnostic", prod_wf)
+        self.assertIn("bash scripts/persist_manager_state.sh", prod_wf)
+        self.assertTrue((repo_root / "scripts" / "persist_manager_state.sh").is_file())
+
+        # Verify all production & CLI modules import cleanly with zero circular dependencies.
+        import importlib
+        for module_name in (
+            "claim",
+            "multi_account_manager",
+            "streak_memory",
+            "adaptive_streak_planner",
+            "mi_points_ledger",
+            "save_session",
+            "scripts._state_file_safety",
+            "scripts.record_mi_points_redemption",
+            "scripts.record_mi_points_adjustment",
+            "scripts.reconcile_mi_points_ledger",
+            "scripts.reconcile_mi_points_ledger_fleet",
+        ):
+            mod = importlib.import_module(module_name)
+            self.assertIsNotNone(mod)
+
+        # Nine equal primary accounts: when all have verified target balances and healthy sessions,
+        # dynamic calendar assigns slots across all nine without fixed-month lockin and maintains
+        # post-5,000 daily claims.
+        self.set_empty_account_env()
+        today = date(2026, 12, 7)
+        state = {"accounts": {}}
+        for account_id in manager.ROTATION_ACCOUNT_IDS:
+            os.environ[f"MI_STORAGE_STATE_ACCOUNT{account_id}_B64"] = f"SESSION_{account_id}"
+            os.environ[f"ENABLE_DAILY_CLAIM_ACCOUNT{account_id}"] = "true"
+            self.mark_calendar_ready(state, account_id, 5000, observed_on=today.isoformat())
+            self.assertEqual(
+                manager.adaptive_daily_claim_decision(state["accounts"][str(account_id)], today),
+                (True, "MAINTAIN_DAILY_FIRE_STREAK_AT_OR_ABOVE_TARGET", 170),
+            )
+        plan = manager.update_dynamic_monthly_calendar(state, today, 5000, 170)
+        self.assertEqual(plan["rotation_size"], 9)
+        self.assertEqual(len(state["account_schedule"]), 9)
+        self.assertEqual(
+            set(int(k) for k in state["account_schedule"].keys()),
+            set(manager.ROTATION_ACCOUNT_IDS),
+        )
+        # Validate theoretical_forecast strictly carries non-certified theoretical label.
+        for row in state["annual_calendar"][:9]:
+            self.assertTrue(row["theoretical_forecast"]["is_theoretical_only"])
+            self.assertEqual(row["theoretical_forecast"]["ideal_rate_points_per_week"], 170.0)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
