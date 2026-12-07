@@ -1242,9 +1242,11 @@ async def main(exit_on_finish=True):
     details = []
     before_points = None
     after_points = None
+    claim_confirmed_at = None
     xiaomi_has_signed_today = None
     xiaomi_streak_days = None
     xiaomi_streak_source = "unavailable"
+    xiaomi_streak_observation_stage = "unavailable"
     xiaomi_streak_observed_at = None
     paced_claim_safety_result = "NOT_APPLICABLE"
     balance_snapshot_gate = "NOT_APPLICABLE"
@@ -1312,6 +1314,7 @@ async def main(exit_on_finish=True):
             xiaomi_has_signed_today = live_rewardcenter["has_signed_today"]
             xiaomi_streak_days = live_rewardcenter["streak"]
             xiaomi_streak_source = "rewardcenter_api"
+            xiaomi_streak_observation_stage = "pre_click_api"
             xiaomi_streak_observed_at = datetime.now(
                 timezone(timedelta(hours=5, minutes=30))
             ).isoformat(timespec="seconds")
@@ -1505,12 +1508,21 @@ async def main(exit_on_finish=True):
 
                 if before_points is not None and after_points is not None and int(after_points) > int(before_points):
                     result = "DAILY_CLAIM_VERIFIED_POINTS_INCREASED"
+                    claim_confirmed_at = datetime.now(
+                        timezone(timedelta(hours=5, minutes=30))
+                    ).isoformat(timespec="seconds")
                     details.append(f"Points balance increased from {before_points} to {after_points}.")
                 elif post_state == "CLAIMED":
                     result = "DAILY_CLAIM_UI_CONFIRMED"
+                    claim_confirmed_at = datetime.now(
+                        timezone(timedelta(hours=5, minutes=30))
+                    ).isoformat(timespec="seconds")
                     details.append(f"Xiaomi confirmed completed check-in: {post_reason}")
                 elif ALREADY_CLAIMED_TEXT.search(updated_text):
                     result = "DAILY_CLAIM_UI_CONFIRMED"
+                    claim_confirmed_at = datetime.now(
+                        timezone(timedelta(hours=5, minutes=30))
+                    ).isoformat(timespec="seconds")
                     details.append("Xiaomi displayed a daily check-in completion state after the click.")
                 else:
                     result = "CLICK_NOT_VERIFIED"
@@ -1525,6 +1537,7 @@ async def main(exit_on_finish=True):
                     xiaomi_has_signed_today = post_rewardcenter["has_signed_today"]
                     xiaomi_streak_days = post_rewardcenter["streak"]
                     xiaomi_streak_source = "rewardcenter_api"
+                    xiaomi_streak_observation_stage = "post_click_api"
                     xiaomi_streak_observed_at = datetime.now(
                         timezone(timedelta(hours=5, minutes=30))
                     ).isoformat(timespec="seconds")
@@ -1572,9 +1585,11 @@ async def main(exit_on_finish=True):
             f"daily_fire_state={claim_state}",
             f"before_points={before_points}",
             f"after_points={after_points}",
+            f"claim_confirmed_at={claim_confirmed_at or 'unknown'}",
             f"xiaomi_has_signed_today={str(xiaomi_has_signed_today).lower() if xiaomi_has_signed_today is not None else 'unknown'}",
             f"xiaomi_streak_days={xiaomi_streak_days if xiaomi_streak_days is not None else 'unknown'}",
             f"xiaomi_streak_source={xiaomi_streak_source}",
+            f"xiaomi_streak_observation_stage={xiaomi_streak_observation_stage}",
             f"xiaomi_streak_observed_at={xiaomi_streak_observed_at or 'unknown'}",
             f"paced_claim_safety_decision={paced_claim_safety_result}",
             f"balance_snapshot_gate={balance_snapshot_gate}",

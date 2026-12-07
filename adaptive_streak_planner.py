@@ -412,13 +412,11 @@ def proportional_refill_due_date(
     target_points: int,
     full_cycle_days: int,
 ) -> date:
-    """Scale a refill runway to the balance still needed, using a full-cycle baseline.
+    """Theoretical benchmark helper; scale days linearly across ``full_cycle_days``.
 
-    A full target gap receives the complete baseline interval. A partial gap
-    receives the same fraction of that interval, rounded up to a whole day.
-    The caller supplies the real calendar-anniversary day count (for example,
-    the exact nine-month interval), so leap years and month lengths are handled
-    outside this pure helper.
+    Not used to schedule live monthly slots (which are strictly event-driven from
+    recorded redemptions and verified account earning history). The caller supplies
+    a synthetic ``full_cycle_days`` baseline for theoretical math comparisons.
     """
     if target_points <= 0 or full_cycle_days <= 0:
         raise ValueError("target_points and full_cycle_days must be positive")
@@ -435,31 +433,58 @@ def validate_fresh_monthly_target_capacity(
     fresh_targets_per_year: int = 12,
     account_count: int = 9,
     annual_cap_per_account: int = 5000,
+    *,
+    wallet_cap_per_account: int = 5000,
+    max_weekly_points_per_account: int = 170,
+    redemption_reopens_capacity: bool = False,
 ) -> dict[str, int | bool]:
-    """Calculate the theoretical annual ceiling for fresh target cycles.
+    """Calculate annual fleet capacity for fresh target cycles.
 
-    This is a policy-cap arithmetic check, not proof that accounts are
-    independently eligible or that a particular reward activity qualifies.
-    It assumes each counted account is separately eligible and has its own
-    annual allowance. Carrying a 5,000 balance forward is not a fresh cycle.
+    When ``redemption_reopens_capacity`` is False, each independently eligible
+    account is bounded by a single ``annual_cap_per_account`` ceiling. When
+    ``redemption_reopens_capacity`` is True (matching owner-verified Xiaomi Mi
+    Points behavior where redeeming points reopens wallet earning space up to
+    the 5,000-point wallet cap within the same calendar year), annual capacity
+    is bounded by the wallet cap per cycle and each account's sustainable
+    weekly earning pace across verified redemption cycles.
     """
     values = (
         monthly_target,
         fresh_targets_per_year,
         account_count,
         annual_cap_per_account,
+        wallet_cap_per_account,
+        max_weekly_points_per_account,
     )
-    if any(type(value) is not int for value in values):
+    if any(type(value) is not int for value in values) or type(redemption_reopens_capacity) is not bool:
         raise ValueError("policy-cap inputs must be integers")
     if monthly_target <= 0 or fresh_targets_per_year <= 0:
         raise ValueError("target and annual target count must be positive")
-    if account_count <= 0 or annual_cap_per_account <= 0:
-        raise ValueError("account count and annual cap must be positive")
+    if (
+        account_count <= 0
+        or annual_cap_per_account <= 0
+        or wallet_cap_per_account <= 0
+        or max_weekly_points_per_account <= 0
+    ):
+        raise ValueError("account count, caps, and weekly pace must be positive")
 
     annual_required = monthly_target * fresh_targets_per_year
-    annual_ceiling = account_count * annual_cap_per_account
-    max_full_cycles = annual_ceiling // monthly_target
+    target_within_wallet_cap = monthly_target <= wallet_cap_per_account
+    if redemption_reopens_capacity:
+        per_account_annual_pace = (
+            (365 // 7) * max_weekly_points_per_account
+            + min(10 * (365 % 7), 110)
+        )
+        annual_ceiling = (
+            account_count * per_account_annual_pace
+            if target_within_wallet_cap
+            else 0
+        )
+    else:
+        annual_ceiling = account_count * annual_cap_per_account
+    max_full_cycles = annual_ceiling // monthly_target if target_within_wallet_cap else 0
     shortfall = max(0, annual_required - annual_ceiling)
+    feasible = target_within_wallet_cap and annual_required <= annual_ceiling
     return {
         "annual_required_points": annual_required,
         "annual_cap_ceiling_points": annual_ceiling,
@@ -467,7 +492,10 @@ def validate_fresh_monthly_target_capacity(
         "required_fresh_cycles": fresh_targets_per_year,
         "shortfall_points": shortfall,
         "shortfall_cycles": max(0, fresh_targets_per_year - max_full_cycles),
-        "mathematically_feasible": annual_required <= annual_ceiling,
+        "wallet_cap_per_account": wallet_cap_per_account,
+        "target_within_wallet_cap": target_within_wallet_cap,
+        "redemption_reopens_capacity": redemption_reopens_capacity,
+        "mathematically_feasible": feasible,
     }
 
 
@@ -475,7 +503,7 @@ def steady_state_rotation_allocation(
     target_points: int = 5000,
     cycle_days: int = 274,
 ) -> dict[str, object]:
-    """Provide a reproducible nine-month single-account refill allocation."""
+    """Theoretical mathematical benchmark for a single synthetic cycle length; not live scheduling."""
     if target_points < 0 or cycle_days <= 0:
         raise ValueError("invalid target or cycle length")
     lengths: list[int] = []

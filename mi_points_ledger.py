@@ -7,17 +7,54 @@ keep the annual-cap budget closed.
 """
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
+import copy
+from datetime import date, datetime, timedelta, timezone
+from decimal import Decimal
+import hashlib
+import hmac
+import math
+from pathlib import Path
+import re
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+try:
+    _IST = ZoneInfo("Asia/Kolkata")
+except ZoneInfoNotFoundError:
+    _IST = timezone(timedelta(hours=5, minutes=30))
 
 LEDGER_KEY = "mi_points_ledger"
 LEDGER_SCHEMA_VERSION = 1
 ANNUAL_ACCUMULATION_CAP = 5000
 MAX_DAILY_FIRE_CREDIT = 110
+_EVIDENCE_SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
+VALID_SAME_DAY_ORDERS = ("after_daily_credit", "before_daily_credit")
 VERIFIED_CLAIM_RESULTS = {
     "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
     "DAILY_CLAIM_UI_CONFIRMED",
 }
+
+
+def _parse_aware_datetime(
+    value: str | datetime, *, expected_date: date | None = None
+) -> datetime:
+    """Parse a timezone-aware ISO datetime, optionally asserting its IST date."""
+    if isinstance(value, datetime):
+        parsed = value
+    elif isinstance(value, str):
+        raw = value.strip()
+        if not raw:
+            raise ValueError("Timestamps must be non-empty ISO datetimes.")
+        if raw.endswith("Z"):
+            raw = raw[:-1] + "+00:00"
+        parsed = datetime.fromisoformat(raw)
+    else:
+        raise ValueError("Timestamps must be timezone-aware ISO datetimes.")
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise ValueError("Timestamps must include a timezone offset.")
+    if expected_date is not None and parsed.astimezone(_IST).date() != expected_date:
+        raise ValueError("Timestamp date in Asia/Kolkata must match the transaction date.")
+    return parsed
 
 
 def _parse_date(value: str | date) -> date:
@@ -139,6 +176,9 @@ def ensure_account_ledger(
             "events": [],
             "uncredited_checkins": [],
             "balance_adjustments": [],
+            "redemptions": [],
+            "cancellations": [],
+            "expirations": [],
             "calendar_years": {},
             "point_lots_reconciled": False,
             "point_lot_reconciliation_reason": (
@@ -172,6 +212,30 @@ def ensure_account_ledger(
     if adjustments_invalid:
         ledger["balance_adjustments"] = []
 
+    redemptions = ledger.get("redemptions")
+    redemptions_invalid = False
+    if redemptions is None:
+        ledger["redemptions"] = []
+    elif not isinstance(redemptions, list):
+        ledger["redemptions"] = []
+        redemptions_invalid = True
+
+    cancellations = ledger.get("cancellations")
+    cancellations_invalid = False
+    if cancellations is None:
+        ledger["cancellations"] = []
+    elif not isinstance(cancellations, list):
+        ledger["cancellations"] = []
+        cancellations_invalid = True
+
+    expirations = ledger.get("expirations")
+    expirations_invalid = False
+    if expirations is None:
+        ledger["expirations"] = []
+    elif not isinstance(expirations, list):
+        ledger["expirations"] = []
+        expirations_invalid = True
+
     years = ledger.get("calendar_years")
     years_invalid = not isinstance(years, dict)
     if years_invalid:
@@ -194,7 +258,22 @@ def ensure_account_ledger(
     if events_invalid:
         year_state["reconciliation_required"] = True
         _add_reason(year_state, "event_history_invalid_or_missing")
-    if adjustments_invalid or years_invalid:
+    if redemptions_invalid:
+        year_state["reconciliation_required"] = True
+        _add_reason(year_state, "redemption_history_invalid")
+    if cancellations_invalid:
+        year_state["reconciliation_required"] = True
+        _add_reason(year_state, "cancellation_history_invalid")
+    if expirations_invalid:
+        year_state["reconciliation_required"] = True
+        _add_reason(year_state, "expiration_history_invalid")
+    if (
+        adjustments_invalid
+        or years_invalid
+        or redemptions_invalid
+        or cancellations_invalid
+        or expirations_invalid
+    ):
         ledger["point_lots_reconciled"] = False
         ledger["point_lot_reconciliation_reason"] = (
             "Ledger adjustment or calendar-year history is malformed; reconcile from Xiaomi records."
@@ -272,9 +351,19 @@ def record_verified_daily_fire_credit(
     after_points: int,
     result_name: str,
     expected_credit_points: int | None,
+    credited_at: str | datetime | None = None,
+    observed_at: str | datetime | None = None,
 ) -> dict[str, Any]:
     """Record credit only when live streak evidence and wallet delta agree."""
     day = _parse_date(credited_on)
+    parsed_credited_at = (
+        _parse_aware_datetime(credited_at, expected_date=day).isoformat()
+        if credited_at is not None else None
+    )
+    parsed_observed_at = (
+        _parse_aware_datetime(observed_at, expected_date=day).isoformat()
+        if observed_at is not None else None
+    )
     ledger = ensure_account_ledger(account_state, day)
     delta = int(after_points) - int(before_points)
     year_state = ledger["calendar_years"][str(day.year)]
@@ -331,6 +420,10 @@ def record_verified_daily_fire_credit(
         "expiry_date_is_estimate": True,
         "expiry_basis": "India terms say one year from credit; confirm exact UI expiry",
     }
+    if parsed_credited_at is not None:
+        event["credited_at"] = parsed_credited_at
+    if parsed_observed_at is not None:
+        event["observed_at"] = parsed_observed_at
     ledger["events"].append(event)
 
     # Keep the persisted wallet snapshot synchronized with a verified post-claim
@@ -424,6 +517,404 @@ def record_unattributed_balance_change(
         )
 
 
+def _validate_and_normalize_supplied_lots(
+    raw_lots: Any,
+    *,
+    as_of_day: date,
+    expected_balance: int,
+    source_text: str,
+    lot_label: str,
+    require_balance_sum_message: str,
+) -> list[dict[str, Any]]:
+    """Validate and normalize a supplied point-lot inventory against its wallet balance."""
+    if not isinstance(raw_lots, list):
+        raise ValueError(f"{lot_label} must be a list.")
+    normalized_lots: list[dict[str, Any]] = []
+    for item in raw_lots:
+        if not isinstance(item, dict):
+            raise ValueError("Each point lot must be an object.")
+        credited_on = _parse_date(item.get("credited_on"))
+        raw_remaining = item.get("remaining_points")
+        if type(raw_remaining) is not int or raw_remaining <= 0:
+            raise ValueError(
+                f"{lot_label} require positive integer remaining_points."
+            )
+        if credited_on > as_of_day:
+            raise ValueError(
+                f"{lot_label} credit date cannot be after {as_of_day.isoformat()}."
+            )
+        supplied_expiry = item.get("expires_on") or item.get("estimated_expires_on")
+        if supplied_expiry and item.get("expiry_date_is_estimate") is not True:
+            expiry_date = _parse_date(supplied_expiry)
+            expiry_is_estimate = False
+        else:
+            expiry_date = (
+                _parse_date(supplied_expiry)
+                if supplied_expiry
+                else _one_year_anniversary(credited_on)
+            )
+            expiry_is_estimate = True
+        if expiry_date < credited_on:
+            raise ValueError("A point lot expiry date cannot precede its credit date.")
+        if expiry_date <= as_of_day:
+            raise ValueError("Remaining point lots must not already be expired.")
+        normalized_lots.append({
+            "credited_on": credited_on.isoformat(),
+            "remaining_points": raw_remaining,
+            "estimated_expires_on": expiry_date.isoformat(),
+            "expiry_date_is_estimate": expiry_is_estimate,
+            "source": str(item.get("source") or source_text)[:240],
+        })
+    if sum(item["remaining_points"] for item in normalized_lots) != expected_balance:
+        raise ValueError(require_balance_sum_message)
+    return normalized_lots
+
+
+def _normalize_checkout_items(
+    raw_items: Any,
+    *,
+    require_non_empty: bool,
+    require_positive_value: bool,
+    item_label: str,
+    default_reason: str | None = None,
+) -> tuple[list[dict[str, Any]], int | float]:
+    """Validate Xiaomi checkout product line items without applying any rounding formula."""
+    if not isinstance(raw_items, list):
+        raise ValueError(f"{item_label} must be a list of product line-item objects.")
+    if require_non_empty and not raw_items:
+        raise ValueError(
+            f"{item_label} must contain at least one verified product line item."
+        )
+    normalized: list[dict[str, Any]] = []
+    exact_total = Decimal("0")
+    for raw_item in raw_items:
+        if type(raw_item) is not dict:
+            raise ValueError(f"Each entry in {item_label} must be an object.")
+        raw_name = raw_item.get("name")
+        if raw_name is None:
+            raw_name = raw_item.get("product")
+        if raw_name is None:
+            raw_name = raw_item.get("title")
+        if not isinstance(raw_name, str) or not raw_name.strip():
+            raise ValueError(f"Each entry in {item_label} requires a non-empty product name.")
+        name_text = raw_name.strip()[:160]
+
+        raw_value = raw_item.get("value")
+        for key in ("eligible_value", "amount", "price"):
+            if raw_value is None:
+                raw_value = raw_item.get(key)
+        if (
+            type(raw_value) not in (int, float)
+            or isinstance(raw_value, bool)
+            or not math.isfinite(raw_value)
+        ):
+            raise ValueError(f"Each entry in {item_label} requires a finite numeric value.")
+        if require_positive_value and raw_value <= 0:
+            raise ValueError(f"Each entry in {item_label} must have a positive value.")
+        if not require_positive_value and raw_value < 0:
+            raise ValueError(f"Each entry in {item_label} cannot have a negative value.")
+
+        item_dec = Decimal(str(raw_value))
+        exact_total += item_dec
+        clean_value: int | float = (
+            int(raw_value) if isinstance(raw_value, int) else float(raw_value)
+        )
+        normalized_item: dict[str, Any] = {
+            "name": name_text,
+            "value": clean_value,
+        }
+        qty = raw_item.get("quantity")
+        if qty is not None:
+            if type(qty) is not int or qty <= 0:
+                raise ValueError(f"Optional quantity in {item_label} must be a positive integer.")
+            normalized_item["quantity"] = qty
+        for opt_key in ("sku", "category"):
+            opt_val = raw_item.get(opt_key)
+            if opt_val is not None:
+                if not isinstance(opt_val, str) or not opt_val.strip():
+                    raise ValueError(f"Optional {opt_key} in {item_label} must be a non-empty string.")
+                normalized_item[opt_key] = opt_val.strip()[:80]
+        if default_reason is not None:
+            raw_reason = raw_item.get("reason")
+            if raw_reason is None:
+                raw_reason = raw_item.get("exclusion_reason")
+            if raw_reason is None:
+                normalized_item["reason"] = default_reason
+            elif not isinstance(raw_reason, str) or not raw_reason.strip():
+                raise ValueError(f"Excluded item reason in {item_label} cannot be blank when supplied.")
+            else:
+                normalized_item["reason"] = raw_reason.strip()[:200]
+        normalized.append(normalized_item)
+
+    total_value: int | float = (
+        int(exact_total) if exact_total == exact_total.to_integral_value() else float(exact_total)
+    )
+    return normalized, total_value
+
+
+def _validate_checkout_redemption_evidence(
+    *,
+    redeemed_points: int,
+    order_reference: Any,
+    eligible_items: Any,
+    excluded_items: Any,
+    displayed_max_redeemable_points: Any,
+    checkout_evidence_reference: Any,
+    checkout_evidence_sha256: Any,
+) -> dict[str, Any]:
+    """Validate required Xiaomi checkout evidence and enforce the displayed max points limit."""
+    if not isinstance(order_reference, str) or not order_reference.strip():
+        raise ValueError(
+            "Xiaomi order_reference is required as checkout evidence for redemption recording."
+        )
+    order_ref = order_reference.strip()
+    if len(order_ref) > 120:
+        raise ValueError("order_reference must be 120 characters or fewer.")
+
+    if not isinstance(checkout_evidence_reference, str) or not checkout_evidence_reference.strip():
+        raise ValueError(
+            "checkout_evidence_reference is required to trace the Xiaomi checkout screenshot or receipt."
+        )
+    evidence_ref = checkout_evidence_reference.strip()
+    if len(evidence_ref) > 240:
+        raise ValueError("checkout_evidence_reference must be 240 characters or fewer.")
+    if "data:" in evidence_ref.lower() and "base64" in evidence_ref.lower():
+        raise ValueError(
+            "checkout_evidence_reference must not embed inline base64 screenshot payloads."
+        )
+
+    if (
+        not isinstance(checkout_evidence_sha256, str)
+        or not _EVIDENCE_SHA256_RE.fullmatch(checkout_evidence_sha256.strip())
+    ):
+        raise ValueError(
+            "checkout_evidence_sha256 must be a valid 64-character hexadecimal SHA-256 digest."
+        )
+    evidence_sha256 = checkout_evidence_sha256.strip().lower()
+
+    if type(displayed_max_redeemable_points) is not int or displayed_max_redeemable_points < 0:
+        raise ValueError(
+            "displayed_max_redeemable_points must be a non-negative integer from Xiaomi checkout."
+        )
+    if redeemed_points > displayed_max_redeemable_points:
+        raise ValueError(
+            f"redeemed_points ({redeemed_points}) exceeds Xiaomi checkout's "
+            f"displayed_max_redeemable_points ({displayed_max_redeemable_points})."
+        )
+
+    normalized_eligible, eligible_total = _normalize_checkout_items(
+        eligible_items,
+        require_non_empty=True,
+        require_positive_value=True,
+        item_label="eligible_items",
+    )
+    normalized_excluded, excluded_total = _normalize_checkout_items(
+        excluded_items,
+        require_non_empty=False,
+        require_positive_value=False,
+        item_label="excluded_items",
+        default_reason="Excluded at Xiaomi checkout",
+    )
+    return {
+        "order_reference": order_ref,
+        "eligible_items": normalized_eligible,
+        "eligible_total_value": eligible_total,
+        "excluded_items": normalized_excluded,
+        "excluded_total_value": excluded_total,
+        "displayed_max_redeemable_points": displayed_max_redeemable_points,
+        "checkout_evidence_reference": evidence_ref,
+        "checkout_evidence_sha256": evidence_sha256,
+    }
+
+
+def verify_redemption_checkout_evidence_file(
+    redemption: dict[str, Any], evidence_file: str | Path
+) -> bool:
+    """Verify whether a local Xiaomi checkout screenshot/receipt matches the recorded SHA-256."""
+    if not isinstance(redemption, dict):
+        return False
+    expected = redemption.get("checkout_evidence_sha256")
+    if not isinstance(expected, str) or not _EVIDENCE_SHA256_RE.fullmatch(expected.strip()):
+        return False
+    path = Path(evidence_file)
+    if not path.is_file():
+        return False
+    actual = hashlib.sha256(path.read_bytes()).hexdigest()
+    return hmac.compare_digest(actual.lower(), expected.strip().lower())
+
+
+def _validate_stored_redemption_entry(item: Any) -> tuple[date, dict[str, Any]] | None:
+    """Validate one persisted redemption row including Xiaomi checkout evidence."""
+    if type(item) is not dict:
+        return None
+    tx_id = item.get("transaction_id")
+    rd_pts = item.get("redeemed_points")
+    b_before = item.get("balance_before")
+    b_after = item.get("balance_after")
+    src = item.get("source")
+    try:
+        rd_day = _parse_date(item.get("redeemed_on"))
+    except (TypeError, ValueError):
+        return None
+    if (
+        type(tx_id) is not str
+        or not tx_id.strip()
+        or type(rd_pts) is not int
+        or rd_pts <= 0
+        or type(b_before) is not int
+        or type(b_after) is not int
+        or b_before > ANNUAL_ACCUMULATION_CAP
+        or b_after < 0
+        or b_before - b_after != rd_pts
+        or type(src) is not str
+        or not src.strip()
+    ):
+        return None
+    try:
+        _validate_checkout_redemption_evidence(
+            redeemed_points=rd_pts,
+            order_reference=item.get("order_reference"),
+            eligible_items=item.get("eligible_items"),
+            excluded_items=item.get("excluded_items"),
+            displayed_max_redeemable_points=item.get("displayed_max_redeemable_points"),
+            checkout_evidence_reference=item.get("checkout_evidence_reference"),
+            checkout_evidence_sha256=item.get("checkout_evidence_sha256"),
+        )
+    except ValueError:
+        return None
+    return rd_day, item
+
+
+def _verified_year_cycle_movements(
+    ledger: dict[str, Any],
+    *,
+    year: int,
+    through_date: date,
+) -> tuple[dict[str, Any] | None, str | None]:
+    """Validate redemptions, cancellation restorations, and expiry rows for a year."""
+    redemptions_raw = ledger.get("redemptions", [])
+    if not isinstance(redemptions_raw, list):
+        return None, "REDEMPTION_LEDGER_INVALID"
+    redemptions_by_id: dict[str, tuple[date, dict[str, Any]]] = {}
+    for item in redemptions_raw:
+        validated = _validate_stored_redemption_entry(item)
+        if validated is None:
+            return None, "REDEMPTION_LEDGER_INVALID"
+        rd_day, valid_item = validated
+        tx_key = str(valid_item["transaction_id"]).strip()
+        if tx_key in redemptions_by_id:
+            return None, "REDEMPTION_LEDGER_INVALID"
+        redemptions_by_id[tx_key] = (rd_day, valid_item)
+
+    cancellations_raw = ledger.get("cancellations", [])
+    if cancellations_raw is None:
+        cancellations_raw = []
+    if not isinstance(cancellations_raw, list):
+        return None, "CANCELLATION_LEDGER_INVALID"
+    seen_cancel_ids: set[str] = set()
+    cancelled_per_tx: dict[str, int] = {}
+    cancelled_for_year_redemptions = 0
+    same_year_restored_points = 0
+    for item in cancellations_raw:
+        if type(item) is not dict:
+            return None, "CANCELLATION_LEDGER_INVALID"
+        c_id = item.get("cancellation_id")
+        orig_id = item.get("original_transaction_id")
+        restored = item.get("restored_points")
+        b_before = item.get("balance_before")
+        b_after = item.get("balance_after")
+        src = item.get("source")
+        try:
+            c_day = _parse_date(item.get("cancelled_on"))
+        except (TypeError, ValueError):
+            return None, "CANCELLATION_LEDGER_INVALID"
+        if (
+            type(c_id) is not str
+            or not c_id.strip()
+            or c_id.strip() in seen_cancel_ids
+            or type(orig_id) is not str
+            or not orig_id.strip()
+            or orig_id.strip() not in redemptions_by_id
+            or type(restored) is not int
+            or restored <= 0
+            or type(b_before) is not int
+            or type(b_after) is not int
+            or not 0 <= b_before <= ANNUAL_ACCUMULATION_CAP
+            or not 0 <= b_after <= ANNUAL_ACCUMULATION_CAP
+            or b_after - b_before != restored
+            or type(src) is not str
+            or not src.strip()
+        ):
+            return None, "CANCELLATION_LEDGER_INVALID"
+        orig_day, orig_row = redemptions_by_id[orig_id.strip()]
+        if c_day < orig_day:
+            return None, "CANCELLATION_LEDGER_INVALID"
+        total_for_tx = cancelled_per_tx.get(orig_id.strip(), 0) + restored
+        if total_for_tx > int(orig_row["redeemed_points"]):
+            return None, "CANCELLATION_LEDGER_INVALID"
+        seen_cancel_ids.add(c_id.strip())
+        cancelled_per_tx[orig_id.strip()] = total_for_tx
+        if orig_day.year == year and orig_day <= through_date and c_day <= through_date:
+            cancelled_for_year_redemptions += restored
+        if c_day.year == year and c_day <= through_date:
+            same_year_restored_points += restored
+
+    expirations_raw = ledger.get("expirations", [])
+    if expirations_raw is None:
+        expirations_raw = []
+    if not isinstance(expirations_raw, list):
+        return None, "EXPIRATION_LEDGER_INVALID"
+    seen_exp_ids: set[str] = set()
+    expired_year_points = 0
+    for item in expirations_raw:
+        if type(item) is not dict:
+            return None, "EXPIRATION_LEDGER_INVALID"
+        e_id = item.get("expiry_id")
+        e_pts = item.get("expired_points")
+        b_before = item.get("balance_before")
+        b_after = item.get("balance_after")
+        src = item.get("source")
+        try:
+            e_day = _parse_date(item.get("expired_on"))
+        except (TypeError, ValueError):
+            return None, "EXPIRATION_LEDGER_INVALID"
+        if (
+            type(e_id) is not str
+            or not e_id.strip()
+            or e_id.strip() in seen_exp_ids
+            or type(e_pts) is not int
+            or e_pts <= 0
+            or type(b_before) is not int
+            or type(b_after) is not int
+            or not 0 <= b_before <= ANNUAL_ACCUMULATION_CAP
+            or not 0 <= b_after <= ANNUAL_ACCUMULATION_CAP
+            or b_before - b_after != e_pts
+            or type(src) is not str
+            or not src.strip()
+        ):
+            return None, "EXPIRATION_LEDGER_INVALID"
+        if item.get("expiry_evidence_basis") != "exact_xiaomi_record":
+            return None, "EXPIRATION_EVIDENCE_RECONCILIATION_REQUIRED"
+        seen_exp_ids.add(e_id.strip())
+        if e_day.year == year and e_day <= through_date:
+            expired_year_points += e_pts
+
+    gross_redeemed_points = sum(
+        int(row["redeemed_points"])
+        for rd_day, row in redemptions_by_id.values()
+        if rd_day.year == year and rd_day <= through_date
+    )
+    net_redeemed_points = max(0, gross_redeemed_points - cancelled_for_year_redemptions)
+    return {
+        "gross_redeemed_points": gross_redeemed_points,
+        "cancelled_points": cancelled_for_year_redemptions,
+        "net_redeemed_points": net_redeemed_points,
+        "expired_points": expired_year_points,
+        "same_year_cancellation_restored_points": same_year_restored_points,
+        "cancelled_per_transaction": cancelled_per_tx,
+    }, None
+
+
 def reconcile_calendar_year(
     account_state: dict[str, Any],
     *,
@@ -437,8 +928,8 @@ def reconcile_calendar_year(
 ) -> None:
     """Apply an owner-verified annual baseline; this is never inferred by the bot."""
     value = int(credited_points_before_tracking)
-    if year < 2000 or not 0 <= value <= ANNUAL_ACCUMULATION_CAP:
-        raise ValueError("Annual baseline must be between 0 and 5,000 points.")
+    if year < 2000 or value < 0:
+        raise ValueError("Annual baseline must be a non-negative integer for year >= 2000.")
     source_text = str(source).strip()
     if not source_text:
         raise ValueError("A reconciliation source/record reference is required.")
@@ -462,6 +953,21 @@ def reconcile_calendar_year(
         raise ValueError("verified_point_lots must be a list.")
 
     ledger = ensure_account_ledger(account_state, day)
+    cycle_movements, movement_err = _verified_year_cycle_movements(
+        ledger, year=year, through_date=day
+    )
+    if movement_err or cycle_movements is None:
+        raise ValueError(
+            "Redemption, cancellation, or expiry ledger history is invalid; repair it before reconciling."
+        )
+    max_allowed_baseline = ANNUAL_ACCUMULATION_CAP + int(
+        cycle_movements["net_redeemed_points"]
+    )
+    if value > max_allowed_baseline:
+        raise ValueError(
+            "Annual baseline cannot exceed 5,000 plus verified net redeemed points in this calendar year."
+        )
+
     year_state = ledger["calendar_years"][str(year)]
     existing_baseline_verified = year_state.get("baseline_verified") is True
     previous_baseline = 0
@@ -477,7 +983,7 @@ def reconcile_calendar_year(
         if (
             previous_through.year != year
             or type(previous_baseline_raw) is not int
-            or not 0 <= previous_baseline_raw <= ANNUAL_ACCUMULATION_CAP
+            or not 0 <= previous_baseline_raw <= max_allowed_baseline
         ):
             raise ValueError("Existing annual baseline is invalid; inspect and repair the ledger.")
         if day < previous_through:
@@ -596,7 +1102,11 @@ def reconcile_calendar_year(
                 raise ValueError(
                     "Balance-adjustment history is invalid; reconcile after reviewing the full Xiaomi history."
                 )
-            if day < adjusted_on <= lots_as_of and delta > 0:
+            if (
+                day < adjusted_on <= lots_as_of
+                and delta > 0
+                and adjustment.get("attribution", "unknown") == "unknown"
+            ):
                 raise ValueError(
                     "An unattributed positive balance movement occurred after the annual cutoff. "
                     "Reconcile through that completed day or record its verified credit before reconciling."
@@ -772,8 +1282,17 @@ def annual_claim_budget(
             "expired_lot_points": sum(int(item["remaining_points"]) for item in expired_lots),
         }
 
+    cycle_movements, movement_err = _verified_year_cycle_movements(
+        ledger, year=day.year, through_date=day
+    )
+    if movement_err or cycle_movements is None:
+        return {"allowed": False, "status": movement_err or "REDEMPTION_LEDGER_INVALID"}
+
+    net_redeemed_year = int(cycle_movements["net_redeemed_points"])
+    effective_year_allowance = ANNUAL_ACCUMULATION_CAP + net_redeemed_year
+
     baseline = year_state.get("baseline_credited_points")
-    if type(baseline) is not int or not 0 <= baseline <= ANNUAL_ACCUMULATION_CAP:
+    if type(baseline) is not int or not 0 <= baseline <= effective_year_allowance:
         return {"allowed": False, "status": "ANNUAL_BASELINE_INVALID"}
 
     try:
@@ -808,16 +1327,41 @@ def annual_claim_budget(
             if _parse_date(event.get("credited_on")) > day:
                 return {"allowed": False, "status": "ANNUAL_EVENT_LEDGER_INVALID"}
 
+    # Historical gross verified calendar-year credits stay immutable for audit;
+    # owner-verified redemptions reopen same-year earning allowance up to the
+    # remaining wallet space below 5,000 points.
     used = baseline + tracked
-    if used > ANNUAL_ACCUMULATION_CAP:
+    allowance_headroom = effective_year_allowance - used
+    remaining_wallet_capacity = max(0, ANNUAL_ACCUMULATION_CAP - current_balance)
+    redemption = latest_redemption_summary(account_state, today=day)
+    credits_after_redemption = (
+        0
+        if redemption is None
+        else redemption.get("verified_credits_after_redemption")
+    )
+
+    if allowance_headroom < 0:
         return {
             "allowed": False,
             "status": "ANNUAL_CAP_ALREADY_EXCEEDED",
             "calendar_year": day.year,
+            "baseline_credited_points": baseline,
+            "tracked_credited_points": tracked,
             "total_accounted_for": used,
-            "remaining_annual_headroom": ANNUAL_ACCUMULATION_CAP - used,
+            "gross_calendar_year_credits": used,
+            "verified_redeemed_points": cycle_movements["gross_redeemed_points"],
+            "verified_cancelled_points": cycle_movements["cancelled_points"],
+            "verified_net_redeemed_points": net_redeemed_year,
+            "effective_year_allowance": effective_year_allowance,
+            "allowance_headroom": allowance_headroom,
+            "current_balance_points": current_balance,
+            "remaining_wallet_capacity": remaining_wallet_capacity,
+            "verified_credits_after_redemption": credits_after_redemption,
+            "verified_expired_points": cycle_movements["expired_points"],
+            "remaining_annual_headroom": allowance_headroom,
+            "redemption_cycle_reopened": net_redeemed_year > 0,
         }
-    remaining = ANNUAL_ACCUMULATION_CAP - used
+    remaining = min(allowance_headroom, remaining_wallet_capacity)
     needed = required_credit_points
     allowed = remaining >= needed
     return {
@@ -827,6 +1371,1023 @@ def annual_claim_budget(
         "baseline_credited_points": baseline,
         "tracked_credited_points": tracked,
         "total_accounted_for": used,
+        "gross_calendar_year_credits": used,
+        "verified_redeemed_points": cycle_movements["gross_redeemed_points"],
+        "verified_cancelled_points": cycle_movements["cancelled_points"],
+        "verified_net_redeemed_points": net_redeemed_year,
+        "effective_year_allowance": effective_year_allowance,
+        "allowance_headroom": allowance_headroom,
+        "current_balance_points": current_balance,
+        "remaining_wallet_capacity": remaining_wallet_capacity,
+        "verified_credits_after_redemption": credits_after_redemption,
+        "verified_expired_points": cycle_movements["expired_points"],
         "remaining_annual_headroom": remaining,
         "required_credit_points": needed,
+        "redemption_cycle_reopened": net_redeemed_year > 0,
     }
+
+
+def record_redemption_transaction(
+    account_state: dict[str, Any],
+    *,
+    redeemed_on: str | date,
+    redeemed_points: int,
+    balance_before: int,
+    balance_after: int,
+    source: str,
+    order_reference: str | None = None,
+    eligible_items: list[dict[str, Any]] | None = None,
+    excluded_items: list[dict[str, Any]] | None = None,
+    displayed_max_redeemable_points: int | None = None,
+    checkout_evidence_reference: str | None = None,
+    checkout_evidence_sha256: str | None = None,
+    transaction_id: str | None = None,
+    redeemed_at: str | datetime | None = None,
+    same_day_order: str | None = None,
+    verified_post_redemption_lots: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Record an owner-verified partial or full redemption atomically.
+
+    Requires Xiaomi checkout evidence (order reference, eligible product line
+    items and values, excluded items, and Xiaomi's displayed maximum redeemable
+    points) and rejects transactions exceeding the displayed checkout limit.
+    Every input and supplied point lot is fully validated before mutating
+    ``account_state``. On any validation error or conflicting duplicate ID, the
+    original ``account_state`` remains completely unchanged and cumulative gross
+    earned credits are never modified.
+    """
+    if not isinstance(account_state, dict):
+        raise ValueError("account_state must be a dictionary.")
+
+    day = _parse_date(redeemed_on)
+    if type(redeemed_points) is not int or redeemed_points <= 0:
+        raise ValueError("redeemed_points must be a positive integer.")
+    if (
+        type(balance_before) is not int
+        or balance_before < redeemed_points
+        or balance_before > ANNUAL_ACCUMULATION_CAP
+    ):
+        raise ValueError(
+            "balance_before must be an integer between redeemed_points and 5,000."
+        )
+    if (
+        type(balance_after) is not int
+        or balance_after != balance_before - redeemed_points
+        or not 0 <= balance_after <= ANNUAL_ACCUMULATION_CAP
+    ):
+        raise ValueError(
+            "balance_after must equal balance_before - redeemed_points within 0..5,000."
+        )
+    if not isinstance(source, str) or not source.strip():
+        raise ValueError("A redemption verification source is required.")
+    source_text = source.strip()
+
+    checkout_evidence = _validate_checkout_redemption_evidence(
+        redeemed_points=redeemed_points,
+        order_reference=order_reference,
+        eligible_items=eligible_items,
+        excluded_items=excluded_items,
+        displayed_max_redeemable_points=displayed_max_redeemable_points,
+        checkout_evidence_reference=checkout_evidence_reference,
+        checkout_evidence_sha256=checkout_evidence_sha256,
+    )
+
+    if transaction_id is not None:
+        if not isinstance(transaction_id, str) or not transaction_id.strip():
+            raise ValueError("transaction_id must be a non-empty string when provided.")
+        tx_id = transaction_id.strip()
+    else:
+        tx_id = f"redemption:{day.isoformat()}:{redeemed_points}:{balance_before}->{balance_after}"
+
+    parsed_redeemed_at = (
+        _parse_aware_datetime(redeemed_at, expected_date=day).isoformat()
+        if redeemed_at is not None else None
+    )
+    if same_day_order is not None:
+        if not isinstance(same_day_order, str) or same_day_order not in VALID_SAME_DAY_ORDERS:
+            raise ValueError(
+                f"same_day_order must be one of {VALID_SAME_DAY_ORDERS} when provided."
+            )
+
+    normalized_lots: list[dict[str, Any]] | None = None
+    if verified_post_redemption_lots is not None:
+        normalized_lots = _validate_and_normalize_supplied_lots(
+            verified_post_redemption_lots,
+            as_of_day=day,
+            expected_balance=balance_after,
+            source_text=source_text,
+            lot_label="Post-redemption point lots",
+            require_balance_sum_message=(
+                "Remaining post-redemption point lots must sum exactly to balance_after."
+            ),
+        )
+
+    entry: dict[str, Any] = {
+        "transaction_id": tx_id,
+        "redeemed_on": day.isoformat(),
+        "redeemed_points": redeemed_points,
+        "balance_before": balance_before,
+        "balance_after": balance_after,
+        "source": source_text[:240],
+        **checkout_evidence,
+    }
+    if parsed_redeemed_at is not None:
+        entry["redeemed_at"] = parsed_redeemed_at
+    if same_day_order is not None:
+        entry["same_day_order"] = same_day_order
+
+    # Work on an isolated copy until every invariant and wallet check succeeds.
+    staged = copy.deepcopy(account_state)
+    ledger = ensure_account_ledger(staged, day)
+    redemptions = ledger.setdefault("redemptions", [])
+
+    existing = next(
+        (
+            item for item in redemptions
+            if isinstance(item, dict) and item.get("transaction_id") == tx_id
+        ),
+        None,
+    )
+    if existing is not None:
+        if existing == entry:
+            return {"recorded": False, "reason": "duplicate_redemption", "redemption": copy.deepcopy(existing)}
+        raise ValueError(
+            f"Conflicting redemption transaction ID {tx_id!r} already exists; "
+            "original account state was left unchanged."
+        )
+    conflicting_order = next(
+        (
+            item for item in redemptions
+            if isinstance(item, dict)
+            and item.get("order_reference") == checkout_evidence["order_reference"]
+        ),
+        None,
+    )
+    if conflicting_order is not None:
+        raise ValueError(
+            f"Conflicting redemption for order_reference {checkout_evidence['order_reference']!r} "
+            "already exists; original account state was left unchanged."
+        )
+
+    wallet_snapshot = staged.get("last_known_points")
+    if wallet_snapshot is not None and (
+        type(wallet_snapshot) is not int or wallet_snapshot not in (balance_before, balance_after)
+    ):
+        raise ValueError(
+            "Saved wallet snapshot does not match redemption balance_before or balance_after."
+        )
+
+    redemptions.append(entry)
+    staged["last_known_points"] = balance_after
+
+    if balance_after < ANNUAL_ACCUMULATION_CAP:
+        staged["ready_cycle_open"] = False
+        staged["spend_seen_since_ready"] = True
+
+    if normalized_lots is not None:
+        ledger["verified_point_lots"] = normalized_lots
+        ledger["point_lots_reconciled"] = True
+        ledger["point_lot_reconciliation_reason"] = None
+    else:
+        ledger["point_lots_reconciled"] = False
+        ledger["point_lot_reconciliation_reason"] = (
+            "Redemption recorded; reconcile remaining point lots from Xiaomi records."
+        )
+
+    # Link at most one matching unattributed negative adjustment or wallet drop
+    # observed on or after redeemed_on (supports delayed recording on day D+1).
+    adjustments = ledger.get("balance_adjustments")
+    if isinstance(adjustments, list):
+        candidates: list[tuple[date, int, dict[str, Any]]] = []
+        for idx, item in enumerate(adjustments):
+            if not isinstance(item, dict):
+                continue
+            if item.get("attribution", "unknown") != "unknown":
+                continue
+            if item.get("delta_points") != -redeemed_points:
+                continue
+            try:
+                obs_on = _parse_date(item.get("observed_on"))
+            except (TypeError, ValueError):
+                continue
+            if obs_on >= day:
+                candidates.append((obs_on, idx, item))
+        if candidates:
+            candidates.sort(key=lambda row: (row[0], row[1]))
+            matched_adj = candidates[0][2]
+            matched_adj["attribution"] = "redemption"
+            matched_adj["attributed_redemption_id"] = tx_id
+            matched_adj["attributed_redeemed_on"] = day.isoformat()
+
+    for drop_key in ("last_balance_decrease", "balance_decrease_pending"):
+        drop_obj = staged.get(drop_key)
+        if not isinstance(drop_obj, dict) or drop_obj.get("attributed_redemption_id"):
+            continue
+        if _redemption_matches_decrease(
+            entry,
+            observed_on=str(drop_obj.get("detected_at", ""))[:10],
+            decrease_points=drop_obj.get("decrease_points"),
+            from_points=drop_obj.get("from_points"),
+            to_points=drop_obj.get("to_points"),
+        ):
+            drop_obj["attributed_redemption_id"] = tx_id
+
+    account_state.clear()
+    account_state.update(staged)
+    return {"recorded": True, "redemption": copy.deepcopy(entry)}
+
+
+def record_redemption_cancellation(
+    account_state: dict[str, Any],
+    *,
+    cancelled_on: str | date,
+    original_transaction_id: str,
+    restored_points: int,
+    balance_before: int,
+    balance_after: int,
+    source: str,
+    cancellation_id: str | None = None,
+    cancelled_at: str | datetime | None = None,
+    verified_post_cancellation_lots: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Record an owner-verified redemption cancellation restoration atomically.
+
+    Restored points return to the wallet without creating new earned credits and
+    reduce net redeemed capacity linked to the original redemption transaction.
+    """
+    if not isinstance(account_state, dict):
+        raise ValueError("account_state must be a dictionary.")
+    day = _parse_date(cancelled_on)
+    if not isinstance(original_transaction_id, str) or not original_transaction_id.strip():
+        raise ValueError("original_transaction_id must be a non-empty string.")
+    orig_id = original_transaction_id.strip()
+    if type(restored_points) is not int or restored_points <= 0:
+        raise ValueError("restored_points must be a positive integer.")
+    if (
+        type(balance_before) is not int
+        or not 0 <= balance_before <= ANNUAL_ACCUMULATION_CAP
+    ):
+        raise ValueError("balance_before must be an integer within 0..5,000.")
+    if (
+        type(balance_after) is not int
+        or balance_after != balance_before + restored_points
+        or not 0 <= balance_after <= ANNUAL_ACCUMULATION_CAP
+    ):
+        raise ValueError(
+            "balance_after must equal balance_before + restored_points within 0..5,000."
+        )
+    if not isinstance(source, str) or not source.strip():
+        raise ValueError("A cancellation verification source is required.")
+    source_text = source.strip()
+
+    if cancellation_id is not None:
+        if not isinstance(cancellation_id, str) or not cancellation_id.strip():
+            raise ValueError("cancellation_id must be a non-empty string when provided.")
+        c_id = cancellation_id.strip()
+    else:
+        c_id = f"cancellation:{day.isoformat()}:{orig_id}:{restored_points}"
+
+    parsed_cancelled_at = (
+        _parse_aware_datetime(cancelled_at, expected_date=day).isoformat()
+        if cancelled_at is not None else None
+    )
+    normalized_lots: list[dict[str, Any]] | None = None
+    if verified_post_cancellation_lots is not None:
+        normalized_lots = _validate_and_normalize_supplied_lots(
+            verified_post_cancellation_lots,
+            as_of_day=day,
+            expected_balance=balance_after,
+            source_text=source_text,
+            lot_label="Post-cancellation point lots",
+            require_balance_sum_message=(
+                "Remaining post-cancellation point lots must sum exactly to balance_after."
+            ),
+        )
+
+    entry: dict[str, Any] = {
+        "cancellation_id": c_id,
+        "original_transaction_id": orig_id,
+        "cancelled_on": day.isoformat(),
+        "restored_points": restored_points,
+        "balance_before": balance_before,
+        "balance_after": balance_after,
+        "source": source_text[:240],
+    }
+    if parsed_cancelled_at is not None:
+        entry["cancelled_at"] = parsed_cancelled_at
+
+    staged = copy.deepcopy(account_state)
+    ledger = ensure_account_ledger(staged, day)
+    cancellations = ledger.setdefault("cancellations", [])
+
+    existing = next(
+        (
+            item for item in cancellations
+            if isinstance(item, dict) and item.get("cancellation_id") == c_id
+        ),
+        None,
+    )
+    if existing is not None:
+        if existing == entry:
+            return {
+                "recorded": False,
+                "reason": "duplicate_cancellation",
+                "cancellation": copy.deepcopy(existing),
+            }
+        raise ValueError(
+            f"Conflicting cancellation ID {c_id!r} already exists; original account state was left unchanged."
+        )
+
+    orig_tx = next(
+        (
+            item for item in ledger.get("redemptions", [])
+            if isinstance(item, dict) and item.get("transaction_id") == orig_id
+        ),
+        None,
+    )
+    if orig_tx is None:
+        raise ValueError(
+            f"Original redemption transaction {orig_id!r} was not found."
+        )
+    if day < _parse_date(orig_tx["redeemed_on"]):
+        raise ValueError(
+            "Cancellation date cannot precede the original redemption date."
+        )
+    already_cancelled = sum(
+        int(item["restored_points"])
+        for item in cancellations
+        if isinstance(item, dict) and item.get("original_transaction_id") == orig_id
+    )
+    if already_cancelled + restored_points > int(orig_tx["redeemed_points"]):
+        raise ValueError(
+            "Restored cancellation points cannot exceed remaining uncancelled points on the original redemption."
+        )
+
+    wallet_snapshot = staged.get("last_known_points")
+    if wallet_snapshot is not None and (
+        type(wallet_snapshot) is not int or wallet_snapshot not in (balance_before, balance_after)
+    ):
+        raise ValueError(
+            "Saved wallet snapshot does not match cancellation balance_before or balance_after."
+        )
+
+    cancellations.append(entry)
+    staged["last_known_points"] = balance_after
+
+    if normalized_lots is not None:
+        ledger["verified_point_lots"] = normalized_lots
+        ledger["point_lots_reconciled"] = True
+        ledger["point_lot_reconciliation_reason"] = None
+    else:
+        ledger["point_lots_reconciled"] = False
+        ledger["point_lot_reconciliation_reason"] = (
+            "Cancellation restoration recorded; reconcile remaining point lots from Xiaomi records."
+        )
+
+    adjustments = ledger.get("balance_adjustments")
+    if isinstance(adjustments, list):
+        for item in adjustments:
+            if (
+                isinstance(item, dict)
+                and item.get("attribution", "unknown") == "unknown"
+                and item.get("delta_points") == restored_points
+            ):
+                try:
+                    obs_on = _parse_date(item.get("observed_on"))
+                except (TypeError, ValueError):
+                    continue
+                if obs_on >= day:
+                    item["attribution"] = "cancellation_restoration"
+                    item["attributed_cancellation_id"] = c_id
+                    break
+
+    account_state.clear()
+    account_state.update(staged)
+    return {"recorded": True, "cancellation": copy.deepcopy(entry)}
+
+
+def record_point_expiry_event(
+    account_state: dict[str, Any],
+    *,
+    expired_on: str | date,
+    expired_points: int,
+    balance_before: int,
+    balance_after: int,
+    source: str,
+    expiry_id: str | None = None,
+    expiry_evidence_basis: str | None = None,
+    verified_post_expiry_lots: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Record a verified Mi Points expiry event atomically without reopening earning capacity."""
+    if not isinstance(account_state, dict):
+        raise ValueError("account_state must be a dictionary.")
+    day = _parse_date(expired_on)
+    if type(expired_points) is not int or expired_points <= 0:
+        raise ValueError("expired_points must be a positive integer.")
+    if (
+        type(balance_before) is not int
+        or balance_before < expired_points
+        or balance_before > ANNUAL_ACCUMULATION_CAP
+    ):
+        raise ValueError(
+            "balance_before must be an integer between expired_points and 5,000."
+        )
+    if (
+        type(balance_after) is not int
+        or balance_after != balance_before - expired_points
+        or not 0 <= balance_after <= ANNUAL_ACCUMULATION_CAP
+    ):
+        raise ValueError(
+            "balance_after must equal balance_before - expired_points within 0..5,000."
+        )
+    if not isinstance(source, str) or not source.strip():
+        raise ValueError("An expiry verification source is required.")
+    source_text = source.strip()
+
+    if expiry_evidence_basis is None:
+        raise ValueError(
+            "Exact Xiaomi expiry evidence is required (expiry_evidence_basis='exact_xiaomi_record')."
+        )
+    if not isinstance(expiry_evidence_basis, str) or not expiry_evidence_basis.strip():
+        raise ValueError("expiry_evidence_basis must be a non-empty string.")
+    candidate_basis = expiry_evidence_basis.strip()
+    if candidate_basis == "estimated_date_elapsed":
+        raise ValueError(
+            "Cannot infer point expiry merely because an estimated expiry date elapsed; "
+            "verify exact expired points in Xiaomi's Mi Points history first."
+        )
+    if candidate_basis != "exact_xiaomi_record":
+        raise ValueError(
+            "expiry_evidence_basis must be 'exact_xiaomi_record' for confirmed expiry events."
+        )
+    normalized_basis = candidate_basis
+
+    if expiry_id is not None:
+        if not isinstance(expiry_id, str) or not expiry_id.strip():
+            raise ValueError("expiry_id must be a non-empty string when provided.")
+        e_id = expiry_id.strip()
+    else:
+        e_id = f"expiry:{day.isoformat()}:{expired_points}:{balance_before}->{balance_after}"
+
+    normalized_lots: list[dict[str, Any]] | None = None
+    if verified_post_expiry_lots is not None:
+        normalized_lots = _validate_and_normalize_supplied_lots(
+            verified_post_expiry_lots,
+            as_of_day=day,
+            expected_balance=balance_after,
+            source_text=source_text,
+            lot_label="Post-expiry point lots",
+            require_balance_sum_message=(
+                "Remaining post-expiry point lots must sum exactly to balance_after."
+            ),
+        )
+
+    entry: dict[str, Any] = {
+        "expiry_id": e_id,
+        "expired_on": day.isoformat(),
+        "expired_points": expired_points,
+        "balance_before": balance_before,
+        "balance_after": balance_after,
+        "source": source_text[:240],
+        "expiry_evidence_basis": normalized_basis,
+    }
+
+    staged = copy.deepcopy(account_state)
+    ledger = ensure_account_ledger(staged, day)
+    expirations = ledger.setdefault("expirations", [])
+
+    existing = next(
+        (
+            item for item in expirations
+            if isinstance(item, dict) and item.get("expiry_id") == e_id
+        ),
+        None,
+    )
+    if existing is not None:
+        if existing == entry:
+            return {"recorded": False, "reason": "duplicate_expiry", "expiry": copy.deepcopy(existing)}
+        raise ValueError(
+            f"Conflicting expiry ID {e_id!r} already exists; original account state was left unchanged."
+        )
+
+    wallet_snapshot = staged.get("last_known_points")
+    if wallet_snapshot is not None and (
+        type(wallet_snapshot) is not int or wallet_snapshot not in (balance_before, balance_after)
+    ):
+        raise ValueError(
+            "Saved wallet snapshot does not match expiry balance_before or balance_after."
+        )
+
+    expirations.append(entry)
+    staged["last_known_points"] = balance_after
+
+    if normalized_lots is not None:
+        ledger["verified_point_lots"] = normalized_lots
+        ledger["point_lots_reconciled"] = True
+        ledger["point_lot_reconciliation_reason"] = None
+    else:
+        ledger["point_lots_reconciled"] = False
+        ledger["point_lot_reconciliation_reason"] = (
+            "Expiry event recorded; reconcile remaining point lots from Xiaomi records."
+        )
+
+    adjustments = ledger.get("balance_adjustments")
+    if isinstance(adjustments, list):
+        for item in adjustments:
+            if (
+                isinstance(item, dict)
+                and item.get("attribution", "unknown") == "unknown"
+                and item.get("delta_points") == -expired_points
+            ):
+                try:
+                    obs_on = _parse_date(item.get("observed_on"))
+                except (TypeError, ValueError):
+                    continue
+                if obs_on >= day:
+                    item["attribution"] = "expiry"
+                    item["attributed_expiry_id"] = e_id
+                    break
+
+    for drop_key in ("last_balance_decrease", "balance_decrease_pending"):
+        drop_obj = staged.get(drop_key)
+        if not isinstance(drop_obj, dict) or drop_obj.get("attributed_redemption_id") or drop_obj.get("attributed_expiry_id"):
+            continue
+        if (
+            drop_obj.get("decrease_points") == expired_points
+            and (
+                drop_obj.get("from_points") is None
+                or (
+                    drop_obj.get("from_points") == balance_before
+                    and drop_obj.get("to_points") == balance_after
+                )
+            )
+        ):
+            try:
+                obs_date = _parse_date(str(drop_obj.get("detected_at", ""))[:10])
+            except (TypeError, ValueError):
+                continue
+            if obs_date >= day:
+                drop_obj["attributed_expiry_id"] = e_id
+
+    account_state.clear()
+    account_state.update(staged)
+    return {"recorded": True, "expiry": copy.deepcopy(entry)}
+
+
+def _validated_events(ledger: dict[str, Any]) -> list[tuple[date, dict[str, Any]]] | None:
+    events = ledger.get("events")
+    if not isinstance(events, list):
+        return None
+    seen: set[str] = set()
+    parsed: list[tuple[date, dict[str, Any]]] = []
+    for item in events:
+        if type(item) is not dict:
+            return None
+        try:
+            credited_on = _parse_date(item.get("credited_on"))
+            points = item.get("points")
+            before_points = item.get("before_points")
+            after_points = item.get("after_points")
+            event_id = item.get("event_id")
+            result_name = item.get("result")
+            calendar_year = item.get("calendar_year")
+            observed_delta = item.get("observed_balance_delta")
+        except (TypeError, ValueError):
+            return None
+
+        expected_id = f"daily-fire:{credited_on.isoformat()}"
+        if (
+            type(event_id) is not str
+            or event_id != expected_id
+            or event_id in seen
+            or type(points) is not int
+            or points not in (10, 110)
+            or type(before_points) is not int
+            or type(after_points) is not int
+            or not 0 <= before_points <= 5000
+            or not 0 <= after_points <= 5000
+            or after_points - before_points != points
+            or type(observed_delta) is not int
+            or observed_delta != points
+            or type(calendar_year) is not int
+            or calendar_year != credited_on.year
+            or result_name not in VERIFIED_CLAIM_RESULTS
+        ):
+            return None
+        seen.add(event_id)
+        parsed.append((credited_on, item))
+    parsed.sort(key=lambda pair: pair[0])
+    return parsed
+
+
+def latest_redemption_summary(
+    account_state: dict[str, Any], *, today: str | date | None = None
+) -> dict[str, Any] | None:
+    """Return the latest valid recorded redemption and verified post-redemption credits."""
+    ledger = account_state.get(LEDGER_KEY)
+    if not isinstance(ledger, dict):
+        return None
+    redemptions = ledger.get("redemptions")
+    if not isinstance(redemptions, list) or not redemptions:
+        return None
+    cutoff = _parse_date(today) if today is not None else None
+
+    valid_redemptions: list[tuple[date, int, dict[str, Any]]] = []
+    for idx, item in enumerate(redemptions):
+        validated = _validate_stored_redemption_entry(item)
+        if validated is None:
+            return None
+        redeemed_on, valid_item = validated
+        if cutoff is not None and redeemed_on > cutoff:
+            continue
+        valid_redemptions.append((redeemed_on, idx, valid_item))
+
+    if not valid_redemptions:
+        return None
+    valid_redemptions.sort(key=lambda row: (row[0], row[1]))
+    latest_date, _, latest = valid_redemptions[-1]
+    balance_before = int(latest["balance_before"])
+    balance_after = int(latest["balance_after"])
+
+    credits_after = 0
+    same_day_ordering_verified = True
+    same_day_ordering_status = "UNAMBIGUOUS"
+    validated = _validated_events(ledger)
+    if validated is None:
+        return None
+    for event_date, event in validated:
+        if cutoff is not None and event_date > cutoff:
+            continue
+        if event_date > latest_date:
+            credits_after += int(event["points"])
+        elif event_date == latest_date:
+            ev_before = int(event["before_points"])
+            ev_after = int(event["after_points"])
+            ev_points = int(event["points"])
+
+            # Explicit timestamp comparison takes precedence when both are present.
+            ev_at_raw = event.get("credited_at")
+            rd_at_raw = latest.get("redeemed_at")
+            same_day_order = latest.get("same_day_order")
+            if ev_at_raw is not None and rd_at_raw is not None:
+                try:
+                    ev_at = _parse_aware_datetime(ev_at_raw, expected_date=latest_date)
+                    rd_at = _parse_aware_datetime(rd_at_raw, expected_date=latest_date)
+                except ValueError:
+                    same_day_ordering_verified = False
+                    same_day_ordering_status = "SAME_DAY_CREDIT_ORDER_UNVERIFIED"
+                    continue
+                if ev_at == rd_at:
+                    same_day_ordering_verified = False
+                    same_day_ordering_status = "SAME_DAY_CREDIT_ORDER_UNVERIFIED"
+                elif ev_at < rd_at:
+                    if same_day_order == "before_daily_credit":
+                        same_day_ordering_verified = False
+                        same_day_ordering_status = "SAME_DAY_CREDIT_ORDER_UNVERIFIED"
+                else:
+                    # A same-day credit asserted as post-redemption must not contradict
+                    # the redemption's wallet before/after evidence (e.g. ev_after ==
+                    # balance_before or ev_before != balance_after without prior credit).
+                    if (
+                        same_day_order == "after_daily_credit"
+                        or ev_after == balance_before
+                        or ev_before != balance_after
+                    ):
+                        same_day_ordering_verified = False
+                        same_day_ordering_status = "SAME_DAY_CREDIT_ORDER_UNVERIFIED"
+                    else:
+                        credits_after += ev_points
+            elif same_day_order in VALID_SAME_DAY_ORDERS:
+                if same_day_order == "after_daily_credit":
+                    # Pre-redemption Daily Fire credit happened first; never add to post-redemption credits.
+                    pass
+                else:
+                    if ev_after == balance_before or ev_before != balance_after or ev_after <= balance_after:
+                        same_day_ordering_verified = False
+                        same_day_ordering_status = "SAME_DAY_CREDIT_ORDER_UNVERIFIED"
+                    else:
+                        credits_after += ev_points
+            elif ev_after == balance_before:
+                # Wallet delta landed directly at the pre-redemption balance -> credit occurred first.
+                pass
+            else:
+                # Without reliable same-day ordering evidence, fail closed rather than guessing.
+                same_day_ordering_verified = False
+                same_day_ordering_status = "SAME_DAY_CREDIT_ORDER_UNVERIFIED"
+
+    cancelled_for_latest = 0
+    for item in ledger.get("cancellations", []) if isinstance(ledger.get("cancellations"), list) else []:
+        if (
+            isinstance(item, dict)
+            and item.get("original_transaction_id") == latest.get("transaction_id")
+        ):
+            if cutoff is not None:
+                try:
+                    if _parse_date(item.get("cancelled_on")) > cutoff:
+                        continue
+                except (TypeError, ValueError):
+                    continue
+            if type(item.get("restored_points")) is int:
+                cancelled_for_latest += int(item["restored_points"])
+
+    return {
+        "transaction_id": latest.get("transaction_id"),
+        "redeemed_on": latest_date.isoformat(),
+        "redeemed_points": int(latest["redeemed_points"]),
+        "cancelled_points": cancelled_for_latest,
+        "net_redeemed_points": max(0, int(latest["redeemed_points"]) - cancelled_for_latest),
+        "balance_before": balance_before,
+        "balance_after": balance_after,
+        "source": latest.get("source"),
+        "order_reference": latest.get("order_reference"),
+        "displayed_max_redeemable_points": latest.get("displayed_max_redeemable_points"),
+        "checkout_evidence_reference": latest.get("checkout_evidence_reference"),
+        "checkout_evidence_sha256": latest.get("checkout_evidence_sha256"),
+        "eligible_items": copy.deepcopy(latest.get("eligible_items")),
+        "eligible_total_value": latest.get("eligible_total_value"),
+        "excluded_items": copy.deepcopy(latest.get("excluded_items")),
+        "excluded_total_value": latest.get("excluded_total_value"),
+        "redeemed_at": latest.get("redeemed_at"),
+        "same_day_order": latest.get("same_day_order"),
+        "same_day_ordering_verified": same_day_ordering_verified,
+        "same_day_ordering_status": same_day_ordering_status,
+        "verified_credits_after_redemption": credits_after if same_day_ordering_verified else None,
+        "expected_balance_from_redemption": (
+            balance_after + credits_after if same_day_ordering_verified else None
+        ),
+    }
+
+
+def _redemption_matches_decrease(
+    redemption: dict[str, Any],
+    *,
+    observed_on: str | date,
+    decrease_points: Any,
+    from_points: Any = None,
+    to_points: Any = None,
+    require_wallet_endpoints: bool = True,
+) -> bool:
+    """Return True only when an observed balance decrease matches the redemption exactly."""
+    if not isinstance(redemption, dict):
+        return False
+    try:
+        obs_date = _parse_date(observed_on)
+        redeemed_date = _parse_date(redemption.get("redeemed_on"))
+    except (TypeError, ValueError):
+        return False
+    if obs_date < redeemed_date:
+        return False
+    redeemed_pts = redemption.get("redeemed_points")
+    b_before = redemption.get("balance_before")
+    b_after = redemption.get("balance_after")
+    if (
+        type(redeemed_pts) is not int
+        or type(b_before) is not int
+        or type(b_after) is not int
+        or type(decrease_points) is not int
+        or decrease_points <= 0
+        or decrease_points != redeemed_pts
+    ):
+        return False
+    if from_points is not None or to_points is not None:
+        return (
+            type(from_points) is int
+            and type(to_points) is int
+            and from_points == b_before
+            and to_points == b_after
+        )
+    return not require_wallet_endpoints
+
+
+def has_unattributed_decrease_without_redemption(
+    account_state: dict[str, Any], *, today: str | date | None = None
+) -> bool:
+    """True when any negative adjustment or decrease lacks a matching verified redemption."""
+    ledger = account_state.get(LEDGER_KEY)
+    cutoff = _parse_date(today) if today is not None else None
+
+    valid_redemptions: list[dict[str, Any]] = []
+    valid_by_id: dict[str, dict[str, Any]] = {}
+    if isinstance(ledger, dict):
+        redemptions = ledger.get("redemptions")
+        if redemptions is not None and not isinstance(redemptions, list):
+            return True
+        if isinstance(redemptions, list):
+            for item in redemptions:
+                validated = _validate_stored_redemption_entry(item)
+                if validated is None:
+                    return True
+                rd_date, valid_item = validated
+                if cutoff is not None and rd_date > cutoff:
+                    continue
+                valid_redemptions.append(valid_item)
+                tx_id = valid_item.get("transaction_id")
+                if isinstance(tx_id, str) and tx_id.strip():
+                    valid_by_id[tx_id.strip()] = valid_item
+
+    valid_expiries_by_id: dict[str, dict[str, Any]] = {}
+    if isinstance(ledger, dict):
+        expirations = ledger.get("expirations")
+        if expirations is not None and not isinstance(expirations, list):
+            return True
+        if isinstance(expirations, list):
+            for item in expirations:
+                if type(item) is not dict:
+                    return True
+                try:
+                    exp_date = _parse_date(item.get("expired_on"))
+                except (TypeError, ValueError):
+                    return True
+                exp_pts = item.get("expired_points")
+                b_before = item.get("balance_before")
+                b_after = item.get("balance_after")
+                exp_id = item.get("expiry_id")
+                if (
+                    type(exp_pts) is not int
+                    or exp_pts <= 0
+                    or type(b_before) is not int
+                    or type(b_after) is not int
+                    or b_before - b_after != exp_pts
+                    or b_after < 0
+                    or item.get("expiry_evidence_basis") != "exact_xiaomi_record"
+                ):
+                    return True
+                if cutoff is not None and exp_date > cutoff:
+                    continue
+                if isinstance(exp_id, str) and exp_id.strip():
+                    valid_expiries_by_id[exp_id.strip()] = item
+
+    # Each negative balance_adjustment must match one distinct recorded redemption or expiry.
+    consumed_ids: set[int] = set()
+    consumed_expiry_ids: set[int] = set()
+    if isinstance(ledger, dict):
+        adjustments = ledger.get("balance_adjustments", [])
+        if not isinstance(adjustments, list):
+            return True
+        # First validate explicitly attributed items and reserve their transactions 1-to-1.
+        for item in adjustments:
+            if not isinstance(item, dict):
+                return True
+            delta = item.get("delta_points")
+            if type(delta) is not int or delta >= 0:
+                continue
+            if cutoff is not None:
+                try:
+                    if _parse_date(item.get("observed_on")) > cutoff:
+                        continue
+                except (TypeError, ValueError):
+                    return True
+            if item.get("attribution") == "redemption":
+                attr_id = item.get("attributed_redemption_id")
+                target = valid_by_id.get(attr_id) if isinstance(attr_id, str) else None
+                if (
+                    target is None
+                    or id(target) in consumed_ids
+                    or not _redemption_matches_decrease(
+                        target,
+                        observed_on=item.get("observed_on"),
+                        decrease_points=-delta,
+                        require_wallet_endpoints=False,
+                    )
+                ):
+                    return True
+                consumed_ids.add(id(target))
+            elif item.get("attribution") == "expiry":
+                attr_exp_id = item.get("attributed_expiry_id")
+                exp_target = valid_expiries_by_id.get(attr_exp_id) if isinstance(attr_exp_id, str) else None
+                if (
+                    exp_target is None
+                    or id(exp_target) in consumed_expiry_ids
+                    or exp_target.get("expired_points") != -delta
+                ):
+                    return True
+                try:
+                    if _parse_date(item.get("observed_on")) < _parse_date(exp_target.get("expired_on")):
+                        return True
+                except (TypeError, ValueError):
+                    return True
+                consumed_expiry_ids.add(id(exp_target))
+
+        for item in adjustments:
+            if not isinstance(item, dict):
+                return True
+            delta = item.get("delta_points")
+            if type(delta) is not int or delta >= 0:
+                continue
+            try:
+                obs_on = _parse_date(item.get("observed_on"))
+            except (TypeError, ValueError):
+                return True
+            if cutoff is not None and obs_on > cutoff:
+                continue
+            if item.get("attribution") in ("redemption", "expiry"):
+                continue
+            match = next(
+                (
+                    r for r in valid_redemptions
+                    if id(r) not in consumed_ids
+                    and _redemption_matches_decrease(
+                        r,
+                        observed_on=obs_on,
+                        decrease_points=-delta,
+                        require_wallet_endpoints=False,
+                    )
+                ),
+                None,
+            )
+            if match is None:
+                return True
+            consumed_ids.add(id(match))
+
+    last_decrease = account_state.get("last_balance_decrease")
+    if isinstance(last_decrease, dict):
+        try:
+            decrease_points = int(last_decrease.get("decrease_points", 0))
+            detected_raw = str(last_decrease.get("detected_at", ""))[:10]
+            detected_on = _parse_date(detected_raw) if detected_raw else None
+        except (TypeError, ValueError):
+            return True
+        if decrease_points > 0:
+            if detected_on is None:
+                return True
+            if cutoff is None or detected_on <= cutoff:
+                attr_id = last_decrease.get("attributed_redemption_id")
+                attr_exp_id = last_decrease.get("attributed_expiry_id")
+                if isinstance(attr_id, str) and attr_id in valid_by_id:
+                    matched = _redemption_matches_decrease(
+                        valid_by_id[attr_id],
+                        observed_on=detected_on,
+                        decrease_points=decrease_points,
+                        from_points=last_decrease.get("from_points"),
+                        to_points=last_decrease.get("to_points"),
+                        require_wallet_endpoints=True,
+                    )
+                    if not matched:
+                        return True
+                elif isinstance(attr_exp_id, str) and attr_exp_id in valid_expiries_by_id:
+                    exp_row = valid_expiries_by_id[attr_exp_id]
+                    try:
+                        exp_date = _parse_date(exp_row.get("expired_on"))
+                    except (TypeError, ValueError):
+                        return True
+                    if (
+                        detected_on < exp_date
+                        or exp_row.get("expired_points") != decrease_points
+                        or last_decrease.get("from_points") != exp_row.get("balance_before")
+                        or last_decrease.get("to_points") != exp_row.get("balance_after")
+                    ):
+                        return True
+                else:
+                    matched_any = any(
+                        _redemption_matches_decrease(
+                            r,
+                            observed_on=detected_on,
+                            decrease_points=decrease_points,
+                            from_points=last_decrease.get("from_points"),
+                            to_points=last_decrease.get("to_points"),
+                            require_wallet_endpoints=True,
+                        )
+                        for r in valid_redemptions
+                    )
+                    if not matched_any:
+                        return True
+
+    return False
+
+
+def verified_earning_rate_from_ledger(
+    account_state: dict[str, Any],
+    *,
+    today: str | date,
+    min_elapsed_days: int = 28,
+    window_days: int = 35,
+) -> float | None:
+    """Compute net weekly earning pace strictly from verified Daily Fire credit events."""
+    ledger = account_state.get(LEDGER_KEY)
+    if not isinstance(ledger, dict):
+        return None
+    validated = _validated_events(ledger)
+    if not validated:
+        return None
+    day = _parse_date(today)
+    cutoff = day - timedelta(days=window_days)
+    in_window = [
+        (event_date, event)
+        for event_date, event in validated
+        if cutoff <= event_date <= day
+    ]
+    if len(in_window) < 2:
+        return None
+    first_date = in_window[0][0]
+    last_date = in_window[-1][0]
+    elapsed_days = (last_date - first_date).days
+    if elapsed_days < min_elapsed_days:
+        return None
+    net_gain = sum(
+        int(event["points"])
+        for event_date, event in in_window[1:]
+        if event_date > first_date
+    )
+    if net_gain <= 0:
+        return None
+    return round(net_gain * 7.0 / elapsed_days, 1)
