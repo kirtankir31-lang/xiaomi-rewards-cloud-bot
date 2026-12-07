@@ -30,6 +30,10 @@ LEDGER_SCHEMA_VERSION = 1
 PUBLISHED_WALLET_BALANCE_LIMIT = 5000
 ANNUAL_ACCUMULATION_CAP = 5000
 WALLET_LIMIT_EXCEPTION_KEY = "wallet_limit_exception"
+LEGACY_STATUS_UNKNOWN = "UNKNOWN"
+LEGACY_STATUS_RECONCILED = "RECONCILED"
+LEGACY_STATUS_VERIFIED = "VERIFIED"
+FORWARD_TRACKING_ACTIVE = "ACTIVE"
 MAX_DAILY_FIRE_CREDIT = 110
 _EVIDENCE_SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 VALID_SAME_DAY_ORDERS = ("after_daily_credit", "before_daily_credit")
@@ -128,13 +132,25 @@ def validate_wallet_limit_exception(
     observed_balance: int | None = None,
     as_of: str | date | None = None,
 ) -> dict[str, Any]:
-    """Validate any explicit Xiaomi account-specific policy exception above 5,000 points."""
+    """Fail closed on self-attested >5,000 exceptions because SHA-256 cannot prove Xiaomi origin.
+
+    Trust boundary:
+    - A SHA-256 digest verifies only file-byte integrity, never document authenticity
+      or that Xiaomi granted a policy exception above the published 5,000-point limit.
+    - Manually entered fields (``verified=True``, ``human_reviewed=True``, ``source``,
+      ``reason``, ``reference_id``, ``evidence_reference``, or a matching 64-hex
+      ``evidence_sha256``) MUST NEVER authorize an above-5,000 balance bypass.
+    - No external Xiaomi cryptographic/human-authenticated exception verifier exists in
+      this build, so ``effective_wallet_limit`` strictly stays ``5,000``.
+    """
     ledger = _extract_ledger_dict(account_or_ledger)
     exc = ledger.get(WALLET_LIMIT_EXCEPTION_KEY) if isinstance(ledger, dict) else None
     if exc is None:
         return {
             "has_exception": False,
             "valid": False,
+            "authenticity_verified": False,
+            "human_review_verified": False,
             "published_wallet_limit": PUBLISHED_WALLET_BALANCE_LIMIT,
             "allowed_max_balance": PUBLISHED_WALLET_BALANCE_LIMIT,
             "effective_wallet_limit": PUBLISHED_WALLET_BALANCE_LIMIT,
@@ -145,6 +161,8 @@ def validate_wallet_limit_exception(
         return {
             "has_exception": True,
             "valid": False,
+            "authenticity_verified": False,
+            "human_review_verified": False,
             "published_wallet_limit": PUBLISHED_WALLET_BALANCE_LIMIT,
             "allowed_max_balance": PUBLISHED_WALLET_BALANCE_LIMIT,
             "effective_wallet_limit": PUBLISHED_WALLET_BALANCE_LIMIT,
@@ -181,6 +199,8 @@ def validate_wallet_limit_exception(
         return {
             "has_exception": True,
             "valid": False,
+            "authenticity_verified": False,
+            "human_review_verified": False,
             "published_wallet_limit": PUBLISHED_WALLET_BALANCE_LIMIT,
             "allowed_max_balance": PUBLISHED_WALLET_BALANCE_LIMIT,
             "effective_wallet_limit": PUBLISHED_WALLET_BALANCE_LIMIT,
@@ -191,11 +211,13 @@ def validate_wallet_limit_exception(
     try:
         verified_day = _parse_date(verified_on_raw)
         expires_day = _parse_date(expires_on_raw) if expires_on_raw is not None else None
-        as_of_day = _parse_date(as_of) if as_of is not None else None
+        _ = _parse_date(as_of) if as_of is not None else None
     except (TypeError, ValueError):
         return {
             "has_exception": True,
             "valid": False,
+            "authenticity_verified": False,
+            "human_review_verified": False,
             "published_wallet_limit": PUBLISHED_WALLET_BALANCE_LIMIT,
             "allowed_max_balance": PUBLISHED_WALLET_BALANCE_LIMIT,
             "effective_wallet_limit": PUBLISHED_WALLET_BALANCE_LIMIT,
@@ -207,48 +229,27 @@ def validate_wallet_limit_exception(
         return {
             "has_exception": True,
             "valid": False,
+            "authenticity_verified": False,
+            "human_review_verified": False,
             "published_wallet_limit": PUBLISHED_WALLET_BALANCE_LIMIT,
             "allowed_max_balance": PUBLISHED_WALLET_BALANCE_LIMIT,
             "effective_wallet_limit": PUBLISHED_WALLET_BALANCE_LIMIT,
             "within_exception_limit": False,
             "status": "INVALID_WALLET_LIMIT_EXCEPTION",
         }
-    if as_of_day is not None and verified_day > as_of_day:
-        return {
-            "has_exception": True,
-            "valid": False,
-            "published_wallet_limit": PUBLISHED_WALLET_BALANCE_LIMIT,
-            "allowed_max_balance": PUBLISHED_WALLET_BALANCE_LIMIT,
-            "effective_wallet_limit": PUBLISHED_WALLET_BALANCE_LIMIT,
-            "within_exception_limit": False,
-            "status": "WALLET_LIMIT_EXCEPTION_NOT_YET_EFFECTIVE",
-            "verified_on": verified_day.isoformat(),
-        }
-    if as_of_day is not None and expires_day is not None and expires_day < as_of_day:
-        return {
-            "has_exception": True,
-            "valid": False,
-            "published_wallet_limit": PUBLISHED_WALLET_BALANCE_LIMIT,
-            "allowed_max_balance": PUBLISHED_WALLET_BALANCE_LIMIT,
-            "effective_wallet_limit": PUBLISHED_WALLET_BALANCE_LIMIT,
-            "within_exception_limit": False,
-            "status": "WALLET_LIMIT_EXCEPTION_EXPIRED",
-            "verified_on": verified_day.isoformat(),
-            "expires_on": expires_day.isoformat(),
-        }
 
-    within_limit = (
-        observed_balance is None
-        or (type(observed_balance) is int and 0 <= observed_balance <= allowed_max)
-    )
+    # Fail closed even on syntactically complete exception records: local hashes and
+    # JSON flags cannot authenticate Xiaomi origin or independent human review.
     return {
         "has_exception": True,
-        "valid": True,
+        "valid": False,
+        "authenticity_verified": False,
+        "human_review_verified": False,
         "published_wallet_limit": PUBLISHED_WALLET_BALANCE_LIMIT,
-        "allowed_max_balance": allowed_max,
-        "effective_wallet_limit": allowed_max,
-        "within_exception_limit": within_limit,
-        "status": "VERIFIED_WALLET_LIMIT_EXCEPTION",
+        "allowed_max_balance": PUBLISHED_WALLET_BALANCE_LIMIT,
+        "effective_wallet_limit": PUBLISHED_WALLET_BALANCE_LIMIT,
+        "within_exception_limit": observed_balance is None or (type(observed_balance) is int and observed_balance <= PUBLISHED_WALLET_BALANCE_LIMIT),
+        "status": "WALLET_LIMIT_EXCEPTION_UNAUTHENTICATED",
         "verified_on": verified_day.isoformat(),
         "expires_on": expires_day.isoformat() if expires_day is not None else None,
         "source": source.strip()[:240],
@@ -280,7 +281,7 @@ def evaluate_wallet_limit_policy(
         return {
             "observed_balance": bal,
             "published_wallet_limit": PUBLISHED_WALLET_BALANCE_LIMIT,
-            "effective_wallet_limit": exc_info["effective_wallet_limit"],
+            "effective_wallet_limit": PUBLISHED_WALLET_BALANCE_LIMIT,
             "within_published_limit": False,
             "exception_verified": False,
             "policy_valid": False,
@@ -293,9 +294,9 @@ def evaluate_wallet_limit_policy(
         return {
             "observed_balance": bal,
             "published_wallet_limit": PUBLISHED_WALLET_BALANCE_LIMIT,
-            "effective_wallet_limit": exc_info["effective_wallet_limit"],
+            "effective_wallet_limit": PUBLISHED_WALLET_BALANCE_LIMIT,
             "within_published_limit": True,
-            "exception_verified": bool(exc_info["valid"]),
+            "exception_verified": False,
             "policy_valid": True,
             "excess_above_published_limit": 0,
             "spendable_verified_balance": bal,
@@ -304,19 +305,6 @@ def evaluate_wallet_limit_policy(
         }
 
     excess = bal - PUBLISHED_WALLET_BALANCE_LIMIT
-    if exc_info["valid"] and bal <= int(exc_info["allowed_max_balance"]):
-        return {
-            "observed_balance": bal,
-            "published_wallet_limit": PUBLISHED_WALLET_BALANCE_LIMIT,
-            "effective_wallet_limit": int(exc_info["allowed_max_balance"]),
-            "within_published_limit": False,
-            "exception_verified": True,
-            "policy_valid": True,
-            "excess_above_published_limit": excess,
-            "spendable_verified_balance": bal,
-            "status": "VERIFIED_WALLET_LIMIT_EXCEPTION",
-            "exception": exc_info,
-        }
     return {
         "observed_balance": bal,
         "published_wallet_limit": PUBLISHED_WALLET_BALANCE_LIMIT,
@@ -343,73 +331,19 @@ def record_verified_wallet_limit_exception(
     reference_id: str | None = None,
     expires_on: str | date | None = None,
 ) -> dict[str, Any]:
-    """Record explicit, attributable Xiaomi evidence for an account-specific >5,000 wallet exception."""
-    if not isinstance(account_state, dict):
-        raise ValueError("account_state must be a dictionary.")
-    if type(allowed_max_balance) is not int or allowed_max_balance <= PUBLISHED_WALLET_BALANCE_LIMIT:
-        raise ValueError("allowed_max_balance must be an integer strictly greater than 5,000.")
-    day = _parse_date(verified_on)
-    if day.year < 2000:
-        raise ValueError("verified_on must be in year >= 2000.")
-    if not isinstance(reason, str) or not reason.strip():
-        raise ValueError("A verified exception reason is required.")
-    if not isinstance(source, str) or not source.strip():
-        raise ValueError("A Xiaomi verification source is required.")
-    if not isinstance(evidence_reference, str) or not evidence_reference.strip():
-        raise ValueError("evidence_reference is required for a wallet-limit exception.")
-    ev_ref = evidence_reference.strip()
-    if len(ev_ref) > 240:
-        raise ValueError("evidence_reference must be 240 characters or fewer.")
-    if "data:" in ev_ref.lower() and "base64" in ev_ref.lower():
-        raise ValueError("evidence_reference must not embed inline base64 screenshot payloads.")
-    if (
-        not isinstance(evidence_sha256, str)
-        or not _EVIDENCE_SHA256_RE.fullmatch(evidence_sha256.strip())
-    ):
-        raise ValueError("evidence_sha256 must be a valid 64-character hexadecimal SHA-256 digest.")
-    exp_iso: str | None = None
-    if expires_on is not None:
-        exp_day = _parse_date(expires_on)
-        if exp_day < day:
-            raise ValueError("Exception expires_on cannot precede verified_on.")
-        exp_iso = exp_day.isoformat()
-    ref_text: str | None = None
-    if reference_id is not None:
-        if not isinstance(reference_id, str) or not reference_id.strip():
-            raise ValueError("reference_id must be a non-empty string when provided.")
-        ref_text = reference_id.strip()[:120]
+    """Fail closed: self-attested hashes/flags cannot approve an above-5,000 policy bypass.
 
-    entry: dict[str, Any] = {
-        "allowed_max_balance": allowed_max_balance,
-        "verified": True,
-        "verified_on": day.isoformat(),
-        "reason": reason.strip()[:240],
-        "source": source.strip()[:240],
-        "evidence_reference": ev_ref,
-        "evidence_sha256": evidence_sha256.strip().lower(),
-    }
-    if ref_text is not None:
-        entry["reference_id"] = ref_text
-    if exp_iso is not None:
-        entry["expires_on"] = exp_iso
-
-    staged = copy.deepcopy(account_state)
-    ledger = ensure_account_ledger(staged, day)
-    existing = ledger.get(WALLET_LIMIT_EXCEPTION_KEY)
-    if existing is not None:
-        if existing == entry:
-            return {
-                "recorded": False,
-                "reason": "duplicate_wallet_limit_exception",
-                "exception": copy.deepcopy(existing),
-            }
-        raise ValueError(
-            "A conflicting wallet_limit_exception already exists; original account state was left unchanged."
-        )
-    ledger[WALLET_LIMIT_EXCEPTION_KEY] = entry
-    account_state.clear()
-    account_state.update(staged)
-    return {"recorded": True, "exception": copy.deepcopy(entry)}
+    Trust boundary: a SHA-256 digest only checks local byte integrity and does not prove
+    Xiaomi origin or policy approval. Any future exception approval flow must verify the
+    actual evidence file, require separate human-reviewed sign-off, and authenticate
+    Xiaomi provenance externally before lifting the 5,000-point wallet limit.
+    """
+    raise ValueError(
+        "WALLET_LIMIT_EXCEPTION_AUTHENTICATION_UNAVAILABLE: Above-5,000 Xiaomi policy "
+        "exceptions cannot be enabled from manual flags, source text, reference IDs, or "
+        "local SHA-256 digests alone without independent Xiaomi authentication and explicit "
+        "human review."
+    )
 
 
 def _annual_event_points(
@@ -483,10 +417,164 @@ def _annual_event_points(
 
 
 
-def ensure_account_ledger(
-    account_state: dict[str, Any], today: str | date
+def _resolve_freshest_balance_observation(
+    account_state: dict[str, Any],
+    *,
+    opening_balance: int | None = None,
+    observed_at: str | datetime | None = None,
+    source: str | None = None,
+) -> tuple[int | None, str | None, str | None]:
+    """Return the freshest observed Xiaomi balance, timestamp, and provenance without inventing history."""
+    if type(opening_balance) is int and opening_balance >= 0:
+        obs_str = (
+            observed_at.isoformat()
+            if isinstance(observed_at, datetime)
+            else str(observed_at).strip()
+            if isinstance(observed_at, str) and observed_at.strip()
+            else None
+        )
+        src_str = (
+            str(source).strip()[:240]
+            if isinstance(source, str) and source.strip()
+            else "xiaomi_points_center_diagnostic_snapshot"
+        )
+        return opening_balance, obs_str, src_str
+
+    if not isinstance(account_state, dict):
+        return None, None, None
+    raw_bal = account_state.get("last_known_points")
+    if type(raw_bal) is int and raw_bal >= 0:
+        updated_raw = account_state.get("points_updated_utc")
+        obs_str = updated_raw.strip() if isinstance(updated_raw, str) and updated_raw.strip() else None
+        if obs_str is None:
+            for hist_key in ("balance_history", "points_history"):
+                hist = account_state.get(hist_key)
+                if isinstance(hist, list) and hist:
+                    last_row = hist[-1]
+                    if isinstance(last_row, dict) and isinstance(last_row.get("date"), str) and last_row["date"].strip():
+                        obs_str = last_row["date"].strip()[:10]
+                        break
+        src_str = (
+            str(source).strip()[:240]
+            if isinstance(source, str) and source.strip()
+            else (
+                "xiaomi_points_center_diagnostic_snapshot"
+                if isinstance(updated_raw, str) and updated_raw.strip()
+                else "xiaomi_saved_balance_snapshot"
+            )
+        )
+        return raw_bal, obs_str, src_str
+
+    for hist_key in ("balance_history", "points_history"):
+        hist = account_state.get(hist_key)
+        if isinstance(hist, list):
+            for row in reversed(hist):
+                if (
+                    isinstance(row, dict)
+                    and type(row.get("points")) is int
+                    and row["points"] >= 0
+                ):
+                    row_date = row.get("date")
+                    obs_str = row_date.strip()[:10] if isinstance(row_date, str) and row_date.strip() else None
+                    return row["points"], obs_str, "xiaomi_saved_balance_history"
+    return None, None, None
+
+
+def _append_forward_point_lot(
+    ledger: dict[str, Any],
+    *,
+    lot_id: str,
+    credited_on: date,
+    points: int,
+    expires_on: date,
+    expiry_date_is_estimate: bool,
+    source: str,
+) -> None:
+    """Record a newly forward-tracked point lot idempotently without touching legacy lots."""
+    if type(points) is not int or points <= 0:
+        return
+    forward_lots = ledger.setdefault("forward_point_lots", [])
+    if not isinstance(forward_lots, list):
+        forward_lots = []
+        ledger["forward_point_lots"] = forward_lots
+    if any(isinstance(item, dict) and item.get("lot_id") == lot_id for item in forward_lots):
+        return
+    forward_lots.append({
+        "lot_id": lot_id,
+        "credited_on": credited_on.isoformat(),
+        "remaining_points": int(points),
+        "estimated_expires_on": expires_on.isoformat(),
+        "expiry_date_is_estimate": bool(expiry_date_is_estimate),
+        "source": str(source)[:240],
+        "origin": "forward_tracked",
+    })
+
+
+def _forward_tracked_year_credits(
+    ledger: dict[str, Any],
+    *,
+    year: int,
+    through_date: date,
+) -> int:
+    """Sum verified forward-tracked credits earned in ``year`` through ``through_date``."""
+    total = 0
+    for ev in ledger.get("events", []) if isinstance(ledger.get("events"), list) else []:
+        if not isinstance(ev, dict):
+            continue
+        try:
+            ev_d = _parse_date(ev.get("credited_on"))
+        except (TypeError, ValueError):
+            continue
+        pts = ev.get("points")
+        if ev_d.year == year and ev_d <= through_date and type(pts) is int and pts > 0:
+            total += pts
+    for adj in ledger.get("balance_adjustments", []) if isinstance(ledger.get("balance_adjustments"), list) else []:
+        if not isinstance(adj, dict):
+            continue
+        attr = str(adj.get("attribution") or "").strip().lower()
+        if attr not in VERIFIED_CREDIT_ATTRIBUTIONS or adj.get("verified") is not True:
+            continue
+        delta = adj.get("delta_points")
+        if type(delta) is not int or delta <= 0:
+            continue
+        try:
+            adj_d = _parse_date(adj.get("observed_on"))
+        except (TypeError, ValueError):
+            continue
+        if adj_d.year == year and adj_d <= through_date:
+            total += delta
+    return total
+
+
+def bootstrap_opening_snapshot(
+    account_state: dict[str, Any],
+    today: str | date,
+    *,
+    opening_balance: int | None = None,
+    observed_at: str | datetime | None = None,
+    source: str | None = None,
 ) -> dict[str, Any]:
-    """Create the ledger without pretending that pre-tracking lots are known."""
+    """Establish or migrate an idempotent opening snapshot without fabricating legacy history."""
+    observed_on = _parse_date(today)
+    ledger = ensure_account_ledger(
+        account_state,
+        observed_on,
+        opening_balance=opening_balance,
+        observed_at=observed_at,
+        source=source,
+    )
+    return copy.deepcopy(ledger["opening_snapshot"])
+
+
+def ensure_account_ledger(
+    account_state: dict[str, Any],
+    today: str | date,
+    *,
+    opening_balance: int | None = None,
+    observed_at: str | datetime | None = None,
+    source: str | None = None,
+) -> dict[str, Any]:
+    """Create or safely migrate the ledger using automatic opening snapshot + forward tracking."""
     observed_on = _parse_date(today)
     ledger = account_state.get(LEDGER_KEY)
     if not isinstance(ledger, dict) or ledger.get("schema_version") != LEDGER_SCHEMA_VERSION:
@@ -499,6 +587,7 @@ def ensure_account_ledger(
             "redemptions": [],
             "cancellations": [],
             "expirations": [],
+            "forward_point_lots": [],
             "calendar_years": {},
             "point_lots_reconciled": False,
             "point_lot_reconciliation_reason": (
@@ -556,6 +645,9 @@ def ensure_account_ledger(
         ledger["expirations"] = []
         expirations_invalid = True
 
+    if not isinstance(ledger.get("forward_point_lots"), list):
+        ledger["forward_point_lots"] = []
+
     years = ledger.get("calendar_years")
     years_invalid = not isinstance(years, dict)
     if years_invalid:
@@ -598,6 +690,51 @@ def ensure_account_ledger(
         ledger["point_lot_reconciliation_reason"] = (
             "Ledger adjustment or calendar-year history is malformed; reconcile from Xiaomi records."
         )
+
+    # Establish or migrate the opening snapshot idempotently without fabricating legacy facts.
+    existing_snap = ledger.get("opening_snapshot")
+    has_settled_snap = (
+        isinstance(existing_snap, dict)
+        and type(existing_snap.get("opening_balance_points")) is int
+        and int(existing_snap["opening_balance_points"]) >= 0
+        and isinstance(existing_snap.get("opening_balance_observed_at"), str)
+        and bool(existing_snap["opening_balance_observed_at"].strip())
+    )
+    if not has_settled_snap:
+        snap_bal, snap_obs_at, snap_src = _resolve_freshest_balance_observation(
+            account_state,
+            opening_balance=opening_balance,
+            observed_at=observed_at,
+            source=source,
+        )
+        prior_started = ledger.get("tracking_started_at") or ledger.get("tracking_started_on") or observed_on.isoformat()
+        effective_obs_at = snap_obs_at or (observed_on.isoformat() if snap_bal is not None else None)
+        snap_payload = {
+            "opening_balance_points": snap_bal,
+            "opening_balance_observed_at": effective_obs_at,
+            "opening_balance_source": snap_src if snap_bal is not None else None,
+            "tracking_started_at": prior_started,
+        }
+        ledger["opening_snapshot"] = snap_payload
+        ledger["opening_balance_points"] = snap_bal
+        ledger["opening_balance_observed_at"] = effective_obs_at
+        ledger["opening_balance_source"] = snap_payload["opening_balance_source"]
+        ledger["tracking_started_at"] = prior_started
+    else:
+        ledger.setdefault("opening_balance_points", existing_snap.get("opening_balance_points"))
+        ledger.setdefault("opening_balance_observed_at", existing_snap.get("opening_balance_observed_at"))
+        ledger.setdefault("opening_balance_source", existing_snap.get("opening_balance_source"))
+        ledger.setdefault("tracking_started_at", existing_snap.get("tracking_started_at") or ledger.get("tracking_started_on"))
+
+    ledger["legacy_point_lots_status"] = (
+        LEGACY_STATUS_RECONCILED if ledger.get("point_lots_reconciled") is True else LEGACY_STATUS_UNKNOWN
+    )
+    ledger["legacy_annual_credits_status"] = (
+        LEGACY_STATUS_VERIFIED if year_state.get("baseline_verified") is True else LEGACY_STATUS_UNKNOWN
+    )
+    if ledger.get("legacy_redemption_history_status") != LEGACY_STATUS_VERIFIED:
+        ledger["legacy_redemption_history_status"] = LEGACY_STATUS_UNKNOWN
+    ledger["forward_tracking_status"] = FORWARD_TRACKING_ACTIVE
 
     return ledger
 
@@ -748,6 +885,15 @@ def record_verified_daily_fire_credit(
     if parsed_observed_at is not None:
         event["observed_at"] = parsed_observed_at
     ledger["events"].append(event)
+    _append_forward_point_lot(
+        ledger,
+        lot_id=event_id,
+        credited_on=day,
+        points=delta,
+        expires_on=_parse_date(event["estimated_expires_on"]),
+        expiry_date_is_estimate=True,
+        source=event["source"],
+    )
 
     # Keep the persisted wallet snapshot synchronized with a verified post-claim
     # balance. The manager may already have observed this value; direct ledger
@@ -1502,6 +1648,8 @@ def reconcile_calendar_year(
     ledger["verified_point_lots"] = normalized_lots
     ledger["point_lots_reconciled"] = True
     ledger["point_lot_reconciliation_reason"] = None
+    ledger["legacy_point_lots_status"] = LEGACY_STATUS_RECONCILED
+    ledger["legacy_annual_credits_status"] = LEGACY_STATUS_VERIFIED
 
 
 def projected_valid_point_balance(
@@ -1590,17 +1738,74 @@ def annual_claim_budget(
         return {"allowed": False, "status": "INVALID_REQUIRED_CREDIT_POINTS"}
     ledger = account_state.get(LEDGER_KEY)
     if not isinstance(ledger, dict):
-        return {"allowed": False, "status": "LEDGER_NOT_INITIALIZED"}
+        return {"allowed": False, "status": "LEDGER_NOT_INITIALIZED", "provisional": True, "daily_checkin_allowed": True}
+
+    raw_balance = account_state.get("last_known_points")
+    forward_year_credits = _forward_tracked_year_credits(ledger, year=day.year, through_date=day)
+    wallet_cap_remaining = (
+        max(0, ANNUAL_ACCUMULATION_CAP - raw_balance)
+        if type(raw_balance) is int and raw_balance >= 0
+        else None
+    )
+    if type(raw_balance) is int and raw_balance > PUBLISHED_WALLET_BALANCE_LIMIT:
+        return {
+            "allowed": False,
+            "status": "BALANCE_ABOVE_PUBLISHED_WALLET_LIMIT",
+            "provisional": True,
+            "daily_checkin_allowed": True,
+            "current_balance_points": raw_balance,
+            "published_wallet_limit": PUBLISHED_WALLET_BALANCE_LIMIT,
+            "effective_wallet_limit": PUBLISHED_WALLET_BALANCE_LIMIT,
+            "excess_above_published_limit": raw_balance - PUBLISHED_WALLET_BALANCE_LIMIT,
+            "remaining_wallet_capacity": 0,
+            "forward_tracked_year_credits": forward_year_credits,
+            "remaining_annual_headroom": None,
+            "annual_headroom_confidence": "POLICY_DISCREPANCY",
+        }
 
     year_state = ledger.get("calendar_years", {}).get(str(day.year))
     if not isinstance(year_state, dict) or year_state.get("baseline_verified") is not True:
-        return {"allowed": False, "status": "ANNUAL_BASELINE_UNVERIFIED"}
+        return {
+            "allowed": False,
+            "status": "ANNUAL_BASELINE_UNVERIFIED",
+            "provisional": True,
+            "daily_checkin_allowed": True,
+            "legacy_annual_credits_status": LEGACY_STATUS_UNKNOWN,
+            "legacy_point_lots_status": ledger.get("legacy_point_lots_status") or LEGACY_STATUS_UNKNOWN,
+            "annual_headroom_confidence": "PROVISIONAL_UNKNOWN_LEGACY_ANNUAL_CREDITS",
+            "forward_tracked_year_credits": forward_year_credits,
+            "remaining_annual_headroom": None,
+            "current_balance_points": raw_balance if type(raw_balance) is int and raw_balance >= 0 else None,
+            "remaining_wallet_capacity": wallet_cap_remaining,
+        }
 
     if year_state.get("reconciliation_required", True):
-        return {"allowed": False, "status": "ANNUAL_CREDIT_RECONCILIATION_REQUIRED"}
+        return {
+            "allowed": False,
+            "status": "ANNUAL_CREDIT_RECONCILIATION_REQUIRED",
+            "provisional": True,
+            "daily_checkin_allowed": True,
+            "annual_headroom_confidence": "PROVISIONAL_RECONCILIATION_REQUIRED",
+            "forward_tracked_year_credits": forward_year_credits,
+            "remaining_annual_headroom": None,
+            "current_balance_points": raw_balance if type(raw_balance) is int and raw_balance >= 0 else None,
+            "remaining_wallet_capacity": wallet_cap_remaining,
+        }
 
     if ledger.get("point_lots_reconciled") is not True:
-        return {"allowed": False, "status": "POINT_LOTS_UNRECONCILED"}
+        return {
+            "allowed": False,
+            "status": "POINT_LOTS_UNRECONCILED",
+            "provisional": True,
+            "daily_checkin_allowed": True,
+            "legacy_annual_credits_status": LEGACY_STATUS_VERIFIED,
+            "legacy_point_lots_status": LEGACY_STATUS_UNKNOWN,
+            "annual_headroom_confidence": "PROVISIONAL_UNKNOWN_LEGACY_LOTS",
+            "forward_tracked_year_credits": forward_year_credits,
+            "remaining_annual_headroom": None,
+            "current_balance_points": raw_balance if type(raw_balance) is int and raw_balance >= 0 else None,
+            "remaining_wallet_capacity": wallet_cap_remaining,
+        }
 
     lots = ledger.get("verified_point_lots")
     if not isinstance(lots, list):
@@ -1729,6 +1934,12 @@ def annual_claim_budget(
             "verified_expired_points": cycle_movements["expired_points"],
             "remaining_annual_headroom": allowance_headroom,
             "redemption_cycle_reopened": net_redeemed_year > 0,
+            "provisional": False,
+            "daily_checkin_allowed": True,
+            "legacy_annual_credits_status": LEGACY_STATUS_VERIFIED,
+            "legacy_point_lots_status": LEGACY_STATUS_RECONCILED,
+            "annual_headroom_confidence": "VERIFIED",
+            "forward_tracked_year_credits": forward_year_credits,
         }
     remaining = min(allowance_headroom, remaining_wallet_capacity)
     needed = required_credit_points
@@ -1753,6 +1964,12 @@ def annual_claim_budget(
         "remaining_annual_headroom": remaining,
         "required_credit_points": needed,
         "redemption_cycle_reopened": net_redeemed_year > 0,
+        "provisional": False,
+        "daily_checkin_allowed": True,
+        "legacy_annual_credits_status": LEGACY_STATUS_VERIFIED,
+        "legacy_point_lots_status": LEGACY_STATUS_RECONCILED,
+        "annual_headroom_confidence": "VERIFIED",
+        "forward_tracked_year_credits": forward_year_credits,
     }
 
 
@@ -2304,6 +2521,28 @@ def record_point_expiry_event(
         ledger["point_lot_reconciliation_reason"] = (
             "Expiry event recorded; reconcile remaining point lots from Xiaomi records."
         )
+        # Deduct any expired forward-tracked lots chronologically without fabricating legacy lots.
+        fwd_lots = ledger.get("forward_point_lots")
+        if isinstance(fwd_lots, list) and fwd_lots:
+            rem_exp = expired_points
+            updated_fwd: list[dict[str, Any]] = []
+            for fl in sorted(
+                (x for x in fwd_lots if isinstance(x, dict)),
+                key=lambda x: (str(x.get("estimated_expires_on") or "9999-99-99"), str(x.get("credited_on") or "")),
+            ):
+                pts_f = fl.get("remaining_points")
+                exp_f = str(fl.get("estimated_expires_on") or "")[:10]
+                if type(pts_f) is int and pts_f > 0 and rem_exp > 0 and exp_f and exp_f <= day.isoformat():
+                    deduct = min(pts_f, rem_exp)
+                    rem_exp -= deduct
+                    new_pts = pts_f - deduct
+                    if new_pts > 0:
+                        fl_copy = dict(fl)
+                        fl_copy["remaining_points"] = new_pts
+                        updated_fwd.append(fl_copy)
+                elif type(pts_f) is int and pts_f > 0:
+                    updated_fwd.append(fl)
+            ledger["forward_point_lots"] = updated_fwd
 
     adjustments = ledger.get("balance_adjustments")
     if isinstance(adjustments, list):
@@ -3339,6 +3578,7 @@ def record_verified_credit_adjustment(
     attribution: str,
     source: str,
     reference_id: str | None = None,
+    expires_on: str | date | None = None,
 ) -> dict[str, Any]:
     """Record a properly classified non-Daily-Fire verified Mi Points credit."""
     day = _parse_date(observed_on)
@@ -3350,6 +3590,14 @@ def record_verified_credit_adjustment(
     src = str(source or "").strip()
     if not src:
         raise ValueError("Verified credit source is required.")
+    if expires_on is not None:
+        exp_day = _parse_date(expires_on)
+        if exp_day < day:
+            raise ValueError("Credit expiry date cannot precede the credit observation date.")
+        exp_is_est = False
+    else:
+        exp_day = _one_year_anniversary(day)
+        exp_is_est = True
     ledger = ensure_account_ledger(account_state, day)
     adjustments = ledger.setdefault("balance_adjustments", [])
     if not isinstance(adjustments, list):
@@ -3371,6 +3619,16 @@ def record_verified_credit_adjustment(
                     return {"recorded": False, "reason": "duplicate_credit", "entry": existing}
                 raise ValueError("Conflicting verified credit adjustment for the same reference_id.")
     adjustments.append(entry)
+    lot_id = f"credit_adj:{ref}" if ref else f"credit_adj:{day.isoformat()}:{attr}:{len(adjustments)}:{delta_points}"
+    _append_forward_point_lot(
+        ledger,
+        lot_id=lot_id,
+        credited_on=day,
+        points=int(delta_points),
+        expires_on=exp_day,
+        expiry_date_is_estimate=exp_is_est,
+        source=src,
+    )
     return {"recorded": True, "entry": entry}
 
 

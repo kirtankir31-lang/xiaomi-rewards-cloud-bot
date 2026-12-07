@@ -1574,6 +1574,215 @@ def _multi_year_annual_budget_check(
     }
 
 
+def _account_tracking_and_readiness_disclosure(
+    account_state: dict[str, Any],
+    *,
+    today: date,
+    target_points: int,
+    observed_balance: int | None,
+    observed_on: date | None,
+    balance_fresh: bool,
+    wallet_policy: dict[str, Any] | None,
+    ledger_reconciled: bool,
+    window_end: date | None = None,
+    certified: bool = False,
+    month_window_expiry_safe: bool | None = None,
+    plan_status: str | None = None,
+    annual_budget: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Build explicit separation between current observation, provisional forecast, and certified state."""
+    ledger = account_state.get(mi_points_ledger.LEDGER_KEY) if isinstance(account_state, dict) else None
+    snapshot = (
+        (ledger.get("opening_snapshot") if isinstance(ledger, dict) else None)
+        or (account_state.get("opening_snapshot") if isinstance(account_state, dict) else None)
+    )
+
+    if ledger_reconciled:
+        legacy_lots_status = str(
+            (ledger or {}).get("legacy_point_lots_status")
+            or mi_points_ledger.LEGACY_STATUS_RECONCILED
+        )
+    elif isinstance(ledger, dict):
+        legacy_lots_status = str(
+            ledger.get("legacy_point_lots_status")
+            or mi_points_ledger.LEGACY_STATUS_UNKNOWN
+        )
+    else:
+        legacy_lots_status = mi_points_ledger.LEGACY_STATUS_UNKNOWN
+
+    budget = annual_budget if isinstance(annual_budget, dict) else {}
+    if not budget or budget.get("status") == "NO_NEW_CREDITS_REQUIRED":
+        budget = (
+            mi_points_ledger.annual_claim_budget(
+                account_state, today=today, required_credit_points=1
+            )
+            if isinstance(account_state, dict) and account_state
+            else {}
+        )
+
+    known_headroom_statuses = {
+        "CAP_HEADROOM_AVAILABLE",
+        "ANNUAL_CAP_HEADROOM_INSUFFICIENT",
+        "ANNUAL_CAP_ALREADY_EXCEEDED",
+    }
+    legacy_credits_status = str(
+        budget.get("legacy_annual_credits_status")
+        or ((ledger or {}).get("legacy_annual_credits_status") if isinstance(ledger, dict) else None)
+        or mi_points_ledger.LEGACY_STATUS_UNKNOWN
+    )
+    annual_confidence = str(
+        budget.get("annual_headroom_confidence")
+        or ("VERIFIED" if str(budget.get("status") or "") in known_headroom_statuses else "UNKNOWN")
+    )
+    if str(budget.get("status") or "") in known_headroom_statuses and budget.get("remaining_annual_headroom") is not None:
+        remaining_annual_headroom: int | None = max(0, int(budget["remaining_annual_headroom"]))
+    else:
+        remaining_annual_headroom = None
+
+    today_iso = today.isoformat()
+    horizon_iso = window_end.isoformat() if window_end is not None else today_iso
+    forward_lots = (
+        ledger.get("forward_point_lots")
+        if isinstance(ledger, dict) and isinstance(ledger.get("forward_point_lots"), list)
+        else []
+    )
+    known_forward_points = 0
+    forward_expiring_points = 0
+    for lot in forward_lots:
+        if not isinstance(lot, dict):
+            continue
+        rem = lot.get("remaining_points")
+        if type(rem) is not int or rem <= 0:
+            continue
+        exp_raw = str(lot.get("expires_on") or lot.get("estimated_expires_on") or "")[:10]
+        if not exp_raw or exp_raw > today_iso:
+            known_forward_points += rem
+        if exp_raw and exp_raw <= horizon_iso:
+            forward_expiring_points += rem
+
+    if ledger_reconciled:
+        unknown_historical_expiry_points: int | None = 0
+        raw_verified_lots = ledger.get("verified_point_lots") if isinstance(ledger, dict) else None
+        if isinstance(raw_verified_lots, list):
+            known_expiry_risk_points = sum(
+                int(lot.get("remaining_points") or 0)
+                for lot in raw_verified_lots
+                if isinstance(lot, dict)
+                and type(lot.get("remaining_points")) is int
+                and int(lot["remaining_points"]) > 0
+                and str(lot.get("estimated_expires_on") or "")[:10]
+                and str(lot.get("estimated_expires_on"))[:10] <= horizon_iso
+            )
+        else:
+            known_expiry_risk_points = forward_expiring_points
+    elif observed_balance is not None:
+        unknown_historical_expiry_points = max(0, observed_balance - known_forward_points)
+        known_expiry_risk_points = forward_expiring_points
+    else:
+        unknown_historical_expiry_points = None
+        known_expiry_risk_points = forward_expiring_points
+
+    raw_ts = account_state.get("points_updated_utc") if isinstance(account_state, dict) else None
+    if not raw_ts and isinstance(snapshot, dict):
+        raw_ts = snapshot.get("opening_balance_observed_at")
+    balance_observed_at = str(raw_ts) if raw_ts else (observed_on.isoformat() if observed_on else None)
+    balance_observed_source = (
+        str(snapshot.get("opening_balance_source"))
+        if isinstance(snapshot, dict) and snapshot.get("opening_balance_source")
+        else ("xiaomi_points_center_observation" if observed_balance is not None else None)
+    )
+
+    if observed_balance is None:
+        balance_state = "BALANCE_UNAVAILABLE"
+    elif balance_fresh:
+        balance_state = "CURRENT_BALANCE_OBSERVED"
+    else:
+        balance_state = "STALE_BALANCE_OBSERVED"
+
+    policy_valid = True if wallet_policy is None else bool(wallet_policy.get("policy_valid"))
+    in_monthly_ready_days = 1 <= today.day <= TARGET_WINDOW_DAYS
+
+    if observed_balance is not None and not policy_valid:
+        immediate_readiness_state = "POLICY_DISCREPANCY"
+        ready_now_observed_at: str | None = None
+    elif (
+        in_monthly_ready_days
+        and balance_fresh
+        and observed_balance is not None
+        and observed_balance >= target_points
+    ):
+        if ledger_reconciled:
+            today_valid = mi_points_ledger.projected_valid_point_balance(account_state, as_of=today)
+            immediate_ok = (
+                bool(today_valid.get("verified"))
+                and int(today_valid.get("projected_valid_points") or 0) >= target_points
+            )
+        else:
+            immediate_ok = True
+        immediate_readiness_state = "READY_NOW" if immediate_ok else "NOT_READY_NOW"
+        ready_now_observed_at = balance_observed_at if immediate_ok else None
+    else:
+        immediate_readiness_state = "NOT_READY_NOW"
+        ready_now_observed_at = None
+
+    if month_window_expiry_safe is not None:
+        resolved_window_expiry_safe = bool(policy_valid and ledger_reconciled and month_window_expiry_safe)
+    elif policy_valid and ledger_reconciled and window_end is not None:
+        end_proj = mi_points_ledger.projected_valid_point_balance(account_state, as_of=window_end)
+        resolved_window_expiry_safe = bool(
+            end_proj.get("verified")
+            and int(end_proj.get("projected_valid_points") or 0) >= target_points
+        )
+    else:
+        resolved_window_expiry_safe = bool(policy_valid and ledger_reconciled and certified)
+    future_window_expiry_safe = resolved_window_expiry_safe
+
+    if observed_balance is not None and not policy_valid:
+        readiness_state = "POLICY_DISCREPANCY"
+        forecast_confidence = "POLICY_DISCREPANCY"
+    elif certified or plan_status == "FEASIBLE":
+        readiness_state = "CERTIFIED"
+        forecast_confidence = "CERTIFIED"
+    elif immediate_readiness_state == "READY_NOW":
+        readiness_state = "READY_NOW"
+        forecast_confidence = (
+            "PROVISIONAL_FORECAST" if plan_status == "PROVISIONAL" else "CURRENT_BALANCE_OBSERVED"
+        )
+    elif plan_status == "NOT_FEASIBLE":
+        readiness_state = "NOT_FEASIBLE"
+        forecast_confidence = "NOT_FEASIBLE"
+    elif observed_balance is None or plan_status == "FORECAST_UNAVAILABLE":
+        readiness_state = "FORECAST_UNAVAILABLE"
+        forecast_confidence = "UNAVAILABLE"
+    else:
+        readiness_state = "PROVISIONAL_FORECAST"
+        forecast_confidence = "PROVISIONAL_FORECAST"
+
+    return {
+        "balance_state": balance_state,
+        "balance_observed_at": balance_observed_at,
+        "balance_observed_source": balance_observed_source,
+        "immediate_readiness_state": immediate_readiness_state,
+        "ready_now_observed_at": ready_now_observed_at,
+        "future_window_expiry_safe": future_window_expiry_safe,
+        "readiness_state": readiness_state,
+        "legacy_point_lots_status": legacy_lots_status,
+        "legacy_annual_credits_status": legacy_credits_status,
+        "known_forward_lots_points": known_forward_points,
+        "unknown_historical_expiry_points": unknown_historical_expiry_points,
+        "known_expiry_risk_points": known_expiry_risk_points,
+        "annual_headroom_confidence": annual_confidence,
+        "remaining_annual_headroom": remaining_annual_headroom,
+        "remaining_mathematical_gap": (
+            max(0, int(target_points) - observed_balance)
+            if observed_balance is not None
+            else None
+        ),
+        "allowed_weekly_tiers": list(adaptive_planner.WEEKLY_POINT_TIERS),
+        "forecast_confidence": forecast_confidence,
+    }
+
+
 def assess_account_readiness(
     account_id: int,
     state: dict[str, Any],
@@ -1953,6 +2162,32 @@ def assess_account_readiness(
         slot_plan_status = "NOT_CERTIFIABLE"
         certified_date_iso = None
 
+    month_window_expiry_safe: bool | None = None
+    if ledger_reconciled and policy_valid:
+        if month_balance.get("verified") and month_balance.get("window_projection_verified"):
+            month_window_expiry_safe = projected_valid_balance >= target_points
+        else:
+            end_proj = mi_points_ledger.projected_valid_point_balance(account, as_of=window_end)
+            month_window_expiry_safe = bool(
+                end_proj.get("verified")
+                and int(end_proj.get("projected_valid_points") or 0) >= target_points
+            )
+    disclosure = _account_tracking_and_readiness_disclosure(
+        account,
+        today=today,
+        target_points=target_points,
+        observed_balance=current_balance,
+        observed_on=observed_on,
+        balance_fresh=balance_is_fresh,
+        wallet_policy=wallet_policy,
+        ledger_reconciled=ledger_reconciled,
+        window_end=window_end,
+        certified=eligible_for_monthly_slot,
+        month_window_expiry_safe=month_window_expiry_safe,
+        plan_status=slot_plan_status,
+        annual_budget=annual_budget,
+    )
+
     return {
         "account_id": account_id,
         "label": account_display_name(account_id),
@@ -1999,7 +2234,7 @@ def assess_account_readiness(
         "redemption_summary": redemption,
         "ledger_reconciled": ledger_reconciled,
         "annual_ledger_status": annual_budget.get("status"),
-        "annual_points_remaining": annual_budget.get("remaining_annual_headroom"),
+        "annual_points_remaining": disclosure["remaining_annual_headroom"],
         "gross_calendar_year_credits": (
             annual_budget.get("gross_calendar_year_credits")
             if annual_budget.get("gross_calendar_year_credits") is not None
@@ -2022,6 +2257,7 @@ def assess_account_readiness(
         ),
         "expiry_projection": month_balance,
         "theoretical_forecast": theoretical_forecast,
+        **disclosure,
     }
 
 
@@ -2522,6 +2758,17 @@ def observe_balance_change(
     account_state["points_updated_utc"] = datetime.now(timezone.utc).replace(
         microsecond=0
     ).isoformat().replace("+00:00", "Z")
+    try:
+        obs_date = date.fromisoformat(observed_at[:10])
+    except ValueError:
+        obs_date = datetime.now(timezone.utc).date()
+    mi_points_ledger.ensure_account_ledger(
+        account_state,
+        obs_date,
+        opening_balance=current,
+        observed_at=observed_at,
+        source="xiaomi_points_center_observation",
+    )
     return events
 
 
@@ -3352,6 +3599,23 @@ def forecast_account_first_to_target(
         unavailable_reasons.append("BALANCE_UNAVAILABLE")
 
     if unavailable_reasons:
+        unavailable_disclosure = _account_tracking_and_readiness_disclosure(
+            account,
+            today=today,
+            target_points=target_points,
+            observed_balance=observed_balance,
+            observed_on=observed_on,
+            balance_fresh=balance_fresh,
+            wallet_policy=(
+                mi_points_ledger.evaluate_wallet_limit_policy(
+                    account, observed_balance=observed_balance, as_of=today
+                )
+                if observed_balance is not None
+                else None
+            ),
+            ledger_reconciled=ledger_reconciled,
+            plan_status="FORECAST_UNAVAILABLE",
+        )
         return {
             "account_id": account_id,
             "label": account_display_name(account_id),
@@ -3377,6 +3641,7 @@ def forecast_account_first_to_target(
                 + ", ".join(unavailable_reasons)
                 + "."
             ),
+            **unavailable_disclosure,
         }
 
     assert observed_balance is not None
@@ -3417,6 +3682,17 @@ def forecast_account_first_to_target(
         discrepancy_blockers = list(discrepancy_ass.get("certification_blockers") or [])
         if str(wallet_policy["status"]) not in discrepancy_blockers:
             discrepancy_blockers.insert(0, str(wallet_policy["status"]))
+        discrepancy_disclosure = _account_tracking_and_readiness_disclosure(
+            account,
+            today=today,
+            target_points=target_points,
+            observed_balance=observed_balance,
+            observed_on=observed_on,
+            balance_fresh=balance_fresh,
+            wallet_policy=wallet_policy,
+            ledger_reconciled=ledger_reconciled,
+            plan_status="NOT_CERTIFIABLE",
+        )
         return {
             "account_id": account_id,
             "label": account_display_name(account_id),
@@ -3452,6 +3728,7 @@ def forecast_account_first_to_target(
                 f"{wallet_policy['status']} (raw wallet={observed_balance:,}, excess above 5,000="
                 f"{wallet_policy['excess_above_published_limit']:,} without verified Xiaomi exception evidence)."
             ),
+            **discrepancy_disclosure,
         }
 
     streak_obs_date = _state_date(
@@ -3631,6 +3908,32 @@ def forecast_account_first_to_target(
             f"uncertified due to: {', '.join(blockers) or session_status})."
         )
 
+    viable_month_dt = (
+        first_monthly_window_month(math_ready_date)
+        if math_ready_date is not None
+        else None
+    )
+    viable_window_end = (
+        viable_month_dt + timedelta(days=TARGET_WINDOW_DAYS - 1)
+        if viable_month_dt is not None
+        else None
+    )
+    disclosure = _account_tracking_and_readiness_disclosure(
+        account,
+        today=today,
+        target_points=target_points,
+        observed_balance=observed_balance,
+        observed_on=observed_on,
+        balance_fresh=balance_fresh,
+        wallet_policy=wallet_policy,
+        ledger_reconciled=ledger_reconciled,
+        window_end=viable_window_end,
+        certified=(plan_status == "FEASIBLE"),
+        month_window_expiry_safe=bool(target_assessment.get("future_window_expiry_safe")),
+        plan_status=plan_status,
+        annual_budget=account_annual_credit_budget(account, today, required_credit_points=1),
+    )
+
     return {
         "account_id": account_id,
         "label": account_display_name(account_id),
@@ -3664,6 +3967,7 @@ def forecast_account_first_to_target(
         "certifiable": plan_status == "FEASIBLE",
         "blockers": blockers,
         "mathematical_explanation": explanation,
+        **disclosure,
     }
 
 
@@ -5948,10 +6252,26 @@ def _format_account_plan_line(
     today: date,
 ) -> str:
     """Format concise gap, allocation (certified vs provisional), reservation, and redemption note."""
+    wallet_policy = (
+        mi_points_ledger.evaluate_wallet_limit_policy(
+            account_state, observed_balance=current, as_of=today
+        )
+        if current is not None
+        else None
+    )
+    ledger = account_state.get(mi_points_ledger.LEDGER_KEY)
+    ledger_reconciled = isinstance(ledger, dict) and ledger.get("point_lots_reconciled") is True
     if current is None:
         gap_part = "Gap Unknown"
+    elif wallet_policy is not None and not wallet_policy["policy_valid"]:
+        gap_part = f"Gap 0 MP (>{mi_points_ledger.PUBLISHED_WALLET_BALANCE_LIMIT:,} limit)"
     elif current >= target_points:
-        gap_part = "Target reached (0 gap)"
+        if ledger_reconciled:
+            gap_part = "Target reached (0 gap)"
+        elif 1 <= today.day <= TARGET_WINDOW_DAYS and points_balance_observed_on(account_state) == today:
+            gap_part = "READY_NOW (0 gap; obs)"
+        else:
+            gap_part = "0 gap (obs; uncertified)"
     else:
         gap_part = f"Gap {target_points - current:,} MP"
 

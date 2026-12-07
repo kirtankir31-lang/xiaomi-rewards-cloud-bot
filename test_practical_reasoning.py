@@ -2129,169 +2129,157 @@ class RecurringMonthlyAllocationTests(unittest.TestCase):
                     issues = manager.collect_manager_issues([], st_bad)
                     self.assertTrue(any("BALANCE_ABOVE_PUBLISHED_WALLET_LIMIT" in item["fingerprint"] for item in issues))
 
-        # 3. With explicit attributable Xiaomi exception evidence up to 5,200, reconciled 5,001 & 5,200 certify,
-        #    while an expired or insufficient exception still fails closed!
-        def _build_certified_exception_account(
-            bal: int, *, allowed_max: int, expires_on: str | None = None, as_of: str = "2027-01-05"
-        ) -> dict[str, Any]:
-            acct = self._make_certified_account(
-                balance=5000, observed_on=as_of, weekly_rate=170, credited_2026=4800, credited_2027=0, credited_2028=0
-            )
-            acct["last_known_points"] = bal
+        # 3. Adversarial trust-boundary test: even a synthetic SHA-256 + verified=True + human_review_verified=True
+        #    exception MUST FAIL CLOSED (cannot create spendable balance, READY_NOW, certified slot, or forecast).
+        with self.assertRaisesRegex(ValueError, "WALLET_LIMIT_EXCEPTION_AUTHENTICATION_UNAVAILABLE"):
             manager.mi_points_ledger.record_verified_wallet_limit_exception(
-                acct,
-                allowed_max_balance=allowed_max,
+                {"last_known_points": 5200},
+                allowed_max_balance=5200,
                 verified_on="2027-01-04",
-                expires_on=expires_on,
+                expires_on="2027-12-31",
                 reason="Xiaomi support verified carryover adjustment",
                 source="Xiaomi India Support Ticket #5200",
                 evidence_reference="Offline Xiaomi support letter #5200",
                 evidence_sha256=exc_sha,
-                reference_id=f"EXC-{bal}-{allowed_max}",
+                reference_id="EXC-FORGED-5200",
             )
-            manager.mi_points_ledger.reconcile_calendar_year(
-                acct,
-                year=2027,
-                credited_points_before_tracking=0,
-                reconciled_through="2027-01-04",
-                source="Verified Xiaomi exception reconciliation",
-                current_balance_points=bal,
-                verified_point_lots=[
-                    {"credited_on": "2026-06-01", "expires_on": "2041-12-31", "remaining_points": bal}
-                ],
-                point_lots_as_of=as_of,
-            )
-            acct["points_history"] = [{"date": "2026-12-08", "points": bal - 680}, {"date": as_of, "points": bal}]
-            return acct
-
-        # Expired exception rejects new 2027-01-05 reconciliation AND fails readiness when checked after expiry:
-        with self.assertRaisesRegex(ValueError, "BALANCE_ABOVE_PUBLISHED_WALLET_LIMIT"):
-            _build_certified_exception_account(5200, allowed_max=5200, expires_on="2027-01-04", as_of="2027-01-05")
-        expired_exc = _build_certified_exception_account(5200, allowed_max=5200, expires_on="2027-01-04", as_of="2027-01-04")
-        expired_exc["points_updated_utc"] = "2027-01-05T04:00:00Z"
-        expired_exc["last_session_verified_at"] = "2027-01-05T04:00:00+05:30"
-        with patch.dict(os.environ, self._env_all_nine(), clear=True):
-            ass_exp = manager.assess_account_readiness(1, {"accounts": {"1": expired_exc}}, today, 5000)
-            self.assertFalse(ass_exp["eligible_for_monthly_slot"])
-            self.assertIn("BALANCE_ABOVE_PUBLISHED_WALLET_LIMIT", ass_exp["certification_blockers"])
-
         for bal in (5001, 5200):
-            with self.subTest(verified_exception=bal):
-                acct = _build_certified_exception_account(bal, allowed_max=5200, expires_on="2027-02-28")
+            with self.subTest(self_attested_exception_balance=bal):
+                acct = self._make_certified_account(
+                    balance=5000, observed_on="2027-01-05", weekly_rate=170, credited_2026=4800, credited_2027=0, credited_2028=0
+                )
+                acct["last_known_points"] = bal
+                acct["mi_points_ledger"]["verified_point_lots"] = [
+                    {"credited_on": "2026-06-01", "estimated_expires_on": "2041-12-31", "remaining_points": bal}
+                ]
+                acct["mi_points_ledger"]["wallet_limit_exception"] = {
+                    "allowed_max_balance": bal,
+                    "verified_on": "2027-01-04",
+                    "expires_on": "2027-12-31",
+                    "reason": "Self-attested carryover exception",
+                    "source": "Xiaomi India Support Ticket #5200",
+                    "evidence_reference": "Offline Xiaomi support letter #5200",
+                    "evidence_sha256": exc_sha,
+                    "reference_id": f"EXC-HAND-{bal}",
+                    "verified": True,
+                    "authenticity_verified": True,
+                    "human_review_verified": True,
+                }
                 st = {"version": 1, "accounts": {"1": acct}}
                 with patch.dict(os.environ, self._env_all_nine(), clear=True):
                     ass = manager.assess_account_readiness(1, st, today, 5000)
-                    self.assertTrue(ass["eligible_for_monthly_slot"], msg=ass["certification_blockers"])
+                    self.assertFalse(ass["eligible_for_monthly_slot"])
+                    self.assertFalse(ass["has_verified_target_balance"])
+                    self.assertEqual(ass["immediate_readiness_state"], "POLICY_DISCREPANCY")
+                    self.assertEqual(ass["readiness_state"], "POLICY_DISCREPANCY")
+                    self.assertFalse(ass["future_window_expiry_safe"])
+                    self.assertIsNone(ass["spendable_verified_balance"])
                     self.assertEqual(ass["observed_balance"], bal)
-                    self.assertEqual(ass["spendable_verified_balance"], bal)
-                    self.assertEqual(ass["projected_valid_balance"], bal)
-                    self.assertEqual(ass["points_needed"], 0)
+                    self.assertIn("BALANCE_ABOVE_PUBLISHED_WALLET_LIMIT", ass["certification_blockers"])
                     fc = manager.forecast_account_first_to_target(1, st, today, target_points=5000)
-                    self.assertEqual(fc["observed_balance"], bal)
-                    self.assertEqual(fc["spendable_verified_balance"], bal)
-                    self.assertEqual(fc["plan_status"], "FEASIBLE")
-                    vrec = manager._validate_completed_allocation_record(
-                        "2027-01",
-                        {"account_id": 1, "ready_date": "2027-01-05", "verified_balance": bal},
-                        st,
-                        today,
-                        5000,
-                    )
-                    self.assertIsNotNone(vrec)
-                    self.assertEqual(vrec["verified_balance"], bal)
+                    self.assertEqual(fc["plan_status"], "NOT_CERTIFIABLE")
+                    self.assertEqual(fc["readiness_state"], "POLICY_DISCREPANCY")
+                    self.assertFalse(fc["certifiable"])
+                    self.assertIsNone(fc["spendable_verified_balance"])
+                    manager.refresh_first_to_5000_forecast(st, today, 5000, 170)
+                    self.assertIsNone(st["provisional_staggered_plan"]["slots"][0]["account_id"])
                     manager.update_dynamic_monthly_calendar(st, today, 5000, 170)
+                    self.assertEqual(st["cycle_reservations"], {})
 
-                res0 = st["cycle_reservations"]["acct:1:cycle:0"]
-                self.assertEqual(res0["cycle_starting_balance"], bal)
-                self.assertEqual(res0["ledger_evidence"]["verified_balance"], bal)
-                self.assertEqual(res0["points_required"], 0)
-                pace = manager.account_weekly_pace_summary(acct, today, target_points=5000)
-                self.assertEqual(pace["mode"], "maintenance")
-                self.assertEqual(pace["planned_weekly_points"], 170)
+    def test_all_nine_accounts_automatic_opening_snapshot_provisional_forecast_and_ready_now_vs_expiry_safe(self):
+        # Test all 9 primary accounts starting with ZERO manual historical reconstruction:
+        # Balances span below-target, policy-valid 5,000, and policy-discrepancy 5,200.
+        today_in_window = date(2026, 4, 5)  # Day 5 (inside 1..14)
+        balances = {1: 5000, 2: 3900, 3: 3900, 4: 4850, 5: 3200, 6: 2100, 7: 1500, 8: 900, 9: 5200}
+        state: dict[str, Any] = {"version": 1, "accounts": {}}
+        for aid, bal in balances.items():
+            acct: dict[str, Any] = {
+                "last_known_points": bal,
+                "session_health": "healthy",
+                "last_session_verified_at": "2026-04-05T03:00:00+05:30",
+                "xiaomi_streak_days": 2,
+                "xiaomi_has_signed_today": True,
+                "xiaomi_streak_observed_at": "2026-04-05T03:00:00+05:30",
+            }
+            manager.observe_balance_change(acct, bal, 5000, "2026-04-05T03:00:00+05:30")
+            acct["points_updated_utc"] = "2026-04-05T03:00:00Z"
+            state["accounts"][str(aid)] = acct
 
-        # 4. Partial & full cancellation under verified 5,200 exception + Daily Fire & bonus + save/reload + expiry rollback:
-        with tempfile.TemporaryDirectory() as tmp:
-            state_path = Path(tmp) / "state.json"
-            with patch.object(manager, "STATE_FILE", state_path), patch.dict(os.environ, self._env_all_nine(), clear=True):
-                a1 = _build_certified_exception_account(5200, allowed_max=5200, expires_on="2027-02-28")
-                a1["mi_points_ledger"]["calendar_years"]["2027"]["baseline_credited_points"] = 200
-                st = {"version": 1, "accounts": {"1": a1}}
-                manager.update_dynamic_monthly_calendar(st, date(2027, 1, 5), 5000, 170)
-                self.assertEqual(st["cycle_reservations"]["acct:1:cycle:0"]["cycle_starting_balance"], 5200)
+        # Forward-track a Daily Fire +10 and +150 bonus lot on A2 without reconciling legacy history:
+        manager.mi_points_ledger.record_verified_daily_fire_credit(
+            state["accounts"]["2"], credited_on="2026-04-06", before_points=3900, after_points=3910,
+            result_name="DAILY_CLAIM_VERIFIED_POINTS_INCREASED", expected_credit_points=10,
+        )
+        manager.mi_points_ledger.record_verified_credit_adjustment(
+            state["accounts"]["2"], observed_on="2026-04-06", delta_points=150,
+            attribution="purchase_credit", source="Order #200", reference_id="ORD-200", expires_on="2026-12-31",
+        )
+        state["accounts"]["2"]["last_known_points"] = 4060
 
-                # Full cancellation first on separate copy: redeem 500 -> cancel all 500 -> cycle:0 stays unclosed at 5,200:
-                st_full = copy.deepcopy(st)
-                manager.mi_points_ledger.record_redemption_transaction(
-                    st_full["accounts"]["1"],
-                    redeemed_on="2027-01-06", redeemed_points=500, balance_before=5200, balance_after=4700,
-                    source="Voucher redeem 500", transaction_id="rdm-5200-fullcanc", **self._checkout("XMIN-5200-FC", 500),
-                    verified_post_redemption_lots=[{"credited_on": "2026-06-01", "expires_on": "2041-12-31", "remaining_points": 4700}],
-                )
-                manager.mi_points_ledger.record_redemption_cancellation(
-                    st_full["accounts"]["1"],
-                    cancelled_on="2027-01-07", original_transaction_id="rdm-5200-fullcanc",
-                    restored_points=500, balance_before=4700, balance_after=5200, cancellation_id="cnl-5200-full",
-                    source="Full cancel restoring 5,200",
-                    verified_post_cancellation_lots=[{"credited_on": "2026-06-01", "expires_on": "2041-12-31", "remaining_points": 5200}],
-                )
-                manager.sync_cycle_reservations(st_full, date(2027, 1, 8), 5000)
-                self.assertFalse(st_full["cycle_reservations"]["acct:1:cycle:0"]["redeemed"])
-                self.assertEqual(st_full["accounts"]["1"]["last_known_points"], 5200)
+        with patch.dict(os.environ, self._env_all_nine(), clear=True):
+            bundle = manager.refresh_first_to_5000_forecast(state, today_in_window, target_points=5000, fallback_points_per_week=170)
+            by_id = {fc["account_id"]: fc for fc in bundle["accounts_ranked"]}
 
-                # Partial cancellation + subsequent Daily Fire (+10) & bonus (+200) -> net post_redemption 4,900, current 5,110:
-                manager.mi_points_ledger.record_redemption_transaction(
-                    st["accounts"]["1"],
-                    redeemed_on="2027-01-06", redeemed_points=500, balance_before=5200, balance_after=4700,
-                    source="Voucher redeem 500 from 5,200", transaction_id="rdm-5200-part", **self._checkout("XMIN-5200-P", 500),
-                    verified_post_redemption_lots=[{"credited_on": "2026-06-01", "expires_on": "2041-12-31", "remaining_points": 4700}],
-                )
-                df_res = manager.mi_points_ledger.record_verified_daily_fire_credit(
-                    st["accounts"]["1"], credited_on="2027-01-07", before_points=4700, after_points=4710,
-                    result_name="DAILY_CLAIM_VERIFIED_POINTS_INCREASED", expected_credit_points=10,
-                )
-                self.assertTrue(df_res["recorded"])
-                manager.mi_points_ledger.record_redemption_cancellation(
-                    st["accounts"]["1"],
-                    cancelled_on="2027-01-08", original_transaction_id="rdm-5200-part",
-                    restored_points=200, balance_before=4710, balance_after=4910, cancellation_id="cnl-5200-200",
-                    source="Partial refund +200",
-                    verified_post_cancellation_lots=[{"credited_on": "2026-06-01", "expires_on": "2041-12-31", "remaining_points": 4910}],
-                )
-                manager.mi_points_ledger.record_verified_credit_adjustment(
-                    st["accounts"]["1"], observed_on="2027-01-09", delta_points=200,
-                    attribution="purchase_credit", source="Verified order bonus", reference_id="bonus-5110",
-                )
-                st["accounts"]["1"]["last_known_points"] = 5110
-                st["accounts"]["1"]["mi_points_ledger"]["verified_point_lots"] = [
-                    {"credited_on": "2026-06-01", "estimated_expires_on": "2041-12-31", "remaining_points": 5110, "expiry_date_is_estimate": False}
-                ]
-                st["accounts"]["1"]["mi_points_ledger"]["point_lots_reconciled"] = True
-                st["accounts"]["1"]["points_updated_utc"] = "2027-01-09T04:00:00Z"
-                st["accounts"]["1"]["last_session_verified_at"] = "2027-01-09T04:00:00+05:30"
-                st["accounts"]["1"]["points_history"] = [{"date": "2026-12-12", "points": 4430}, {"date": "2027-01-09", "points": 5110}]
+            # 1. A1 at fresh 5,000 during days 1..14 with UNKNOWN legacy lots:
+            #    READY_NOW immediately observed, yet future_window_expiry_safe=False & uncertified!
+            a1_fc = by_id[1]
+            self.assertEqual(a1_fc["balance_state"], "CURRENT_BALANCE_OBSERVED")
+            self.assertEqual(a1_fc["immediate_readiness_state"], "READY_NOW")
+            self.assertIsNotNone(a1_fc["ready_now_observed_at"])
+            self.assertFalse(a1_fc["future_window_expiry_safe"])
+            self.assertEqual(a1_fc["readiness_state"], "READY_NOW")
+            self.assertEqual(a1_fc["legacy_point_lots_status"], "UNKNOWN")
+            self.assertEqual(a1_fc["legacy_annual_credits_status"], "UNKNOWN")
+            self.assertIsNone(a1_fc["remaining_annual_headroom"])
+            self.assertEqual(a1_fc["remaining_mathematical_gap"], 0)
+            self.assertEqual(a1_fc["unknown_historical_expiry_points"], 5000)
+            self.assertIsNone(a1_fc["expiry_safe_ready_date"])
+            self.assertIsNone(a1_fc["certified_ready_date"])
 
-                for _ in range(5):
-                    manager.sync_cycle_reservations(st, date(2027, 1, 9), 5000)
-                manager.save_state(st)
-                reloaded = manager.load_state()
-                manager.update_dynamic_monthly_calendar(reloaded, date(2027, 1, 9), 5000, 170)
+            # A1 outside days 1..14 is NOT READY_NOW; A1 stale is NOT READY_NOW; reconciled A1 is future_window_expiry_safe=True:
+            a1_out_state = {"version": 1, "accounts": {"1": dict(state["accounts"]["1"], points_updated_utc="2026-04-16T03:00:00Z")}}
+            ass_day16 = manager.assess_account_readiness(1, a1_out_state, date(2026, 4, 16), 5000)
+            self.assertEqual(ass_day16["immediate_readiness_state"], "NOT_READY_NOW")
+            self.assertFalse(ass_day16["future_window_expiry_safe"])
 
-                c0 = reloaded["cycle_reservations"]["acct:1:cycle:0"]
-                self.assertTrue(c0["redeemed"])
-                self.assertEqual(c0["original_post_redemption_balance"], 4700)
-                self.assertEqual(c0["cancelled_points"], 200)
-                self.assertEqual(c0["net_redeemed_points"], 300)
-                self.assertEqual(c0["post_redemption_balance"], 4900)
-                self.assertEqual(c0["subsequent_cycle_credits"], 10)
-                self.assertEqual(c0["subsequent_other_adjustments"], 200)
-                self.assertEqual(c0["current_reconciled_balance"], 5110)
+            ass_stale = manager.assess_account_readiness(1, state, date(2026, 4, 6), 5000)
+            self.assertEqual(ass_stale["balance_state"], "STALE_BALANCE_OBSERVED")
+            self.assertEqual(ass_stale["immediate_readiness_state"], "NOT_READY_NOW")
 
-                # Once exception expires (e.g. 2027-03-01), unredeemed cycle:1 >5,000 stops certifying!
-                reloaded["accounts"]["1"]["points_updated_utc"] = "2027-03-01T04:00:00Z"
-                reloaded["accounts"]["1"]["last_session_verified_at"] = "2027-03-01T04:00:00+05:30"
-                ass_after_exp = manager.assess_account_readiness(1, reloaded, date(2027, 3, 1), 5000)
-                self.assertFalse(ass_after_exp["eligible_for_monthly_slot"])
-                self.assertIn("BALANCE_ABOVE_PUBLISHED_WALLET_LIMIT", ass_after_exp["certification_blockers"])
+            a1_cert = self._make_certified_account(
+                balance=5000, observed_on="2026-04-05", weekly_rate=170, credited_2026=1000
+            )
+            ass_cert = manager.assess_account_readiness(1, {"accounts": {"1": a1_cert}}, today_in_window, 5000)
+            self.assertEqual(ass_cert["immediate_readiness_state"], "READY_NOW")
+            self.assertTrue(ass_cert["future_window_expiry_safe"])
+            self.assertEqual(ass_cert["readiness_state"], "CERTIFIED")
+
+            # 2. A2 forward-tracked +160 pts discloses known_forward_lots_points=160 and unknown_historical=3900:
+            a2_fc = by_id[2]
+            self.assertEqual(a2_fc["plan_status"], "PROVISIONAL")
+            self.assertEqual(a2_fc["readiness_state"], "PROVISIONAL_FORECAST")
+            self.assertEqual(a2_fc["known_forward_lots_points"], 160)
+            self.assertEqual(a2_fc["unknown_historical_expiry_points"], 3900)
+            self.assertEqual(a2_fc["annual_headroom_confidence"], "PROVISIONAL_UNKNOWN_LEGACY_ANNUAL_CREDITS")
+            self.assertIsNone(a2_fc["remaining_annual_headroom"])
+            self.assertEqual(a2_fc["remaining_mathematical_gap"], 940)
+            self.assertEqual(a2_fc["allowed_weekly_tiers"], [10, 20, 30, 40, 50, 60, 170])
+
+            # 3. A9 (5,200) is preserved as raw observed 5,200, flagged POLICY_DISCREPANCY, excluded from slots/preview:
+            a9_fc = by_id[9]
+            self.assertEqual(a9_fc["observed_balance"], 5200)
+            self.assertEqual(a9_fc["plan_status"], "NOT_CERTIFIABLE")
+            self.assertEqual(a9_fc["immediate_readiness_state"], "POLICY_DISCREPANCY")
+            self.assertEqual(a9_fc["readiness_state"], "POLICY_DISCREPANCY")
+            self.assertIsNone(a9_fc["spendable_verified_balance"])
+            self.assertNotIn(9, [slot.get("account_id") for slot in bundle["staggered_preview"]["slots"]])
+
+            # 4. Telegram report stays safely under 3,900 chars and clearly distinguishes READY_NOW vs >5,000 discrepancy:
+            results = [{"account_id": aid, "configured": True, "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED"} for aid in range(1, 10)]
+            summary = manager.format_manager_telegram_summary(results, state, {}, today_in_window, "claim", 5000, {}, 0)
+            self.assertLess(len(summary), 3900)
+            self.assertIn("READY_NOW", summary)
+            self.assertIn(">5,000 limit", summary)
 
 
 if __name__ == "__main__":

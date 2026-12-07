@@ -556,11 +556,11 @@ class MiPointsLedgerTests(unittest.TestCase):
         self.assertEqual(account["mi_points_ledger"]["events"], [])
 
 
-    def test_wallet_reconciliation_fails_closed_above_5000_without_explicit_exception(self):
+    def test_wallet_reconciliation_fails_closed_above_5000_and_rejects_unauthenticated_exceptions(self):
         exc_sha = hashlib.sha256(b"xiaomi-support-ticket-5200-carryover-proof").hexdigest()
 
-        # 1. Without explicit Xiaomi exception evidence, balances > 5,000 fail closed for reconciliation,
-        #    lot projection, annual budget, redemptions, cancellations, and expirations, while raw observation does not crash.
+        # 1. Without independently authenticated Xiaomi evidence, balances > 5,000 fail closed for reconciliation,
+        #    lot projection, annual budget, redemptions, and Daily Fire credits, while raw observation is preserved.
         for bal in (5001, 5100, 5200):
             with self.subTest(discrepancy_balance=bal):
                 account = {"last_known_points": bal}
@@ -589,7 +589,7 @@ class MiPointsLedgerTests(unittest.TestCase):
                 self.assertFalse(account["mi_points_ledger"]["point_lots_reconciled"])
                 self.assertEqual(account["last_known_points"], bal)
 
-                # Even hand-edited reconciled JSON above 5,000 without valid exception evidence fails closed:
+                # Even hand-edited reconciled JSON WITH self-attested exception & syntactically valid SHA-256 fails closed:
                 hand_edited = {
                     "last_known_points": bal,
                     "mi_points_ledger": {
@@ -605,6 +605,18 @@ class MiPointsLedgerTests(unittest.TestCase):
                         "verified_point_lots": [
                             {"credited_on": "2026-06-01", "estimated_expires_on": "2028-06-30", "remaining_points": bal}
                         ],
+                        "wallet_limit_exception": {
+                            "allowed_max_balance": bal,
+                            "verified_on": "2027-01-01",
+                            "reason": "Self-attested carryover exception",
+                            "source": "Xiaomi India Support ticket #5200",
+                            "evidence_reference": "Offline support receipt #XIAOMI-EXC",
+                            "evidence_sha256": exc_sha,
+                            "reference_id": f"XIAOMI-EXC-{bal}",
+                            "verified": True,
+                            "authenticity_verified": True,
+                            "human_review_verified": True,
+                        },
                         "calendar_years": {
                             "2027": {
                                 "baseline_credited_points": 1000,
@@ -617,6 +629,19 @@ class MiPointsLedgerTests(unittest.TestCase):
                         },
                     },
                 }
+                exc_eval = ledger.validate_wallet_limit_exception(hand_edited, as_of="2027-01-02")
+                self.assertFalse(exc_eval["valid"])
+                self.assertFalse(exc_eval["authenticity_verified"])
+                self.assertEqual(exc_eval["effective_wallet_limit"], 5000)
+                self.assertEqual(exc_eval["status"], "WALLET_LIMIT_EXCEPTION_UNAUTHENTICATED")
+
+                policy = ledger.evaluate_wallet_limit_policy(hand_edited, observed_balance=bal, as_of="2027-01-02")
+                self.assertFalse(policy["policy_valid"])
+                self.assertEqual(policy["status"], "BALANCE_ABOVE_PUBLISHED_WALLET_LIMIT")
+                self.assertIsNone(policy["spendable_verified_balance"])
+                self.assertEqual(policy["observed_balance"], bal)
+                self.assertEqual(policy["excess_above_published_limit"], bal - 5000)
+
                 lot_proj = ledger.projected_valid_point_balance(hand_edited, as_of="2027-01-02")
                 self.assertFalse(lot_proj["verified"])
                 self.assertEqual(lot_proj["status"], "BALANCE_ABOVE_PUBLISHED_WALLET_LIMIT")
@@ -624,8 +649,9 @@ class MiPointsLedgerTests(unittest.TestCase):
                 self.assertFalse(budget["allowed"])
                 self.assertEqual(budget["status"], "BALANCE_ABOVE_PUBLISHED_WALLET_LIMIT")
                 self.assertEqual(budget["remaining_wallet_capacity"], 0)
+                self.assertEqual(budget["current_balance_points"], bal)
 
-        # Unbacked >5,000 Daily Fire credit event fails closed; above-5,000 redemption without exception raises ValueError.
+        # Unbacked >5,000 Daily Fire credit event fails closed; above-5,000 redemption raises ValueError.
         over_df = {"last_known_points": 5000}
         res_df = ledger.record_verified_daily_fire_credit(
             over_df,
@@ -648,60 +674,19 @@ class MiPointsLedgerTests(unittest.TestCase):
                 **sample_checkout_evidence("XMIN-NO-EXC"),
             )
 
-        # 2. Invalid or forged exception inputs fail closed; only explicit Xiaomi SHA-256 exception up to allowed_max_balance passes.
-        for bad_kwargs in (
-            {"allowed_max_balance": 5000},
-            {"evidence_sha256": "not-sha256"},
-            {"evidence_reference": "data:image/png;base64,AAAA"},
-            {"source": "   "},
-            {"reason": ""},
-        ):
-            params = {
-                "allowed_max_balance": 5200,
-                "verified_on": "2027-01-01",
-                "reason": "Xiaomi support credit adjustment",
-                "source": "Xiaomi India support ticket #5200",
-                "evidence_reference": "Offline Xiaomi support PDF #5200",
-                "evidence_sha256": exc_sha,
-            }
-            params.update(bad_kwargs)
-            with self.assertRaises(ValueError):
-                ledger.record_verified_wallet_limit_exception({"last_known_points": 5200}, **params)
-
-        for bal in (5001, 5100, 5200):
-            with self.subTest(verified_exception_balance=bal):
-                account = {"last_known_points": bal}
-                exc_res = ledger.record_verified_wallet_limit_exception(
-                    account,
-                    allowed_max_balance=bal,
-                    verified_on="2027-01-01",
-                    reason="Xiaomi support verified carryover exception",
-                    source="Xiaomi India Support confirmation",
-                    evidence_reference="Offline support receipt #XIAOMI-EXC",
-                    evidence_sha256=exc_sha,
-                    reference_id=f"XIAOMI-EXC-{bal}",
-                )
-                self.assertTrue(exc_res["recorded"])
-                ledger.reconcile_calendar_year(
-                    account,
-                    year=2027,
-                    credited_points_before_tracking=1000,
-                    reconciled_through="2027-01-01",
-                    source="Owner verified Xiaomi exception + carryover history",
-                    current_balance_points=bal,
-                    verified_point_lots=[
-                        {"credited_on": "2026-06-01", "expires_on": "2028-06-30", "remaining_points": bal}
-                    ],
-                )
-                self.assertEqual(account["last_known_points"], bal)
-                lot_proj = ledger.projected_valid_point_balance(account, as_of="2027-01-02")
-                self.assertTrue(lot_proj["verified"])
-                self.assertEqual(lot_proj["projected_valid_points"], bal)
-                budget = ledger.annual_claim_budget(account, today="2027-01-02", required_credit_points=10)
-                self.assertEqual(budget["current_balance_points"], bal)
-                self.assertEqual(budget["remaining_wallet_capacity"], 0)
-                self.assertEqual(budget["gross_calendar_year_credits"], 1000)
-                self.assertFalse(budget["allowed"])
+        # 2. Recording a local exception via record_verified_wallet_limit_exception MUST fail closed
+        #    even with valid SHA-256 & human strings because local SHA-256 does not authenticate Xiaomi origin.
+        with self.assertRaisesRegex(ValueError, "WALLET_LIMIT_EXCEPTION_AUTHENTICATION_UNAVAILABLE"):
+            ledger.record_verified_wallet_limit_exception(
+                {"last_known_points": 5200},
+                allowed_max_balance=5200,
+                verified_on="2027-01-01",
+                reason="Xiaomi support credit adjustment",
+                source="Xiaomi India support ticket #5200",
+                evidence_reference="Offline Xiaomi support PDF #5200",
+                evidence_sha256=exc_sha,
+                reference_id="XIAOMI-EXC-5200",
+            )
 
         # Negative balance and unbacked annual accrual > 5,000 remain strictly rejected.
         with self.assertRaisesRegex(ValueError, "non-negative"):
@@ -714,28 +699,107 @@ class MiPointsLedgerTests(unittest.TestCase):
                 current_balance_points=-1,
                 verified_point_lots=[],
             )
-        acct_over_annual = {"last_known_points": 5200}
-        ledger.record_verified_wallet_limit_exception(
-            acct_over_annual,
-            allowed_max_balance=5200,
-            verified_on="2027-01-01",
-            reason="Exception up to 5,200",
-            source="Xiaomi support",
-            evidence_reference="Offline exception proof",
-            evidence_sha256=exc_sha,
-        )
         with self.assertRaisesRegex(ValueError, "5,000 plus verified net redeemed"):
             ledger.reconcile_calendar_year(
-                acct_over_annual,
+                {"last_known_points": 5000},
                 year=2027,
                 credited_points_before_tracking=5001,
                 reconciled_through="2027-01-01",
                 source="Excess unbacked 2027 accrual",
-                current_balance_points=5200,
+                current_balance_points=5000,
                 verified_point_lots=[
-                    {"credited_on": "2027-01-01", "expires_on": "2028-01-31", "remaining_points": 5200}
+                    {"credited_on": "2027-01-01", "expires_on": "2028-01-31", "remaining_points": 5000}
                 ],
             )
+
+    def test_opening_snapshot_bootstrap_migration_and_forward_tracking_without_fabrication(self):
+        # 1. Existing legacy account without manual reconciliation bootstraps idempotently with UNKNOWN legacy fields:
+        account = {
+            "last_known_points": 3250,
+            "points_updated_utc": "2026-04-05T03:30:00Z",
+        }
+        acct_ledger = ledger.ensure_account_ledger(account, "2026-04-05")
+        snap = acct_ledger["opening_snapshot"]
+        self.assertEqual(snap["opening_balance_points"], 3250)
+        self.assertEqual(snap["opening_balance_observed_at"], "2026-04-05T03:30:00Z")
+        self.assertEqual(acct_ledger["legacy_point_lots_status"], "UNKNOWN")
+        self.assertEqual(acct_ledger["legacy_annual_credits_status"], "UNKNOWN")
+        self.assertEqual(acct_ledger["legacy_redemption_history_status"], "UNKNOWN")
+        self.assertEqual(acct_ledger["forward_tracking_status"], "ACTIVE")
+        self.assertFalse(acct_ledger["point_lots_reconciled"])
+        self.assertEqual(acct_ledger["forward_point_lots"], [])
+
+        budget = ledger.annual_claim_budget(account, today="2026-04-05", required_credit_points=10)
+        self.assertFalse(budget["allowed"])
+        self.assertTrue(budget["provisional"])
+        self.assertTrue(budget["daily_checkin_allowed"])
+        self.assertEqual(budget["annual_headroom_confidence"], "PROVISIONAL_UNKNOWN_LEGACY_ANNUAL_CREDITS")
+        self.assertIsNone(budget["remaining_annual_headroom"])
+        self.assertEqual(budget["remaining_wallet_capacity"], 1750)
+        self.assertEqual(budget["forward_tracked_year_credits"], 0)
+
+        # 2. Forward-track Daily Fire & purchase bonus lots WITHOUT mutating opening snapshot or fabricating legacy lots:
+        df_res = ledger.record_verified_daily_fire_credit(
+            account,
+            credited_on="2026-04-06",
+            before_points=3250,
+            after_points=3260,
+            result_name="DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            expected_credit_points=10,
+        )
+        self.assertTrue(df_res["recorded"])
+        account["last_known_points"] = 3260
+
+        adj_res = ledger.record_verified_credit_adjustment(
+            account,
+            observed_on="2026-04-07",
+            delta_points=120,
+            attribution="purchase_credit",
+            source="Xiaomi order #ORD-120",
+            reference_id="ORD-120",
+            expires_on="2026-10-31",
+        )
+        self.assertTrue(adj_res["recorded"])
+        account["last_known_points"] = 3380
+
+        # Idempotent re-bootstrap after new balance must preserve the original opening snapshot:
+        ledger.ensure_account_ledger(account, "2026-04-07", opening_balance=3380)
+        self.assertEqual(acct_ledger["opening_snapshot"]["opening_balance_points"], 3250)
+        self.assertEqual(acct_ledger["legacy_point_lots_status"], "UNKNOWN")
+        self.assertEqual(acct_ledger["legacy_annual_credits_status"], "UNKNOWN")
+
+        f_lots = acct_ledger["forward_point_lots"]
+        self.assertEqual(len(f_lots), 2)
+        self.assertEqual(f_lots[0]["origin"], "forward_tracked")
+        self.assertEqual(f_lots[0]["remaining_points"], 10)
+        self.assertTrue(f_lots[0]["expiry_date_is_estimate"])
+        self.assertEqual(f_lots[1]["origin"], "forward_tracked")
+        self.assertIn("Xiaomi order #ORD-120", f_lots[1]["source"])
+        self.assertEqual(f_lots[1]["remaining_points"], 120)
+        self.assertEqual(f_lots[1]["estimated_expires_on"], "2026-10-31")
+        self.assertFalse(f_lots[1]["expiry_date_is_estimate"])
+
+        budget_after = ledger.annual_claim_budget(account, today="2026-04-07", required_credit_points=10)
+        self.assertEqual(budget_after["forward_tracked_year_credits"], 130)
+        self.assertIsNone(budget_after["remaining_annual_headroom"])
+        self.assertTrue(budget_after["daily_checkin_allowed"])
+
+        # 3. Expiry event reduces forward lots without requiring historical lot reconciliation:
+        ledger.record_point_expiry_event(
+            account,
+            expired_on="2026-10-31",
+            expired_points=50,
+            balance_before=3380,
+            balance_after=3330,
+            source="Forward lot partial expiry",
+            expiry_id="EXP-FWD-50",
+            expiry_evidence_basis="exact_xiaomi_record",
+        )
+        account["last_known_points"] = 3330
+        self.assertEqual(
+            sum(lot["remaining_points"] for lot in account["mi_points_ledger"]["forward_point_lots"]),
+            80,
+        )
 
     def test_reconciliation_rejects_a_remaining_lot_already_expired(self):
         account = {"last_known_points": 100}

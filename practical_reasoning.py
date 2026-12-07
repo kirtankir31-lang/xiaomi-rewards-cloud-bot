@@ -1059,8 +1059,11 @@ def format_reasoning_report(cycle: dict[str, Any]) -> str:
             )
             lines.append(
                 f"- Rank #{fc.get('forecast_rank')}{tie_note}: {fc.get('label')} (A{fc.get('account_id')}) | "
-                f"status={fc.get('plan_status')} | math={fc.get('mathematical_ready_date')} | "
+                f"status={fc.get('plan_status')} | state={fc.get('readiness_state')} | "
+                f"immediate={fc.get('immediate_readiness_state')} | future_safe={fc.get('future_window_expiry_safe')} | "
+                f"math={fc.get('mathematical_ready_date')} | "
                 f"expiry_safe={fc.get('expiry_safe_ready_date')} | certified={fc.get('certified_ready_date')} | "
+                f"legacy_lots={fc.get('legacy_point_lots_status')} | legacy_credits={fc.get('legacy_annual_credits_status')} | "
                 f"tiers={fc.get('tier_sequence', [])[:4]}"
             )
     return "\n".join(lines) + "\n"
