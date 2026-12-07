@@ -706,13 +706,12 @@ def account_state_int(account_state: dict[str, Any], key: str) -> int | None:
 def adaptive_daily_claim_decision(
     account_state: dict[str, Any], today: date
 ) -> tuple[bool, str, int | None]:
-    """Return today's scheduled click decision, including post-target streak maintenance."""
-    target_points = positive_int_env("TARGET_POINTS", 5000)
-    try:
-        current_balance = max(0, int(account_state.get("last_known_points") or 0))
-    except (TypeError, ValueError):
-        current_balance = 0
+    """Request a live Daily Fire check every day unless Xiaomi already confirms completion.
 
+    The weekly calendar remains a planning forecast, not a click-eligibility
+    gate. A fresh Points Center inspection decides whether the button is
+    AVAILABLE, already CLAIMED, or UNKNOWN.
+    """
     observed_on = _state_date(account_state.get("xiaomi_streak_observed_at"))
     if (
         observed_on == today
@@ -725,105 +724,17 @@ def adaptive_daily_claim_decision(
         and account_state.get("xiaomi_streak_source") == "rewardcenter_api"
         and account_state.get("xiaomi_has_signed_today") is False
     )
-    if not live_says_unsigned_today and streak_memory.is_day_claimed(account_state, today):
+    if (
+        not live_says_unsigned_today
+        and streak_memory.is_day_claimed(account_state, today)
+    ):
         return False, "XIAOMI_ALREADY_SIGNED_TODAY", None
 
-    if should_force_seventh_day_claim(account_state, today):
-        return True, "PROTECT_SEVENTH_DAY_BONUS", 170
-
-    effective_streak = streak_memory.resolve_effective_streak_state(account_state, today)
-    if (
-        observed_on != today
-        and effective_streak.get("status") == "CONFLICT"
-    ):
-        return False, "STREAK_HISTORY_CONFLICT_HOLD", None
-
-    if current_balance >= target_points:
-        # Continue the Daily Fire streak after the wallet reaches 5,000.
-        # The point ledger records only credits that Xiaomi actually adds.
-        return True, "MAINTAIN_DAILY_FIRE_STREAK_AT_OR_ABOVE_TARGET", 170
-
-    adaptive = account_state.get("adaptive_pacing", {})
-    calendar = adaptive.get("calendar", {}) if isinstance(adaptive, dict) else {}
-    segment = adaptive_planner.weekly_segment_for_date(calendar, today)
-    if segment is None:
-        return False, "NO_CURRENT_WEEKLY_SEGMENT_READ_DIAGNOSTIC", None
-
-    tier = int(segment.get("tier", 10))
-    planned_dates = segment.get("planned_claim_dates", [])
-    planned_dates = planned_dates if isinstance(planned_dates, list) else []
-    start_key = str(segment.get("start_date", ""))
-    end_key = str(segment.get("end_date", ""))
-
-    signed_dates = account_state.get("xiaomi_signed_dates", [])
-    if not isinstance(signed_dates, list):
-        signed_dates = []
-    verified_dates = {
-        str(value) for value in signed_dates
-        if start_key <= str(value) <= end_key
-    }
-    streak_mem = account_state.get(streak_memory.STREAK_MEMORY_KEY)
-    if isinstance(streak_mem, dict) and not streak_mem.get("conflict_active"):
-        for d_iso, rec in streak_mem.get("daily_records", {}).items():
-            if (
-                isinstance(d_iso, str)
-                and start_key <= d_iso <= end_key
-                and isinstance(rec, dict)
-                and rec.get("status") == "claimed"
-            ):
-                verified_dates.add(d_iso)
-    actual_count = len(verified_dates)
-    needed = max(0, len(planned_dates) - actual_count)
-    if needed == 0:
-        return False, f"WEEKLY_TIER_{tier}_ALREADY_SATISFIED", tier
-
-    today_key = today.isoformat()
-    future_planned = [
-        str(value) for value in planned_dates if str(value) >= today_key
-    ]
-    scheduled_today = today_key in future_planned
-    catch_up_today = len(future_planned) < needed
-    observed_streak = account_state_int(account_state, "xiaomi_streak_days")
-    streak_observation_date = _state_date(
-        account_state.get("xiaomi_streak_observed_at")
-        or account_state.get("xiaomi_streak_observed_date")
-    )
-    streak_is_fresh = (
-        streak_observation_date == today
-        or streak_observation_date == today - timedelta(days=1)
-    )
-    streak_five_is_continuous = (
-        streak_is_fresh
-        and observed_streak == 5
-        and (
-            (streak_observation_date == today
-             and account_state.get("xiaomi_has_signed_today") is False)
-            or
-            (streak_observation_date == today - timedelta(days=1)
-             and account_state.get("xiaomi_has_signed_today") is True)
-        )
-    )
-    if (
-        streak_observation_date != today
-        and effective_streak.get("source") == "reconstructed_history"
-        and effective_streak.get("status") == "KNOWN"
-    ):
-        reconstructed_days = effective_streak.get("streak_days")
-        if reconstructed_days == 5 and effective_streak.get("signed_today") is None:
-            streak_five_is_continuous = True
-        elif type(reconstructed_days) is int and reconstructed_days < 5:
-            streak_five_is_continuous = False
-
-    if scheduled_today or catch_up_today:
-        if (
-            streak_five_is_continuous
-            and tier < adaptive_planner.MAX_WEEKLY_POINTS
-        ):
-            return False, "BREAK_STREAK_BEFORE_UNPLANNED_SEVENTH_DAY_BONUS", tier
-        if streak_five_is_continuous:
-            return True, "SIXTH_DAY_CLAIM_COMMIT_TO_SEVENTH_DAY", tier
-        return True, f"FOLLOW_WEEKLY_TIER_{tier}_CALENDAR", tier
-    return False, f"WAIT_FOR_WEEKLY_TIER_{tier}_DATE", tier
+    # Do not let weekly pacing, wallet balance, annual-credit forecasts, or
+    # stale streak reconstruction suppress a real button. claim.py performs a
+    # fresh Points Center inspection and clicks only a verified AVAILABLE
+    # Daily Fire control; CLAIMED/UNKNOWN remain no-click outcomes.
+    return True, "CLAIM_WHEN_DAILY_FIRE_BUTTON_AVAILABLE", adaptive_planner.MAX_WEEKLY_POINTS
 
 
 def required_credit_points_for_daily_decision(
@@ -2348,6 +2259,7 @@ def run_one_account(
         or decision_reason == "SIXTH_DAY_CLAIM_COMMIT_TO_SEVENTH_DAY"
         or decision_reason == "FOLLOW_WEEKLY_TIER_170_CALENDAR"
         or decision_reason == "MAINTAIN_DAILY_FIRE_STREAK_AT_OR_ABOVE_TARGET"
+        or decision_reason == "CLAIM_WHEN_DAILY_FIRE_BUTTON_AVAILABLE"
     )
     force_seventh_day_claim = (
         decision_reason == "PROTECT_SEVENTH_DAY_BONUS"
