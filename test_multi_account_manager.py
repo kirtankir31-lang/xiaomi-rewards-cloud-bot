@@ -2651,11 +2651,11 @@ class MultiAccountManagerTests(unittest.TestCase):
             results, {"accounts": accounts}, {}, today, "claim", 5000, {}, 0
         )
         self.assertIn("STRATEGICALLY PAUSED (5)", message)
-        self.assertIn("MAYUR (A3) — Tier 10; resumes 13 Dec 2026", message)
-        self.assertIn("MAHENDRA (A5) — Tier 10; resumes 13 Dec 2026", message)
-        self.assertIn("VIMAL (A7) — Tier 20; resumes 9 Dec 2026", message)
-        self.assertIn("VIKAS (A8) — Tier 20; resumes 9 Dec 2026", message)
-        self.assertIn("DHAVAL (A9) — Tier 20; resumes 9 Dec 2026", message)
+        self.assertIn("MAYUR (A3) — Tier 10; next planned claim 13 Dec 2026", message)
+        self.assertIn("MAHENDRA (A5) — Tier 10; next planned claim 13 Dec 2026", message)
+        self.assertIn("VIMAL (A7) — Tier 20; next planned claim 9 Dec 2026", message)
+        self.assertIn("VIKAS (A8) — Tier 20; next planned claim 9 Dec 2026", message)
+        self.assertIn("DHAVAL (A9) — Tier 20; next planned claim 9 Dec 2026", message)
         pause_section = message.split("STRATEGICALLY PAUSED (5)", 1)[1].split(
             "━━━━━━━━━━━━━━━━━━", 1
         )[0]
