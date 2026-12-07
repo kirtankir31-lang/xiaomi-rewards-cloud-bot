@@ -4,28 +4,36 @@
 
 ## 1. Product objective
 
-Maintain at least one eligible account with a verified balance of 5,000 Mi Points during days 1–14 of each monthly slot. The monthly calendar aims for the 7th day so there is recovery time through the 14th. The nine active slots rotate through KIRTAN (A2), PANAK (A1), MAYUR (A3), DEV (A4), MAHENDRA (A5), HIRAL (A6), VIMAL (A7), VIKAS (A8), and DHAVAL (A9).
+Maintain at least one eligible account with a verified, non-expiring balance of 5,000 Mi Points during days 1–14 of each monthly slot. The monthly calendar aims for the 7th day so there is recovery time through the 14th. No account has a permanently assigned month or fixed slot position: the scheduler dynamically evaluates all nine primary accounts for each monthly slot from current verified data.
 
 ### All nine IDs are primary accounts
 
-All nine IDs are first-class members of the live monthly rotation: KIRTAN (A2), PANAK (A1), MAYUR (A3), DEV (A4), MAHENDRA (A5), HIRAL (A6), VIMAL (A7), VIKAS (A8), and DHAVAL (A9). There is no backup, standby, or buffer account. Every configured ID continues its own daily check-in schedule, including after its wallet reaches 5,000; no account is parked simply because another account has the current month's redemption turn.
+All nine IDs are first-class members of the live monthly rotation: KIRTAN (A2), PANAK (A1), MAYUR (A3), DEV (A4), MAHENDRA (A5), HIRAL (A6), VIMAL (A7), VIKAS (A8), and DHAVAL (A9). There is no backup, standby, reserve, or buffer account. Every configured ID continues its own daily check-in schedule, including after its wallet reaches 5,000; reaching 5,000 never disables an account or removes it from daily claiming, and no account is parked simply because another account holds a monthly redemption turn.
 
-The nine consecutive first-use slots are June 2027 through February 2028 in the listed order. KIRTAN (A2) returns in **March 2028**, the tenth monthly slot when June 2027 is counted as slot one. The 9-month interval is the configured account-to-account return interval; it is not a claim that an account takes nine months to earn 5,000.
+### Dynamic event-driven selection and state separation
 
-### Throughput arithmetic versus policy eligibility
+Monthly account selection is event-driven across all nine primary accounts:
 
-At the maximum planned pace of 170 points per complete seven-day segment, a 5,000-point gap requires `ceil(5000 × 7 ÷ 170) = 206 days`. From a 7 June target date, six calendar months provide only 183 days (about 4,445 points), while seven months provide 214 days (about 5,200 points). Thus **seven is the theoretical minimum monthly rotation size on reward-speed arithmetic alone**; the configured nine accounts are all primary accounts and give each account a nine-month return interval, not two buffer accounts.
+1. Evaluate all nine primary accounts from their own latest verified state (wallet balance, recorded redemptions, post-redemption verified credits, account-specific observed earning rate, remaining calendar-year credit allowance, point-lot expiry projections, and ledger reconciliation status).
+2. Exclude accounts that cannot be certified as ready under verified data and applicable service limits.
+3. Rank remaining certified accounts by real verified readiness (verified 5,000-point balances first, then earliest certified readiness date, then higher valid balance). Any of the nine accounts may be selected first or next; no account (including KIRTAN A2) is privileged.
+4. Recalculate automatically after a recorded redemption, newly verified credits, point-lot expiry changes, or annual-allowance updates.
+5. If no account is genuinely certifiable for a monthly slot, report the slot as `NOT_CERTIFIABLE` with the exact blockers rather than forcing an unready account or inventing a readiness date.
 
-This throughput calculation is conditional, not a guarantee of credited points. Xiaomi India's published Rewards Club terms currently state both a maximum accumulation of 5,000 points per calendar year and a maximum wallet balance of 5,000; points receivable after either limit is reached may lapse. The amount already credited in the current calendar year is therefore decisive: redeeming a wallet balance does not itself reset that year's accumulation counter. The annual ledger, verified point lots, expiry projection, and any written Xiaomi clarification that specifically changes the treatment of Daily Fire credits must govern each real refill forecast. See the [current Xiaomi India terms](https://www.mi.com/in/support/terms/mi-points/).
+The model strictly separates four distinct states and never conflates them:
 
+1. **Operational for daily claims:** the account has a valid session and enabled claim switch so it can execute daily check-ins (including at or above 5,000 points).
+2. **Verified 5,000-point balance:** Xiaomi has freshly shown at least 5,000 points (and, when reconciled, non-expiring point lots).
+3. **Eligible / certified for a monthly redemption slot:** the account meets operational, ledger-reconciliation, expiry, annual-allowance, recorded-redemption, and observed-rate requirements for that monthly window.
+4. **Theoretical-only forecast:** an ideal mathematical projection (such as 170 points per completed seven-day segment) shown strictly as a non-binding reference, never as a certified readiness date or policy guarantee.
 
-The calendar distinguishes three different outcomes:
+### Theoretical ideal reference versus policy eligibility
 
-1. **A balance is ready:** Xiaomi has freshly shown at least 5,000 points.
-2. **A future slot is forecast feasible:** the discrete planner can mathematically reach 5,000 by the deadline under its reward assumptions.
-3. **A fresh earning/redemption cycle is feasible under Xiaomi's rules:** this needs policy-cap, account-eligibility, expiry, and reward-credit evidence. A green mathematical forecast alone does not prove this.
+At the ideal maximum pace of 170 points per complete seven-day segment, a 5,000-point gap requires `ceil(5000 × 7 ÷ 170) = 206 days` (`7` is the theoretical minimum monthly rotation size on ideal speed arithmetic alone, and `9` accounts cannot supply twelve fresh 5,000-point cycles per year under a 5,000/calendar-year per-account accumulation cap). The 170-points-per-week rate is strictly an ideal mathematical reference, not a guaranteed earning rate.
 
-A balance carried forward can satisfy readiness in later months without earning another 5,000 points. It is not a fresh monthly accumulation or a new redemption cycle.
+Xiaomi India's published Rewards Club terms currently state both a maximum accumulation of 5,000 points per calendar year and a maximum wallet balance of 5,000; points receivable after either limit is reached may lapse. Redeeming points does not reset that calendar year's accumulation counter. Each real refill forecast therefore depends on the account's actual remaining annual allowance, verified point lots, expiry dates, recorded redemptions, and observed earning history. See the [current Xiaomi India terms](https://www.mi.com/in/support/terms/mi-points/).
+
+A balance carried forward can satisfy readiness in a monthly window without earning another 5,000 points, provided the underlying point lots remain unexpired through the window. Carrying a balance forward is not a fresh monthly accumulation or a new redemption cycle.
 
 ## 2. The only supported weekly outcomes
 
@@ -82,9 +90,9 @@ The optimization order is:
 
 This delays unnecessary acceleration and premature readiness, while preserving the deadline under the reward model. If no allocation can reach the target, the calendar returns `feasible=false` and reports the maximum reachable total and shortfall; it must not describe an impossible deadline as safe.
 
-### Exact nine-month refill examples
+### Ideal 274-day refill composition (theoretical reference only)
 
-For a new 5,000-point accumulation starting from zero, exact calendar-month anniversaries can create 273-, 274-, or 275-day intervals. The current allocator produces these exact discrete compositions:
+As a pure mathematical benchmark under the ideal 170-point/week assumption, a full 5,000-point accumulation over 273–275 days uses the following discrete tier mixes:
 
 | Available days | 10-point segments | 20 | 30 | 40 | 50 | 60 | 170 | Total |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -92,13 +100,7 @@ For a new 5,000-point accumulation starting from zero, exact calendar-month anni
 | 274 | 9 | 0 | 1 | 0 | 0 | 2 | 28 | 5,000 |
 | 275 | 8 | 2 | 0 | 0 | 0 | 2 | 28 | 5,000 |
 
-For example, the 273-day case is:
-
-`8×10 + 1×40 + 2×60 + 28×170 = 5,000`.
-
-This is a critical practical result: a nine-month refill from zero needs 28 maximum-speed seven-day segments out of 39–40 periods under the stated reward model. The other 11–12 segments are slower. The optimizer places them first, then uses maximum speed later. It is not mathematically possible to refill 5,000 from zero every nine months while keeping most weeks at 10–60.
-
-The exact day count is calculated using calendar-month anniversaries, not a fixed 274-day estimate. Tests cover common and leap years and the repeating nine-account monthly rotation through 2036.
+For example, the 273-day benchmark is `8×10 + 1×40 + 2×60 + 28×170 = 5,000`. Real account refill readiness is never forced onto a 9-month cycle; it is calculated dynamically from actual balance, recorded redemptions, verified post-redemption credits, observed earning rate, annual allowance, and point-lot expiry dates.
 
 ## 5. Live streak guard and claim idempotency
 
@@ -124,39 +126,22 @@ New or replaced sessions still receive one read-only cloud diagnostic before an 
 
 A manual claim during setup is recorded as already completed for that date. The bot does not click twice.
 
-## 7. Live balance, spending, and recovery
+## 7. Live balance, redemptions, and event-driven recovery
 
-The manager stores verified balances, date-stamped balance history, verified Xiaomi streak observations, and the per-account adaptive calendar. Once the observed balance reaches or exceeds 5,000 points, the account switches to maximum-streak maintenance: eligible Daily Fire check-ins continue rather than stopping at the target. The wallet ceiling affects whether Xiaomi credits the expected points, not whether an otherwise eligible check-in may be attempted. A balance decrease starts a new balance-history earning epoch and raises a notification; the balance difference alone does not identify whether the cause was redemption, expiry, or another Xiaomi adjustment.
+The manager stores verified balances, date-stamped balance history, recorded redemption transactions, verified Xiaomi streak observations, and per-account adaptive calendars. Once the observed balance reaches or exceeds 5,000 points, the account continues its normal daily check-ins rather than stopping at the target. The wallet ceiling affects whether Xiaomi credits the expected points, not whether an otherwise eligible check-in may be attempted. Reaching 5,000 never starts a refill countdown.
 
-### Balance-sensitive next-turn timing
+### Dynamic refill calculation from recorded redemptions
 
-The next allocation is not a blind nine-month wait after every use. When Xiaomi's observed balance falls below 5,000 after an account has reached the ready threshold, the manager records the remaining gap and assigns a proportional recovery date. It uses the ready-cycle opening date as the anchor and the real calendar interval to that account's nine-month anniversary.
+A refill countdown starts only after an actual redemption transaction is recorded (`mi_points_ledger.record_redemption_transaction`) and the resulting balance and point lots are reconciled. Redemptions may be partial or complete:
 
-\[
-\text{recovery days}
-=
-\left\lceil
-\frac{5{,}000-\text{observed balance}}{5{,}000}
-\times
-\text{full nine-month cycle days}
-\right\rceil
-\]
+- Redeeming **2,500** from a 5,000-point wallet leaves **2,500** points (a 2,500-point remaining gap before post-redemption credits).
+- Redeeming all **5,000** points leaves **0** points (a 5,000-point gap).
+- Additional verified Daily Fire credits earned after the redemption reduce the remaining gap based on actual reconciled balance and valid unexpired point lots.
+- Refill duration is projected from that account's own verified observed earning rate (never borrowed from another account or assumed to be 170/week).
 
-For a ready cycle opened on **7 August 2027**, the exact nine-month anniversary is **7 May 2028** (274 days later). These example balances produce:
+If an unattributed balance drop occurs without a recorded redemption, the manager flags it, leaves point lots unreconciled, and marks certified refill readiness as `NOT_CERTIFIABLE` (`REDEMPTION_NOT_RECORDED` / `POINT_LOTS_UNRECONCILED`) until the owner records the transaction and reconciles the remaining lots. Likewise, if the ledger is unreconciled, annual allowance is unknown or exhausted, expiry information is insufficient, or the observed earning rate is untrusted, the scheduler marks readiness as `NOT_CERTIFIABLE` with the exact blocker and does not manufacture a readiness date.
 
-| Balance after the decrease | Points still needed | Proportional recovery date | First 1–14 monthly window |
-|---:|---:|---|---|
-| 0 | 5,000 | 7 May 2028 | May 2028 |
-| 3,200 | 1,800 | 14 November 2027 | November 2027 |
-| 3,800 | 1,200 | 12 October 2027 | October 2027 |
-| 2,500 | 2,500 | 22 December 2027 | January 2028 |
-| 2,200 | 2,800 | 8 January 2028 | January 2028 |
-
-This is the core human-logic adjustment: after a full 5,000-point use, the account receives the full refill runway; after a smaller use, it returns sooner in proportion to the balance gap. The planner still works only with the permitted weekly outcomes **10, 20, 30, 40, 50, 60, and 170**, explicit streak-safe dates, and the 1st–14th readiness window. It does not invent an intermediate earning rate.
-
-Future account ranking uses the calculated recovery date for *all* accounts, not only accounts able to cover the immediately following month. A displaced account stays in the queue and is ranked again from its latest observed balance. The already-active monthly slot is not casually moved mid-window. Additional decreases below 5,000 recalculate the same recovery cycle from its first observed decrease anchor; reaching 5,000 again closes the recovery countdown and opens a new ready cycle.
-
-A balance decrease is not proof of redemption: the code labels it as an observed decrease and does not infer whether it came from spending, expiry, or another Xiaomi adjustment. If the observed balance remains at or above 5,000, the account remains ready and no refill countdown is started. The proportional date is a planning target, not a promise of Xiaomi credits. The discrete calendar still checks whether the required points are physically reachable under its reward assumptions and sends a feasibility warning when they are not.
+Future slot ranking evaluates all nine primary accounts dynamically from their real verified readiness without any fixed order or nine-month wait. After a recorded redemption, newly verified credits, expiry changes, or annual allowance updates, all nine accounts are re-evaluated and whichever eligible account is genuinely ready earliest takes the next open monthly slot. If no account is certifiable, the slot is explicitly reported as `NOT_CERTIFIABLE`.
 
 
 Expected ordinary +10-point claims do not re-anchor the calendar every day. The manager preserves the original seven-day segment boundaries so a planned 20-, 30-, 40-, 50-, or 60-point week cannot silently accelerate because each successful claim moved the next planning start date forward. Replanning is triggered by a forced seventh-day bonus, an unexpected or unverified points delta, a balance decrease, reaching the 5,000-point target, a streak-safety hold, or the natural end of a segment. A day-six claim commitment is preserved through the next day's seventh-day claim; after that bonus, the plan is rebuilt from the following day.
@@ -257,8 +242,8 @@ CI currently checks:
 - Existing manager and account-isolation regression tests.
 - Discrete tier validation and exact DP allocations.
 - Partial-period streak safety.
-- 5,000-point refill interval arithmetic across leap/common years.
-- Ten-year monthly rotation recurrence tests through 2036.
+- Dynamic nine-account monthly slot selection without fixed order or KIRTAN privilege.
+- Partial and full redemption accounting, post-redemption credit tracking, and non-certifiable blockers for missing redemptions, unreconciled ledgers, untrusted rates, expired lots, and exhausted annual allowance.
 - Fresh/stale live-streak decisions, sixth-day commitments, seventh-day override cancellation, and no duplicate click.
 - Historical probation telemetry versus immediate activation, with initial-session diagnostic and login-quarantine safeguards retained.
 - Policy-cap arithmetic and early fleet alerts.

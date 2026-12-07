@@ -57,9 +57,7 @@ The manager refreshes Xiaomi's live check-in/streak state before a click, compar
 
 ## 5,000-point readiness planner
 
-The planner aims to identify one eligible account with a verified 5,000-point wallet during days 1–14 of a monthly slot. Projections depend on account-specific observations, verified point lots, expiry dates, and annual-credit accounting. A target date is a planning estimate, not a promise that Xiaomi will award points.
-
-A balance decrease triggers a fresh proportional refill estimate, but the manager does not label that decrease as a redemption without supporting Xiaomi history. Exact point lots must add up to the current wallet balance; estimates are marked separately from exact expiry dates.
+The planner dynamically evaluates all nine primary accounts to identify an eligible account with a verified, non-expiring 5,000-point wallet during days 1–14 of each monthly slot. No account has a fixed month or privileged position. Refill countdowns start only after a recorded redemption transaction (`record_redemption_transaction`) and reconciled point lots, using account-specific verified earning history, remaining annual allowance, and point-lot expiry projections. When a ledger is unreconciled, annual allowance is unknown or exhausted, expiry data is insufficient, or the observed earning rate is untrusted, the slot is marked `NOT_CERTIFIABLE` rather than inventing a readiness date; the ideal 170-points/week figure is only a theoretical reference. Exact point lots must add up to the current wallet balance; estimates are marked separately from exact expiry dates.
 
 ## Telegram status and operations
 

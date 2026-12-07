@@ -1117,5 +1117,124 @@ class MiPointsLedgerTests(unittest.TestCase):
                     as_of_date=date(2026, 12, 7),
                 )
 
+    def test_record_redemption_transaction_supports_partial_full_idempotent_and_preserves_annual_cap(self):
+        account = {"last_known_points": 5000}
+        ledger.reconcile_calendar_year(
+            account,
+            year=2027,
+            credited_points_before_tracking=4000,
+            reconciled_through="2027-08-01",
+            source="Owner verified",
+            current_balance_points=5000,
+            verified_point_lots=[{
+                "credited_on": "2026-08-01",
+                "remaining_points": 5000,
+                "expires_on": "2041-12-31",
+                "source": "test",
+            }],
+        )
+        tx = ledger.record_redemption_transaction(
+            account,
+            redeemed_on="2027-08-07",
+            redeemed_points=2500,
+            balance_before=5000,
+            balance_after=2500,
+            transaction_id="rdm-1",
+            source="Xiaomi voucher",
+        )
+        self.assertEqual(tx["redemption"]["redeemed_points"], 2500)
+        # Idempotent repeat with identical details keeps one entry.
+        ledger.record_redemption_transaction(
+            account,
+            redeemed_on="2027-08-07",
+            redeemed_points=2500,
+            balance_before=5000,
+            balance_after=2500,
+            transaction_id="rdm-1",
+            source="Xiaomi voucher",
+        )
+        self.assertEqual(len(account["mi_points_ledger"]["redemptions"]), 1)
+        # Redemption never resets calendar-year annual credited allowance.
+        self.assertEqual(
+            account["mi_points_ledger"]["calendar_years"]["2027"]["baseline_credited_points"],
+            4000,
+        )
+        # Conflicting balance_after raises.
+        with self.assertRaisesRegex(ValueError, "balance_after must equal balance_before - redeemed_points"):
+            ledger.record_redemption_transaction(
+                account,
+                redeemed_on="2027-08-08",
+                redeemed_points=1000,
+                balance_before=2500,
+                balance_after=1000,
+                transaction_id="rdm-bad",
+                source="mismatch",
+            )
+
+    def test_latest_redemption_summary_and_verified_rate_from_ledger(self):
+        account = {"last_known_points": 2500}
+        ledger.ensure_account_ledger(account, date(2027, 8, 7))
+        ledger.record_redemption_transaction(
+            account,
+            redeemed_on="2027-08-07",
+            redeemed_points=2500,
+            balance_before=5000,
+            balance_after=2500,
+            transaction_id="rdm-partial",
+            source="Xiaomi voucher",
+        )
+        ledger.record_verified_daily_fire_credit(
+            account,
+            credited_on="2027-08-14",
+            before_points=2500,
+            after_points=2610,
+            result_name="DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            expected_credit_points=110,
+        )
+        ledger.record_verified_daily_fire_credit(
+            account,
+            credited_on="2027-08-21",
+            before_points=2610,
+            after_points=2720,
+            result_name="DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            expected_credit_points=110,
+        )
+        ledger.record_verified_daily_fire_credit(
+            account,
+            credited_on="2027-09-11",
+            before_points=2720,
+            after_points=2830,
+            result_name="DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            expected_credit_points=110,
+        )
+        summary = ledger.latest_redemption_summary(account)
+        self.assertIsNotNone(summary)
+        self.assertEqual(summary["redeemed_points"], 2500)
+        self.assertEqual(summary["balance_after"], 2500)
+        self.assertEqual(summary["verified_credits_after_redemption"], 330)
+        rate = ledger.verified_earning_rate_from_ledger(account, today=date(2027, 9, 11))
+        self.assertEqual(rate, 55.0)
+
+    def test_has_unattributed_decrease_without_redemption(self):
+        account = {}
+        ledger.ensure_account_ledger(account, date(2027, 8, 7))
+        ledger.record_unattributed_balance_change(
+            account,
+            observed_on="2027-08-07",
+            delta_points=-1800,
+            reason="Points decreased by 1800 without recorded redemption",
+        )
+        self.assertTrue(ledger.has_unattributed_decrease_without_redemption(account))
+        ledger.record_redemption_transaction(
+            account,
+            redeemed_on="2027-08-07",
+            redeemed_points=1800,
+            balance_before=5000,
+            balance_after=3200,
+            transaction_id="rdm-matched",
+            source="Xiaomi voucher",
+        )
+        self.assertFalse(ledger.has_unattributed_decrease_without_redemption(account))
+
 if __name__ == "__main__":
     unittest.main()

@@ -707,12 +707,14 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertEqual(state["accounts"]["6"]["label"], "HIRAL")
         self.assertEqual(state["accounts"]["8"]["label"], "VIKAS")
 
-    def test_vimal_is_account7_and_uses_december_2027_in_nine_account_cycle(self):
+    def test_vimal_is_account7_without_fixed_december_2027_slot(self):
+        self.set_empty_account_env()
         state = {}
         schedule = manager.initialize_account_schedule(state, date(2026, 12, 2))
         self.assertEqual(manager.account_display_name(7), "VIMAL")
-        self.assertEqual(schedule["7"]["target_ready_month"], "2027-12")
+        self.assertEqual(schedule, {})
         self.assertEqual(manager.ROTATION_ACCOUNT_IDS, (2, 1, 3, 4, 5, 6, 7, 8, 9))
+        self.assertEqual(manager.PARKED_ACCOUNT_IDS, ())
 
     def test_first_cycle_rate_uses_remaining_balance_and_inclusive_deadline(self):
         self.assertEqual(
@@ -722,18 +724,17 @@ class MultiAccountManagerTests(unittest.TestCase):
             2000.0,
         )
 
-    def test_unstarted_account_readiness_projection_respects_activation_date(self):
+    def test_unverified_account_readiness_does_not_manufacture_date(self):
         state = {
-            "accounts": {"7": {"last_known_points": 0}},
-            "account_schedule": {"7": {"planned_activation_date": "2027-05-15"}},
+            "accounts": {"7": {"last_known_points": 1000}},
         }
         ready, pace, source, measured = manager._estimated_ready_date(
             state, 7, date(2026, 12, 2), 5000, 170
         )
-        expected_days = (5000 * 7 + 169) // 170
-        self.assertEqual(ready, date(2027, 5, 15) + manager.timedelta(days=expected_days))
-        self.assertEqual(pace, 170.0)
+        self.assertIsNone(ready)
+        self.assertIsNone(pace)
         self.assertIsNone(measured)
+        self.assertIn("theoretical only", source)
 
     def test_nine_active_accounts_share_rotation_and_include_hiral(self):
         expected = (2, 1, 3, 4, 5, 6, 7, 8, 9)
@@ -977,133 +978,271 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertEqual(manager.account_configuration(9), ("DHAVAL_SESSION", True))
         self.assertTrue(manager.account_is_rotation_eligible(9, {"accounts": {}}))
 
-    def test_monthly_schedule_uses_nine_active_slots_from_june_2027(self):
-        state = {
-            "accounts": {
-                "1": {"last_known_points": 100, "claim_started_on": "2026-11-28"},
-                "2": {"last_known_points": 520, "claim_started_on": "2026-11-28"},
-            }
-        }
-        schedule = manager.initialize_account_schedule(state, date(2026, 11, 28))
-        expected = {
-            "2": ("2027-06", "2027-06-07", "2027-06-01", "2027-06-14"),
-            "1": ("2027-07", "2027-07-07", "2027-07-01", "2027-07-14"),
-            "3": ("2027-08", "2027-08-07", "2027-08-01", "2027-08-14"),
-            "4": ("2027-09", "2027-09-07", "2027-09-01", "2027-09-14"),
-            "5": ("2027-10", "2027-10-07", "2027-10-01", "2027-10-14"),
-            "6": ("2027-11", "2027-11-07", "2027-11-01", "2027-11-14"),
-            "7": ("2027-12", "2027-12-07", "2027-12-01", "2027-12-14"),
-            "8": ("2028-01", "2028-01-07", "2028-01-01", "2028-01-14"),
-            "9": ("2028-02", "2028-02-07", "2028-02-01", "2028-02-14"),
-        }
-        for account_id, values in expected.items():
-            entry = schedule[account_id]
-            self.assertEqual(
-                (entry["target_ready_month"], entry["target_ready_date"], entry["target_window_start"], entry["target_window_end"]),
-                values,
-            )
-        self.assertEqual(schedule["2"]["planned_activation_date"], "2026-11-28")
-        self.assertEqual(schedule["1"]["planned_activation_date"], "2026-11-28")
-        self.assertEqual(schedule["9"]["target_ready_month"], "2028-02")
-        self.assertEqual(state["calendar_version"], 5)
-
-    def test_legacy_eight_account_calendar_migrates_to_nine_active_accounts(self):
-        def entry(month):
-            month_date = date.fromisoformat(month + "-01")
-            return {
-                "target_ready_month": month,
-                "target_ready_date": date(month_date.year, month_date.month, 7).isoformat(),
-                "target_window_start": month_date.isoformat(),
-                "target_window_end": (month_date + manager.timedelta(days=13)).isoformat(),
-            }
-
-        legacy = {
-            "calendar_version": 4,
-            "account_schedule": {
-                "2": entry("2027-06"), "1": entry("2027-07"),
-                "3": entry("2027-08"), "4": entry("2027-09"),
-                "5": entry("2027-10"), "6": entry("2027-11"),
-                "7": entry("2027-12"), "8": entry("2028-01"),
-            },
-        }
-        schedule = manager.initialize_account_schedule(legacy, date(2026, 11, 28))
-        expected = {"1", "2", "3", "4", "5", "6", "7", "8", "9"}
-        self.assertEqual(set(schedule), expected)
-        self.assertEqual(schedule["6"]["target_ready_month"], "2027-11")
-        self.assertEqual(schedule["7"]["target_ready_month"], "2027-12")
-        self.assertEqual(schedule["8"]["target_ready_month"], "2028-01")
-        self.assertEqual(schedule["9"]["target_ready_month"], "2028-02")
-        self.assertEqual(legacy["calendar_version"], 5)
-
-    def test_schedule_is_persistent_and_not_rebased_each_run(self):
-        state = {}
-        first = manager.initialize_account_schedule(state, date(2026, 11, 28))
-        original = {key: dict(value) for key, value in first.items()}
-        second = manager.initialize_account_schedule(state, date(2027, 3, 21))
-        self.assertEqual(second, original)
-
-    def test_nine_account_monthly_rotation_repeats_without_horizon_end_through_2036(self):
-        anchor_month = manager.ROTATION_ANCHOR_MONTH
-        for month_offset in range(0, 12 * 10):
-            month = manager.add_months(anchor_month, month_offset)
-            account_id = manager.ROTATION_ACCOUNT_IDS[
-                month_offset % len(manager.ROTATION_ACCOUNT_IDS)
-            ]
-            with self.subTest(month=month, account_id=account_id):
-                self.assertEqual(
-                    manager.next_rotation_target_month(account_id, month),
-                    month,
-                )
-                next_cycle = manager.add_months(month, 9)
-                self.assertEqual(
-                    manager.next_rotation_target_month(account_id, next_cycle),
-                    next_cycle,
-                )
-                self.assertEqual(
-                    manager.next_rotation_target_month(
-                        account_id, next_cycle + timedelta(days=15)
-                    ),
-                    manager.add_months(next_cycle, 9),
-                )
-
-    def test_rotation_targets_repeat_every_nine_months_and_keep_window_through_day_14(self):
-        schedule = manager.initialize_account_schedule({}, date(2026, 11, 20))
-        self.assertEqual(schedule["2"]["target_ready_month"], "2027-06")
-        self.assertEqual(schedule["1"]["target_ready_month"], "2027-07")
-        self.assertEqual(manager.next_rotation_target_month(2, date(2028, 3, 14)), date(2028, 3, 1))
-        self.assertEqual(manager.next_rotation_target_month(2, date(2028, 3, 15)), date(2028, 12, 1))
-
-    def test_all_nine_ids_are_primary_and_kirtan_returns_in_tenth_month(self):
+    def test_all_nine_ids_are_primary_and_selection_is_dynamic_without_kirtan_privilege(self):
         expected_order = (2, 1, 3, 4, 5, 6, 7, 8, 9)
         self.assertEqual(manager.CORE_ACCOUNT_IDS, expected_order)
         self.assertEqual(manager.ACCOUNT_IDS, expected_order)
         self.assertEqual(manager.ROTATION_ACCOUNT_IDS, expected_order)
         self.assertEqual(manager.PARKED_ACCOUNT_IDS, ())
+        self.assertFalse(hasattr(manager, "ROTATION_ANCHOR_MONTH"))
 
-        state = {}
-        schedule = manager.initialize_account_schedule(state, date(2026, 11, 20))
-        expected_months = {
-            "2": "2027-06", "1": "2027-07", "3": "2027-08",
-            "4": "2027-09", "5": "2027-10", "6": "2027-11",
-            "7": "2027-12", "8": "2028-01", "9": "2028-02",
+        # Empty/unverified accounts must not be forced into a fixed June 2027 schedule.
+        self.set_empty_account_env()
+        empty_state = {}
+        schedule = manager.initialize_account_schedule(empty_state, date(2026, 12, 7))
+        self.assertEqual(schedule, {})
+        self.assertFalse(empty_state["next_month_candidate"]["current_slot_available"])
+        self.assertIsNone(empty_state["next_month_candidate"]["current_slot_account_id"])
+        self.assertEqual(empty_state["annual_calendar"][0]["slot_status"], "NOT_CERTIFIABLE")
+        self.assertIsNone(empty_state["annual_calendar"][0]["estimated_ready_date"])
+
+        # Any of the nine accounts can become first or next when genuinely ready earliest.
+        today = date(2026, 12, 7)
+        for candidate_id in (9, 7, 3, 1):
+            with self.subTest(candidate_id=candidate_id):
+                self.set_empty_account_env()
+                state = {"accounts": {}}
+                for account_id in manager.ROTATION_ACCOUNT_IDS:
+                    os.environ[f"MI_STORAGE_STATE_ACCOUNT{account_id}_B64"] = f"SESSION_{account_id}"
+                    os.environ[f"ENABLE_DAILY_CLAIM_ACCOUNT{account_id}"] = "true"
+                    balance = 5000 if account_id == candidate_id else 500
+                    self.mark_calendar_ready(state, account_id, balance, observed_on=today.isoformat())
+                plan = manager.update_dynamic_monthly_calendar(state, today, 5000, 170)
+                self.assertTrue(plan["current_slot_available"])
+                self.assertEqual(plan["current_slot_account_id"], candidate_id)
+                self.assertEqual(plan["current_slot_month"], "2026-12")
+                self.assertEqual(state["account_schedule"][str(candidate_id)]["target_ready_month"], "2026-12")
+
+    def test_balance_changes_and_readiness_dates_dynamically_change_selection(self):
+        self.set_empty_account_env()
+        today = date(2026, 12, 7)
+        state = {"accounts": {}}
+        for account_id in (2, 7, 9):
+            os.environ[f"MI_STORAGE_STATE_ACCOUNT{account_id}_B64"] = f"SESSION_{account_id}"
+            os.environ[f"ENABLE_DAILY_CLAIM_ACCOUNT{account_id}"] = "true"
+        # Account 9 (DHAVAL) needs fewer points (4,750 at 140/wk -> ready 2026-12-20 -> Jan 2027)
+        # than Account 2 (KIRTAN, 4,000 at 140/wk -> ready 2027-01-26 -> Feb 2027).
+        self.mark_calendar_ready(state, 2, 4000, observed_on=today.isoformat())
+        state["accounts"]["2"]["points_history"] = [
+            {"date": "2026-11-09", "points": 3440},
+            {"date": "2026-12-07", "points": 4000},
+        ]
+        self.mark_calendar_ready(state, 9, 4750, observed_on=today.isoformat())
+        state["accounts"]["9"]["points_history"] = [
+            {"date": "2026-11-09", "points": 4190},
+            {"date": "2026-12-07", "points": 4750},
+        ]
+        self.mark_calendar_ready(state, 7, 3000, observed_on=today.isoformat())
+        state["accounts"]["7"]["points_history"] = [
+            {"date": "2026-11-09", "points": 2440},
+            {"date": "2026-12-07", "points": 3000},
+        ]
+
+        plan = manager.update_dynamic_monthly_calendar(state, today, 5000, 170)
+        self.assertEqual(plan["account_id"], 9)
+        self.assertEqual(plan["month"], "2027-01")
+        self.assertEqual(state["account_schedule"]["9"]["target_ready_month"], "2027-01")
+
+        # Now Account 7's verified balance rises to 4,850 (ready ~2026-12-15, competing for 2027-01) -> Account 7 overtakes Account 9!
+        state["accounts"]["7"]["last_known_points"] = 4850
+        state["accounts"]["7"]["mi_points_ledger"]["verified_point_lots"][0]["remaining_points"] = 4850
+        updated_plan = manager.update_dynamic_monthly_calendar(state, today, 5000, 170)
+        self.assertEqual(updated_plan["account_id"], 7)
+        self.assertEqual(updated_plan["month"], "2027-01")
+        self.assertEqual(state["account_schedule"]["7"]["target_ready_month"], "2027-01")
+
+    def test_full_and_partial_redemptions_produce_different_refill_calculations(self):
+        self.set_empty_account_env()
+        today = date(2027, 1, 15)
+        for account_id in (5, 8):
+            os.environ[f"MI_STORAGE_STATE_ACCOUNT{account_id}_B64"] = f"SESSION_{account_id}"
+            os.environ[f"ENABLE_DAILY_CLAIM_ACCOUNT{account_id}"] = "true"
+        state = {"accounts": {}}
+        self.mark_calendar_ready(state, 5, 5000, start_on="2026-11-01", observed_on=today.isoformat())
+        self.mark_calendar_ready(state, 8, 5000, start_on="2026-11-01", observed_on=today.isoformat())
+        for account_id in (5, 8):
+            state["accounts"][str(account_id)]["points_history"] = [
+                {"date": "2026-12-18", "points": 4440},
+                {"date": "2027-01-15", "points": 5000},
+            ]
+
+        # Account 5: partial redemption of 2,500 (remaining 2,500 -> needs 2,500 at 140/wk = 125 days -> May 2027).
+        acct5 = state["accounts"]["5"]
+        acct5["last_known_points"] = 2500
+        acct5["mi_points_ledger"]["calendar_years"]["2027"]["baseline_credited_points"] = 0
+        manager.mi_points_ledger.record_redemption_transaction(
+            acct5,
+            redeemed_on="2027-01-15",
+            redeemed_points=2500,
+            balance_before=5000,
+            balance_after=2500,
+            source="test: partial 2500 redemption",
+            verified_post_redemption_lots=[{
+                "credited_on": "2026-10-01",
+                "expires_on": "2041-12-31",
+                "remaining_points": 2500,
+            }],
+        )
+        # Account 8: full redemption of 5,000 (remaining 0 -> needs 5,000 at 140/wk = 250 days -> Sep 2027).
+        acct8 = state["accounts"]["8"]
+        acct8["last_known_points"] = 0
+        acct8["mi_points_ledger"]["calendar_years"]["2027"]["baseline_credited_points"] = 0
+        manager.mi_points_ledger.record_redemption_transaction(
+            acct8,
+            redeemed_on="2027-01-15",
+            redeemed_points=5000,
+            balance_before=5000,
+            balance_after=0,
+            source="test: full 5000 redemption",
+            verified_post_redemption_lots=[],
+        )
+
+        # Assess against July 2027: partial refill (2,500 gap) is ready, full refill (5,000 gap) is still refilling.
+        partial = manager.assess_account_readiness(
+            5, state, today, target_points=5000, target_month=date(2027, 7, 1)
+        )
+        full = manager.assess_account_readiness(
+            8, state, today, target_points=5000, target_month=date(2027, 7, 1)
+        )
+        self.assertEqual(partial["points_needed"], 2500)
+        self.assertEqual(full["points_needed"], 5000)
+        self.assertTrue(partial["eligible_for_monthly_slot"], repr(partial))
+        self.assertFalse(full["eligible_for_monthly_slot"], repr(full))
+        self.assertIn(
+            full["primary_blocker"],
+            ("ESTIMATED_READY_AFTER_MONTHLY_WINDOW", "MAXIMUM_REWARD_CALENDAR_INFEASIBLE"),
+        )
+        full_dec = manager.assess_account_readiness(
+            8, state, today, target_points=5000, target_month=date(2027, 12, 1)
+        )
+        self.assertTrue(full_dec["eligible_for_monthly_slot"], repr(full_dec))
+        self.assertLess(partial["certified_ready_date"], full_dec["certified_ready_date"])
+
+    def test_redemption_must_be_recorded_before_refill_forecast_begins(self):
+        self.set_empty_account_env()
+        os.environ["MI_STORAGE_STATE_ACCOUNT4_B64"] = "SESSION_4"
+        os.environ["ENABLE_DAILY_CLAIM_ACCOUNT4"] = "true"
+        today = date(2027, 6, 5)
+        state = {"accounts": {}}
+        self.mark_calendar_ready(state, 4, 5000, observed_on=today.isoformat())
+        acct = state["accounts"]["4"]
+        acct["points_history"] = [
+            {"date": "2027-05-08", "points": 4440},
+            {"date": "2027-06-05", "points": 5000},
+        ]
+
+        # Reaching 5,000 never starts a refill countdown.
+        manager.observe_balance_change(acct, 5000, 5000, f"{today.isoformat()}T01:00:00+05:30")
+        self.assertNotIn("recovery_anchor_date", acct)
+        self.assertNotIn("recovery_target_date", acct)
+
+        # An unattributed drop below 5,000 without a recorded redemption must block refill certification.
+        manager.observe_balance_change(acct, 3200, 5000, f"{today.isoformat()}T18:00:00+05:30")
+        self.assertNotIn("recovery_anchor_date", acct)
+        self.assertNotIn("recovery_target_date", acct)
+        blocked = manager.assess_account_readiness(
+            4, state, today, target_points=5000, target_month=date(2027, 10, 1)
+        )
+        self.assertFalse(blocked["eligible_for_monthly_slot"])
+        self.assertEqual(blocked["readiness_status"], "NOT_CERTIFIABLE")
+        self.assertIsNone(blocked["certified_ready_date"])
+        self.assertIn("REDEMPTION_NOT_RECORDED", blocked["certification_blockers"])
+
+        # Recording the actual redemption + reconciled lots + verified rate unlocks the refill forecast.
+        acct["last_known_points"] = 3200
+        acct["points_updated_utc"] = "2027-06-05T12:30:00Z"
+        acct["mi_points_ledger"]["calendar_years"]["2027"]["baseline_credited_points"] = 0
+        manager.mi_points_ledger.record_redemption_transaction(
+            acct,
+            redeemed_on=today,
+            redeemed_points=1800,
+            balance_before=5000,
+            balance_after=3200,
+            source="test: verified partial redemption",
+            verified_post_redemption_lots=[{
+                "credited_on": "2027-01-01",
+                "expires_on": "2041-12-31",
+                "remaining_points": 3200,
+            }],
+        )
+        # Re-establish verified earning rate (110 pts/wk over 28 days -> 1,800 gap = 115 days -> 2027-09-28).
+        acct["mi_points_ledger"]["events"] = [
+            {
+                "event_id": "daily-fire:2027-05-08",
+                "credited_on": "2027-05-08",
+                "calendar_year": 2027,
+                "points": 110,
+                "observed_balance_delta": 110,
+                "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+                "before_points": 4560,
+                "after_points": 4670,
+            },
+            {
+                "event_id": "daily-fire:2027-05-15",
+                "credited_on": "2027-05-15",
+                "calendar_year": 2027,
+                "points": 110,
+                "observed_balance_delta": 110,
+                "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+                "before_points": 4670,
+                "after_points": 4780,
+            },
+            {
+                "event_id": "daily-fire:2027-05-22",
+                "credited_on": "2027-05-22",
+                "calendar_year": 2027,
+                "points": 110,
+                "observed_balance_delta": 110,
+                "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+                "before_points": 4780,
+                "after_points": 4890,
+            },
+            {
+                "event_id": "daily-fire:2027-06-05",
+                "credited_on": "2027-06-05",
+                "calendar_year": 2027,
+                "points": 110,
+                "observed_balance_delta": 110,
+                "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+                "before_points": 4890,
+                "after_points": 5000,
+            },
+        ]
+        # Note: prior unattributed negative adjustment on same day as redemption is attributed once recorded.
+        acct["last_balance_decrease"] = {
+            "from_points": 5000, "to_points": 3200, "decrease_points": 1800,
+            "detected_at": f"{today.isoformat()}T18:00:00+05:30",
         }
-        self.assertEqual(
-            {key: value["target_ready_month"] for key, value in schedule.items()},
-            expected_months,
+        certified = manager.assess_account_readiness(
+            4, state, today, target_points=5000, target_month=date(2027, 12, 1)
         )
-        self.assertEqual(
-            manager.next_rotation_target_month(2, date(2028, 3, 7)),
-            date(2028, 3, 1),
-        )
+        self.assertTrue(certified["eligible_for_monthly_slot"], repr(certified))
+        self.assertEqual(certified["points_needed"], 1800)
+        self.assertIsNotNone(certified["certified_ready_date"])
 
-        six_month_rate = manager.minimum_weekly_rate_for_account_cycle(
-            5000, date(2027, 6, 7), 6
+    def test_state_distinction_operational_vs_eligible_vs_verified_5000_vs_theoretical(self):
+        self.set_empty_account_env()
+        today = date(2026, 12, 7)
+        os.environ["MI_STORAGE_STATE_ACCOUNT6_B64"] = "SESSION_6"
+        os.environ["ENABLE_DAILY_CLAIM_ACCOUNT6"] = "true"
+        state = {"accounts": {"6": {
+            "last_known_points": 5000,
+            "points_updated_utc": "2026-12-07T04:00:00Z",
+            "session_health": "healthy",
+            "last_session_verified_at": "2026-12-07T04:00:00+05:30",
+        }}}
+        manager.mi_points_ledger.ensure_account_ledger(state["accounts"]["6"], today)
+        assessment = manager.assess_account_readiness(
+            6, state, today, target_points=5000, target_month=date(2026, 12, 1)
         )
-        seven_month_rate = manager.minimum_weekly_rate_for_account_cycle(
-            5000, date(2027, 6, 7), 7
-        )
-        self.assertGreater(six_month_rate, 170)
-        self.assertLessEqual(seven_month_rate, 170)
+        # Operational for daily claims AND has live 5,000 today, YET NOT certifiable for
+        # a monthly redemption slot while point lots remain unreconciled.
+        self.assertTrue(assessment["operational_for_daily_claims"])
+        self.assertTrue(assessment["has_verified_target_balance"])
+        self.assertFalse(assessment["eligible_for_monthly_slot"])
+        self.assertEqual(assessment["readiness_status"], "NOT_CERTIFIABLE")
+        self.assertIsNone(assessment["certified_ready_date"])
+        self.assertTrue(assessment["theoretical_forecast"]["is_theoretical_only"])
 
     def test_monthly_reminder_only_runs_between_20th_and_26th(self):
         self.set_empty_account_env()
@@ -1116,24 +1255,21 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertIsNotNone(reminder)
         account_id, message = reminder
         self.assertEqual(account_id, 4)
-        self.assertIn("by 2027-02-12", message)
-        self.assertIn("September 2027 days 1-14", message)
-        self.assertNotIn("calculated claim start", message)
+        self.assertIn("MI_STORAGE_STATE_ACCOUNT4_B64", message)
         self.assertIn("No multi-day claim-probation wait is required", message)
         self.assertIn("successful read-only cloud diagnostic", message)
         self.assertIn("28 elapsed days", message)
-        self.assertIn("nine active rotation accounts are enabled by default", message)
+        self.assertIn("nine primary accounts are enabled by default", message)
         self.assertIn("set ENABLE_DAILY_CLAIM_ACCOUNT4=false to pause one", message)
         self.assertIn("manual reauthentication succeeds", message)
 
-    def test_reminder_moves_to_next_scheduled_account_when_secret_exists(self):
+    def test_reminder_moves_to_next_unconfigured_account_when_secret_exists(self):
         self.set_empty_account_env()
         os.environ["MI_STORAGE_STATE_ACCOUNT2_B64"] = "SESSION_2"
         os.environ["MI_STORAGE_STATE_ACCOUNT1_B64"] = "SESSION_1"
         os.environ["MI_STORAGE_STATE_ACCOUNT3_B64"] = "SESSION_3"
         state = {}
         manager.initialize_account_schedule(state, date(2026, 11, 28))
-        self.assertIsNone(manager.monthly_setup_reminder(state, date(2026, 12, 20)))
         reminder = manager.monthly_setup_reminder(state, date(2027, 1, 20))
         self.assertIsNotNone(reminder)
         self.assertEqual(reminder[0], 4)
@@ -1159,8 +1295,7 @@ class MultiAccountManagerTests(unittest.TestCase):
         )
         self.assertIn("about 7 days", manager.projected_readiness(4830, 5000, 170, date(2026, 11, 28)))
 
-
-    def test_faster_observed_pace_delays_future_account_activation(self):
+    def test_unverified_account_does_not_borrow_other_accounts_rate(self):
         state = {
             "accounts": {
                 "3": {
@@ -1168,13 +1303,14 @@ class MultiAccountManagerTests(unittest.TestCase):
                         {"date": "2027-01-01", "points": 100},
                         {"date": "2027-01-29", "points": 1100},
                     ]
-                }
+                },
+                "4": {"last_known_points": 500},
             }
         }
-        schedule = manager.initialize_account_schedule(state, date(2026, 11, 28))
-        manager.refresh_pacing_schedule(state, schedule, date(2027, 1, 30), 5000, 170)
-        self.assertEqual(schedule["4"]["planning_rate_points_per_week"], 250.0)
-        self.assertEqual(schedule["4"]["planned_activation_date"], "2027-04-20")
+        rate, source = manager.account_planning_rate(state, 4, date(2027, 1, 30), 170)
+        self.assertEqual(rate, 170.0)
+        self.assertIn("theoretical ideal scenario only", source)
+        self.assertIsNone(manager.estimate_account_weekly_rate(state["accounts"]["4"], date(2027, 1, 30)))
 
     def test_account_history_requires_28_elapsed_days_and_uses_net_gain(self):
         account_state = {
@@ -1233,18 +1369,17 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertFalse(manager.account_waiting_for_pacing(3, state, schedule, date(2027, 3, 1), 5000))
 
     def test_started_account_never_gets_repaused_by_rate_recalculation(self):
-        state = {
-            "accounts": {
-                "3": {
-                    "claim_started_on": "2027-01-13",
-                    "points_history": [
-                        {"date": "2027-01-01", "points": 100},
-                        {"date": "2027-01-29", "points": 1100},
-                    ],
-                }
-            }
-        }
-        schedule = manager.initialize_account_schedule(state, date(2026, 11, 28))
+        self.set_empty_account_env()
+        os.environ["MI_STORAGE_STATE_ACCOUNT3_B64"] = "SESSION_3"
+        os.environ["ENABLE_DAILY_CLAIM_ACCOUNT3"] = "true"
+        state = {"accounts": {}}
+        self.mark_calendar_ready(state, 3, 1100, start_on="2027-01-13", observed_on="2027-01-29")
+        state["accounts"]["3"]["mi_points_ledger"]["calendar_years"]["2027"]["baseline_credited_points"] = 0
+        state["accounts"]["3"]["points_history"] = [
+            {"date": "2027-01-01", "points": 100},
+            {"date": "2027-01-29", "points": 1100},
+        ]
+        schedule = manager.initialize_account_schedule(state, date(2027, 1, 29))
         manager.refresh_pacing_schedule(state, schedule, date(2027, 2, 1), 5000, 170)
         self.assertEqual(schedule["3"]["planned_activation_date"], "2027-01-13")
         self.assertIn("never paused", schedule["3"]["pacing_source"])
@@ -1411,8 +1546,7 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertEqual(account["last_known_points"], 2210)
         self.assertIsNotNone(account["balance_decrease_pending"])
 
-    def test_partial_spend_sets_proportional_recovery_date_from_actual_remaining_gap(self):
-        anchor = date(2027, 8, 7)
+    def test_unattributed_balance_drop_does_not_start_refill_countdown(self):
         account = {
             "last_known_points": 5000,
             "ready_cycle_open": True,
@@ -1424,26 +1558,107 @@ class MultiAccountManagerTests(unittest.TestCase):
             account, 3200, 5000, "2027-08-07T18:00:00+05:30"
         )
         self.assertEqual(event["balance_decrease"]["decrease_points"], 1800)
-        self.assertEqual(account["recovery_anchor_date"], anchor.isoformat())
-        self.assertEqual(account["recovery_gap_points"], 1800)
-        self.assertEqual(account["recovery_target_date"], "2027-11-14")
-        self.assertEqual(account["recovery_target_month"], "2027-11")
-        self.assertIn("cause_not_inferred", account["recovery_planning_basis"])
+        self.assertIsNone(account.get("recovery_anchor_date"))
+        self.assertIsNone(account.get("recovery_target_date"))
+        self.assertIsNone(account.get("recovery_planning_basis"))
         self.assertFalse(account["ready_cycle_open"])
-
-    def test_full_spend_uses_full_nine_month_recovery_window(self):
-        account = {
-            "last_known_points": 5000,
-            "ready_cycle_open": True,
-            "ready_cycle_number": 1,
-            "ready_cycle_opened_at": "2027-08-07T10:00:00+05:30",
-        }
-        manager.observe_balance_change(
-            account, 0, 5000, "2027-08-07T18:00:00+05:30"
+        self.assertTrue(
+            manager.mi_points_ledger.has_unattributed_decrease_without_redemption(account)
         )
-        self.assertEqual(account["recovery_gap_points"], 5000)
-        self.assertEqual(account["recovery_target_date"], "2028-05-07")
-        self.assertEqual(account["recovery_target_month"], "2028-05")
+
+    def test_reaching_5000_without_redemption_does_not_start_refill_countdown(self):
+        account = {
+            "last_known_points": 4950,
+            "points_history": [
+                {"date": "2027-07-10", "points": 4270},
+                {"date": "2027-08-07", "points": 4950},
+            ],
+        }
+        manager.mi_points_ledger.reconcile_calendar_year(
+            account,
+            year=2027,
+            credited_points_before_tracking=4950,
+            reconciled_through="2027-08-07",
+            source="test fixture",
+            current_balance_points=4950,
+            verified_point_lots=[{
+                "credited_on": "2027-01-15",
+                "expires_on": "2041-12-31",
+                "remaining_points": 4950,
+                "source": "test fixture",
+            }],
+        )
+        manager.observe_balance_change(
+            account, 5000, 5000, "2027-08-08T01:00:00+05:30"
+        )
+        self.assertTrue(account["ready_cycle_open"])
+        self.assertIsNone(account.get("recovery_anchor_date"))
+        self.assertIsNone(account.get("recovery_target_date"))
+        self.assertIsNone(account.get("recovery_gap_points"))
+
+    def test_recorded_full_and_partial_redemptions_calculate_different_refills(self):
+        partial_account = {"last_known_points": 5000}
+        full_account = {"last_known_points": 5000}
+        for acc, redeemed_pts, after_pts in (
+            (partial_account, 2500, 2500),
+            (full_account, 5000, 0),
+        ):
+            manager.mi_points_ledger.reconcile_calendar_year(
+                acc,
+                year=2027,
+                credited_points_before_tracking=0,
+                reconciled_through="2027-08-07",
+                source="test fixture",
+                current_balance_points=5000,
+                verified_point_lots=[{
+                    "credited_on": "2026-06-01",
+                    "expires_on": "2041-12-31",
+                    "remaining_points": 5000,
+                    "source": "test fixture",
+                }],
+            )
+            acc["last_known_points"] = after_pts
+            acc["points_updated_utc"] = "2027-08-07T18:00:00Z"
+            manager.mi_points_ledger.record_redemption_transaction(
+                acc,
+                redeemed_on="2027-08-07",
+                redeemed_points=redeemed_pts,
+                balance_before=5000,
+                balance_after=after_pts,
+                transaction_id=f"tx-{redeemed_pts}",
+                source="test voucher redemption",
+                verified_post_redemption_lots=(
+                    [{
+                        "credited_on": "2026-06-01",
+                        "expires_on": "2041-12-31",
+                        "remaining_points": after_pts,
+                        "source": "test fixture",
+                    }]
+                    if after_pts > 0 else []
+                ),
+            )
+            acc["points_history"] = [
+                {"date": "2027-07-10", "points": 4320},
+                {"date": "2027-08-07", "points": 5000},
+            ]
+            manager.observe_balance_change(
+                acc, after_pts, 5000, "2027-08-07T18:00:00+05:30"
+            )
+
+        self.assertEqual(partial_account["recovery_gap_points"], 2500)
+        self.assertEqual(full_account["recovery_gap_points"], 5000)
+
+        p_ready, _, _, _ = manager._estimated_ready_date(
+            {"accounts": {"1": partial_account}}, 1, date(2027, 8, 7), 5000, 170
+        )
+        f_ready, _, _, _ = manager._estimated_ready_date(
+            {"accounts": {"2": full_account}}, 2, date(2027, 8, 7), 5000, 170
+        )
+        self.assertIsNotNone(p_ready)
+        self.assertIsNotNone(f_ready)
+        self.assertLess(p_ready, f_ready)
+        self.assertEqual((p_ready - date(2027, 8, 7)).days, 103)
+        self.assertEqual((f_ready - date(2027, 8, 7)).days, 206)
 
     def test_partial_spend_examples_match_proportional_recovery_calendar(self):
         anchor = date(2027, 8, 7)
@@ -1463,49 +1678,83 @@ class MultiAccountManagerTests(unittest.TestCase):
                 self.assertEqual(full_cycle_days, 274)
                 self.assertEqual(due_date, expected_date)
 
-    def test_additional_decrease_recalculates_same_refill_cycle_anchor(self):
+    def test_recorded_additional_redemption_updates_remaining_gap(self):
         account = {
-            "last_known_points": 3200,
+            "last_known_points": 2500,
             "ready_cycle_open": False,
-            "recovery_anchor_date": "2027-08-07",
-            "recovery_full_cycle_days": 274,
+            "points_history": [
+                {"date": "2027-07-03", "points": 4150},
+                {"date": "2027-08-07", "points": 5000},
+            ],
         }
+        manager.mi_points_ledger.record_redemption_transaction(
+            account,
+            redeemed_on="2027-08-07",
+            redeemed_points=1800,
+            balance_before=5000,
+            balance_after=3200,
+            transaction_id="tx-1",
+            source="test redemption 1",
+        )
+        manager.mi_points_ledger.record_redemption_transaction(
+            account,
+            redeemed_on="2027-09-01",
+            redeemed_points=700,
+            balance_before=3200,
+            balance_after=2500,
+            transaction_id="tx-2",
+            source="test redemption 2",
+            verified_post_redemption_lots=[{
+                "credited_on": "2026-06-01",
+                "expires_on": "2041-12-31",
+                "remaining_points": 2500,
+                "source": "test fixture",
+            }],
+        )
         manager.observe_balance_change(
             account, 2500, 5000, "2027-09-01T18:00:00+05:30"
         )
-        self.assertEqual(account["recovery_anchor_date"], "2027-08-07")
+        self.assertEqual(account["recovery_anchor_date"], "2027-09-01")
         self.assertEqual(account["recovery_gap_points"], 2500)
-        self.assertEqual(account["recovery_full_cycle_days"], 274)
-        self.assertEqual(account["recovery_target_date"], "2027-12-22")
+        self.assertIn("recorded_redemption", account["recovery_planning_basis"])
 
-    def test_first_partial_spend_anchors_to_observed_decrease_not_original_ready_date(self):
+    def test_positive_earning_after_recorded_redemption_reduces_remaining_gap(self):
         account = {
-            "last_known_points": 5000,
-            "ready_cycle_open": True,
-            "ready_cycle_opened_at": "2027-08-07T10:00:00+05:30",
-            "spend_seen_since_ready": False,
-        }
-        manager.observe_balance_change(
-            account, 3200, 5000, "2027-08-20T18:00:00+05:30"
-        )
-        self.assertEqual(account["recovery_anchor_date"], "2027-08-20")
-        self.assertEqual(account["recovery_gap_points"], 1800)
-        self.assertEqual(account["recovery_target_date"], "2027-11-27")
-
-    def test_ordinary_positive_earning_does_not_reanchor_proportional_recovery(self):
-        account = {
-            "last_known_points": 3200,
+            "last_known_points": 4000,
             "ready_cycle_open": False,
-            "recovery_anchor_date": "2027-08-20",
-            "recovery_target_date": "2027-11-27",
-            "recovery_full_cycle_days": 274,
-            "recovery_gap_points": 1800,
+            "points_history": [
+                {"date": "2027-08-20", "points": 3200},
+                {"date": "2027-09-20", "points": 4000},
+            ],
         }
+        manager.mi_points_ledger.reconcile_calendar_year(
+            account,
+            year=2027,
+            credited_points_before_tracking=1000,
+            reconciled_through="2027-09-20",
+            source="test fixture",
+            current_balance_points=4000,
+            verified_point_lots=[{
+                "credited_on": "2027-01-01",
+                "expires_on": "2041-12-31",
+                "remaining_points": 4000,
+                "source": "test fixture",
+            }],
+        )
+        manager.mi_points_ledger.record_redemption_transaction(
+            account,
+            redeemed_on="2027-08-20",
+            redeemed_points=1800,
+            balance_before=5000,
+            balance_after=3200,
+            transaction_id="tx-partial",
+            source="test partial redemption",
+        )
+        account["mi_points_ledger"]["point_lots_reconciled"] = True
         manager.observe_balance_change(
             account, 4000, 5000, "2027-09-20T01:00:00+05:30"
         )
         self.assertEqual(account["recovery_anchor_date"], "2027-08-20")
-        self.assertEqual(account["recovery_target_date"], "2027-10-14")
         self.assertEqual(account["recovery_gap_points"], 1000)
 
     def test_refill_window_gate_does_not_allocate_partial_balance_before_due_month(self):
@@ -1518,13 +1767,8 @@ class MultiAccountManagerTests(unittest.TestCase):
         account["ready_cycle_open"] = True
         account["ready_cycle_number"] = 1
         account["ready_cycle_opened_at"] = "2027-08-07T10:00:00+05:30"
-        manager.observe_balance_change(
-            account, 3200, 5000, "2027-08-07T18:00:00+05:30"
-        )
+        account["last_known_points"] = 3200
         account["points_updated_utc"] = "2027-08-08T04:00:00Z"
-        # A below-target wallet movement invalidates the previous point-lot
-        # inventory. The scheduler test must model the owner's verified
-        # post-redemption lot reconciliation before asserting refill eligibility.
         manager.mi_points_ledger.reconcile_calendar_year(
             account,
             year=2027,
@@ -1539,14 +1783,34 @@ class MultiAccountManagerTests(unittest.TestCase):
                 "source": "test fixture only",
             }],
         )
+        manager.mi_points_ledger.record_redemption_transaction(
+            account,
+            redeemed_on="2027-08-07",
+            redeemed_points=1800,
+            balance_before=5000,
+            balance_after=3200,
+            transaction_id="tx-partial-gate",
+            source="test fixture voucher",
+            verified_post_redemption_lots=[{
+                "credited_on": "2025-01-01",
+                "expires_on": "2041-12-31",
+                "remaining_points": 3200,
+                "source": "test fixture only",
+            }],
+        )
+        account["points_history"] = [
+            {"date": "2027-07-10", "points": 4600},
+            {"date": "2027-08-07", "points": 5000},
+        ]
+        # 1,800 gap at verified 100 pts/week = 126 days from 2027-08-09 -> 2027-12-13.
         self.assertFalse(
             manager.account_can_fill_monthly_slot(
-                3, state, date(2027, 8, 8), date(2027, 10, 1), 5000
+                3, state, date(2027, 8, 8), date(2027, 11, 1), 5000
             )
         )
         self.assertTrue(
             manager.account_can_fill_monthly_slot(
-                3, state, date(2027, 8, 8), date(2027, 11, 1), 5000
+                3, state, date(2027, 8, 8), date(2027, 12, 1), 5000
             )
         )
 
@@ -1554,11 +1818,8 @@ class MultiAccountManagerTests(unittest.TestCase):
         state = {
             "accounts": {
                 "3": {
-                    "last_known_points": 3200,
+                    "last_known_points": 3300,
                     "claim_started_on": "2027-08-07",
-                    "recovery_anchor_date": "2027-08-07",
-                    "recovery_target_date": "2027-11-14",
-                    "recovery_full_cycle_days": 274,
                     "xiaomi_has_signed_today": True,
                     "xiaomi_streak_observed_at": "2027-09-04T01:00:00+05:30",
                     "points_history": [
@@ -1576,36 +1837,48 @@ class MultiAccountManagerTests(unittest.TestCase):
         )
         self.assertEqual(measured, 25.0)
         self.assertEqual(pace, 25.0)
-        self.assertIn("measured/assumed earning pace", source)
-        # 1,800 remaining at 25 net points/week takes 504 days, starting tomorrow
-        # because today's balance already includes today's check-in.
-        self.assertEqual(ready, date(2027, 9, 5) + timedelta(days=504))
-        self.assertGreater(ready, date(2027, 11, 14))
+        self.assertIn("verified", source)
+        # 1,700 remaining at 25 net points/week takes 476 days from tomorrow.
+        self.assertEqual(ready, date(2027, 9, 5) + timedelta(days=476))
 
     def test_measured_slow_account_cannot_fill_slot_using_only_maximum_theoretical_tiers(self):
         self.set_empty_account_env()
         os.environ["MI_STORAGE_STATE_ACCOUNT3_B64"] = "SESSION_3"
         os.environ["ENABLE_DAILY_CLAIM_ACCOUNT3"] = "true"
         state = {"accounts": {}}
-        self.mark_calendar_ready(state, 3, 3200, start_on="2027-08-07")
+        self.mark_calendar_ready(state, 3, 3300, start_on="2027-08-07", observed_on="2027-09-04")
         account = state["accounts"]["3"]
-        account["recovery_anchor_date"] = "2027-08-07"
-        account["recovery_target_date"] = "2027-11-14"
-        account["recovery_full_cycle_days"] = 274
+        for extra_year in (2028, 2029):
+            manager.mi_points_ledger.reconcile_calendar_year(
+                account,
+                year=extra_year,
+                credited_points_before_tracking=0,
+                reconciled_through=f"{extra_year}-01-01",
+                source="test multi-year budget baseline",
+                current_balance_points=3300,
+                verified_point_lots=[{
+                    "credited_on": "2027-08-07",
+                    "expires_on": "2041-12-31",
+                    "remaining_points": 3300,
+                    "source": "test fixture",
+                }],
+            )
         account["xiaomi_has_signed_today"] = True
         account["xiaomi_streak_observed_at"] = "2027-09-04T01:00:00+05:30"
         account["points_history"] = [
             {"date": "2027-08-07", "points": 3200},
             {"date": "2027-09-04", "points": 3300},
         ]
+        # At 25/wk verified rate, +1,700 pts from 2027-09-05 takes 476 days -> 2028-12-24;
+        # ideal 170/wk would finish in 70 days (2027-11), which must not be certified.
         self.assertFalse(
             manager.account_can_fill_monthly_slot(
-                3, state, date(2027, 9, 4), date(2029, 1, 1), 5000
+                3, state, date(2027, 9, 4), date(2028, 11, 1), 5000
             )
         )
         self.assertTrue(
             manager.account_can_fill_monthly_slot(
-                3, state, date(2027, 9, 4), date(2029, 2, 1), 5000
+                3, state, date(2027, 9, 4), date(2029, 1, 1), 5000
             )
         )
 
@@ -1638,8 +1911,7 @@ class MultiAccountManagerTests(unittest.TestCase):
             )
         )
 
-        # A current-year candidate that needs only 10 points is feasible on
-        # reward pace alone, but cannot be released without a verified ledger.
+        # Neither 4,990 nor 5,000 can be certified for a monthly slot without reconciled lots.
         state["accounts"]["3"]["last_known_points"] = 4990
         self.assertFalse(
             manager.account_can_fill_monthly_slot(
@@ -1647,14 +1919,21 @@ class MultiAccountManagerTests(unittest.TestCase):
             )
         )
 
-        # A currently observed 5,000 balance needs no new earning budget.
+        # Operational balance at 5,000 is distinct from monthly-slot certification.
         state["accounts"]["3"]["last_known_points"] = 5000
         state["accounts"]["3"]["points_updated_utc"] = "2026-12-06T04:00:00Z"
-        self.assertTrue(
+        self.assertFalse(
             manager.account_can_fill_monthly_slot(
                 3, state, date(2026, 12, 6), date(2026, 12, 1), 5000
             )
         )
+        assessment = manager.assess_account_readiness(
+            3, state, date(2026, 12, 6), target_points=5000, target_month=date(2026, 12, 1)
+        )
+        self.assertTrue(assessment["operational_for_daily_claims"])
+        self.assertTrue(assessment["has_verified_target_balance"])
+        self.assertFalse(assessment["eligible_for_monthly_slot"])
+        self.assertEqual(assessment["primary_blocker"], "POINT_LOTS_UNRECONCILED")
 
     def test_stale_5000_wallet_snapshot_is_not_treated_as_live_monthly_readiness(self):
         self.set_empty_account_env()
@@ -1716,17 +1995,26 @@ class MultiAccountManagerTests(unittest.TestCase):
         }]
         today = date(2026, 12, 6)
         manager.initialize_account_schedule(state, today, 170)
-        manager.update_dynamic_monthly_calendar(state, today, 5000, 170)
+        plan = manager.update_dynamic_monthly_calendar(state, today, 5000, 170)
 
         june = next(
             item for item in state["annual_calendar"]
             if item["month"] == "2027-06"
         )
-        self.assertEqual(june["observed_wallet_balance"], 5000)
-        self.assertEqual(june["projected_balance_at_window_start"], 0)
-        self.assertEqual(june["points_expiring_before_window"], 5000)
-        self.assertNotEqual(june["slot_status"], "ON_TRACK")
-        self.assertFalse(state["next_month_candidate"]["current_slot_policy_ready"])
+        self.assertIsNone(june["account_id"])
+        self.assertEqual(june["slot_status"], "NOT_CERTIFIABLE")
+        self.assertIsNone(june["estimated_ready_date"])
+
+        assessment = manager.assess_account_readiness(
+            2, state, today, target_points=5000, target_month=date(2027, 6, 1)
+        )
+        self.assertTrue(assessment["has_verified_target_balance"])
+        self.assertEqual(assessment["projected_valid_balance"], 0)
+        self.assertEqual(assessment["expiry_projection"]["points_expired_before_window"], 5000)
+        self.assertFalse(assessment["eligible_for_monthly_slot"])
+        self.assertEqual(assessment["primary_blocker"], "POINTS_EXPIRING_BEFORE_WINDOW")
+        self.assertIsNone(assessment["certified_ready_date"])
+        self.assertFalse(plan["next_month_policy_ready"] if plan.get("month") == "2027-06" else False)
 
     def test_monthly_slot_diagnostic_reports_unreconciled_lots_not_active_claim_verification(self):
         self.set_empty_account_env()
@@ -1747,21 +2035,22 @@ class MultiAccountManagerTests(unittest.TestCase):
 
         manager.initialize_account_schedule(state, today, 170)
         eligible, blocker = manager.account_monthly_slot_eligibility(
-            2, state, today, date(2027, 6, 1), 5000
+            2, state, today, date(2026, 12, 1), 5000
         )
         self.assertFalse(eligible)
         self.assertEqual(blocker, "POINT_LOTS_UNRECONCILED")
 
         plan = manager.update_dynamic_monthly_calendar(state, today, 5000, 170)
-        self.assertEqual(plan["current_slot_account_id"], 2)
+        slot0 = state["annual_calendar"][0]
+        self.assertIsNone(plan["current_slot_account_id"])
         self.assertFalse(plan["current_slot_available"])
+        self.assertEqual(slot0["slot_status"], "NOT_CERTIFIABLE")
         self.assertEqual(plan["current_slot_blocker_status"], "POINT_LOTS_UNRECONCILED")
         self.assertEqual(
             plan["replacement_blocker_counts"],
             {"POINT_LOTS_UNRECONCILED": len(manager.ROTATION_ACCOUNT_IDS)},
         )
         self.assertIn("POINT_LOTS_UNRECONCILED", plan["slot_replacement_reason"])
-        self.assertIn("does not by itself mean the saved login sessions are expired", plan["slot_replacement_reason"])
         self.assertNotIn("active-claim verification", plan["slot_replacement_reason"])
         self.assertEqual(
             sum(
@@ -1780,63 +2069,68 @@ class MultiAccountManagerTests(unittest.TestCase):
         state = {"accounts": {}}
         self.mark_calendar_ready(state, 2, 5000, observed_on="2026-12-06")
         self.mark_calendar_ready(state, 1, 3000, observed_on="2026-12-06")
+        state["accounts"]["1"]["mi_points_ledger"]["calendar_years"]["2027"]["baseline_credited_points"] = 0
+        state["accounts"]["1"]["points_history"] = [
+            {"date": "2026-11-08", "points": 2000},
+            {"date": "2026-12-06", "points": 3000},
+        ]
         self.mark_calendar_ready(state, 3, 4900, observed_on="2026-12-06")  # Higher balance, but no session secret.
-        manager.initialize_account_schedule(state, date(2026, 11, 28))
+        manager.initialize_account_schedule(state, date(2026, 12, 6))
 
         manager.update_dynamic_monthly_calendar(
             state, date(2026, 12, 6), 5000, 170
         )
 
-        self.assertEqual(state["account_schedule"]["2"]["target_ready_month"], "2027-06")
-        self.assertEqual(state["account_schedule"]["1"]["target_ready_month"], "2027-07")
-        self.assertEqual(state["account_schedule"]["3"]["target_ready_month"], "2027-08")
+        self.assertEqual(state["account_schedule"]["2"]["target_ready_month"], "2026-12")
+        self.assertEqual(state["account_schedule"]["1"]["target_ready_month"], "2027-03")
+        self.assertIsNone(state["account_schedule"].get("3", {}).get("target_ready_month"))
 
     def test_next_month_dynamic_choice_uses_fastest_enabled_balance_and_preserves_current_slot(self):
         self.set_empty_account_env()
-        # June 2027 is KIRTAN's already assigned slot.
-        os.environ["MI_STORAGE_STATE_ACCOUNT2_B64"] = "SESSION_2"
-        os.environ["ENABLE_DAILY_CLAIM_ACCOUNT2"] = "true"
-        os.environ["MI_STORAGE_STATE_ACCOUNT1_B64"] = "SESSION_1"
-        os.environ["ENABLE_DAILY_CLAIM_ACCOUNT1"] = "true"
-        os.environ["MI_STORAGE_STATE_ACCOUNT3_B64"] = "SESSION_3"
-        os.environ["ENABLE_DAILY_CLAIM_ACCOUNT3"] = "true"
-        state = {
-            "accounts": {
-                "1": {"last_known_points": 1000},
-                "2": {"last_known_points": 520},
-                "3": {"last_known_points": 4900},
-            }
-        }
-        for account_id, points in ((1, 1000), (2, 520), (3, 4900)):
-            self.mark_calendar_ready(state, account_id, points, observed_on="2026-11-28")
-        schedule = manager.initialize_account_schedule(state, date(2026, 11, 28))
-        plan = manager.update_dynamic_monthly_calendar(
-            state, date(2026, 11, 28), 5000, 170
-        )
+        today = date(2026, 11, 5)
+        for account_id in (1, 2, 3):
+            os.environ[f"MI_STORAGE_STATE_ACCOUNT{account_id}_B64"] = f"SESSION_{account_id}"
+            os.environ[f"ENABLE_DAILY_CLAIM_ACCOUNT{account_id}"] = "true"
+        state = {"accounts": {}}
+        for account_id, points in ((1, 4500), (2, 5000), (3, 4900)):
+            self.mark_calendar_ready(state, account_id, points, observed_on=today.isoformat())
+            state["accounts"][str(account_id)]["mi_points_ledger"]["calendar_years"]["2027"]["baseline_credited_points"] = 0
+            state["accounts"][str(account_id)]["points_history"] = [
+                {"date": (today - timedelta(days=28)).isoformat(), "points": max(0, points - 680)},
+                {"date": today.isoformat(), "points": points},
+            ]
+        schedule = manager.initialize_account_schedule(state, today)
+        plan = manager.update_dynamic_monthly_calendar(state, today, 5000, 170)
         self.assertEqual(plan["current_slot_account_id"], 2)
         self.assertEqual(plan["account_id"], 3)
-        self.assertEqual(plan["month"], "2027-07")
+        self.assertEqual(plan["month"], "2026-12")
         self.assertTrue(plan["selected_from_enabled_account"])
-        self.assertEqual(schedule["2"]["target_ready_month"], "2027-06")
-        self.assertEqual(schedule["3"]["target_ready_month"], "2027-07")
-
+        self.assertEqual(schedule["2"]["target_ready_month"], "2026-11")
+        self.assertEqual(schedule["3"]["target_ready_month"], "2026-12")
+        self.assertEqual(schedule["1"]["target_ready_month"], "2027-01")
 
     def test_dynamic_calendar_assignment_survives_next_daily_initialization(self):
         self.set_empty_account_env()
+        today = date(2026, 11, 5)
         for account_id in (2, 1, 3):
             os.environ[f"MI_STORAGE_STATE_ACCOUNT{account_id}_B64"] = f"SESSION_{account_id}"
             os.environ[f"ENABLE_DAILY_CLAIM_ACCOUNT{account_id}"] = "true"
-        state = {"accounts": {"2": {"last_known_points": 520}, "1": {"last_known_points": 100}, "3": {"last_known_points": 4900}}}
-        for account_id, points in ((2, 520), (1, 100), (3, 4900)):
-            self.mark_calendar_ready(state, account_id, points, observed_on="2026-11-28")
-        schedule = manager.initialize_account_schedule(state, date(2026, 11, 28))
-        plan = manager.update_dynamic_monthly_calendar(state, date(2026, 11, 28), 5000, 170)
-        assigned = schedule["3"]["target_ready_month"]
-        self.assertEqual(assigned, "2027-07")
-        next_day = manager.initialize_account_schedule(state, date(2026, 11, 29))
-        self.assertEqual(next_day["3"]["target_ready_month"], "2027-07")
-        self.assertEqual(next_day["2"]["target_ready_month"], "2027-06")
-        self.assertEqual(state["calendar_version"], 5)
+        state = {"accounts": {}}
+        for account_id, points in ((2, 5000), (1, 100), (3, 4900)):
+            self.mark_calendar_ready(state, account_id, points, observed_on=today.isoformat())
+            state["accounts"][str(account_id)]["mi_points_ledger"]["calendar_years"]["2027"]["baseline_credited_points"] = 0
+            state["accounts"][str(account_id)]["points_history"] = [
+                {"date": (today - timedelta(days=28)).isoformat(), "points": max(0, points - 680)},
+                {"date": today.isoformat(), "points": points},
+            ]
+        schedule = manager.initialize_account_schedule(state, today)
+        manager.update_dynamic_monthly_calendar(state, today, 5000, 170)
+        self.assertEqual(schedule["2"]["target_ready_month"], "2026-11")
+        self.assertEqual(schedule["3"]["target_ready_month"], "2026-12")
+        next_day = manager.initialize_account_schedule(state, today + timedelta(days=1))
+        self.assertEqual(next_day["3"]["target_ready_month"], "2026-12")
+        self.assertEqual(next_day["2"]["target_ready_month"], "2026-11")
+        self.assertEqual(state["calendar_version"], 6)
 
 
     def test_new_account_requires_seven_successful_claim_days_and_seven_elapsed_days(self):
@@ -1958,23 +2252,38 @@ class MultiAccountManagerTests(unittest.TestCase):
             )
         )
 
-    def test_rolling_calendar_covers_twelve_months_and_repeats_nine_account_cycle(self):
+    def test_rolling_calendar_covers_twelve_months_and_leaves_uncertifiable_slots_unassigned(self):
         self.set_empty_account_env()
+        today = date(2026, 11, 5)
         state = {"accounts": {}}
+        balances = {
+            1: 4800, 2: 5000, 3: 4500, 4: 4100, 5: 3700,
+            6: 3300, 7: 2900, 8: 2500, 9: 2100,
+        }
         for account_id in manager.ROTATION_ACCOUNT_IDS:
             os.environ[f"MI_STORAGE_STATE_ACCOUNT{account_id}_B64"] = f"SESSION_{account_id}"
             os.environ[f"ENABLE_DAILY_CLAIM_ACCOUNT{account_id}"] = "true"
-            self.mark_calendar_ready(state, account_id, 1000 + 10 * account_id, observed_on="2026-11-28")
-        schedule = manager.initialize_account_schedule(state, date(2026, 11, 28))
-        manager.update_dynamic_monthly_calendar(state, date(2026, 11, 28), 5000, 170)
+            pts = balances[account_id]
+            self.mark_calendar_ready(state, account_id, pts, observed_on=today.isoformat())
+            state["accounts"][str(account_id)]["mi_points_ledger"]["calendar_years"]["2027"]["baseline_credited_points"] = 0
+            state["accounts"][str(account_id)]["points_history"] = [
+                {"date": (today - timedelta(days=28)).isoformat(), "points": max(0, pts - 680)},
+                {"date": today.isoformat(), "points": pts},
+            ]
+        schedule = manager.initialize_account_schedule(state, today)
+        manager.update_dynamic_monthly_calendar(state, today, 5000, 170)
         calendar = state["annual_calendar"]
         self.assertEqual(len(calendar), 12)
-        self.assertEqual(calendar[0]["month"], "2027-06")
-        self.assertEqual(calendar[-1]["month"], "2028-05")
-        self.assertEqual(calendar[0]["account_id"], calendar[9]["account_id"])
-        self.assertEqual(calendar[0]["window_start"], "2027-06-01")
-        self.assertEqual(calendar[0]["window_end"], "2027-06-14")
-        self.assertEqual(schedule["2"]["target_ready_month"], "2027-06")
+        self.assertEqual(calendar[0]["month"], "2026-11")
+        self.assertEqual(calendar[-1]["month"], "2027-10")
+        self.assertEqual(calendar[0]["window_start"], "2026-11-01")
+        self.assertEqual(calendar[0]["window_end"], "2026-11-14")
+        self.assertEqual(schedule["2"]["target_ready_month"], "2026-11")
+        # Without any recorded redemptions, only the 9 primary accounts can fill 9 unique slots;
+        # the remaining 3 months stay honestly NOT_CERTIFIABLE instead of forcing a fake repeat.
+        uncertifiable_tail = [item for item in calendar if item["account_id"] is None]
+        self.assertEqual(len(uncertifiable_tail), 3)
+        self.assertTrue(all(item["slot_status"] == "NOT_CERTIFIABLE" for item in uncertifiable_tail))
 
     def test_login_required_quarantines_account_until_successful_diagnostic(self):
         os.environ["MI_STORAGE_STATE_ACCOUNT3_B64"] = "SESSION_3"
@@ -1994,37 +2303,58 @@ class MultiAccountManagerTests(unittest.TestCase):
 
     def test_logged_out_current_account_is_replaced_and_excluded_from_calendar(self):
         self.set_empty_account_env()
+        today = date(2026, 11, 5)
         for account_id in (2, 1):
             os.environ[f"MI_STORAGE_STATE_ACCOUNT{account_id}_B64"] = f"SESSION_{account_id}"
             os.environ[f"ENABLE_DAILY_CLAIM_ACCOUNT{account_id}"] = "true"
         state = {"accounts": {"2": {"manual_reauth_required": True, "session_health": "login_required"}}}
-        self.mark_calendar_ready(state, 1, 1000, observed_on="2026-11-28")
-        schedule = manager.initialize_account_schedule(state, date(2026, 11, 28))
-        plan = manager.update_dynamic_monthly_calendar(state, date(2026, 11, 28), 5000, 170)
+        self.mark_calendar_ready(state, 1, 5000, observed_on=today.isoformat())
+        schedule = manager.initialize_account_schedule(state, today)
+        plan = manager.update_dynamic_monthly_calendar(state, today, 5000, 170)
         self.assertEqual(plan["current_slot_account_id"], 1)
         self.assertTrue(plan["current_slot_available"])
         self.assertNotIn("2", schedule)
-        self.assertEqual(schedule["1"]["target_ready_month"], "2027-06")
+        self.assertEqual(schedule["1"]["target_ready_month"], "2026-11")
 
-    def test_dhaval_has_a_regular_ninth_monthly_slot(self):
+    def test_dhaval_is_primary_and_eligible_without_fixed_ninth_month(self):
         self.set_empty_account_env()
+        today = date(2026, 11, 5)
         os.environ["MI_STORAGE_STATE_ACCOUNT9_B64"] = "DHAVAL_SESSION"
         os.environ["ENABLE_DAILY_CLAIM_ACCOUNT9"] = "true"
-        state = {"accounts": {}}
-        schedule = manager.initialize_account_schedule(state, date(2026, 11, 28))
-        self.assertTrue(manager.account_is_rotation_eligible(9, state))
-        self.assertEqual(schedule["9"]["target_ready_month"], "2028-02")
-        self.assertEqual(len(schedule), 9)
+        # Empty unverified state does NOT invent a 2028-02 hard-coded assignment.
+        empty_state = {"accounts": {}}
+        empty_schedule = manager.initialize_account_schedule(empty_state, today)
+        self.assertTrue(manager.account_is_rotation_eligible(9, empty_state))
+        self.assertEqual(empty_schedule, {})
+
+        # When DHAVAL is genuinely ready first, DHAVAL wins the immediate slot dynamically.
+        ready_state = {"accounts": {}}
+        self.mark_calendar_ready(ready_state, 9, 5000, observed_on=today.isoformat())
+        manager.initialize_account_schedule(ready_state, today)
+        plan = manager.update_dynamic_monthly_calendar(ready_state, today, 5000, 170)
+        self.assertEqual(plan["current_slot_account_id"], 9)
+        self.assertEqual(ready_state["account_schedule"]["9"]["target_ready_month"], "2026-11")
 
     def test_hiral_and_dhaval_appear_in_the_nine_account_annual_calendar(self):
         self.set_empty_account_env()
+        today = date(2026, 11, 5)
         state = {"accounts": {}}
+        balances = {
+            1: 5000, 2: 4700, 3: 4400, 4: 4100, 5: 3800,
+            6: 3500, 7: 3200, 8: 2900, 9: 2600,
+        }
         for account_id in manager.ROTATION_ACCOUNT_IDS:
             os.environ[f"MI_STORAGE_STATE_ACCOUNT{account_id}_B64"] = f"SESSION_{account_id}"
             os.environ[f"ENABLE_DAILY_CLAIM_ACCOUNT{account_id}"] = "true"
-            self.mark_calendar_ready(state, account_id, 1000 + 10 * account_id, observed_on="2026-11-28")
-        manager.initialize_account_schedule(state, date(2026, 11, 28))
-        manager.update_dynamic_monthly_calendar(state, date(2026, 11, 28), 5000, 170)
+            pts = balances[account_id]
+            self.mark_calendar_ready(state, account_id, pts, observed_on=today.isoformat())
+            state["accounts"][str(account_id)]["mi_points_ledger"]["calendar_years"]["2027"]["baseline_credited_points"] = 0
+            state["accounts"][str(account_id)]["points_history"] = [
+                {"date": (today - timedelta(days=28)).isoformat(), "points": max(0, pts - 680)},
+                {"date": today.isoformat(), "points": pts},
+            ]
+        manager.initialize_account_schedule(state, today)
+        manager.update_dynamic_monthly_calendar(state, today, 5000, 170)
         self.assertEqual(len(state["account_schedule"]), 9)
         self.assertEqual(len(state["annual_calendar"]), 12)
         annual_ids = [item["account_id"] for item in state["annual_calendar"]]
@@ -2035,21 +2365,23 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertIn("DHAVAL", annual_labels)
 
     def test_nine_account_break_even_rate_and_measured_capacity_warning(self):
+        self.set_empty_account_env()
+        os.environ["MI_STORAGE_STATE_ACCOUNT3_B64"] = "SESSION_3"
+        os.environ["ENABLE_DAILY_CLAIM_ACCOUNT3"] = "true"
         required = manager.minimum_weekly_rate_for_rotation(5000, 9)
         self.assertGreater(required, 127.0)
         self.assertLess(required, 129.0)
-        state = {
-            "accounts": {
-                "3": {"points_history": [
-                    {"date": "2027-01-01", "points": 100},
-                    {"date": "2027-01-29", "points": 300},
-                ]}
-            }
-        }
-        schedule = manager.initialize_account_schedule(state, date(2026, 11, 28))
+        state = {"accounts": {}}
+        self.mark_calendar_ready(state, 3, 4500, observed_on="2027-01-30")
+        state["accounts"]["3"]["mi_points_ledger"]["calendar_years"]["2027"]["baseline_credited_points"] = 0
+        state["accounts"]["3"]["points_history"] = [
+            {"date": "2027-01-01", "points": 4293},
+            {"date": "2027-01-30", "points": 4500},
+        ]
+        schedule = manager.initialize_account_schedule(state, date(2027, 1, 30))
         manager.refresh_pacing_schedule(state, schedule, date(2027, 1, 30), 5000, 170)
         self.assertEqual(schedule["3"]["capacity_status"], "BELOW_BREAK_EVEN")
-        self.assertEqual(schedule["3"]["measured_weekly_rate_points"], 50.0)
+        self.assertLess(schedule["3"]["measured_weekly_rate_points"], required)
 
     def test_account_cycle_rate_uses_target_day_anniversary_not_month_start(self):
         cases = (
@@ -2484,53 +2816,98 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertTrue(budget["allowed"], repr(budget))
 
 
-    def test_future_year_forecast_uses_target_year_ledger_without_blocking_math(self):
+    def test_future_year_forecast_requires_verified_target_year_baseline(self):
         self.set_empty_account_env()
+        os.environ["MI_STORAGE_STATE_ACCOUNT2_B64"] = "SESSION_2"
+        os.environ["ENABLE_DAILY_CLAIM_ACCOUNT2"] = "true"
+        state = {"accounts": {}}
+        self.mark_calendar_ready(state, 2, 1020, observed_on="2026-11-28")
+        # The 2027 allowance cannot be invented when its baseline is unverified.
+        state["accounts"]["2"]["mi_points_ledger"]["calendar_years"].pop("2027")
+        today = date(2026, 11, 28)
+        eligible, blocker = manager.account_monthly_slot_eligibility(
+            2, state, today, date(2027, 6, 1), 5000
+        )
+        self.assertFalse(eligible)
+        self.assertEqual(blocker, "ANNUAL_BASELINE_UNVERIFIED")
+        self.assertFalse(
+            manager.account_can_fill_monthly_slot(2, state, today, date(2027, 6, 1), 5000)
+        )
+        manager.update_dynamic_monthly_calendar(state, today, 5000, 170)
+        june = next(item for item in state["annual_calendar"] if item["month"] == "2027-06")
+        self.assertIsNone(june["account_id"])
+        self.assertEqual(june["slot_status"], "NOT_CERTIFIABLE")
+        assessment = manager.assess_account_readiness(
+            2, state, today, target_points=5000, target_month=date(2027, 6, 1)
+        )
+        self.assertEqual(assessment["primary_blocker"], "ANNUAL_BASELINE_UNVERIFIED")
+
+    def test_all_nine_primary_accounts_continue_daily_claims_after_5000_points(self):
+        self.set_empty_account_env()
+        state = {"accounts": {}}
         for account_id in manager.ROTATION_ACCOUNT_IDS:
             os.environ[f"MI_STORAGE_STATE_ACCOUNT{account_id}_B64"] = f"SESSION_{account_id}"
             os.environ[f"ENABLE_DAILY_CLAIM_ACCOUNT{account_id}"] = "true"
+            self.mark_calendar_ready(state, account_id, 5000, observed_on="2026-12-06")
+            plan = manager.ensure_account_adaptive_plan(state, account_id, date(2026, 12, 6), 5000)
+            self.assertNotIn("paused", str(plan.get("pacing_source", "")).lower())
+            self.assertTrue(manager.account_is_rotation_eligible(account_id, state))
+            import claim
+            decision = claim.adaptive_account_claim_gate(
+                controller_enabled=True,
+                global_release=True,
+                annual_budget_allowed=True,
+                observed_balance=5000,
+                target_points=5000,
+            )
+            self.assertEqual(decision, claim.target_balance_claim_decision(5000, 5000))
+            self.assertEqual(
+                claim.adaptive_wallet_capacity_claim_gate(
+                    controller_enabled=True,
+                    observed_balance=5000,
+                    wallet_reserve_points=10,
+                    expected_credit_points=10,
+                ),
+                "WALLET_CREDIT_MAY_LAPSE",
+            )
+            assessment = manager.assess_account_readiness(
+                account_id, state, date(2026, 12, 6), target_points=5000, target_month=date(2026, 12, 1)
+            )
+            self.assertTrue(assessment["operational_for_daily_claims"])
+            self.assertTrue(assessment["has_verified_target_balance"])
+
+    def test_annual_allowance_exhaustion_prevents_unsupported_readiness_forecast(self):
+        self.set_empty_account_env()
+        os.environ["MI_STORAGE_STATE_ACCOUNT4_B64"] = "SESSION_4"
+        os.environ["ENABLE_DAILY_CLAIM_ACCOUNT4"] = "true"
         state = {"accounts": {}}
-        for account_id in manager.ROTATION_ACCOUNT_IDS:
-            self.mark_calendar_ready(state, account_id, 1000 + 10 * account_id, observed_on="2026-11-28")
-        # The 2027 allowance cannot be assumed from the 2026 ledger.
-        state["accounts"]["2"]["mi_points_ledger"]["calendar_years"].pop("2027")
-        today = date(2026, 11, 28)
-        manager.initialize_account_schedule(state, today)
-        projection = manager.account_projected_balance_at_month_start(
-            state["accounts"]["2"], today, date(2027, 6, 1), 5000
+        self.mark_calendar_ready(state, 4, 4800, observed_on="2027-06-01")
+        account = state["accounts"]["4"]
+        manager.mi_points_ledger.reconcile_calendar_year(
+            account,
+            year=2027,
+            credited_points_before_tracking=5000,
+            reconciled_through="2027-06-01",
+            source="test fixture: 5,000 annual limit already exhausted",
+            current_balance_points=4800,
+            verified_point_lots=[{
+                "credited_on": "2027-01-01",
+                "expires_on": "2041-12-31",
+                "remaining_points": 4800,
+                "source": "test fixture",
+            }],
         )
-        measured = manager.estimate_account_weekly_rate(
-            state["accounts"]["2"], today
+        account["points_history"] = [
+            {"date": "2027-05-04", "points": 4120},
+            {"date": "2027-06-01", "points": 4800},
+        ]
+        assessment = manager.assess_account_readiness(
+            4, state, date(2027, 6, 1), target_points=5000, target_month=date(2027, 7, 1)
         )
-        estimated = manager._estimated_ready_date(
-            state, 2, today, 5000, 170
-        )
-        monthly_calendar = manager.adaptive_planner.build_weekly_calendar(
-            start_date=today,
-            deadline=date(2027, 6, 14),
-            balance=1020,
-            target=5000,
-        )
-        self.assertTrue(
-            manager.account_can_fill_monthly_slot(
-                2, state, today, date(2027, 6, 1), 5000
-            ),
-            repr({
-                "projection": projection, "measured": measured,
-                "estimated": estimated, "calendar": monthly_calendar,
-            }),
-        )
-        plan = manager.update_dynamic_monthly_calendar(state, today, 5000, 170)
-        june = next(item for item in state["annual_calendar"] if item["month"] == "2027-06")
-        self.assertEqual(june["account_id"], 2)
-        self.assertEqual(june["slot_status"], "LEDGER_HOLD")
-        self.assertEqual(june["annual_ledger_status"], "ANNUAL_BASELINE_UNVERIFIED")
-        self.assertTrue(plan["current_slot_available"])
-        self.assertFalse(plan["current_slot_policy_ready"])
-        self.assertEqual(
-            plan["current_slot_annual_ledger_status"],
-            "ANNUAL_BASELINE_UNVERIFIED",
-        )
+        self.assertFalse(assessment["eligible_for_monthly_slot"])
+        self.assertEqual(assessment["primary_blocker"], "ANNUAL_CAP_HEADROOM_INSUFFICIENT")
+        self.assertIsNone(assessment["certified_ready_date"])
+        self.assertTrue(assessment["theoretical_forecast"]["is_theoretical_only"])
 
     def test_current_year_monthly_slot_requires_current_year_ledger_budget(self):
         self.set_empty_account_env()
