@@ -191,6 +191,51 @@ class PacedClaimSafetyTests(unittest.TestCase):
             "STREAK_SAFE_FOR_SCHEDULED_CLAIM",
         )
 
+    def test_paced_guard_accepts_its_own_normalized_validated_status(self):
+        # This is the exact shape returned by validate_rewardcenter_api_status
+        # and then passed by the runtime into paced_claim_safety_decision.
+        self.assertEqual(
+            paced_claim_safety_decision(
+                {"has_signed_today": False, "streak": 2},
+                allow_sixth_consecutive_claim=False,
+                require_live_status=True,
+            ),
+            "STREAK_SAFE_FOR_SCHEDULED_CLAIM",
+        )
+        self.assertEqual(
+            paced_claim_safety_decision(
+                {"has_signed_today": False, "streak": 6},
+                allow_sixth_consecutive_claim=False,
+                require_live_status=True,
+            ),
+            "PROTECT_SEVENTH_DAY_BONUS",
+        )
+        self.assertEqual(
+            paced_claim_safety_decision(
+                {"has_signed_today": True, "streak": 2},
+                allow_sixth_consecutive_claim=False,
+                require_live_status=True,
+            ),
+            "XIAOMI_ALREADY_SIGNED_TODAY",
+        )
+
+    def test_malformed_normalized_status_still_fails_closed(self):
+        for invalid in (
+            {"has_signed_today": "false", "streak": 2},
+            {"has_signed_today": False, "streak": 8},
+            {"has_signed_today": False, "streak": True},
+            {"has_signed_today": False, "streak": 2, "extra": "unexpected"},
+        ):
+            with self.subTest(invalid=invalid):
+                self.assertEqual(
+                    paced_claim_safety_decision(
+                        invalid,
+                        allow_sixth_consecutive_claim=False,
+                        require_live_status=True,
+                    ),
+                    "LIVE_STREAK_STATUS_UNAVAILABLE_HOLD",
+                )
+
     def test_day_six_requires_full_remaining_170_segment_budget(self):
         self.assertEqual(
             paced_claim_safety_decision(
