@@ -2213,7 +2213,7 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertIn("240", by_id[2]["action"])
         self.assertIn("2027-06", by_id[0]["action"])
         self.assertIn("WINDOW_INFEASIBLE", by_id[2]["fingerprint"])
-        self.assertIn("MONTHLY_SLOT_UNCOVERED", by_id[0]["fingerprint"])
+        self.assertIn("MONTHLY_SLOT_NOT_CERTIFIABLE", by_id[0]["fingerprint"])
 
     def test_fresh_monthly_annual_cap_policy_conflict_is_alerted(self):
         issues = manager.collect_manager_issues([], {"accounts": {}})
