@@ -1431,7 +1431,9 @@ async def main(exit_on_finish=True):
                             f"Balance gate held before click: {balance_snapshot_gate}; "
                             "negative, missing, or invalid balance data fails closed."
                         )
-                    if balance_snapshot_gate not in non_blocking_balance_states:
+                    if live_rewardcenter is not None and live_rewardcenter.get("has_signed_today") is True:
+                        safety_decision = "XIAOMI_ALREADY_SIGNED_TODAY"
+                    elif balance_snapshot_gate not in non_blocking_balance_states:
                         safety_decision = balance_snapshot_gate
                     else:
                         target_gate = adaptive_account_claim_gate(

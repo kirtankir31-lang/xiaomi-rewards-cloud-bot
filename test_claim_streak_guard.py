@@ -982,6 +982,60 @@ class ClaimFlowIntegrationTests(unittest.TestCase):
             self.assertEqual(page.fire_button.clicked_count, 0)
             self.assertIn("result=ADAPTIVE_CLAIMS_RELEASE_GATE_CLOSED", diag_txt)
 
+    def test_already_signed_today_returns_already_claimed_and_retains_wallet_reconciliation_issue(self):
+        import multi_account_manager as manager
+
+        # Case A: hasSignedToday=True + wallet decrease (700 -> 690)
+        code_dec, diag_dec, clicks_dec = self._run_claim_flow(
+            expected_balance="700",
+            balances=["690", "690"],
+            api_payload=status(streak=3, has_signed_today=True),
+            streak_text="3/7",
+            claimed_ui=True,
+        )
+        self.assertEqual(code_dec, 0)
+        self.assertEqual(clicks_dec, 0)
+        self.assertEqual(diag_dec["result"], "ALREADY_CLAIMED_NO_ACTION")
+        self.assertEqual(
+            diag_dec["balance_snapshot_gate"],
+            "BALANCE_SNAPSHOT_MISMATCH_REQUIRES_RECONCILIATION",
+        )
+
+        # Case B: hasSignedToday=True + unreadable live balance (None)
+        code_unavail, diag_unavail, clicks_unavail = self._run_claim_flow(
+            expected_balance="700",
+            balances=[None],
+            api_payload=status(streak=3, has_signed_today=True),
+            streak_text="3/7",
+            claimed_ui=True,
+        )
+        self.assertEqual(code_unavail, 0)
+        self.assertEqual(clicks_unavail, 0)
+        self.assertEqual(diag_unavail["result"], "ALREADY_CLAIMED_NO_ACTION")
+        self.assertEqual(diag_unavail["balance_snapshot_gate"], "BALANCE_UNAVAILABLE_HOLD")
+
+        # Manager still raises independent wallet reconciliation / unreadable-wallet issues!
+        issues = manager.collect_manager_issues(
+            [
+                {
+                    "account_id": 2,
+                    "configured": True,
+                    "result": diag_dec["result"],
+                    "balance_snapshot_gate": diag_dec["balance_snapshot_gate"],
+                },
+                {
+                    "account_id": 3,
+                    "configured": True,
+                    "result": diag_unavail["result"],
+                    "balance_snapshot_gate": diag_unavail["balance_snapshot_gate"],
+                },
+            ],
+            {"accounts": {"2": {"label": "KIRTAN"}, "3": {"label": "MAYUR"}}},
+        )
+        titles = {(item["account_id"], item["title"]) for item in issues}
+        self.assertIn((2, "Live wallet differs from the reconciled balance snapshot"), titles)
+        self.assertIn((3, "Live wallet balance could not be verified"), titles)
+
 
 if __name__ == "__main__":
     unittest.main()
