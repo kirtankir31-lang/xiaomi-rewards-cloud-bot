@@ -4605,5 +4605,226 @@ class TelegramOperationsReportTests(unittest.TestCase):
         self.assertIn("• KIRTAN (A2)  340 MP (TODAY · CLAIMED · daily change unavailable) ✅", claim_no_hist)
 
 
+class RecurringRateSeparationAndMaintenanceTests(unittest.TestCase):
+    def _record_daily_fire_series(self, acct: dict[str, object], start: date, days: int, daily_pts: int = 10) -> int:
+        bal = int(acct.get("last_known_points") or 0)
+        manager.mi_points_ledger.ensure_account_ledger(acct, start)
+        acct[manager.mi_points_ledger.LEDGER_KEY]["tracking_started_on"] = start.isoformat()
+        for d in range(days + 1):
+            cur_day = start + timedelta(days=d)
+            manager.mi_points_ledger.record_verified_daily_fire_credit(
+                acct,
+                credited_on=cur_day,
+                before_points=bal,
+                after_points=bal + daily_pts,
+                result_name="DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+                expected_credit_points=daily_pts,
+            )
+            bal += daily_pts
+        acct["last_known_points"] = bal
+        return bal
+
+    def test_rate_separation_across_daily_fire_one_off_bonuses_unknown_negative_and_stale(self):
+        today = date(2027, 2, 1)
+        start = date(2027, 1, 1)  # 31 elapsed days
+
+        # 1. Ordinary verified +10 Daily Fire credits -> sustainable 70.0/wk
+        acct = {"last_known_points": 100}
+        self._record_daily_fire_series(acct, start, 31, 10)
+        self.assertEqual(manager.estimate_account_weekly_rate(acct, today), 70.0)
+
+        # 2-4. Verified +37, +110, and +227 one-off bonuses inflate wallet & weekly earned, NOT recurring pace!
+        for bonus_pts, ref in ((37, "b-37"), (110, "b-110"), (227, "b-227")):
+            manager.mi_points_ledger.record_verified_credit_adjustment(
+                acct,
+                observed_on=date(2027, 1, 15),
+                delta_points=bonus_pts,
+                attribution="purchase_credit",
+                source=f"One-off bonus {bonus_pts}",
+                reference_id=ref,
+            )
+            acct["last_known_points"] = int(acct["last_known_points"]) + bonus_pts
+        # Polluted points_history reflecting 100 -> 794 (includes 37+110+227 = +374 bonus!) must NOT leak into rate:
+        acct["points_history"] = [
+            {"date": start.isoformat(), "points": 100},
+            {"date": today.isoformat(), "points": int(acct["last_known_points"])},
+        ]
+        self.assertEqual(manager.estimate_account_weekly_rate(acct, today), 70.0)
+
+        # 5. points_history fallback WITH only a +227 one-off bonus (no recurring Daily Fire events) -> None!
+        bonus_only_acct = {
+            "last_known_points": 327,
+            "points_history": [
+                {"date": start.isoformat(), "points": 100},
+                {"date": today.isoformat(), "points": 327},
+            ],
+        }
+        manager.mi_points_ledger.record_verified_credit_adjustment(
+            bonus_only_acct,
+            observed_on=date(2027, 1, 15),
+            delta_points=227,
+            attribution="promotional_credit",
+            source="One-off promo 227",
+            reference_id="promo-227",
+        )
+        self.assertIsNone(manager.estimate_account_weekly_rate(bonus_only_acct, today))
+
+        # 6. Unknown positive adjustment (Nov 29 110 -> Dec 7 390 over 8 days, or 28d unknown +227) -> None!
+        short_spike = {
+            "last_known_points": 390,
+            "points_history": [
+                {"date": "2026-11-29", "points": 110},
+                {"date": "2026-12-07", "points": 390},
+            ],
+        }
+        self.assertIsNone(manager.estimate_account_weekly_rate(short_spike, date(2026, 12, 7)))
+        unknown_acct = {
+            "last_known_points": 327,
+            "points_history": [
+                {"date": start.isoformat(), "points": 100},
+                {"date": today.isoformat(), "points": 327},
+            ],
+        }
+        manager.mi_points_ledger.record_unattributed_balance_change(
+            unknown_acct, observed_on=date(2027, 1, 20), delta_points=227, reason="Unexplained credit"
+        )
+        self.assertIsNone(manager.estimate_account_weekly_rate(unknown_acct, today))
+
+        # 7. Negative wallet adjustment -> None
+        neg_acct = {
+            "last_known_points": 50,
+            "points_history": [
+                {"date": start.isoformat(), "points": 300},
+                {"date": today.isoformat(), "points": 50},
+            ],
+        }
+        self.assertIsNone(manager.estimate_account_weekly_rate(neg_acct, today))
+
+        # 8. Duplicate transaction record in ledger -> fail closed (None)
+        dup_acct = {"last_known_points": 100}
+        self._record_daily_fire_series(dup_acct, start, 31, 10)
+        dup_ev = dict(dup_acct["mi_points_ledger"]["events"][0])
+        dup_acct["mi_points_ledger"]["events"].append(dup_ev)
+        self.assertIsNone(manager.mi_points_ledger.verified_earning_rate_from_ledger(dup_acct, today=today))
+        self.assertIsNone(manager.estimate_account_weekly_rate(dup_acct, today))
+
+        # 9. Irregular observation intervals (sparse 2 events 28 days apart) -> exact sparse recurring pace (2.5/wk)
+        sparse_acct: dict[str, object] = {}
+        manager.mi_points_ledger.ensure_account_ledger(sparse_acct, start)
+        sparse_acct["mi_points_ledger"]["tracking_started_on"] = start.isoformat()
+        manager.mi_points_ledger.record_verified_daily_fire_credit(
+            sparse_acct, credited_on=start, before_points=100, after_points=110,
+            result_name="DAILY_CLAIM_VERIFIED_POINTS_INCREASED", expected_credit_points=10,
+        )
+        manager.mi_points_ledger.record_verified_daily_fire_credit(
+            sparse_acct, credited_on=start + timedelta(days=28), before_points=110, after_points=120,
+            result_name="DAILY_CLAIM_VERIFIED_POINTS_INCREASED", expected_credit_points=10,
+        )
+        self.assertEqual(manager.estimate_account_weekly_rate(sparse_acct, today), 2.5)
+
+        # 10. Stale balance history (> 35 days old) & missing ledger entries -> None
+        stale_acct = {
+            "points_history": [
+                {"date": "2026-11-01", "points": 100},
+                {"date": "2026-12-01", "points": 500},
+            ]
+        }
+        self.assertIsNone(manager.estimate_account_weekly_rate(stale_acct, date(2027, 2, 1)))
+        untracked_spike = {
+            "last_known_points": 500,
+            "points_history": [
+                {"date": start.isoformat(), "points": 100},
+                {"date": today.isoformat(), "points": 500},
+            ],
+            "mi_points_ledger": {
+                "schema_version": 1,
+                "tracking_started_on": start.isoformat(),
+                "events": [],
+                "balance_adjustments": [],
+                "calendar_years": {"2027": {"baseline_verified": False, "reconciliation_required": True, "reconciliation_reasons": []}},
+                "point_lots_reconciled": False,
+            },
+        }
+        self.assertIsNone(manager.estimate_account_weekly_rate(untracked_spike, today))
+
+    def test_telegram_weekly_maintenance_at_and_above_5000_vs_4999_and_payload_limits(self):
+        today = date(2026, 12, 7)
+        seg_start = date(2026, 12, 7)
+        seg_end = date(2026, 12, 13)
+
+        def build_acct(bal: int) -> dict[str, object]:
+            acct: dict[str, object] = {
+                "last_known_points": bal,
+                "session_health": "healthy",
+                "adaptive_pacing": TelegramOperationsReportTests._make_pacing(seg_start, seg_end, 10, ["2026-12-13"]),
+                "mi_points_ledger": TelegramOperationsReportTests._make_ledger(
+                    seg_start,
+                    events=[(today, bal - 10, 10, "DAILY_CLAIM_VERIFIED_POINTS_INCREASED")] if bal <= 5000 else [],
+                ),
+            }
+            return acct
+
+        # 4,999 uses accumulation tier 10; 5,000, 5,001, and 5,500 report Maintenance (170 streak) and keep claims enabled!
+        p4999 = manager.account_weekly_pace_summary(build_acct(4999), today, target_points=5000)
+        self.assertEqual(p4999["mode"], "accumulation")
+        self.assertEqual(p4999["week_text"], "10 / 10 MP")
+
+        for bal, exp_earned in ((5000, "10"), (5001, "0"), (5500, "0")):
+            with self.subTest(balance=bal):
+                acct = build_acct(bal)
+                should_claim, reason, tier = manager.adaptive_daily_claim_decision(acct, today)
+                self.assertTrue(should_claim)
+                self.assertEqual(reason, "MAINTAIN_DAILY_FIRE_STREAK_AT_OR_ABOVE_TARGET")
+                self.assertEqual(tier, 170)
+                pace = manager.account_weekly_pace_summary(acct, today, target_points=5000)
+                self.assertEqual(pace["mode"], "maintenance")
+                self.assertEqual(pace["planned_weekly_points"], 170)
+                self.assertEqual(pace["week_text"], f"Maintenance (170 streak) / {exp_earned} MP")
+
+        # Worst-case 9-account ON HOLD + special chars stays clean, sanitized, and safely below Telegram 3,900 limit.
+        state_worst = {
+            "accounts": {},
+            "cycle_reservations": {
+                "acct:1:cycle:0": {
+                    "cycle_id": "acct:1:cycle:0",
+                    "cycle_number": 0,
+                    "account_id": 1,
+                    "month": "2026-12",
+                    "redeemed": False,
+                    "certified": True,
+                }
+            },
+            "first_to_5000_forecast": {
+                "accounts_ranked": [
+                    {"account_id": 2, "plan_status": "PROVISIONAL", "earliest_viable_window_month": "2027-02\nINJECT"}
+                ]
+            },
+            "latest_reasoning_cycle": {
+                "fleet_plan_comparison": {"fleet_plan_rationale": "Exact cycle DP evaluated 12 reachable state(s)."}
+            },
+        }
+        results_worst = []
+        for aid in manager.ROTATION_ACCOUNT_IDS:
+            state_worst["accounts"][str(aid)] = {
+                "last_known_points": 5200 if aid == 1 else 4999,
+                "session_health": "healthy",
+                "adaptive_pacing": TelegramOperationsReportTests._make_pacing(seg_start, seg_end, 60, [today.isoformat()]),
+                "mi_points_ledger": TelegramOperationsReportTests._make_ledger(seg_start),
+            }
+            results_worst.append({
+                "account_id": aid,
+                "configured": True,
+                "enabled": True,
+                "result": "BALANCE_SNAPSHOT_MISMATCH_REQUIRES_RECONCILIATION",
+            })
+        msg = manager.format_manager_telegram_summary(results_worst, state_worst, {}, today, "claim", 5000, {}, 0)
+        self.assertLess(len(msg), 3900)
+        self.assertIn("Maintenance (170 streak) / 0 MP", msg)
+        self.assertIn("Reserved 2026-12; needs verified redemption for next cycle", msg)
+        self.assertIn("Provisional (~2027-02 INJECT; not certified)", msg)
+        self.assertNotIn("2027-02\nINJECT", msg)
+        self.assertNotIn("UNVERIFIED", msg)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

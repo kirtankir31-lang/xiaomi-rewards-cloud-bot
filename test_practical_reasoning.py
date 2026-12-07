@@ -1175,6 +1175,130 @@ class RecurringMonthlyAllocationTests(unittest.TestCase):
                     "CLAIM_ACTION_ALLOWED",
                 )
 
+    def test_cycle_reservation_persists_beyond_rolling_window_and_rejects_unsafe_completions(self):
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state_path = Path(tmp) / "state.json"
+            with patch.object(manager, "STATE_FILE", state_path), patch.dict(os.environ, self._env_all_nine(), clear=True):
+                a1 = self._make_certified_account(balance=5000, observed_on="2026-12-01", weekly_rate=170, credited_2026=5000)
+                state = {"version": 1, "accounts": {"1": a1}, "monthly_reminders": {}}
+
+                # Step 1: Month 1 (2026-12), A1 cycle 0 wins and persists in cycle_reservations.
+                manager.update_dynamic_monthly_calendar(state, date(2026, 12, 1), 5000, 170)
+                self.assertIn("acct:1:cycle:0", state["cycle_reservations"])
+                res0 = state["cycle_reservations"]["acct:1:cycle:0"]
+                self.assertEqual(res0["account_id"], 1)
+                self.assertEqual(res0["month"], "2026-12")
+                self.assertEqual(res0["year"], 2026)
+                self.assertEqual(res0["target_balance"], 5000)
+                self.assertFalse(res0["provisional"])
+                self.assertTrue(res0["certified"])
+                self.assertFalse(res0["redeemed"])
+                self.assertIsNone(res0["post_redemption_balance"])
+
+                # Repeated same-date run creates no duplicate reservation or duplicate slot.
+                manager.update_dynamic_monthly_calendar(state, date(2026, 12, 1), 5000, 170)
+                self.assertEqual(len(state["cycle_reservations"]), 1)
+                self.assertEqual([s["month"] for s in state["monthly_allocations"] if s["account_id"] == 1], ["2026-12"])
+
+                # Save & reload state, advance to Month 2 (2027-01) WITHOUT redemption -> cycle:0 stays blocked!
+                manager.save_state(state)
+                loaded = manager.load_state()
+                loaded["accounts"]["1"]["points_updated_utc"] = "2027-01-05T04:00:00Z"
+                loaded["accounts"]["1"]["last_session_verified_at"] = "2027-01-05T04:00:00+05:30"
+                manager.update_dynamic_monthly_calendar(loaded, date(2027, 1, 5), 5000, 170)
+                self.assertEqual([s["account_id"] for s in loaded["monthly_allocations"] if s["account_id"] == 1], [])
+                ok_m2, blk_m2 = manager.account_monthly_slot_eligibility(1, loaded, date(2027, 1, 5), date(2027, 1, 1), 5000)
+                self.assertFalse(ok_m2)
+                self.assertEqual(blk_m2, "CYCLE_ALREADY_RESERVED")
+
+                # Advance 14 months (2028-01) so 2026-12 is completely outside the rolling 12-month horizon -> still reserved!
+                manager.save_state(loaded)
+                far_state = manager.load_state()
+                far_state["accounts"]["1"]["points_updated_utc"] = "2028-01-05T04:00:00Z"
+                far_state["accounts"]["1"]["last_session_verified_at"] = "2028-01-05T04:00:00+05:30"
+                manager.update_dynamic_monthly_calendar(far_state, date(2028, 1, 5), 5000, 170)
+                self.assertIn("acct:1:cycle:0", far_state["cycle_reservations"])
+                self.assertFalse(far_state["cycle_reservations"]["acct:1:cycle:0"]["redeemed"])
+                self.assertEqual([s["account_id"] for s in far_state["monthly_allocations"] if s["account_id"] == 1], [])
+
+                # Unverified decrease must NOT close cycle:0.
+                manager.observe_balance_change(far_state["accounts"]["1"], 3000, 5000, "2028-01-05T10:00:00+05:30")
+                manager.sync_cycle_reservations(far_state, date(2028, 1, 5), 5000)
+                self.assertFalse(far_state["cycle_reservations"]["acct:1:cycle:0"]["redeemed"])
+
+                # Record genuine verified partial redemption (5,000 -> 3,000) -> closes cycle:0, opens cycle:1 starting at 3,000!
+                far_state["accounts"]["1"]["last_known_points"] = 5000
+                manager.mi_points_ledger.record_redemption_transaction(
+                    far_state["accounts"]["1"],
+                    redeemed_on="2028-01-05",
+                    redeemed_points=2000,
+                    balance_before=5000,
+                    balance_after=3000,
+                    source="Verified partial voucher redemption",
+                    transaction_id="rdm-a1-rollover",
+                    **self._checkout("XMIN-ROLL-1", 2000),
+                    verified_post_redemption_lots=[
+                        {"credited_on": "2026-01-01", "expires_on": "2041-12-31", "remaining_points": 3000}
+                    ],
+                )
+                far_state["accounts"]["1"]["last_known_points"] = 3000
+                far_state["accounts"]["1"]["points_updated_utc"] = "2028-01-05T04:00:00Z"
+                far_state["accounts"]["1"]["points_history"] = [
+                    {"date": "2027-12-08", "points": 4320},
+                    {"date": "2028-01-05", "points": 5000},
+                ]
+                manager.update_dynamic_monthly_calendar(far_state, date(2028, 1, 5), 5000, 170)
+                closed_res = far_state["cycle_reservations"]["acct:1:cycle:0"]
+                self.assertTrue(closed_res["redeemed"])
+                self.assertEqual(closed_res["status"], "CLOSED_BY_REDEMPTION")
+                self.assertEqual(closed_res["closed_by_redemption_id"], "rdm-a1-rollover")
+                self.assertEqual(closed_res["post_redemption_balance"], 3000)
+                # Cycle 1 allocates strictly AFTER recovering the 2,000-point gap from 3,000:
+                a1_2028_slots = [s for s in far_state["monthly_allocations"] if s["account_id"] == 1]
+                self.assertEqual(len(a1_2028_slots), 1)
+                self.assertEqual(a1_2028_slots[0]["cycle_key"], "acct:1:cycle:1")
+                self.assertGreaterEqual(a1_2028_slots[0]["month"], "2028-04")
+
+        # Completion-record validation MUST fail closed on None, 0, <5000, or unverified completions (never substitute 5000!).
+        for bad_rec in (
+            {"account_id": 1, "verified_balance": None},
+            {"account_id": 1, "verified_balance": 0},
+            {"account_id": 1, "verified_balance": 4999},
+            {"account_id": 1, "ready_date": "2026-12-01"},
+            {"account_id": 1, "verified_balance": 5000},  # No ledger or redemption evidence on account 1!
+        ):
+            with self.subTest(bad_rec=bad_rec), patch.dict(os.environ, self._env_all_nine(), clear=True):
+                bad_state = {"accounts": {"1": {"last_known_points": 5000}}, "completed_monthly_allocations": {"2026-12": bad_rec}}
+                manager.update_dynamic_monthly_calendar(bad_state, date(2026, 12, 1), 5000, 170)
+                self.assertEqual(bad_state["cycle_reservations"], {})
+                self.assertFalse(bad_state["monthly_allocations"][0]["certifiable"])
+
+    def test_optimizer_hard_constraints_reject_provisional_and_empty_fleet_deterministically(self):
+        # Provisional / uncertified candidates MUST NEVER be assigned regardless of high score.
+        month_entries = [
+            {
+                "month": f"2027-{m:02d}",
+                "target_points": 5000,
+                "candidates": (
+                    {
+                        1: {"provisional": True, "certified_ready_date": "2027-01-01", "projected_valid_balance": 5000},
+                        2: {"plan_status": "PROVISIONAL", "certified_ready_date": "2027-01-01", "projected_valid_balance": 5000},
+                        3: {"readiness_status": "NOT_CERTIFIABLE", "certified_ready_date": "2027-01-01", "projected_valid_balance": 5000},
+                    }
+                    if m == 1 else {}
+                ),
+            }
+            for m in range(1, 13)
+        ]
+        res1 = reasoning.choose_best_monthly_fleet_plan(month_entries)
+        res2 = reasoning.choose_best_monthly_fleet_plan(month_entries)
+        self.assertEqual(res1["filled_slots"], 0)
+        self.assertTrue(all(x is None for x in res1["chosen_assignments"]))
+        self.assertEqual(res1["chosen_assignments"], res2["chosen_assignments"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -148,6 +148,28 @@ def _slot_expiry_loss(assessment: dict[str, Any]) -> int:
     )
 
 
+def _is_hard_eligible_candidate(ass: dict[str, Any]) -> bool:
+    """Enforce hard certification/eligibility constraints independently of DP scores."""
+    if not isinstance(ass, dict):
+        return False
+    if ass.get("eligible_for_monthly_slot") is False:
+        return False
+    if ass.get("provisional") is True or ass.get("certified") is False:
+        return False
+    if str(ass.get("readiness_status") or "") == "NOT_CERTIFIABLE":
+        return False
+    if str(ass.get("plan_status") or "") in {
+        "PROVISIONAL",
+        "NOT_FEASIBLE",
+        "NOT_CERTIFIABLE",
+        "FORECAST_UNAVAILABLE",
+    }:
+        return False
+    if not ass.get("certified_ready_date"):
+        return False
+    return True
+
+
 def _candidate_cycle_token(account_id: int, assessment: dict[str, Any]) -> str:
     """Return the unique verified balance-cycle token for one candidate assignment."""
     explicit = assessment.get("cycle_key")
@@ -199,7 +221,7 @@ def choose_best_monthly_fleet_plan(
         raw_candidates: dict[int, dict[str, Any]] = {
             int(aid): ass
             for aid, ass in (entry.get("candidates") or {}).items()
-            if isinstance(ass, dict) and ass.get("eligible_for_monthly_slot") is not False
+            if _is_hard_eligible_candidate(ass)
         }
         sorted_cands = [
             (aid, ass, _candidate_cycle_token(aid, ass))

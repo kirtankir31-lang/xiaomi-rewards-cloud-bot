@@ -1201,6 +1201,7 @@ def _rate_from_points_history(
     *,
     min_date: date | None = None,
     max_date: date | None = None,
+    account_state: dict[str, Any] | None = None,
 ) -> float | None:
     if not isinstance(history, list):
         return None
@@ -1225,21 +1226,59 @@ def _rate_from_points_history(
     first_date, first_points = valid[0]
     last_date, last_points = valid[-1]
     elapsed_days = (last_date - first_date).days
-    net_gain = last_points - first_points
-    if elapsed_days < MIN_PACE_OBSERVATION_DAYS or net_gain <= 0:
+    raw_net_gain = last_points - first_points
+    if elapsed_days < MIN_PACE_OBSERVATION_DAYS or raw_net_gain <= 0:
         return None
+
+    net_gain = raw_net_gain
+    if isinstance(account_state, dict):
+        pace_meta = mi_points_ledger.classify_adjustments_for_pace_window(
+            account_state, after_date=first_date, through_date=last_date
+        )
+        if (
+            not pace_meta.get("valid_ledger")
+            or pace_meta.get("integrity_conflict")
+            or pace_meta.get("has_unexplained_positive")
+            or pace_meta.get("has_unexplained_negative")
+        ):
+            return None
+        if (
+            pace_meta.get("tracking_covers_window")
+            and not pace_meta.get("owner_reconciled")
+            and int(pace_meta.get("verified_daily_fire_events") or 0) < 2
+        ):
+            # Unreconciled ledger already covers the full observation window with < 2 verified
+            # Daily Fire claims -> wallet gain did not come from recurring claims.
+            return None
+        net_gain -= int(pace_meta.get("non_recurring_credit_total") or 0)
+        if net_gain <= 0:
+            return None
+
     return round(net_gain * 7 / elapsed_days, 1)
 
 
 def estimate_account_weekly_rate(account_state: dict[str, Any], today: date) -> float | None:
-    """Estimate net points/week strictly from this account's own verified history."""
+    """Estimate sustainable net points/week strictly from recurring Daily Fire evidence.
+
+    Prefers verified Daily Fire ledger events first so one-off purchase, promo,
+    or unknown credits never inflate sustainable recurring pace; when falling back
+    to ``points_history``, excludes classified non-recurring credits and fails
+    closed on unexplained adjustments or uncorroborated wallet spikes.
+    """
     if not isinstance(account_state, dict):
         return None
     history = account_state.get("points_history", [])
     redemption = mi_points_ledger.latest_redemption_summary(account_state, today=today)
     if redemption is not None:
         redeemed_on = _state_date(redemption.get("redeemed_on"))
-        post_rate = _rate_from_points_history(history, today, min_date=redeemed_on)
+        post_ledger = mi_points_ledger.verified_earning_rate_from_ledger(
+            account_state, today=today, min_date=redeemed_on
+        )
+        if post_ledger is not None:
+            return post_ledger
+        post_rate = _rate_from_points_history(
+            history, today, min_date=redeemed_on, account_state=account_state
+        )
         if post_rate is not None:
             return post_rate
         ledger_rate = mi_points_ledger.verified_earning_rate_from_ledger(
@@ -1253,17 +1292,30 @@ def estimate_account_weekly_rate(account_state: dict[str, Any], today: date) -> 
                 account_state, today=today
             )
         ):
-            pre_rate = _rate_from_points_history(history, today, max_date=redeemed_on)
+            pre_ledger = mi_points_ledger.verified_earning_rate_from_ledger(
+                account_state, today=today, max_date=redeemed_on
+            )
+            if pre_ledger is not None:
+                return pre_ledger
+            pre_rate = _rate_from_points_history(
+                history, today, max_date=redeemed_on, account_state=account_state
+            )
             if pre_rate is not None:
                 return pre_rate
         return None
 
-    direct_rate = _rate_from_points_history(history, today)
-    if direct_rate is not None:
-        return direct_rate
-    return mi_points_ledger.verified_earning_rate_from_ledger(
+    if mi_points_ledger.has_unattributed_decrease_without_redemption(account_state, today=today):
+        ledger_only = mi_points_ledger.verified_earning_rate_from_ledger(
+            account_state, today=today
+        )
+        return ledger_only
+
+    direct_ledger = mi_points_ledger.verified_earning_rate_from_ledger(
         account_state, today=today
     )
+    if direct_ledger is not None:
+        return direct_ledger
+    return _rate_from_points_history(history, today, account_state=account_state)
 
 
 def account_planning_rate(
@@ -1819,6 +1871,24 @@ def assess_account_readiness(
         if current_balance is not None
         else None
     )
+
+    # Check persistent unredeemed cycle reservation: once this cycle is reserved
+    # for a monthly slot, it stays blocked from any other month even after its
+    # original month falls out of the rolling 12-month forecast window.
+    reservations = state.get("cycle_reservations", {}) if isinstance(state, dict) else {}
+    existing_res = reservations.get(cycle_key) if isinstance(reservations, dict) else None
+    slot_month_key = slot_month.strftime("%Y-%m")
+    if (
+        isinstance(existing_res, dict)
+        and existing_res.get("redeemed") is not True
+        and str(existing_res.get("month") or "") != slot_month_key
+    ):
+        if "CYCLE_ALREADY_RESERVED" not in blockers:
+            blockers.append("CYCLE_ALREADY_RESERVED")
+        eligible_for_monthly_slot = False
+        readiness_status = "NOT_CERTIFIABLE"
+        slot_plan_status = "NOT_CERTIFIABLE"
+        certified_date_iso = None
 
     return {
         "account_id": account_id,
@@ -3493,6 +3563,238 @@ def refresh_first_to_5000_forecast(
     return bundle
 
 
+def _validate_completed_allocation_record(
+    month_key: str,
+    rec: Any,
+    state: dict[str, Any],
+    today: date,
+    target_points: int,
+) -> dict[str, Any] | None:
+    """Validate an explicit monthly completion record; never substitute missing/zero balances."""
+    if not isinstance(rec, dict) or not re.fullmatch(r"\d{4}-(?:0[1-9]|1[0-2])", str(month_key or "")):
+        return None
+    raw_aid = rec.get("account_id")
+    if type(raw_aid) is not int or raw_aid not in ROTATION_ACCOUNT_IDS:
+        return None
+
+    raw_bal = rec.get("verified_balance")
+    if type(raw_bal) is not int or raw_bal < target_points:
+        return None
+
+    accounts = state.get("accounts", {}) if isinstance(state, dict) else {}
+    account = accounts.get(str(raw_aid), {}) if isinstance(accounts, dict) else {}
+    if not isinstance(account, dict):
+        return None
+
+    reservations = state.get("cycle_reservations", {}) if isinstance(state, dict) else {}
+    has_existing_res = isinstance(reservations, dict) and any(
+        isinstance(res, dict)
+        and res.get("account_id") == raw_aid
+        and res.get("month") == month_key
+        and res.get("certified") is True
+        and type(res.get("target_balance")) is int
+        and res.get("target_balance") >= target_points
+        for res in reservations.values()
+    )
+
+    rdm = mi_points_ledger.latest_redemption_summary(account, today=today)
+    verified_rdms = list(rdm.get("verified_redemptions", [])) if isinstance(rdm, dict) else []
+    has_supporting_redemption = any(
+        type(item.get("balance_before")) is int
+        and item["balance_before"] >= target_points
+        for item in verified_rdms
+        if isinstance(item, dict)
+    )
+
+    ledger = account.get(mi_points_ledger.LEDGER_KEY)
+    has_verified_ledger = False
+    if isinstance(ledger, dict):
+        years = ledger.get("calendar_years", {})
+        month_year_str = str(month_key[:4])
+        ys = years.get(month_year_str) if isinstance(years, dict) else None
+        year_baseline_ok = (
+            isinstance(ys, dict)
+            and ys.get("baseline_verified") is True
+            and ys.get("reconciliation_required") is False
+        )
+        cur_bal = parse_points(account.get("last_known_points"))
+        obs_on = points_balance_observed_on(account)
+        if ledger.get("point_lots_reconciled") is True and (
+            (cur_bal is not None and cur_bal >= target_points and obs_on is not None)
+            or year_baseline_ok
+        ):
+            has_verified_ledger = True
+
+    if not (has_existing_res or has_supporting_redemption or has_verified_ledger):
+        return None
+
+    return {
+        "month": month_key,
+        "account_id": raw_aid,
+        "verified_balance": raw_bal,
+        "ready_date": str(rec.get("ready_date") or f"{month_key}-01"),
+    }
+
+
+def sync_cycle_reservations(
+    state: dict[str, Any],
+    today: date,
+    target_points: int = 5000,
+) -> dict[str, dict[str, Any]]:
+    """Persist and reconcile historical monthly cycle reservations independently of the 12-month window.
+
+    Reservations survive once their month leaves the 12-month rolling forecast, and
+    only genuinely verified redemption transactions close a reserved cycle and open
+    a distinct next cycle starting from ``balance_after``.
+    """
+    reservations = state.get("cycle_reservations")
+    if not isinstance(reservations, dict):
+        reservations = {}
+        state["cycle_reservations"] = reservations
+
+    # Collect existing reservations keyed by cycle_id and validate legacy completed records.
+    normalized: dict[str, dict[str, Any]] = {}
+    for key, val in reservations.items():
+        if not isinstance(val, dict):
+            continue
+        aid = val.get("account_id")
+        month_k = str(val.get("month") or "")
+        if type(aid) is not int or aid not in ROTATION_ACCOUNT_IDS or not re.fullmatch(r"\d{4}-(?:0[1-9]|1[0-2])", month_k):
+            continue
+        cycle_num = val.get("cycle_number")
+        if type(cycle_num) is not int or cycle_num < 0:
+            continue
+        cycle_id = str(val.get("cycle_id") or f"acct:{aid}:cycle:{cycle_num}")
+        entry = dict(val)
+        entry["cycle_id"] = cycle_id
+        normalized[cycle_id] = entry
+
+    raw_completed = state.get("completed_monthly_allocations")
+    completed_items: list[tuple[str, dict[str, Any]]] = []
+    if isinstance(raw_completed, dict):
+        for m_k, rec in raw_completed.items():
+            completed_items.append((str(m_k), rec))
+    elif isinstance(raw_completed, list):
+        for rec in raw_completed:
+            if isinstance(rec, dict) and rec.get("month"):
+                completed_items.append((str(rec["month"]), rec))
+
+    validated_completed: dict[str, dict[str, Any]] = {}
+    for m_k, rec in sorted(completed_items, key=lambda pair: pair[0]):
+        valid_rec = _validate_completed_allocation_record(m_k, rec, state, today, target_points)
+        if valid_rec is not None:
+            validated_completed[m_k] = valid_rec
+
+    # Ensure each validated completion record has a persistent cycle reservation without
+    # fabricating balances or reassigning already-bound months.
+    accounts = state.get("accounts", {}) if isinstance(state, dict) else {}
+    for aid in ROTATION_ACCOUNT_IDS:
+        acct = accounts.get(str(aid), {}) if isinstance(accounts, dict) else {}
+        rdm = mi_points_ledger.latest_redemption_summary(acct, today=today)
+        rdms = sorted(
+            list(rdm.get("verified_redemptions", [])) if isinstance(rdm, dict) else [],
+            key=lambda item: str(item.get("redeemed_on", "")),
+        )
+        aid_comp_months = sorted(
+            m_k for m_k, vrec in validated_completed.items() if vrec["account_id"] == aid
+        )
+        existing_for_aid = {
+            res["month"]: cid
+            for cid, res in normalized.items()
+            if res.get("account_id") == aid
+        }
+        next_cnum = max(
+            [-1]
+            + [
+                int(res["cycle_number"])
+                for res in normalized.values()
+                if res.get("account_id") == aid and type(res.get("cycle_number")) is int
+            ]
+        ) + 1
+        r_cursor = 0
+        for m_k in aid_comp_months:
+            if m_k in existing_for_aid:
+                continue
+            month_start_iso = f"{m_k}-01"
+            while r_cursor < len(rdms) and str(rdms[r_cursor].get("redeemed_on", "")) < month_start_iso:
+                r_cursor += 1
+            if r_cursor < len(rdms):
+                cnum = r_cursor
+                r_cursor += 1
+            else:
+                cnum = max(next_cnum, len(rdms))
+            next_cnum = max(next_cnum, cnum + 1)
+            cid = f"acct:{aid}:cycle:{cnum}"
+            if cid in normalized:
+                continue
+            start_bal = (
+                int(rdms[cnum - 1]["balance_after"])
+                if cnum > 0 and cnum - 1 < len(rdms) and type(rdms[cnum - 1].get("balance_after")) is int
+                else validated_completed[m_k]["verified_balance"]
+            )
+            normalized[cid] = {
+                "cycle_id": cid,
+                "cycle_number": cnum,
+                "account_id": aid,
+                "label": account_display_name(aid),
+                "month": m_k,
+                "year": int(m_k[:4]),
+                "month_number": int(m_k[5:7]),
+                "cycle_starting_balance": start_bal,
+                "target_balance": int(target_points),
+                "points_required": max(0, int(target_points) - start_bal),
+                "status": "COMPLETED",
+                "provisional": False,
+                "certified": True,
+                "ledger_evidence": {
+                    "ready_date": validated_completed[m_k]["ready_date"],
+                    "verified_balance": validated_completed[m_k]["verified_balance"],
+                    "source": "validated_completed_allocation",
+                },
+                "redeemed": False,
+                "closed_by_redemption_id": None,
+                "closed_on": None,
+                "post_redemption_balance": None,
+                "reserved_on": validated_completed[m_k]["ready_date"],
+            }
+
+    # Reconcile redemption closure strictly chronologically 1-to-1 against verified redemptions.
+    for aid in ROTATION_ACCOUNT_IDS:
+        acct = accounts.get(str(aid), {}) if isinstance(accounts, dict) else {}
+        rdm = mi_points_ledger.latest_redemption_summary(acct, today=today)
+        rdms = sorted(
+            list(rdm.get("verified_redemptions", [])) if isinstance(rdm, dict) else [],
+            key=lambda item: str(item.get("redeemed_on", "")),
+        )
+        aid_res = sorted(
+            (res for res in normalized.values() if res.get("account_id") == aid),
+            key=lambda res: (int(res["cycle_number"]), str(res["month"])),
+        )
+        r_idx = 0
+        for res in aid_res:
+            month_start_iso = f"{res['month']}-01"
+            while r_idx < len(rdms) and str(rdms[r_idx].get("redeemed_on", "")) < month_start_iso:
+                r_idx += 1
+            if r_idx < len(rdms):
+                matched = rdms[r_idx]
+                r_idx += 1
+                res["redeemed"] = True
+                res["status"] = "CLOSED_BY_REDEMPTION"
+                res["closed_by_redemption_id"] = matched.get("transaction_id")
+                res["closed_on"] = matched.get("redeemed_on")
+                res["post_redemption_balance"] = matched.get("balance_after")
+            else:
+                res["redeemed"] = False
+                if res.get("status") == "CLOSED_BY_REDEMPTION":
+                    res["status"] = "COMPLETED"
+                res["closed_by_redemption_id"] = None
+                res["closed_on"] = None
+                res["post_redemption_balance"] = None
+
+    state["cycle_reservations"] = normalized
+    return normalized
+
+
 def update_dynamic_monthly_calendar(
     state: dict[str, Any],
     today: date,
@@ -3517,43 +3819,20 @@ def update_dynamic_monthly_calendar(
     first_slot_blockers: dict[str, int] = {}
     second_slot_blockers: dict[str, int] = {}
 
-    # Inspect confirmed completed allocations so redeemed past allocations open a new cycle
-    # without double-counting any still-unredeemed balance.
-    raw_completed = state.get("completed_monthly_allocations")
-    completed_by_month: dict[str, dict[str, Any]] = {}
-    if isinstance(raw_completed, dict):
-        for m_k, rec in raw_completed.items():
-            if isinstance(rec, dict) and rec.get("account_id") is not None:
-                completed_by_month[str(m_k)] = dict(rec)
-    elif isinstance(raw_completed, list):
-        for rec in raw_completed:
-            if isinstance(rec, dict) and rec.get("month") and rec.get("account_id") is not None:
-                completed_by_month[str(rec["month"])] = dict(rec)
+    reservations = sync_cycle_reservations(state, today, target_points)
+    reserved_by_month: dict[str, dict[str, Any]] = {
+        str(res["month"]): res
+        for res in reservations.values()
+        if isinstance(res, dict) and res.get("month")
+    }
 
-    redemptions_by_account: dict[int, list[dict[str, Any]]] = {}
-    for aid in ROTATION_ACCOUNT_IDS:
-        acct = state.get("accounts", {}).get(str(aid), {})
-        rdm = mi_points_ledger.latest_redemption_summary(acct, today=today)
-        redemptions_by_account[aid] = list(rdm.get("verified_redemptions", [])) if isinstance(rdm, dict) else []
-
-    # Pair completed slots chronologically 1-to-1 with verified redemptions >= slot month start.
-    completed_cycle_key_by_month: dict[str, str] = {}
-    for aid in ROTATION_ACCOUNT_IDS:
-        aid_months = sorted(
-            m_k for m_k, rec in completed_by_month.items() if int(rec["account_id"]) == aid
-        )
-        rdms = sorted(redemptions_by_account[aid], key=lambda item: str(item.get("redeemed_on", "")))
-        r_idx = 0
-        for m_k in aid_months:
-            month_start_iso = f"{m_k}-01"
-            while r_idx < len(rdms) and str(rdms[r_idx].get("redeemed_on", "")) < month_start_iso:
-                r_idx += 1
-            if r_idx < len(rdms):
-                completed_cycle_key_by_month[m_k] = f"acct:{aid}:completed:{m_k}"
-                r_idx += 1
-            else:
-                # Completed slot has not yet recorded a verified redemption -> still binds active cycle.
-                completed_cycle_key_by_month[m_k] = f"acct:{aid}:cycle:{len(rdms)}"
+    # Pre-consume unredeemed reservations whose months have already rolled past first_slot_key
+    # so they remain permanently unavailable until a verified redemption closes them.
+    pre_consumed_cycle_keys: set[str] = {
+        str(cid)
+        for cid, res in reservations.items()
+        if res.get("redeemed") is not True and str(res.get("month") or "") < first_slot_key
+    }
 
     month_specs: list[dict[str, Any]] = []
     for month_offset in range(12):
@@ -3566,9 +3845,9 @@ def update_dynamic_monthly_calendar(
         )
         assessments_for_month: dict[int, dict[str, Any]] = {}
         eligible_candidates: dict[int, dict[str, Any]] = {}
-        comp_rec = completed_by_month.get(month_key)
-        if comp_rec is not None:
-            comp_aid = int(comp_rec["account_id"])
+        res_rec = reserved_by_month.get(month_key)
+        if res_rec is not None and res_rec.get("certified") is True:
+            res_aid = int(res_rec["account_id"])
             for account_id in ROTATION_ACCOUNT_IDS:
                 assessments_for_month[account_id] = assess_account_readiness(
                     account_id,
@@ -3578,36 +3857,45 @@ def update_dynamic_monthly_calendar(
                     target_month=month,
                     ideal_points_per_week=fallback_points_per_week,
                 )
-            comp_base = dict(assessments_for_month.get(comp_aid, {}))
-            comp_cycle_key = completed_cycle_key_by_month.get(
-                month_key, f"acct:{comp_aid}:completed:{month_key}"
+            res_base = dict(assessments_for_month.get(res_aid, {}))
+            ev = res_rec.get("ledger_evidence") or {}
+            verified_bal = ev.get("verified_balance")
+            if type(verified_bal) is not int:
+                verified_bal = parse_points(res_base.get("projected_valid_balance"))
+            if verified_bal is None or verified_bal < target_points:
+                verified_bal = int(res_rec.get("target_balance") or target_points) if res_rec.get("redeemed") else 0
+            res_cycle_key = (
+                f"acct:{res_aid}:completed:{month_key}"
+                if res_rec.get("redeemed") is True
+                else str(res_rec["cycle_id"])
             )
-            comp_bal = int(comp_rec.get("verified_balance") or target_points)
-            comp_base.update({
+            res_base.update({
                 "eligible_for_monthly_slot": True,
                 "certified_ready": True,
-                "has_verified_target_balance": True,
-                "readiness_status": "VERIFIED_BALANCE_READY",
+                "has_verified_target_balance": verified_bal >= target_points,
+                "readiness_status": "VERIFIED_BALANCE_READY" if verified_bal >= target_points else "CERTIFIED_ON_TRACK",
                 "plan_status": "FEASIBLE",
                 "primary_blocker": None,
                 "certification_blockers": [],
-                "certified_ready_date": str(comp_rec.get("ready_date") or f"{month_key}-01"),
-                "projected_valid_balance": comp_bal,
-                "points_needed": 0,
-                "cycle_key": comp_cycle_key,
-                "completed_allocation": True,
+                "certified_ready_date": str(ev.get("ready_date") or f"{month_key}-01"),
+                "projected_valid_balance": verified_bal,
+                "points_needed": max(0, int(target_points) - verified_bal),
+                "cycle_key": res_cycle_key,
+                "cycle_number": int(res_rec.get("cycle_number") or 0),
+                "completed_allocation": bool(res_rec.get("redeemed") or res_rec.get("status") == "COMPLETED"),
+                "reserved_allocation": True,
                 "expiry_projection": {
                     "verified": True,
                     "status": "VERIFIED_LOT_PROJECTION",
-                    "projected_valid_points": comp_bal,
-                    "projected_valid_points_at_window_end": comp_bal,
+                    "projected_valid_points": verified_bal,
+                    "projected_valid_points_at_window_end": verified_bal,
                     "points_expired_before_window": 0,
                     "points_expiring_during_window": 0,
                     "expiry_confidence": "EXACT_OWNER_RECONCILED",
                 },
             })
-            assessments_for_month[comp_aid] = comp_base
-            eligible_candidates[comp_aid] = comp_base
+            assessments_for_month[res_aid] = res_base
+            eligible_candidates[res_aid] = res_base
         else:
             for account_id in ROTATION_ACCOUNT_IDS:
                 assessment = assess_account_readiness(
@@ -3619,7 +3907,12 @@ def update_dynamic_monthly_calendar(
                     ideal_points_per_week=fallback_points_per_week,
                 )
                 assessments_for_month[account_id] = assessment
-                if assessment["eligible_for_monthly_slot"] and assessment["certified_ready_date"]:
+                c_key = str(assessment.get("cycle_key") or f"acct:{account_id}:cycle:0")
+                if (
+                    c_key not in pre_consumed_cycle_keys
+                    and assessment["eligible_for_monthly_slot"]
+                    and assessment["certified_ready_date"]
+                ):
                     eligible_candidates[account_id] = assessment
         month_specs.append({
             "month_offset": month_offset,
@@ -3638,7 +3931,61 @@ def update_dynamic_monthly_calendar(
     chosen_cycle_keys = fleet_plan.get("chosen_cycle_keys", [])
     slot_comparisons = fleet_plan.get("slot_comparisons", [])
     monthly_allocations: list[dict[str, Any]] = []
-    consumed_cycle_keys_so_far: set[str] = set()
+    consumed_cycle_keys_so_far: set[str] = set(pre_consumed_cycle_keys)
+
+    # Persist Month 0 (current active slot month) certified allocation into cycle_reservations
+    # cleanly and idempotently so advancing months never loses an active unredeemed cycle.
+    if month_specs and chosen_assignments:
+        m0_spec = month_specs[0]
+        m0_winner = chosen_assignments[0]
+        m0_key = chosen_cycle_keys[0] if chosen_cycle_keys else None
+        if (
+            m0_winner is not None
+            and m0_winner in m0_spec["candidates"]
+            and m0_key
+            and not str(m0_key).startswith(f"acct:{m0_winner}:completed:")
+        ):
+            m0_ass = m0_spec["candidates"][m0_winner]
+            existing_res = reservations.get(str(m0_key))
+            m0_obs_bal = m0_ass.get("observed_balance")
+            if existing_res is None and type(m0_obs_bal) is int and m0_ass.get("certified_ready"):
+                acct_m0 = state.get("accounts", {}).get(str(m0_winner), {})
+                rdm_m0 = mi_points_ledger.latest_redemption_summary(acct_m0, today=today)
+                rdms_m0 = list(rdm_m0.get("verified_redemptions", [])) if isinstance(rdm_m0, dict) else []
+                cnum_m0 = int(m0_ass.get("cycle_number") or 0)
+                if cnum_m0 > 0 and cnum_m0 - 1 < len(rdms_m0) and type(rdms_m0[cnum_m0 - 1].get("balance_after")) is int:
+                    start_bal_m0 = int(rdms_m0[cnum_m0 - 1]["balance_after"])
+                    source_rdm_id = rdms_m0[cnum_m0 - 1].get("transaction_id")
+                else:
+                    start_bal_m0 = int(m0_obs_bal)
+                    source_rdm_id = None
+                reservations[str(m0_key)] = {
+                    "cycle_id": str(m0_key),
+                    "cycle_number": cnum_m0,
+                    "account_id": int(m0_winner),
+                    "label": account_display_name(int(m0_winner)),
+                    "month": m0_spec["month"],
+                    "year": m0_spec["month_date"].year,
+                    "month_number": m0_spec["month_date"].month,
+                    "cycle_starting_balance": start_bal_m0,
+                    "target_balance": int(target_points),
+                    "points_required": max(0, int(target_points) - start_bal_m0),
+                    "status": "CERTIFIED_READY" if m0_ass.get("has_verified_target_balance") else "RESERVED",
+                    "provisional": False,
+                    "certified": True,
+                    "ledger_evidence": {
+                        "ready_date": m0_ass.get("certified_ready_date"),
+                        "verified_balance": int(m0_obs_bal),
+                        "projected_valid_balance": int(m0_ass.get("projected_valid_balance") or 0),
+                        "annual_ledger_status": m0_ass.get("annual_ledger_status"),
+                        "source_redemption_tx_id": source_rdm_id,
+                    },
+                    "redeemed": False,
+                    "closed_by_redemption_id": None,
+                    "closed_on": None,
+                    "post_redemption_balance": None,
+                    "reserved_on": today.isoformat(),
+                }
 
     for month_offset, spec in enumerate(month_specs):
         month = spec["month_date"]
@@ -4567,43 +4914,75 @@ def _format_human_date(day: date) -> str:
     return f"{day.day} {day.strftime('%B')} {day.year}"
 
 
-def account_weekly_pace_summary(
-    account_state: dict[str, Any], today: date
-) -> dict[str, Any]:
-    """Compute planned weekly pace and verified weekly earned Mi Points for today's segment.
+def _sanitize_telegram_text(value: Any, *, max_len: int = 80) -> str:
+    """Strip control characters/newlines and clip dynamic Telegram text safely."""
+    raw = re.sub(r"[\r\n\t\x00-\x1f\x7f]+", " ", str(value or "")).strip()
+    return raw[:max_len]
 
-    Reads the active discrete weekly segment (10/20/30/40/50/60/170 MP) from
-    ``account_state["adaptive_pacing"]["calendar"]`` and totals verified credit
-    ledger entries strictly within ``[segment.start_date, min(segment.end_date, today)]``.
-    Missing, incomplete, or unreconciled data yields ``None`` (rendered as ``Unknown``).
+
+def account_weekly_pace_summary(
+    account_state: dict[str, Any],
+    today: date,
+    *,
+    target_points: int = 5000,
+) -> dict[str, Any]:
+    """Compute planned weekly pace (or >=5,000 maintenance mode) and verified earned points.
+
+    Below ``target_points``, reads the active discrete weekly segment (10..170 MP)
+    from ``account_state["adaptive_pacing"]["calendar"]``. At or above ``target_points``,
+    explicitly identifies daily maintenance mode (modeled 170-point streak maintenance)
+    rather than misleadingly reporting a zero-gap minimum tier of 10. Verified weekly
+    earnings come strictly from ``mi_points_ledger.verified_weekly_earned_points`` inside
+    ``[segment.start_date, min(segment.end_date, today)]``.
     """
-    adaptive = account_state.get("adaptive_pacing")
+    current_balance = parse_points(
+        account_state.get("last_known_points") if isinstance(account_state, dict) else None
+    )
+    at_or_above_target = current_balance is not None and current_balance >= int(target_points)
+
+    adaptive = account_state.get("adaptive_pacing") if isinstance(account_state, dict) else None
     calendar = adaptive.get("calendar") if isinstance(adaptive, dict) else None
     segment = (
         adaptive_planner.weekly_segment_for_date(calendar, today)
         if isinstance(calendar, dict)
         else None
     )
-    if not isinstance(segment, dict):
+
+    seg_start = _state_date(segment.get("start_date")) if isinstance(segment, dict) else None
+    seg_end = _state_date(segment.get("end_date")) if isinstance(segment, dict) else None
+    verified_earned: int | None = None
+    if seg_start is not None and seg_end is not None and seg_end >= seg_start:
+        verified_earned = mi_points_ledger.verified_weekly_earned_points(
+            account_state,
+            start_date=seg_start,
+            end_date=seg_end,
+            today=today,
+        )
+    earned_text = str(verified_earned) if verified_earned is not None else "Unknown"
+
+    if at_or_above_target:
         return {
-            "planned_weekly_points": None,
-            "verified_weekly_earned": None,
-            "segment_start": None,
-            "segment_end": None,
-            "week_text": "Unknown",
+            "mode": "maintenance",
+            "maintenance_mode": True,
+            "planned_weekly_points": adaptive_planner.MAX_WEEKLY_POINTS,
+            "verified_weekly_earned": verified_earned,
+            "segment_start": seg_start.isoformat() if seg_start else None,
+            "segment_end": seg_end.isoformat() if seg_end else None,
+            "week_text": f"Maintenance ({adaptive_planner.MAX_WEEKLY_POINTS} streak) / {earned_text} MP",
         }
 
-    seg_start = _state_date(segment.get("start_date"))
-    seg_end = _state_date(segment.get("end_date"))
-    raw_tier = segment.get("tier")
+    raw_tier = segment.get("tier") if isinstance(segment, dict) else None
     if (
-        seg_start is None
+        not isinstance(segment, dict)
+        or seg_start is None
         or seg_end is None
         or seg_end < seg_start
         or type(raw_tier) is not int
         or raw_tier not in adaptive_planner.WEEKLY_POINT_TIERS
     ):
         return {
+            "mode": "unknown",
+            "maintenance_mode": False,
             "planned_weekly_points": None,
             "verified_weekly_earned": None,
             "segment_start": seg_start.isoformat() if seg_start else None,
@@ -4611,14 +4990,9 @@ def account_weekly_pace_summary(
             "week_text": "Unknown",
         }
 
-    verified_earned = mi_points_ledger.verified_weekly_earned_points(
-        account_state,
-        start_date=seg_start,
-        end_date=seg_end,
-        today=today,
-    )
-    earned_text = str(verified_earned) if verified_earned is not None else "Unknown"
     return {
+        "mode": "accumulation",
+        "maintenance_mode": False,
         "planned_weekly_points": raw_tier,
         "verified_weekly_earned": verified_earned,
         "segment_start": seg_start.isoformat(),
@@ -4761,6 +5135,87 @@ def _account_hold_details(
     }
 
 
+def _format_account_plan_line(
+    account_id: int,
+    account_state: dict[str, Any],
+    state: dict[str, Any],
+    *,
+    current: int | None,
+    target_points: int,
+    today: date,
+) -> str:
+    """Format concise gap, allocation (certified vs provisional), reservation, and redemption note."""
+    if current is None:
+        gap_part = "Gap Unknown"
+    elif current >= target_points:
+        gap_part = "Target reached (0 gap)"
+    else:
+        gap_part = f"Gap {target_points - current:,} MP"
+
+    reservations = state.get("cycle_reservations", {}) if isinstance(state, dict) else {}
+    open_res = None
+    if isinstance(reservations, dict):
+        matching_open = [
+            res
+            for res in reservations.values()
+            if isinstance(res, dict)
+            and res.get("account_id") == account_id
+            and res.get("redeemed") is not True
+        ]
+        if matching_open:
+            matching_open.sort(key=lambda item: (int(item.get("cycle_number") or 0), str(item.get("month") or "")))
+            open_res = matching_open[0]
+
+    monthly_allocs = state.get("monthly_allocations", []) if isinstance(state, dict) else []
+    certified_months = [
+        _sanitize_telegram_text(slot.get("month"), max_len=16)
+        for slot in (monthly_allocs if isinstance(monthly_allocs, list) else [])
+        if isinstance(slot, dict)
+        and slot.get("account_id") == account_id
+        and slot.get("certifiable") is True
+        and slot.get("month")
+    ]
+
+    if open_res is not None:
+        res_month = _sanitize_telegram_text(open_res.get("month"), max_len=16)
+        alloc_part = f"Reserved {res_month}; needs verified redemption for next cycle"
+    elif certified_months:
+        alloc_part = f"Certified slot {', '.join(certified_months)}"
+    else:
+        forecast_bundle = state.get("first_to_5000_forecast", {}) if isinstance(state, dict) else {}
+        ranked = forecast_bundle.get("accounts_ranked", []) if isinstance(forecast_bundle, dict) else []
+        acct_fc = next(
+            (item for item in ranked if isinstance(item, dict) and item.get("account_id") == account_id),
+            None,
+        )
+        if isinstance(acct_fc, dict) and acct_fc.get("plan_status") == "PROVISIONAL":
+            est_mo = _sanitize_telegram_text(acct_fc.get("earliest_viable_window_month"), max_len=16)
+            alloc_part = (
+                f"Provisional (~{est_mo}; not certified)"
+                if est_mo
+                else "Provisional (not certified)"
+            )
+        elif isinstance(acct_fc, dict) and acct_fc.get("blockers"):
+            top_blk = str(acct_fc["blockers"][0])
+            if "REDEMPTION" in top_blk:
+                reason_str = "needs verified redemption"
+            elif "LOT" in top_blk or "BASELINE" in top_blk or "RECONCIL" in top_blk or "LEDGER" in top_blk:
+                reason_str = "needs ledger check"
+            elif "SESSION" in top_blk or "LOGIN" in top_blk or "SECRET" in top_blk or "DISABLED" in top_blk:
+                reason_str = "needs active session"
+            elif "AFTER_MONTHLY_WINDOW" in top_blk:
+                reason_str = "after window"
+            elif "CYCLE_ALREADY_RESERVED" in top_blk:
+                reason_str = "cycle reserved; needs redemption"
+            else:
+                reason_str = "pending checks"
+            alloc_part = f"Unallocated ({reason_str})"
+        else:
+            alloc_part = "Slot pending verification"
+
+    return _sanitize_telegram_text(f"  Plan: {gap_part} | {alloc_part}", max_len=120)
+
+
 def _format_account_report_lines(
     account_id: int,
     account_state: dict[str, Any],
@@ -4773,11 +5228,21 @@ def _format_account_report_lines(
     mode: str,
     bot_claimed_today: bool,
     already_claimed_before_bot: bool,
+    state: dict[str, Any] | None = None,
+    target_points: int = 5000,
 ) -> list[str]:
     """Render concise per-account status, weekly pace/earned points, and pause/hold details."""
     label = account_display_name(account_id)
-    pace = account_weekly_pace_summary(account_state, today)
+    pace = account_weekly_pace_summary(account_state, today, target_points=target_points)
     week_line = f"  Week: {pace['week_text']}"
+    plan_line = _format_account_plan_line(
+        account_id,
+        account_state,
+        state if isinstance(state, dict) else {},
+        current=current,
+        target_points=target_points,
+        today=today,
+    )
     run_result = str(record.get("result") or "UNKNOWN")
     decision_scheduled, decision_reason, decision_tier = adaptive_daily_claim_decision(
         account_state, today
@@ -4797,7 +5262,7 @@ def _format_account_report_lines(
             head = f"• {label} (A{account_id})  {int(current):,} MP · ON HOLD ⚠️"
         else:
             head = f"• {label} (A{account_id}) — balance not verified · ON HOLD ⚠️"
-        reason_text = hold["reason"]
+        reason_text = _sanitize_telegram_text(hold["reason"], max_len=60)
         if bot_claimed_today or already_claimed_before_bot:
             reason_text = f"{reason_text} (already claimed today)"
         return [
@@ -4806,6 +5271,7 @@ def _format_account_report_lines(
             f"  Reason: {reason_text}",
             f"  Next review: {hold['next_review']}",
             f"  Resume: {hold['resume']}",
+            f"  {plan_line.lstrip()}",
         ]
 
     if bot_claimed_today:
@@ -4822,7 +5288,7 @@ def _format_account_report_lines(
             )
         else:
             head = f"• {label} (A{account_id}) — balance not verified (TODAY · CLAIMED) ✅"
-        return [head, week_line]
+        return [head, week_line, f"  {plan_line.lstrip()}"]
 
     if already_claimed_before_bot:
         if current is not None:
@@ -4836,7 +5302,7 @@ def _format_account_report_lines(
                 head = f"• {label} (A{account_id})  {int(current):,} MP (ALREADY CLAIMED) ✅"
         else:
             head = f"• {label} (A{account_id}) — balance not verified (ALREADY CLAIMED) ✅"
-        return [head, week_line]
+        return [head, week_line, f"  {plan_line.lstrip()}"]
 
     pacing_wait_reasons = (
         decision_reason == "BREAK_STREAK_BEFORE_UNPLANNED_SEVENTH_DAY_BONUS"
@@ -4893,6 +5359,7 @@ def _format_account_report_lines(
             week_line,
             f"  Reason: {pause_reason}",
             f"  Next claim: {next_claim_text}",
+            f"  {plan_line.lstrip()}",
         ]
 
     if current is None:
@@ -4902,7 +5369,7 @@ def _format_account_report_lines(
         head = f"• {label} (A{account_id})  {previous:,} → {int(current):,} ({sign}{change:,})"
     else:
         head = f"• {label} (A{account_id})  balance: {int(current):,} MP  (daily change unavailable)"
-    return [head, week_line]
+    return [head, week_line, f"  {plan_line.lstrip()}"]
 
 
 def format_manager_telegram_summary(
@@ -5087,6 +5554,8 @@ def format_manager_telegram_summary(
                 mode=mode,
                 bot_claimed_today=bot_claimed_by_id.get(account_id, False),
                 already_claimed_before_bot=already_claimed_by_id.get(account_id, False),
+                state=state,
+                target_points=target_points,
             )
         )
 
@@ -5880,11 +6349,16 @@ def main() -> int:
         },
         "adaptive_pacing": {
             str(account_id): {
-                "weekly_tier": (
-                    (segment := adaptive_planner.weekly_segment_for_date(
-                        adaptive_plans[account_id].get("calendar", {}), today
-                    ) or {}).get("tier")
-                ),
+                "mode": account_weekly_pace_summary(
+                    state.get("accounts", {}).get(str(account_id), {}),
+                    today,
+                    target_points=target_points,
+                ).get("mode"),
+                "weekly_tier": account_weekly_pace_summary(
+                    state.get("accounts", {}).get(str(account_id), {}),
+                    today,
+                    target_points=target_points,
+                ).get("planned_weekly_points"),
                 "today_claim_scheduled": adaptive_daily_claim_decision(
                     state.get("accounts", {}).get(str(account_id), {}), today
                 )[0],

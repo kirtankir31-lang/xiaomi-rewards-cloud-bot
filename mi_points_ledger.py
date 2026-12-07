@@ -18,6 +18,8 @@ import re
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+import adaptive_streak_planner as adaptive_planner
+
 try:
     _IST = ZoneInfo("Asia/Kolkata")
 except ZoneInfoNotFoundError:
@@ -93,17 +95,10 @@ def _parse_date(value: str | date) -> date:
 def _one_year_anniversary(value: date) -> date:
     """Estimate month-end expiry using Xiaomi India's published FAQ example.
 
-    The FAQ says points earned on 5 March 2025 expire on 31 March 2026.
-    This is an estimate only; an exact expiry displayed in the account wins.
+    Delegates to ``adaptive_streak_planner.estimate_xiaomi_points_expiry`` so
+    ledger lot recording and future discrete simulations always share one calculation.
     """
-    expiry_month = date(value.year + 1, value.month, 1)
-    next_month = (
-        date(expiry_month.year + 1, 1, 1)
-        if expiry_month.month == 12
-        else date(expiry_month.year, expiry_month.month + 1, 1)
-    )
-    from datetime import timedelta
-    return next_month - timedelta(days=1)
+    return adaptive_planner.estimate_xiaomi_points_expiry(value)
 
 def _add_reason(year_state: dict[str, Any], reason: str) -> None:
     reasons = year_state.setdefault("reconciliation_reasons", [])
@@ -2393,6 +2388,8 @@ def verified_earning_rate_from_ledger(
     today: str | date,
     min_elapsed_days: int = 28,
     window_days: int = 35,
+    min_date: date | None = None,
+    max_date: date | None = None,
 ) -> float | None:
     """Compute net weekly earning pace strictly from verified Daily Fire credit events."""
     ledger = account_state.get(LEDGER_KEY)
@@ -2403,10 +2400,13 @@ def verified_earning_rate_from_ledger(
         return None
     day = _parse_date(today)
     cutoff = day - timedelta(days=window_days)
+    if min_date is not None and min_date > cutoff:
+        cutoff = min_date
+    upper = day if max_date is None else min(day, max_date)
     in_window = [
         (event_date, event)
         for event_date, event in validated
-        if cutoff <= event_date <= day
+        if cutoff <= event_date <= upper
     ]
     if len(in_window) < 2:
         return None
@@ -2423,6 +2423,151 @@ def verified_earning_rate_from_ledger(
     if net_gain <= 0:
         return None
     return round(net_gain * 7.0 / elapsed_days, 1)
+
+
+def classify_adjustments_for_pace_window(
+    account_state: dict[str, Any],
+    *,
+    after_date: date,
+    through_date: date,
+) -> dict[str, Any]:
+    """Inspect ledger provenance over (after_date, through_date] to isolate recurring vs one-off credits."""
+    ledger = account_state.get(LEDGER_KEY)
+    if not isinstance(ledger, dict):
+        return {
+            "has_ledger": False,
+            "valid_ledger": True,
+            "tracking_covers_window": False,
+            "verified_daily_fire_events": 0,
+            "non_recurring_credit_total": 0,
+            "has_unexplained_positive": False,
+            "has_unexplained_negative": False,
+            "integrity_conflict": False,
+        }
+
+    tracking_covers_window = False
+    try:
+        started = _parse_date(ledger.get("tracking_started_on"))
+        tracking_covers_window = started <= after_date
+    except (TypeError, ValueError):
+        pass
+
+    validated = _validated_events(ledger)
+    if validated is None:
+        return {
+            "has_ledger": True,
+            "valid_ledger": False,
+            "tracking_covers_window": tracking_covers_window,
+            "verified_daily_fire_events": 0,
+            "non_recurring_credit_total": 0,
+            "has_unexplained_positive": False,
+            "has_unexplained_negative": False,
+            "integrity_conflict": True,
+        }
+    ev_count = sum(1 for ev_d, _ in validated if after_date <= ev_d <= through_date)
+
+    adjustments = ledger.get("balance_adjustments", [])
+    if not isinstance(adjustments, list):
+        return {
+            "has_ledger": True,
+            "valid_ledger": False,
+            "tracking_covers_window": tracking_covers_window,
+            "verified_daily_fire_events": ev_count,
+            "non_recurring_credit_total": 0,
+            "has_unexplained_positive": False,
+            "has_unexplained_negative": False,
+            "integrity_conflict": True,
+        }
+
+    non_recurring = 0
+    has_unexplained_positive = False
+    has_unexplained_negative = False
+    for item in adjustments:
+        if type(item) is not dict:
+            return {
+                "has_ledger": True,
+                "valid_ledger": False,
+                "tracking_covers_window": tracking_covers_window,
+                "verified_daily_fire_events": ev_count,
+                "non_recurring_credit_total": 0,
+                "has_unexplained_positive": False,
+                "has_unexplained_negative": False,
+                "integrity_conflict": True,
+            }
+        try:
+            obs_on = _parse_date(item.get("observed_on"))
+        except (TypeError, ValueError):
+            return {
+                "has_ledger": True,
+                "valid_ledger": False,
+                "tracking_covers_window": tracking_covers_window,
+                "verified_daily_fire_events": ev_count,
+                "non_recurring_credit_total": 0,
+                "has_unexplained_positive": False,
+                "has_unexplained_negative": False,
+                "integrity_conflict": True,
+            }
+        delta = item.get("delta_points")
+        if type(delta) is not int:
+            return {
+                "has_ledger": True,
+                "valid_ledger": False,
+                "tracking_covers_window": tracking_covers_window,
+                "verified_daily_fire_events": ev_count,
+                "non_recurring_credit_total": 0,
+                "has_unexplained_positive": False,
+                "has_unexplained_negative": False,
+                "integrity_conflict": True,
+            }
+        if not (after_date < obs_on <= through_date) or delta == 0:
+            continue
+        attr = str(item.get("attribution") or "unknown").strip().lower()
+        if delta > 0:
+            if attr in ("daily_fire", "daily_fire_manual") and item.get("verified") is True and isinstance(item.get("source"), str) and item["source"].strip():
+                continue
+            if attr == "cancellation_restoration":
+                non_recurring += delta
+            elif (
+                attr in VERIFIED_CREDIT_ATTRIBUTIONS
+                and item.get("verified") is True
+                and isinstance(item.get("source"), str)
+                and item["source"].strip()
+            ):
+                non_recurring += delta
+            else:
+                has_unexplained_positive = True
+        else:
+            if attr not in ("redemption", "expiry"):
+                has_unexplained_negative = True
+
+    integrity_conflict = False
+    owner_reconciled = ledger.get("point_lots_reconciled") is True
+    years_map = ledger.get("calendar_years")
+    if isinstance(years_map, dict):
+        for yr in {after_date.year, through_date.year}:
+            ys = years_map.get(str(yr))
+            if not isinstance(ys, dict) or ys.get("baseline_verified") is not True or ys.get("reconciliation_required") is True:
+                owner_reconciled = False
+            if isinstance(ys, dict) and ys.get("reconciliation_required") is True:
+                reasons = ys.get("reconciliation_reasons", [])
+                if not isinstance(reasons, list) or any(
+                    str(r) in _WEEKLY_CREDIT_INTEGRITY_REASONS for r in reasons
+                ):
+                    integrity_conflict = True
+    else:
+        owner_reconciled = False
+
+    return {
+        "has_ledger": True,
+        "valid_ledger": True,
+        "tracking_covers_window": tracking_covers_window,
+        "owner_reconciled": owner_reconciled,
+        "verified_daily_fire_events": ev_count,
+        "non_recurring_credit_total": non_recurring,
+        "has_unexplained_positive": has_unexplained_positive,
+        "has_unexplained_negative": has_unexplained_negative,
+        "integrity_conflict": integrity_conflict,
+    }
 
 
 def record_verified_credit_adjustment(

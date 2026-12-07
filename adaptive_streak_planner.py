@@ -28,6 +28,28 @@ WEEKLY_POINT_TIERS = (10, 20, 30, 40, 50, 60, 170)
 SLOW_WEEKLY_POINT_TIERS = (10, 20, 30, 40, 50, 60)
 PLANNER_VERSION = 2
 
+
+def estimate_xiaomi_points_expiry(credited_on: date) -> date:
+    """Estimate Xiaomi India month-end one-year anniversary expiry date.
+
+    Xiaomi India FAQ convention: points earned on 5 March 2025 expire on
+    31 March 2026 (last calendar day of the same month in ``credited_on.year + 1``).
+    Works identically across leap years (2024-02-29 -> 2025-02-28; 2027-02-28 -> 2028-02-29)
+    and 30/31-day months.
+    """
+    if type(credited_on) is not date:
+        if isinstance(credited_on, date):
+            credited_on = date(credited_on.year, credited_on.month, credited_on.day)
+        else:
+            raise TypeError("credited_on must be a datetime.date")
+    expiry_month = date(credited_on.year + 1, credited_on.month, 1)
+    next_month = (
+        date(expiry_month.year + 1, 1, 1)
+        if expiry_month.month == 12
+        else date(expiry_month.year, expiry_month.month + 1, 1)
+    )
+    return next_month - timedelta(days=1)
+
 # Full seven-day segment patterns. Every slow tier is distributed to avoid
 # an unnecessarily long uninterrupted run within that segment. A live Xiaomi
 # streak can still cross a segment boundary; the mandatory day-seven override
@@ -866,9 +888,8 @@ def simulate_discrete_first_to_target(
             return
         current_wallet += amt
         if expiring_lots is not None:
-            # Conservative one-year estimate for future simulated credits beyond current reconciled lots.
-            est_exp = date(day.year + 1, 12, 31) if (day.month == 2 and day.day == 29) else date(day.year + 1, day.month, day.day)
-            lots.append((est_exp, amt))
+            # Shared Xiaomi India month-end one-year expiry convention (exact parity with ledger).
+            lots.append((estimate_xiaomi_points_expiry(day), amt))
 
     for offset in range(horizon + 1):
         day = start_date + timedelta(days=offset)

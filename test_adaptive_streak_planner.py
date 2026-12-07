@@ -459,6 +459,56 @@ class StreakPlannerTests(unittest.TestCase):
                 self.assertEqual(result["above_target"], above_target)
                 self.assertEqual(result["required_additional_points"], required)
 
+    def test_shared_expiry_matches_ledger_across_month_ends_and_leap_boundaries(self):
+        import mi_points_ledger as ledger
+
+        expected_dates = [
+            (date(2025, 3, 5), date(2026, 3, 31)),    # 5 March FAQ anniversary -> 31 March
+            (date(2026, 1, 31), date(2027, 1, 31)),   # 31 January
+            (date(2026, 2, 28), date(2027, 2, 28)),   # 28 February non-leap -> non-leap
+            (date(2024, 2, 29), date(2025, 2, 28)),   # 29 February leap -> non-leap
+            (date(2027, 2, 28), date(2028, 2, 29)),   # 28 February non-leap -> leap
+            (date(2026, 4, 30), date(2027, 4, 30)),   # 30 April
+            (date(2026, 12, 31), date(2027, 12, 31)), # 31 December
+        ]
+        for earned_on, exp_on in expected_dates:
+            with self.subTest(earned_on=earned_on.isoformat()):
+                self.assertEqual(planner.estimate_xiaomi_points_expiry(earned_on), exp_on)
+                self.assertEqual(ledger._one_year_anniversary(earned_on), exp_on)
+
+        # Verify simulator _add_points and ledger event recording share the exact same boundary behavior:
+        # Credit earned on 2025-03-05 expires on 2026-03-31 (not 2026-03-05!).
+        acct: dict[str, object] = {}
+        ledger.record_verified_daily_fire_credit(
+            acct,
+            credited_on="2025-03-05",
+            before_points=0,
+            after_points=10,
+            result_name="DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            expected_credit_points=10,
+        )
+        self.assertEqual(acct["mi_points_ledger"]["events"][0]["estimated_expires_on"], "2026-03-31")
+
+        # Simulator adds credit on 2025-03-05 -> valid on 2026-03-06 and 2026-03-30, expires ON 2026-03-31.
+        acct["mi_points_ledger"]["point_lots_reconciled"] = True
+        acct["mi_points_ledger"]["verified_point_lots"] = [
+            {"credited_on": "2025-03-05", "estimated_expires_on": "2026-03-31", "remaining_points": 10}
+        ]
+        before_exp = ledger.projected_valid_point_balance(acct, as_of="2026-03-30")
+        on_exp = ledger.projected_valid_point_balance(acct, as_of="2026-03-31")
+        self.assertEqual(before_exp["projected_valid_points"], 10)
+        self.assertEqual(on_exp["projected_valid_points"], 0)
+
+        # Multi-expiry simulation spanning 2026-03-31 and 2026-04-30:
+        multi_sim = planner.simulate_discrete_first_to_target(
+            start_date=date(2026, 3, 25),
+            balance=4800,
+            target=5000,
+            expiring_lots=[(date(2026, 3, 31), 500), (date(2026, 4, 30), 4300)],
+        )
+        self.assertTrue(multi_sim["achievable"])
+        self.assertGreaterEqual(multi_sim["points_expired_before_target"], 500)
+
 
 if __name__ == "__main__":
     unittest.main()
