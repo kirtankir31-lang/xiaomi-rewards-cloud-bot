@@ -517,20 +517,33 @@ async def inspect_candidate_elements(page):
 
 
 def validate_rewardcenter_api_status(api_status):
-    """Accept only a successful Xiaomi reward-center response with typed sign-in fields."""
+    """Validate raw Xiaomi data or this function's strict normalized result.
+
+    The normalized form is deliberately exact and type-checked. This makes
+    validation safe to repeat when a caller passes the already-validated
+    result into the paced-claim guard.
+    """
     if not isinstance(api_status, dict):
         return None
-    if api_status.get("http") != 200 or api_status.get("errno") != 0:
-        return None
-    if api_status.get("errmsg") not in ("", None):
-        return None
 
-    user_sign = api_status.get("userSign")
-    if not isinstance(user_sign, dict):
-        return None
+    # The capture layer validates Xiaomi's raw response once and returns this
+    # normalized shape. Accept that exact shape on subsequent safety checks.
+    if set(api_status) == {"has_signed_today", "streak"}:
+        has_signed_today = api_status.get("has_signed_today")
+        streak = api_status.get("streak")
+    else:
+        if api_status.get("http") != 200 or api_status.get("errno") != 0:
+            return None
+        if api_status.get("errmsg") not in ("", None):
+            return None
 
-    has_signed_today = user_sign.get("hasSignedToday")
-    streak = user_sign.get("signContinuousDay")
+        user_sign = api_status.get("userSign")
+        if not isinstance(user_sign, dict):
+            return None
+
+        has_signed_today = user_sign.get("hasSignedToday")
+        streak = user_sign.get("signContinuousDay")
+
     if type(has_signed_today) is not bool:
         return None
     if type(streak) is not int or not 0 <= streak <= 7:
