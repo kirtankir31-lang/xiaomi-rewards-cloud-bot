@@ -759,10 +759,21 @@ def adaptive_daily_claim_decision(
     signed_dates = account_state.get("xiaomi_signed_dates", [])
     if not isinstance(signed_dates, list):
         signed_dates = []
-    actual_count = sum(
-        1 for value in signed_dates
+    verified_dates = {
+        str(value) for value in signed_dates
         if start_key <= str(value) <= end_key
-    )
+    }
+    streak_mem = account_state.get(streak_memory.STREAK_MEMORY_KEY)
+    if isinstance(streak_mem, dict) and not streak_mem.get("conflict_active"):
+        for d_iso, rec in streak_mem.get("daily_records", {}).items():
+            if (
+                isinstance(d_iso, str)
+                and start_key <= d_iso <= end_key
+                and isinstance(rec, dict)
+                and rec.get("status") == "claimed"
+            ):
+                verified_dates.add(d_iso)
+    actual_count = len(verified_dates)
     needed = max(0, len(planned_dates) - actual_count)
     if needed == 0:
         return False, f"WEEKLY_TIER_{tier}_ALREADY_SATISFIED", tier
@@ -2468,12 +2479,25 @@ def run_one_account(
             }
             signed_set.add(api_observed_date.isoformat())
             previous["xiaomi_signed_dates"] = sorted(signed_set)[-400:]
-        record["streak_memory_reconciliation"] = streak_memory.reconcile_live_streak_observation(
+        if (
+            previous.get("xiaomi_signed_dates")
+            and not isinstance(
+                (previous.get(streak_memory.STREAK_MEMORY_KEY) or {}).get("legacy_migration"),
+                dict,
+            )
+        ):
+            streak_memory.migrate_legacy_signed_dates(previous)
+        recon = streak_memory.reconcile_live_streak_observation(
             previous,
             has_signed_today=api_has_signed,
             streak_days=api_streak,
             observed_at=api_observed_at,
         )
+        record["streak_memory_reconciliation"] = recon
+        if recon.get("missed_days_recorded") or recon.get("reset_boundary_events"):
+            previous["adaptive_replan_after"] = (
+                api_observed_date + timedelta(days=1)
+            ).isoformat()
 
     update_account_session_health(previous, str(record["result"]), health_observed_at)
     if record["result"] in {
@@ -2632,6 +2656,30 @@ def run_one_account(
             claimed_at=claim_confirmed_ist,
             source=str(record["result"]),
         )
+        # If an active streak conflict existed from stale history and today's verified claim
+        # progressed directly from a fresh pre-click rewardcenter_api observation, resolve the
+        # conflict cleanly while preserving every discrepancy record.
+        if (
+            isinstance(previous.get(streak_memory.STREAK_MEMORY_KEY), dict)
+            and previous[streak_memory.STREAK_MEMORY_KEY].get("conflict_active")
+            and record.get("xiaomi_streak_source") == "rewardcenter_api"
+            and api_observed_date == observed_on_ist
+            and api_has_signed is False
+            and type(api_streak) is int
+            and 0 <= api_streak <= 6
+        ):
+            post_claim_streak = 7 if api_streak == 6 else (api_streak + 1)
+            record["streak_memory_conflict_resolution"] = (
+                streak_memory.resolve_streak_conflict_from_live_observation(
+                    previous,
+                    has_signed_today=True,
+                    streak_days=post_claim_streak,
+                    observed_at=claim_confirmed_ist,
+                    expected_as_of_date=observed_on_ist,
+                    resolution_source="rewardcenter_api",
+                    reason="verified_claim_confirmed_live_streak",
+                )
+            )
         if (
             str(record.get("result")) == "DAILY_CLAIM_VERIFIED_POINTS_INCREASED"
             and run_points_delta == 110
@@ -2641,6 +2689,7 @@ def run_one_account(
                 previous,
                 credited_at=claim_confirmed_ist,
                 bonus_points=100,
+                credited_points=run_points_delta,
                 expected_credit_points=110,
                 source="daily_fire_seventh_day_claim",
             )

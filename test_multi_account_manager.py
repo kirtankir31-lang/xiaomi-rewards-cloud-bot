@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from datetime import date, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import multi_account_manager as manager
@@ -3507,7 +3508,12 @@ class MultiAccountManagerTests(unittest.TestCase):
         acct = {}
         sm.record_verified_daily_claim(acct, claimed_at="2026-12-07T00:15:00+05:30")
         sm.record_verified_weekly_bonus(
-            acct, credited_at="2026-12-07T00:15:00+05:30", bonus_points=100, source="daily_fire_seventh_day_claim"
+            acct,
+            credited_at="2026-12-07T00:15:00+05:30",
+            bonus_points=100,
+            credited_points=110,
+            expected_credit_points=110,
+            source="daily_fire_seventh_day_claim",
         )
         # Missing first day right after weekly bonus (Dec 8) resets to 0.
         sm.record_confirmed_missed_day(acct, missed_on="2026-12-08")
@@ -3538,10 +3544,22 @@ class MultiAccountManagerTests(unittest.TestCase):
         acct = {}
         sm.record_verified_daily_claim(acct, claimed_at="2026-12-07T00:15:00+05:30")
         b1 = sm.record_verified_weekly_bonus(
-            acct, credited_at="2026-12-07T00:15:00+05:30", bonus_points=100, source="daily_fire_seventh_day_claim", bonus_id="b-1"
+            acct,
+            credited_at="2026-12-07T00:15:00+05:30",
+            bonus_points=100,
+            credited_points=110,
+            expected_credit_points=110,
+            source="daily_fire_seventh_day_claim",
+            bonus_id="b-1",
         )
         b2 = sm.record_verified_weekly_bonus(
-            acct, credited_at="2026-12-07T01:15:00+05:30", bonus_points=100, source="daily_fire_seventh_day_claim", bonus_id="b-2"
+            acct,
+            credited_at="2026-12-07T01:15:00+05:30",
+            bonus_points=100,
+            credited_points=110,
+            expected_credit_points=110,
+            source="daily_fire_seventh_day_claim",
+            bonus_id="b-2",
         )
         self.assertTrue(b1["recorded"])
         self.assertFalse(b2["recorded"])
@@ -3721,6 +3739,281 @@ class MultiAccountManagerTests(unittest.TestCase):
                 res = sm.reconstruct_streak_from_history(acct, as_of_date=target_day)
                 self.assertEqual(res["status"], "KNOWN")
                 self.assertEqual(res["streak_days"], streak_len)
+
+    def test_phase1_production_run_one_account_records_missed_day_and_ignores_waits_and_timeouts(self):
+        sm = manager.streak_memory
+        manager.CLAIM_SCRIPT.write_text("# mocked claim entrypoint\n", encoding="utf-8")
+        mock_diag_path = manager.ROOT / "diag.txt"
+        acct = {
+            "session_health": "healthy",
+            "last_session_verified_at": "2026-12-10T00:15:00+05:30",
+        }
+        sm.record_confirmed_missed_day(acct, missed_on="2026-12-07")
+        for d in (8, 9, 10):
+            sm.record_verified_daily_claim(acct, claimed_at=f"2026-12-{d:02d}T00:15:00+05:30")
+        state = {"accounts": {"2": acct}}
+
+        # Timeouts / unavailable API / LOGIN_REQUIRED / pacing waits on Dec 11 NEVER create missed days.
+        for non_reset_diag in (
+            {"result": "LOGIN_REQUIRED", "before_points": None, "after_points": None},
+            {"result": "LIVE_STREAK_STATUS_UNAVAILABLE_HOLD", "xiaomi_streak_source": "unavailable"},
+            {
+                "result": "DIAGNOSTIC_ONLY",
+                "before_points": "3000",
+                "after_points": "3000",
+                "xiaomi_streak_source": "rewardcenter_api",
+                "xiaomi_has_signed_today": "false",
+                "xiaomi_streak_days": "3",
+                "xiaomi_streak_observed_at": "2026-12-11T00:15:00+05:30",
+            },
+        ):
+            with patch.object(manager, "account_configuration", return_value=("b64-secret", True)), \
+                 patch.object(manager.subprocess, "run", return_value=SimpleNamespace(returncode=0)), \
+                 patch.object(manager, "copy_run_artifacts", return_value=mock_diag_path), \
+                 patch.object(manager, "parse_diagnostic", return_value=non_reset_diag):
+                rec = manager.run_one_account(2, state, "diagnostic", timeout_seconds=60)
+                self.assertNotIn("2026-12-11", state["accounts"]["2"]["streak_memory"]["daily_records"])
+
+        # On Dec 12, fresh rewardcenter_api proves streak reset to 0 after Dec 11 elapsed unclaimed.
+        diag_reset = {
+            "result": "DIAGNOSTIC_ONLY",
+            "before_points": "3000",
+            "after_points": "3000",
+            "xiaomi_streak_source": "rewardcenter_api",
+            "xiaomi_has_signed_today": "false",
+            "xiaomi_streak_days": "0",
+            "xiaomi_streak_observed_at": "2026-12-12T00:15:00+05:30",
+        }
+        with patch.object(manager, "account_configuration", return_value=("b64-secret", True)), \
+             patch.object(manager.subprocess, "run", return_value=SimpleNamespace(returncode=0)), \
+             patch.object(manager, "copy_run_artifacts", return_value=mock_diag_path), \
+             patch.object(manager, "parse_diagnostic", return_value=diag_reset):
+            rec = manager.run_one_account(2, state, "diagnostic", timeout_seconds=60)
+        self.assertFalse(rec["streak_memory_reconciliation"]["conflict"])
+        self.assertEqual(len(rec["streak_memory_reconciliation"]["missed_days_recorded"]), 1)
+        self.assertEqual(state["accounts"]["2"]["streak_memory"]["daily_records"]["2026-12-11"]["status"], "missed")
+        self.assertEqual(state["accounts"]["2"]["adaptive_replan_after"], "2026-12-13")
+        self.assertEqual(sm.reconstruct_streak_from_history(state["accounts"]["2"], as_of_date="2026-12-12")["streak_days"], 0)
+
+        # Claiming Day 7 after a pre-click live conflict safely resolves the conflict and anchors Day 7 bonus.
+        conflict_acct = {
+            "session_health": "healthy",
+            "last_session_verified_at": "2026-12-10T00:15:00+05:30",
+            "last_known_points": 3000,
+        }
+        sm.record_confirmed_missed_day(conflict_acct, missed_on="2026-12-07")
+        for d in (8, 9, 10):
+            sm.record_verified_daily_claim(conflict_acct, claimed_at=f"2026-12-{d:02d}T00:15:00+05:30")
+        conflict_state = {"accounts": {"2": conflict_acct}}
+        claim_day7_diag = {
+            "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            "before_points": "3000",
+            "after_points": "3110",
+            "claim_confirmed_at": "2026-12-11T00:16:00+05:30",
+            "expected_daily_fire_credit_points": "110",
+            "xiaomi_streak_source": "rewardcenter_api",
+            "xiaomi_has_signed_today": "false",
+            "xiaomi_streak_days": "6",
+            "xiaomi_streak_observed_at": "2026-12-11T00:15:00+05:30",
+        }
+        with patch.object(manager, "account_configuration", return_value=("b64-secret", True)), \
+             patch.object(manager.subprocess, "run", return_value=SimpleNamespace(returncode=0)), \
+             patch.object(manager, "copy_run_artifacts", return_value=mock_diag_path), \
+             patch.object(manager, "parse_diagnostic", return_value=claim_day7_diag):
+            claim_rec = manager.run_one_account(
+                2,
+                conflict_state,
+                "claim",
+                timeout_seconds=60,
+                decision_reason="PROTECT_SEVENTH_DAY_BONUS",
+            )
+        self.assertIn("streak_memory_conflict_resolution", claim_rec)
+        c_mem = conflict_state["accounts"]["2"]["streak_memory"]
+        self.assertFalse(c_mem["conflict_active"])
+        self.assertEqual(len(c_mem["discrepancies"]), 1)
+        self.assertTrue(c_mem["daily_records"]["2026-12-11"]["weekly_bonus_verified"])
+        self.assertEqual(sm.reconstruct_streak_from_history(conflict_state["accounts"]["2"], as_of_date="2026-12-12")["streak_days"], 0)
+
+    def test_phase1_reset_boundary_event_without_invented_missed_dates(self):
+        sm = manager.streak_memory
+        acct = {}
+        sm.record_confirmed_missed_day(acct, missed_on="2026-12-07")
+        for d in (8, 9, 10):
+            sm.record_verified_daily_claim(acct, claimed_at=f"2026-12-{d:02d}T00:15:00+05:30")
+        # Two-day unrecorded gap (Dec 11, Dec 12) before Dec 13 live reset (streak=0, signed=False).
+        recon = sm.reconcile_live_streak_observation(
+            acct,
+            has_signed_today=False,
+            streak_days=0,
+            observed_at="2026-12-13T00:15:00+05:30",
+        )
+        self.assertFalse(recon["conflict"])
+        self.assertEqual(recon["missed_days_recorded"], [])
+        self.assertEqual(len(recon["reset_boundary_events"]), 1)
+        # Never invents fake missed records for Dec 11 or Dec 12.
+        self.assertNotIn("2026-12-11", acct["streak_memory"]["daily_records"])
+        self.assertNotIn("2026-12-12", acct["streak_memory"]["daily_records"])
+        ev = acct["streak_memory"]["reset_boundary_events"][0]
+        self.assertEqual(ev["observed_date"], "2026-12-13")
+        self.assertEqual(ev["observed_at"], "2026-12-13T00:15:00+05:30")
+        self.assertEqual(ev["last_verified_anchor"]["date"], "2026-12-10")
+        self.assertEqual(ev["live_streak_days"], 0)
+        self.assertFalse(ev["has_signed_today"])
+        self.assertEqual(ev["evidence_source"], "rewardcenter_api")
+        self.assertIsNone(ev["discrepancy"])
+
+        # Claims on Dec 13 and Dec 14 reconstruct cleanly during API outage.
+        sm.record_verified_daily_claim(acct, claimed_at="2026-12-13T00:16:00+05:30")
+        self.assertEqual(sm.reconstruct_streak_from_history(acct, as_of_date="2026-12-13")["streak_days"], 1)
+        sm.record_verified_daily_claim(acct, claimed_at="2026-12-14T00:16:00+05:30")
+        self.assertEqual(sm.reconstruct_streak_from_history(acct, as_of_date="2026-12-14")["streak_days"], 2)
+
+    def test_phase1_initial_api_anchors_and_offline_outage_recovery(self):
+        sm = manager.streak_memory
+        # Case 1: Fresh install observes streak=4 with today's claim completed.
+        acct_signed = {}
+        sm.reconcile_live_streak_observation(
+            acct_signed,
+            has_signed_today=True,
+            streak_days=4,
+            observed_at="2026-12-10T01:15:00+05:30",
+        )
+        # Does not fabricate fake timestamps/credits for Dec 7..Dec 9.
+        self.assertNotIn("2026-12-09", acct_signed["streak_memory"]["daily_records"])
+        self.assertEqual(len(acct_signed["streak_memory"]["api_anchors"]), 1)
+        # Next day during API outage + after Day 5 claim -> reconstructs Day 5!
+        pre_day5 = sm.reconstruct_streak_from_history(acct_signed, as_of_date="2026-12-11")
+        self.assertEqual(pre_day5["status"], "KNOWN")
+        self.assertEqual(pre_day5["streak_days"], 4)
+        self.assertEqual(pre_day5["next_claim_streak_day"], 5)
+        sm.record_verified_daily_claim(acct_signed, claimed_at="2026-12-11T00:15:00+05:30")
+        self.assertEqual(sm.reconstruct_streak_from_history(acct_signed, as_of_date="2026-12-11")["streak_days"], 5)
+
+        # Case 2: Fresh install observes streak=4 with today's claim still available -> anchor ends yesterday.
+        acct_unsigned = {}
+        sm.reconcile_live_streak_observation(
+            acct_unsigned,
+            has_signed_today=False,
+            streak_days=4,
+            observed_at="2026-12-10T00:15:00+05:30",
+        )
+        self.assertEqual(acct_unsigned["streak_memory"]["api_anchors"][0]["anchor_date"], "2026-12-09")
+        pre = sm.reconstruct_streak_from_history(acct_unsigned, as_of_date="2026-12-10")
+        self.assertEqual(pre["status"], "KNOWN")
+        self.assertEqual(pre["streak_days"], 4)
+        self.assertTrue(pre["current_day_verification_required"])
+        # Successful Dec 10 claim (with post-click API down) advances offline reconstruction to Day 5.
+        sm.record_verified_daily_claim(acct_unsigned, claimed_at="2026-12-10T00:16:00+05:30")
+        self.assertEqual(sm.reconstruct_streak_from_history(acct_unsigned, as_of_date="2026-12-10")["streak_days"], 5)
+
+        # Unexplained missing gap later returns UNKNOWN.
+        self.assertEqual(sm.reconstruct_streak_from_history(acct_unsigned, as_of_date="2026-12-12")["status"], "UNKNOWN")
+
+    def test_phase1_legacy_signed_dates_provenance_migration(self):
+        sm = manager.streak_memory
+        acct = {
+            "session_fingerprint": "fp-live",
+            "xiaomi_signed_dates": ["2026-11-20", "2026-12-01", "2026-12-02", "2026-12-03"],
+            "claim_probation": {
+                "session_fingerprint": "fp-live",
+                "automated_claim_days": ["2026-12-01"],
+            },
+            "mi_points_ledger": {
+                "years": {
+                    "2026": {
+                        "transactions": [{
+                            "type": "daily_fire_credit",
+                            "credited_on": "2026-12-02",
+                            "credited_at": "2026-12-02T00:15:00+05:30",
+                            "verified": True,
+                        }]
+                    }
+                }
+            },
+            "xiaomi_streak_source": "rewardcenter_api",
+            "xiaomi_has_signed_today": True,
+            "xiaomi_streak_observed_at": "2026-12-03T00:15:00+05:30",
+        }
+        summary = sm.migrate_legacy_signed_dates(acct)
+        self.assertEqual(summary["imported_verified_dates"], ["2026-12-01", "2026-12-02", "2026-12-03"])
+        self.assertEqual(summary["preserved_unverified_dates"], ["2026-11-20"])
+        self.assertNotIn("2026-11-20", acct["streak_memory"]["daily_records"])
+        self.assertIn("2026-11-20", acct["streak_memory"]["legacy_unverified_dates"])
+        # Corroborated automated probation date without timestamp preserves claimed_at=None rather than fabricating a clock.
+        self.assertIsNone(acct["streak_memory"]["daily_records"]["2026-12-01"]["claimed_at"])
+        self.assertEqual(acct["streak_memory"]["daily_records"]["2026-12-02"]["claimed_at"], "2026-12-02T00:15:00+05:30")
+
+    def test_phase1_conflict_resolution_and_weekly_bonus_caller_hardening(self):
+        sm = manager.streak_memory
+        acct = {}
+        sm.record_confirmed_missed_day(acct, missed_on="2026-12-07")
+        for d in (8, 9, 10):
+            sm.record_verified_daily_claim(acct, claimed_at=f"2026-12-{d:02d}T00:15:00+05:30")
+
+        # Trigger conflict on Dec 11 (history=3 vs live=6).
+        recon = sm.reconcile_live_streak_observation(
+            acct, has_signed_today=False, streak_days=6, observed_at="2026-12-11T00:15:00+05:30"
+        )
+        self.assertTrue(recon["conflict"])
+        self.assertTrue(acct["streak_memory"]["conflict_active"])
+
+        # Stale observation cannot clear the conflict and preserves conflict_active=True.
+        with self.assertRaisesRegex(ValueError, "non-current observation"):
+            sm.resolve_streak_conflict_from_live_observation(
+                acct,
+                has_signed_today=False,
+                streak_days=6,
+                observed_at="2026-12-10T00:15:00+05:30",
+                expected_as_of_date="2026-12-11",
+            )
+        self.assertTrue(acct["streak_memory"]["conflict_active"])
+
+        # Same-day valid post-claim resolution clears conflict cleanly, preserves discrepancy, and anchors Day 7.
+        res = sm.resolve_streak_conflict_from_live_observation(
+            acct,
+            has_signed_today=True,
+            streak_days=7,
+            observed_at="2026-12-11T01:15:00+05:30",
+            expected_as_of_date="2026-12-11",
+        )
+        self.assertFalse(acct["streak_memory"]["conflict_active"])
+        self.assertEqual(len(acct["streak_memory"]["discrepancies"]), 1)
+        self.assertEqual(len(acct["streak_memory"]["conflict_resolutions"]), 1)
+        self.assertEqual(res["discrepancy_count_preserved"], 1)
+        # Future offline reconstruction on Dec 12 works cleanly again (rolled over to 0 after Day 7).
+        dec12 = sm.reconstruct_streak_from_history(acct, as_of_date="2026-12-12")
+        self.assertEqual(dec12["status"], "KNOWN")
+        self.assertEqual(dec12["streak_days"], 0)
+        self.assertTrue(dec12["cycle_completed_before_today"])
+
+        # Harden record_verified_weekly_bonus against incomplete / mislabelled callers.
+        bad_acct = {}
+        sm.record_confirmed_missed_day(bad_acct, missed_on="2026-12-01")
+        sm.record_verified_daily_claim(bad_acct, claimed_at="2026-12-02T00:15:00+05:30")
+        sm.record_verified_daily_claim(bad_acct, claimed_at="2026-12-03T00:15:00+05:30")
+        # Cannot attach 7th-day bonus when prior reconstructed streak is 1 (Day 2), even if claimed as 110.
+        with self.assertRaisesRegex(ValueError, "not 6"):
+            sm.record_verified_weekly_bonus(
+                bad_acct,
+                credited_at="2026-12-03T00:15:00+05:30",
+                bonus_points=100,
+                credited_points=110,
+                expected_credit_points=110,
+                source="daily_fire_seventh_day_claim",
+            )
+        # Cannot omit expected_credit_points or pass credited_points=10 on unknown prior history.
+        with self.assertRaisesRegex(ValueError, "expected_credit_points == 110"):
+            sm.record_verified_weekly_bonus(
+                {}, credited_at="2026-12-07T00:15:00+05:30", bonus_points=100, source="daily_fire_seventh_day_claim"
+            )
+        with self.assertRaisesRegex(ValueError, "credited_points == 110"):
+            sm.record_verified_weekly_bonus(
+                {}, credited_at="2026-12-07T00:15:00+05:30", bonus_points=100, expected_credit_points=110, source="daily_fire_seventh_day_claim"
+            )
+        with self.assertRaisesRegex(ValueError, "api_streak_days == 7"):
+            sm.record_verified_weekly_bonus(
+                {}, credited_at="2026-12-07T00:15:00+05:30", bonus_points=100, source="rewardcenter_api_day_seven", api_streak_days=4
+            )
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
