@@ -136,6 +136,25 @@ def account_projected_balance_at_month_start(
     target_month_start = date(target_month.year, target_month.month, 1)
     target_window_end = target_month_start + timedelta(days=TARGET_WINDOW_DAYS - 1)
 
+    wallet_policy = mi_points_ledger.evaluate_wallet_limit_policy(
+        account_state, observed_balance=current_balance, as_of=today
+    )
+    if not wallet_policy["policy_valid"]:
+        return {
+            "verified": False,
+            "status": str(wallet_policy["status"]),
+            "observed_balance": current_balance,
+            "published_wallet_limit": mi_points_ledger.PUBLISHED_WALLET_BALANCE_LIMIT,
+            "effective_wallet_limit": wallet_policy["effective_wallet_limit"],
+            "excess_above_published_limit": wallet_policy["excess_above_published_limit"],
+            "observed_on": observed_on.isoformat(),
+            "projected_valid_points": None,
+            "projected_valid_points_at_window_end": None,
+            "points_expired_before_window": None,
+            "points_expiring_during_window": None,
+            "window_projection_verified": False,
+        }
+
     if (
         target_month_start == current_month
         and today <= target_window_end
@@ -1629,12 +1648,22 @@ def assess_account_readiness(
         ),
     }
 
+    wallet_policy = (
+        mi_points_ledger.evaluate_wallet_limit_policy(
+            account, observed_balance=current_balance, as_of=today
+        )
+        if current_balance is not None
+        else None
+    )
+    policy_valid = wallet_policy is None or bool(wallet_policy.get("policy_valid"))
+
     month_balance = account_projected_balance_at_month_start(
         account, today, slot_month, target_points
     )
     has_verified_target_balance = bool(
         balance_is_fresh
         and current_balance is not None
+        and policy_valid
         and current_balance >= target_points
     )
     if has_verified_target_balance and ledger_reconciled:
@@ -1657,14 +1686,21 @@ def assess_account_readiness(
     if not balance_is_fresh:
         blockers.append("BALANCE_SNAPSHOT_STALE")
 
+    if wallet_policy is not None and not policy_valid:
+        policy_status = str(wallet_policy.get("status") or "BALANCE_ABOVE_PUBLISHED_WALLET_LIMIT")
+        if policy_status not in blockers:
+            blockers.append(policy_status)
+
     if not month_balance.get("verified"):
         status_code = str(month_balance.get("status") or "POINT_LOTS_UNRECONCILED")
         if status_code not in blockers:
             blockers.append(status_code)
-    elif not ledger_reconciled:
+    if not ledger_reconciled and "POINT_LOTS_UNRECONCILED" not in blockers:
         blockers.append("POINT_LOTS_UNRECONCILED")
 
-    if month_balance.get("verified"):
+    if not policy_valid:
+        projected_valid_balance = 0
+    elif month_balance.get("verified"):
         proj_start = max(0, int(month_balance.get("projected_valid_points") or 0))
         if month_balance.get("window_projection_verified"):
             proj_end = max(0, int(month_balance.get("projected_valid_points_at_window_end") or 0))
@@ -1734,6 +1770,7 @@ def assess_account_readiness(
             code in blockers
             for code in (
                 "BALANCE_SNAPSHOT_STALE",
+                "BALANCE_ABOVE_PUBLISHED_WALLET_LIMIT",
                 "POINT_LOTS_UNRECONCILED",
                 "POINT_LOTS_INVALID",
                 "POINT_LOT_EXPIRY_RECONCILIATION_REQUIRED",
@@ -1805,7 +1842,7 @@ def assess_account_readiness(
         "CLAIMS_DISABLED",
     }
     window_math_impossible = False
-    if not eligible_for_monthly_slot and current_balance is not None and not any(
+    if not eligible_for_monthly_slot and current_balance is not None and policy_valid and not any(
         code in unavailable_blockers for code in blockers
     ):
         signed_today_probe = (
@@ -1938,6 +1975,24 @@ def assess_account_readiness(
         "certification_blockers": blockers,
         "certified_ready_date": certified_date_iso,
         "observed_balance": current_balance,
+        "spendable_verified_balance": (
+            wallet_policy["spendable_verified_balance"] if wallet_policy is not None else None
+        ),
+        "wallet_limit_policy_status": (
+            wallet_policy["status"] if wallet_policy is not None else "BALANCE_UNAVAILABLE"
+        ),
+        "published_wallet_limit": mi_points_ledger.PUBLISHED_WALLET_BALANCE_LIMIT,
+        "effective_wallet_limit": (
+            wallet_policy["effective_wallet_limit"]
+            if wallet_policy is not None
+            else mi_points_ledger.PUBLISHED_WALLET_BALANCE_LIMIT
+        ),
+        "excess_above_published_limit": (
+            wallet_policy["excess_above_published_limit"] if wallet_policy is not None else 0
+        ),
+        "raw_gap_to_target_points": (
+            max(0, int(target_points) - current_balance) if current_balance is not None else None
+        ),
         "projected_valid_balance": projected_valid_balance,
         "points_needed": points_needed,
         "observed_weekly_rate_points": measured_rate,
@@ -3325,6 +3380,80 @@ def forecast_account_first_to_target(
         }
 
     assert observed_balance is not None
+    wallet_policy = mi_points_ledger.evaluate_wallet_limit_policy(
+        account, observed_balance=observed_balance, as_of=today
+    )
+    redemption_summary = mi_points_ledger.latest_redemption_summary(account, today=today)
+    cycle_number = (
+        int(redemption_summary.get("redemption_count", 1))
+        if isinstance(redemption_summary, dict)
+        else 0
+    )
+    cycle_key = f"acct:{account_id}:cycle:{cycle_number}"
+    recurring_req = adaptive_planner.recurring_accumulation_requirement(
+        observed_balance, target_points
+    )
+    conditional_preview = {
+        "status": "CONDITIONAL",
+        "is_conditional": True,
+        "certified": False,
+        "assumed_in_optimizer": False,
+        "cycle_number": cycle_number + 1,
+        "note": (
+            "CONDITIONAL scenario only: subsequent reuse after achieving 5,000 requires "
+            "an actual verified redemption transaction and post-redemption wallet balance; "
+            "never assumed or reserved before redemption occurs."
+        ),
+    }
+
+    if not wallet_policy["policy_valid"]:
+        discrepancy_ass = assess_account_readiness(
+            account_id,
+            state,
+            today,
+            target_points=target_points,
+            ideal_points_per_week=ideal_points_per_week,
+        )
+        discrepancy_blockers = list(discrepancy_ass.get("certification_blockers") or [])
+        if str(wallet_policy["status"]) not in discrepancy_blockers:
+            discrepancy_blockers.insert(0, str(wallet_policy["status"]))
+        return {
+            "account_id": account_id,
+            "label": account_display_name(account_id),
+            "plan_status": "NOT_CERTIFIABLE",
+            "observed_balance": observed_balance,
+            "spendable_verified_balance": None,
+            "effective_points": 0,
+            "balance_observed_on": observed_on.isoformat() if observed_on else None,
+            "balance_fresh": balance_fresh,
+            "observed_weekly_rate_points": estimate_account_weekly_rate(account, today),
+            "tier_sequence": [],
+            "cycle_number": cycle_number,
+            "cycle_key": cycle_key,
+            "recurring_requirement": recurring_req,
+            "conditional_recurring_preview": conditional_preview,
+            "mathematical_ready_date": None,
+            "max_pace_ready_date": None,
+            "max_pace_is_upper_bound": True,
+            "expiry_safe_ready_date": None,
+            "certified_ready_date": None,
+            "earliest_viable_window_month": None,
+            "points_expiring_before_target": None,
+            "ledger_reconciled": ledger_reconciled,
+            "wallet_limit_policy_status": wallet_policy["status"],
+            "published_wallet_limit": mi_points_ledger.PUBLISHED_WALLET_BALANCE_LIMIT,
+            "effective_wallet_limit": wallet_policy["effective_wallet_limit"],
+            "excess_above_published_limit": wallet_policy["excess_above_published_limit"],
+            "is_guaranteed": False,
+            "certifiable": False,
+            "blockers": discrepancy_blockers,
+            "mathematical_explanation": (
+                f"NOT_CERTIFIABLE for {account_display_name(account_id)} (A{account_id}): "
+                f"{wallet_policy['status']} (raw wallet={observed_balance:,}, excess above 5,000="
+                f"{wallet_policy['excess_above_published_limit']:,} without verified Xiaomi exception evidence)."
+            ),
+        }
+
     streak_obs_date = _state_date(
         account.get("xiaomi_streak_observed_at") or account.get("xiaomi_streak_observed_date")
     )
@@ -3389,7 +3518,7 @@ def forecast_account_first_to_target(
         segments=segments,
         expiring_lots=expiring_lots,
         annual_headroom_by_year=annual_headroom,
-        wallet_cap=max(5000, target_points),
+        wallet_cap=max(wallet_policy["effective_wallet_limit"], target_points),
     )
     max_pace_sim = adaptive_planner.simulate_discrete_first_to_target(
         start_date=earning_start,
@@ -3399,7 +3528,7 @@ def forecast_account_first_to_target(
         segments=None,
         expiring_lots=expiring_lots,
         annual_headroom_by_year=annual_headroom,
-        wallet_cap=max(5000, target_points),
+        wallet_cap=max(wallet_policy["effective_wallet_limit"], target_points),
     )
 
     measured_rate = estimate_account_weekly_rate(account, today)
@@ -3481,28 +3610,6 @@ def forecast_account_first_to_target(
         if expiring_lots is not None
         else None
     )
-    redemption_summary = mi_points_ledger.latest_redemption_summary(account, today=today)
-    cycle_number = (
-        int(redemption_summary.get("redemption_count", 1))
-        if isinstance(redemption_summary, dict)
-        else 0
-    )
-    cycle_key = f"acct:{account_id}:cycle:{cycle_number}"
-    recurring_req = adaptive_planner.recurring_accumulation_requirement(
-        effective_points, target_points
-    )
-    conditional_preview = {
-        "status": "CONDITIONAL",
-        "is_conditional": True,
-        "certified": False,
-        "assumed_in_optimizer": False,
-        "cycle_number": cycle_number + 1,
-        "note": (
-            "CONDITIONAL scenario only: subsequent reuse after achieving 5,000 requires "
-            "an actual verified redemption transaction and post-redemption wallet balance; "
-            "never assumed or reserved before redemption occurs."
-        ),
-    }
 
     if plan_status == "FEASIBLE":
         explanation = (
@@ -3529,7 +3636,12 @@ def forecast_account_first_to_target(
         "label": account_display_name(account_id),
         "plan_status": plan_status,
         "observed_balance": observed_balance,
+        "spendable_verified_balance": wallet_policy["spendable_verified_balance"],
         "effective_points": effective_points,
+        "wallet_limit_policy_status": wallet_policy["status"],
+        "published_wallet_limit": mi_points_ledger.PUBLISHED_WALLET_BALANCE_LIMIT,
+        "effective_wallet_limit": wallet_policy["effective_wallet_limit"],
+        "excess_above_published_limit": wallet_policy["excess_above_published_limit"],
         "balance_observed_on": observed_on.isoformat() if observed_on else None,
         "balance_fresh": balance_fresh,
         "observed_weekly_rate_points": measured_rate,
@@ -3760,6 +3872,12 @@ def _validate_completed_allocation_record(
     if not isinstance(account, dict):
         return None
 
+    wallet_policy = mi_points_ledger.evaluate_wallet_limit_policy(
+        account, observed_balance=raw_bal, as_of=ready_dt
+    )
+    if not wallet_policy["policy_valid"]:
+        return None
+
     ledger = account.get(mi_points_ledger.LEDGER_KEY)
     if not isinstance(ledger, dict) or ledger.get("point_lots_reconciled") is not True:
         return None
@@ -3968,6 +4086,7 @@ def _redemption_matches_reservation(
     has_unattributed_drop: bool,
     target_points: int,
     today: date,
+    account_state: dict[str, Any] | None = None,
 ) -> bool:
     """Strictly check transaction identity and chronological continuity between a cycle and redemption."""
     if has_unattributed_drop:
@@ -3985,12 +4104,21 @@ def _redemption_matches_reservation(
     net_pts = int(rdm_item.get("net_redeemed_points", rdm_item.get("redeemed_points", 0)) or 0)
     if net_pts <= 0:
         return False
+    try:
+        rd_dt = date.fromisoformat(str(rdm_item.get("redeemed_on") or ""))
+    except ValueError:
+        return False
+    if rd_dt > today:
+        return False
+    eff_limit = mi_points_ledger.validate_wallet_limit_exception(
+        account_state, as_of=rd_dt
+    )["effective_wallet_limit"]
     eff_post_bal = rdm_item.get("effective_post_redemption_balance", rdm_item.get("balance_after"))
-    if type(eff_post_bal) is not int or eff_post_bal < 0:
+    if type(eff_post_bal) is not int or not (0 <= eff_post_bal <= eff_limit):
         return False
     req_target = int(res.get("target_balance") or target_points)
     b_before = rdm_item.get("balance_before")
-    if type(b_before) is not int or b_before < req_target:
+    if type(b_before) is not int or b_before < req_target or b_before > eff_limit:
         return False
 
     # Explicit cycle / month tags on a redemption must match this reservation.
@@ -3999,13 +4127,6 @@ def _redemption_matches_reservation(
     if type(rdm_item.get("cycle_number")) is int and rdm_item["cycle_number"] != res.get("cycle_number"):
         return False
     if rdm_item.get("allocation_month") is not None and str(rdm_item["allocation_month"]) != str(res.get("month") or ""):
-        return False
-
-    try:
-        rd_dt = date.fromisoformat(str(rdm_item.get("redeemed_on") or ""))
-    except ValueError:
-        return False
-    if rd_dt > today:
         return False
 
     # Strict same-day ordering verification when available.
@@ -4085,6 +4206,7 @@ def sync_cycle_reservations(
         reservations = {}
         state["cycle_reservations"] = reservations
 
+    accounts_map = state.get("accounts", {}) if isinstance(state, dict) else {}
     # Collect existing reservations keyed by cycle_id with valid metadata and readiness date.
     normalized: dict[str, dict[str, Any]] = {}
     for _, val in reservations.items():
@@ -4102,22 +4224,30 @@ def sync_cycle_reservations(
         ev_val = val.get("ledger_evidence")
         if not isinstance(ev_val, dict):
             continue
+        m_start = date(int(month_k[:4]), int(month_k[5:7]), 1)
+        m_end = m_start + timedelta(days=TARGET_WINDOW_DAYS - 1)
+        res_ready_dt = _parse_iso_ready_date_in_window(ev_val.get("ready_date"), month_k, max(today, m_end))
+        if res_ready_dt is None:
+            continue
+        acct_for_res = accounts_map.get(str(aid), {}) if isinstance(accounts_map, dict) else {}
+        acct_res_limit = mi_points_ledger.validate_wallet_limit_exception(
+            acct_for_res, as_of=res_ready_dt
+        )["effective_wallet_limit"]
         ev_vbal = ev_val.get("verified_balance")
         if ev_vbal is not None and (
             type(ev_vbal) is not int
-            or ev_vbal < 0
+            or not (0 <= ev_vbal <= acct_res_limit)
             or (val.get("status") == "COMPLETED" and ev_vbal < target_points)
         ):
             continue
         sb_val = val.get("cycle_starting_balance")
-        if sb_val is not None and (type(sb_val) is not int or sb_val < 0):
+        if sb_val is not None and (type(sb_val) is not int or not (0 <= sb_val <= acct_res_limit)):
             continue
+        pb_limit = mi_points_ledger.validate_wallet_limit_exception(
+            acct_for_res, as_of=today
+        )["effective_wallet_limit"]
         pb_val = val.get("post_redemption_balance")
-        if pb_val is not None and (type(pb_val) is not int or pb_val < 0):
-            continue
-        m_start = date(int(month_k[:4]), int(month_k[5:7]), 1)
-        m_end = m_start + timedelta(days=TARGET_WINDOW_DAYS - 1)
-        if _parse_iso_ready_date_in_window(ev_val.get("ready_date"), month_k, max(today, m_end)) is None:
+        if pb_val is not None and (type(pb_val) is not int or not (0 <= pb_val <= pb_limit)):
             continue
         cycle_id = str(val.get("cycle_id") or f"acct:{aid}:cycle:{cycle_num}")
         entry = dict(val)
@@ -4188,6 +4318,7 @@ def sync_cycle_reservations(
                         has_unattributed_drop=has_drop,
                         target_points=target_points,
                         today=today,
+                        account_state=acct,
                     ):
                         chosen_idx = idx
                         chosen_item = item
@@ -4206,6 +4337,7 @@ def sync_cycle_reservations(
                         has_unattributed_drop=has_drop,
                         target_points=target_points,
                         today=today,
+                        account_state=acct,
                     ):
                         chosen_idx = idx
                         chosen_item = item
@@ -4217,7 +4349,10 @@ def sync_cycle_reservations(
                 cancelled_pts = int(chosen_item.get("cancelled_points") or 0)
                 net_rdm_pts = int(chosen_item.get("net_redeemed_points") or 0)
                 eff_post_bal = chosen_item.get("effective_post_redemption_balance", orig_after)
-                if net_rdm_pts <= 0 or type(eff_post_bal) is not int or eff_post_bal < 0:
+                chosen_limit = mi_points_ledger.validate_wallet_limit_exception(
+                    acct, as_of=date.fromisoformat(str(chosen_item["redeemed_on"]))
+                )["effective_wallet_limit"]
+                if net_rdm_pts <= 0 or type(eff_post_bal) is not int or not (0 <= eff_post_bal <= chosen_limit):
                     res["redeemed"] = False
                     if res.get("status") == "CLOSED_BY_REDEMPTION":
                         res["status"] = "COMPLETED"
@@ -4319,9 +4454,12 @@ def sync_cycle_reservations(
                     if prior_rdms
                     else None
                 )
+                acct_res_limit_comp = mi_points_ledger.validate_wallet_limit_exception(
+                    acct, as_of=v_ready_dt
+                )["effective_wallet_limit"]
                 start_bal = (
                     int(prior_eff_bal)
-                    if prior_rdms and type(prior_eff_bal) is int and prior_eff_bal >= 0
+                    if prior_rdms and type(prior_eff_bal) is int and 0 <= prior_eff_bal <= acct_res_limit_comp
                     else vrec["verified_balance"]
                 )
                 src_rdm_id = prior_rdms[-1].get("transaction_id") if prior_rdms else None
@@ -4414,19 +4552,42 @@ def update_dynamic_monthly_calendar(
         res_rec = reserved_by_month.get(month_key)
         res_ev = (res_rec.get("ledger_evidence") or {}) if isinstance(res_rec, dict) else {}
         res_vbal_raw = res_ev.get("verified_balance")
-        res_vbal_valid = (
-            res_vbal_raw is None
-            or (type(res_vbal_raw) is int and res_vbal_raw >= 0)
-        )
         res_ready_dt = (
             _parse_iso_ready_date_in_window(
                 res_ev.get("ready_date"),
                 month_key,
                 max(today, window_end),
             )
-            if isinstance(res_rec, dict) and res_rec.get("certified") is True and res_vbal_valid
+            if isinstance(res_rec, dict) and res_rec.get("certified") is True
             else None
         )
+        res_acct_obj = (
+            (state.get("accounts") or {}).get(str(res_rec.get("account_id")), {})
+            if isinstance(res_rec, dict) and isinstance(state.get("accounts"), dict)
+            else {}
+        )
+        res_bal_policy = (
+            mi_points_ledger.evaluate_wallet_limit_policy(
+                res_acct_obj, observed_balance=res_vbal_raw, as_of=res_ready_dt or today
+            )
+            if res_vbal_raw is not None
+            else {"policy_valid": True}
+        )
+        res_live_policy = (
+            mi_points_ledger.evaluate_wallet_limit_policy(res_acct_obj, as_of=today)
+            if isinstance(res_rec, dict)
+            and res_rec.get("redeemed") is not True
+            and isinstance(res_acct_obj, dict)
+            and type(res_acct_obj.get("last_known_points")) is int
+            else {"policy_valid": True}
+        )
+        res_vbal_valid = (
+            (res_vbal_raw is None or (type(res_vbal_raw) is int and res_vbal_raw >= 0))
+            and bool(res_bal_policy.get("policy_valid"))
+            and bool(res_live_policy.get("policy_valid"))
+        )
+        if not res_vbal_valid:
+            res_ready_dt = None
         if res_rec is not None and res_ready_dt is not None:
             res_aid = int(res_rec["account_id"])
             for account_id in ROTATION_ACCOUNT_IDS:
@@ -4440,12 +4601,15 @@ def update_dynamic_monthly_calendar(
                 )
             res_base = dict(assessments_for_month.get(res_aid, {}))
             ev = res_rec.get("ledger_evidence") or {}
+            res_limit_m = mi_points_ledger.validate_wallet_limit_exception(
+                res_acct_obj, as_of=res_ready_dt
+            )["effective_wallet_limit"]
             verified_bal = ev.get("verified_balance")
-            if type(verified_bal) is not int or verified_bal < 0:
+            if type(verified_bal) is not int or not (0 <= verified_bal <= res_limit_m):
                 verified_bal = parse_points(res_base.get("projected_valid_balance"))
-            if verified_bal is None or verified_bal < target_points:
+            if verified_bal is None or verified_bal < target_points or verified_bal > res_limit_m:
                 raw_tbal = res_rec.get("target_balance")
-                if res_rec.get("redeemed") and type(raw_tbal) is int and raw_tbal >= target_points:
+                if res_rec.get("redeemed") and type(raw_tbal) is int and target_points <= raw_tbal <= res_limit_m:
                     verified_bal = raw_tbal
                 else:
                     verified_bal = 0
@@ -4533,8 +4697,16 @@ def update_dynamic_monthly_calendar(
             m0_ass = m0_spec["candidates"][m0_winner]
             existing_res = reservations.get(str(m0_key))
             m0_obs_bal = m0_ass.get("observed_balance")
-            if existing_res is None and type(m0_obs_bal) is int and m0_ass.get("certified_ready"):
-                acct_m0 = state.get("accounts", {}).get(str(m0_winner), {})
+            acct_m0 = state.get("accounts", {}).get(str(m0_winner), {})
+            m0_policy = mi_points_ledger.evaluate_wallet_limit_policy(
+                acct_m0, observed_balance=m0_obs_bal, as_of=today
+            )
+            if (
+                existing_res is None
+                and type(m0_obs_bal) is int
+                and m0_ass.get("certified_ready")
+                and m0_policy["policy_valid"]
+            ):
                 rdm_m0 = mi_points_ledger.latest_redemption_summary(acct_m0, today=today)
                 rdms_m0 = [
                     item
@@ -5309,6 +5481,32 @@ def collect_manager_issues(
             "fingerprint": f"WINDOW_INFEASIBLE|{month}|{shortfall}",
         })
 
+    for account_id in ROTATION_ACCOUNT_IDS:
+        account_state = accounts.get(str(account_id), {})
+        if not isinstance(account_state, dict):
+            continue
+        raw_bal = account_state.get("last_known_points")
+        if (
+            type(raw_bal) is int
+            and raw_bal > mi_points_ledger.PUBLISHED_WALLET_BALANCE_LIMIT
+        ):
+            bal_policy = mi_points_ledger.evaluate_wallet_limit_policy(
+                account_state, observed_balance=raw_bal
+            )
+            if not bal_policy["policy_valid"]:
+                issues.append({
+                    "account_id": account_id,
+                    "label": account_display_name(account_id),
+                    "title": "Wallet balance exceeds Xiaomi's 5,000-point limit",
+                    "action": (
+                        f"Observed balance {raw_bal:,} exceeds Xiaomi's published 5,000-point "
+                        "wallet limit without explicit verified exception evidence. Point-lot "
+                        "certification, monthly readiness, cycle reservations, and certified "
+                        "forecasts remain blocked until Xiaomi records clarify this discrepancy."
+                    ),
+                    "fingerprint": f"BALANCE_ABOVE_PUBLISHED_WALLET_LIMIT|{raw_bal}",
+                })
+
     # Owner-verified rule: redeeming Mi Points reopens same-calendar-year earning
     # eligibility up to the remaining space below the 5,000-point wallet cap.
     # Evaluate fleet capacity under redemption-reopened cycles rather than a
@@ -5810,6 +6008,8 @@ def _format_account_plan_line(
                 reason_str = "needs active session"
             elif "AFTER_MONTHLY_WINDOW" in top_blk:
                 reason_str = "after window"
+            elif "PUBLISHED_WALLET_LIMIT" in top_blk or "WALLET_LIMIT_EXCEPTION" in top_blk:
+                reason_str = "above 5,000 wallet limit"
             elif "CYCLE_ALREADY_RESERVED" in top_blk:
                 reason_str = "cycle reserved; needs redemption"
             else:

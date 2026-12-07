@@ -27,7 +27,9 @@ except ZoneInfoNotFoundError:
 
 LEDGER_KEY = "mi_points_ledger"
 LEDGER_SCHEMA_VERSION = 1
+PUBLISHED_WALLET_BALANCE_LIMIT = 5000
 ANNUAL_ACCUMULATION_CAP = 5000
+WALLET_LIMIT_EXCEPTION_KEY = "wallet_limit_exception"
 MAX_DAILY_FIRE_CREDIT = 110
 _EVIDENCE_SHA256_RE = re.compile(r"^[0-9a-fA-F]{64}$")
 VALID_SAME_DAY_ORDERS = ("after_daily_credit", "before_daily_credit")
@@ -109,6 +111,307 @@ def _add_reason(year_state: dict[str, Any], reason: str) -> None:
         reasons.append(reason)
 
 
+def _extract_ledger_dict(account_or_ledger: Any) -> dict[str, Any] | None:
+    """Return the Mi Points ledger dict whether given an account state or ledger dict."""
+    if not isinstance(account_or_ledger, dict):
+        return None
+    if LEDGER_KEY in account_or_ledger and isinstance(account_or_ledger.get(LEDGER_KEY), dict):
+        return account_or_ledger.get(LEDGER_KEY)
+    if "calendar_years" in account_or_ledger or WALLET_LIMIT_EXCEPTION_KEY in account_or_ledger or "events" in account_or_ledger:
+        return account_or_ledger
+    return None
+
+
+def validate_wallet_limit_exception(
+    account_or_ledger: Any,
+    *,
+    observed_balance: int | None = None,
+    as_of: str | date | None = None,
+) -> dict[str, Any]:
+    """Validate any explicit Xiaomi account-specific policy exception above 5,000 points."""
+    ledger = _extract_ledger_dict(account_or_ledger)
+    exc = ledger.get(WALLET_LIMIT_EXCEPTION_KEY) if isinstance(ledger, dict) else None
+    if exc is None:
+        return {
+            "has_exception": False,
+            "valid": False,
+            "published_wallet_limit": PUBLISHED_WALLET_BALANCE_LIMIT,
+            "allowed_max_balance": PUBLISHED_WALLET_BALANCE_LIMIT,
+            "effective_wallet_limit": PUBLISHED_WALLET_BALANCE_LIMIT,
+            "within_exception_limit": observed_balance is None or (type(observed_balance) is int and observed_balance <= PUBLISHED_WALLET_BALANCE_LIMIT),
+            "status": "PUBLISHED_WALLET_LIMIT",
+        }
+    if not isinstance(exc, dict):
+        return {
+            "has_exception": True,
+            "valid": False,
+            "published_wallet_limit": PUBLISHED_WALLET_BALANCE_LIMIT,
+            "allowed_max_balance": PUBLISHED_WALLET_BALANCE_LIMIT,
+            "effective_wallet_limit": PUBLISHED_WALLET_BALANCE_LIMIT,
+            "within_exception_limit": False,
+            "status": "INVALID_WALLET_LIMIT_EXCEPTION",
+        }
+
+    verified_flag = exc.get("verified")
+    allowed_max = exc.get("allowed_max_balance")
+    reason = exc.get("reason")
+    source = exc.get("source")
+    ev_ref = exc.get("evidence_reference")
+    ev_sha = exc.get("evidence_sha256")
+    verified_on_raw = exc.get("verified_on")
+    expires_on_raw = exc.get("expires_on")
+    ref_id = exc.get("reference_id")
+
+    if (
+        verified_flag is not True
+        or type(allowed_max) is not int
+        or allowed_max <= PUBLISHED_WALLET_BALANCE_LIMIT
+        or not isinstance(reason, str)
+        or not reason.strip()
+        or not isinstance(source, str)
+        or not source.strip()
+        or not isinstance(ev_ref, str)
+        or not ev_ref.strip()
+        or len(ev_ref.strip()) > 240
+        or ("data:" in ev_ref.lower() and "base64" in ev_ref.lower())
+        or not isinstance(ev_sha, str)
+        or not _EVIDENCE_SHA256_RE.fullmatch(ev_sha.strip())
+        or (ref_id is not None and (not isinstance(ref_id, str) or not ref_id.strip()))
+    ):
+        return {
+            "has_exception": True,
+            "valid": False,
+            "published_wallet_limit": PUBLISHED_WALLET_BALANCE_LIMIT,
+            "allowed_max_balance": PUBLISHED_WALLET_BALANCE_LIMIT,
+            "effective_wallet_limit": PUBLISHED_WALLET_BALANCE_LIMIT,
+            "within_exception_limit": False,
+            "status": "INVALID_WALLET_LIMIT_EXCEPTION",
+        }
+
+    try:
+        verified_day = _parse_date(verified_on_raw)
+        expires_day = _parse_date(expires_on_raw) if expires_on_raw is not None else None
+        as_of_day = _parse_date(as_of) if as_of is not None else None
+    except (TypeError, ValueError):
+        return {
+            "has_exception": True,
+            "valid": False,
+            "published_wallet_limit": PUBLISHED_WALLET_BALANCE_LIMIT,
+            "allowed_max_balance": PUBLISHED_WALLET_BALANCE_LIMIT,
+            "effective_wallet_limit": PUBLISHED_WALLET_BALANCE_LIMIT,
+            "within_exception_limit": False,
+            "status": "INVALID_WALLET_LIMIT_EXCEPTION",
+        }
+
+    if verified_day.year < 2000 or (expires_day is not None and expires_day < verified_day):
+        return {
+            "has_exception": True,
+            "valid": False,
+            "published_wallet_limit": PUBLISHED_WALLET_BALANCE_LIMIT,
+            "allowed_max_balance": PUBLISHED_WALLET_BALANCE_LIMIT,
+            "effective_wallet_limit": PUBLISHED_WALLET_BALANCE_LIMIT,
+            "within_exception_limit": False,
+            "status": "INVALID_WALLET_LIMIT_EXCEPTION",
+        }
+    if as_of_day is not None and verified_day > as_of_day:
+        return {
+            "has_exception": True,
+            "valid": False,
+            "published_wallet_limit": PUBLISHED_WALLET_BALANCE_LIMIT,
+            "allowed_max_balance": PUBLISHED_WALLET_BALANCE_LIMIT,
+            "effective_wallet_limit": PUBLISHED_WALLET_BALANCE_LIMIT,
+            "within_exception_limit": False,
+            "status": "WALLET_LIMIT_EXCEPTION_NOT_YET_EFFECTIVE",
+            "verified_on": verified_day.isoformat(),
+        }
+    if as_of_day is not None and expires_day is not None and expires_day < as_of_day:
+        return {
+            "has_exception": True,
+            "valid": False,
+            "published_wallet_limit": PUBLISHED_WALLET_BALANCE_LIMIT,
+            "allowed_max_balance": PUBLISHED_WALLET_BALANCE_LIMIT,
+            "effective_wallet_limit": PUBLISHED_WALLET_BALANCE_LIMIT,
+            "within_exception_limit": False,
+            "status": "WALLET_LIMIT_EXCEPTION_EXPIRED",
+            "verified_on": verified_day.isoformat(),
+            "expires_on": expires_day.isoformat(),
+        }
+
+    within_limit = (
+        observed_balance is None
+        or (type(observed_balance) is int and 0 <= observed_balance <= allowed_max)
+    )
+    return {
+        "has_exception": True,
+        "valid": True,
+        "published_wallet_limit": PUBLISHED_WALLET_BALANCE_LIMIT,
+        "allowed_max_balance": allowed_max,
+        "effective_wallet_limit": allowed_max,
+        "within_exception_limit": within_limit,
+        "status": "VERIFIED_WALLET_LIMIT_EXCEPTION",
+        "verified_on": verified_day.isoformat(),
+        "expires_on": expires_day.isoformat() if expires_day is not None else None,
+        "source": source.strip()[:240],
+        "reason": reason.strip()[:240],
+        "evidence_reference": ev_ref.strip()[:240],
+        "evidence_sha256": ev_sha.strip().lower(),
+        "reference_id": ref_id.strip()[:120] if isinstance(ref_id, str) else None,
+    }
+
+
+def evaluate_wallet_limit_policy(
+    account_state: dict[str, Any] | None,
+    *,
+    observed_balance: int | None = None,
+    as_of: str | date | None = None,
+) -> dict[str, Any]:
+    """Classify an observed wallet balance against Xiaomi's published 5,000 limit."""
+    bal = (
+        observed_balance
+        if observed_balance is not None
+        else (account_state.get("last_known_points") if isinstance(account_state, dict) else None)
+    )
+    exc_info = validate_wallet_limit_exception(
+        account_state,
+        observed_balance=bal if type(bal) is int else None,
+        as_of=as_of,
+    )
+    if type(bal) is not int or bal < 0:
+        return {
+            "observed_balance": bal,
+            "published_wallet_limit": PUBLISHED_WALLET_BALANCE_LIMIT,
+            "effective_wallet_limit": exc_info["effective_wallet_limit"],
+            "within_published_limit": False,
+            "exception_verified": False,
+            "policy_valid": False,
+            "excess_above_published_limit": 0,
+            "spendable_verified_balance": None,
+            "status": "WALLET_BALANCE_OUT_OF_RANGE",
+            "exception": exc_info,
+        }
+    if bal <= PUBLISHED_WALLET_BALANCE_LIMIT:
+        return {
+            "observed_balance": bal,
+            "published_wallet_limit": PUBLISHED_WALLET_BALANCE_LIMIT,
+            "effective_wallet_limit": exc_info["effective_wallet_limit"],
+            "within_published_limit": True,
+            "exception_verified": bool(exc_info["valid"]),
+            "policy_valid": True,
+            "excess_above_published_limit": 0,
+            "spendable_verified_balance": bal,
+            "status": "WITHIN_PUBLISHED_WALLET_LIMIT",
+            "exception": exc_info,
+        }
+
+    excess = bal - PUBLISHED_WALLET_BALANCE_LIMIT
+    if exc_info["valid"] and bal <= int(exc_info["allowed_max_balance"]):
+        return {
+            "observed_balance": bal,
+            "published_wallet_limit": PUBLISHED_WALLET_BALANCE_LIMIT,
+            "effective_wallet_limit": int(exc_info["allowed_max_balance"]),
+            "within_published_limit": False,
+            "exception_verified": True,
+            "policy_valid": True,
+            "excess_above_published_limit": excess,
+            "spendable_verified_balance": bal,
+            "status": "VERIFIED_WALLET_LIMIT_EXCEPTION",
+            "exception": exc_info,
+        }
+    return {
+        "observed_balance": bal,
+        "published_wallet_limit": PUBLISHED_WALLET_BALANCE_LIMIT,
+        "effective_wallet_limit": PUBLISHED_WALLET_BALANCE_LIMIT,
+        "within_published_limit": False,
+        "exception_verified": False,
+        "policy_valid": False,
+        "excess_above_published_limit": excess,
+        "spendable_verified_balance": None,
+        "status": "BALANCE_ABOVE_PUBLISHED_WALLET_LIMIT",
+        "exception": exc_info,
+    }
+
+
+def record_verified_wallet_limit_exception(
+    account_state: dict[str, Any],
+    *,
+    allowed_max_balance: int,
+    verified_on: str | date,
+    reason: str,
+    source: str,
+    evidence_reference: str,
+    evidence_sha256: str,
+    reference_id: str | None = None,
+    expires_on: str | date | None = None,
+) -> dict[str, Any]:
+    """Record explicit, attributable Xiaomi evidence for an account-specific >5,000 wallet exception."""
+    if not isinstance(account_state, dict):
+        raise ValueError("account_state must be a dictionary.")
+    if type(allowed_max_balance) is not int or allowed_max_balance <= PUBLISHED_WALLET_BALANCE_LIMIT:
+        raise ValueError("allowed_max_balance must be an integer strictly greater than 5,000.")
+    day = _parse_date(verified_on)
+    if day.year < 2000:
+        raise ValueError("verified_on must be in year >= 2000.")
+    if not isinstance(reason, str) or not reason.strip():
+        raise ValueError("A verified exception reason is required.")
+    if not isinstance(source, str) or not source.strip():
+        raise ValueError("A Xiaomi verification source is required.")
+    if not isinstance(evidence_reference, str) or not evidence_reference.strip():
+        raise ValueError("evidence_reference is required for a wallet-limit exception.")
+    ev_ref = evidence_reference.strip()
+    if len(ev_ref) > 240:
+        raise ValueError("evidence_reference must be 240 characters or fewer.")
+    if "data:" in ev_ref.lower() and "base64" in ev_ref.lower():
+        raise ValueError("evidence_reference must not embed inline base64 screenshot payloads.")
+    if (
+        not isinstance(evidence_sha256, str)
+        or not _EVIDENCE_SHA256_RE.fullmatch(evidence_sha256.strip())
+    ):
+        raise ValueError("evidence_sha256 must be a valid 64-character hexadecimal SHA-256 digest.")
+    exp_iso: str | None = None
+    if expires_on is not None:
+        exp_day = _parse_date(expires_on)
+        if exp_day < day:
+            raise ValueError("Exception expires_on cannot precede verified_on.")
+        exp_iso = exp_day.isoformat()
+    ref_text: str | None = None
+    if reference_id is not None:
+        if not isinstance(reference_id, str) or not reference_id.strip():
+            raise ValueError("reference_id must be a non-empty string when provided.")
+        ref_text = reference_id.strip()[:120]
+
+    entry: dict[str, Any] = {
+        "allowed_max_balance": allowed_max_balance,
+        "verified": True,
+        "verified_on": day.isoformat(),
+        "reason": reason.strip()[:240],
+        "source": source.strip()[:240],
+        "evidence_reference": ev_ref,
+        "evidence_sha256": evidence_sha256.strip().lower(),
+    }
+    if ref_text is not None:
+        entry["reference_id"] = ref_text
+    if exp_iso is not None:
+        entry["expires_on"] = exp_iso
+
+    staged = copy.deepcopy(account_state)
+    ledger = ensure_account_ledger(staged, day)
+    existing = ledger.get(WALLET_LIMIT_EXCEPTION_KEY)
+    if existing is not None:
+        if existing == entry:
+            return {
+                "recorded": False,
+                "reason": "duplicate_wallet_limit_exception",
+                "exception": copy.deepcopy(existing),
+            }
+        raise ValueError(
+            "A conflicting wallet_limit_exception already exists; original account state was left unchanged."
+        )
+    ledger[WALLET_LIMIT_EXCEPTION_KEY] = entry
+    account_state.clear()
+    account_state.update(staged)
+    return {"recorded": True, "exception": copy.deepcopy(entry)}
+
+
 def _annual_event_points(
     ledger: dict[str, Any],
     *,
@@ -143,6 +446,7 @@ def _annual_event_points(
         except (TypeError, ValueError):
             return None
 
+        ev_limit = validate_wallet_limit_exception(ledger, as_of=credited_on)["effective_wallet_limit"]
         expected_id = f"daily-fire:{credited_on.isoformat()}"
         if (
             type(event_id) is not str
@@ -152,8 +456,8 @@ def _annual_event_points(
             or points not in (10, 110)
             or type(before_points) is not int
             or type(after_points) is not int
-            or before_points < 0
-            or after_points < 0
+            or not 0 <= before_points <= ev_limit
+            or not 0 <= after_points <= ev_limit
             or after_points - before_points != points
             or type(observed_delta) is not int
             or observed_delta != points
@@ -406,12 +710,15 @@ def record_verified_daily_fire_credit(
                 reasons.append("conflicting_daily_fire_credit_observation")
         return {"recorded": False, "reason": "duplicate_or_conflicting_event"}
 
+    exc_limit = validate_wallet_limit_exception(account_state, as_of=day)["effective_wallet_limit"]
     if result_name not in VERIFIED_CLAIM_RESULTS:
         reason = "claim_result_not_independently_verified"
     elif type(expected_credit_points) is not int or expected_credit_points not in (10, 110):
         reason = "expected_daily_fire_credit_unknown_from_live_streak"
     elif delta != expected_credit_points:
         reason = "wallet_delta_did_not_match_expected_daily_fire_credit"
+    elif int(before_points) > exc_limit or int(after_points) > exc_limit:
+        reason = "balance_above_published_wallet_limit"
     else:
         reason = None
 
@@ -759,7 +1066,11 @@ def verify_redemption_checkout_evidence_file(
     return hmac.compare_digest(actual.lower(), expected.strip().lower())
 
 
-def _validate_stored_redemption_entry(item: Any) -> tuple[date, dict[str, Any]] | None:
+def _validate_stored_redemption_entry(
+    item: Any,
+    *,
+    ledger_or_account: Any = None,
+) -> tuple[date, dict[str, Any]] | None:
     """Validate one persisted redemption row including Xiaomi checkout evidence."""
     if type(item) is not dict:
         return None
@@ -772,6 +1083,11 @@ def _validate_stored_redemption_entry(item: Any) -> tuple[date, dict[str, Any]] 
         rd_day = _parse_date(item.get("redeemed_on"))
     except (TypeError, ValueError):
         return None
+    max_bal = (
+        validate_wallet_limit_exception(ledger_or_account, as_of=rd_day)["effective_wallet_limit"]
+        if ledger_or_account is not None
+        else PUBLISHED_WALLET_BALANCE_LIMIT
+    )
     if (
         type(tx_id) is not str
         or not tx_id.strip()
@@ -780,7 +1096,9 @@ def _validate_stored_redemption_entry(item: Any) -> tuple[date, dict[str, Any]] 
         or type(b_before) is not int
         or type(b_after) is not int
         or b_before < rd_pts
+        or b_before > max_bal
         or b_after < 0
+        or b_after > max_bal
         or b_before - b_after != rd_pts
         or type(src) is not str
         or not src.strip()
@@ -813,7 +1131,7 @@ def _verified_year_cycle_movements(
         return None, "REDEMPTION_LEDGER_INVALID"
     redemptions_by_id: dict[str, tuple[date, dict[str, Any]]] = {}
     for item in redemptions_raw:
-        validated = _validate_stored_redemption_entry(item)
+        validated = _validate_stored_redemption_entry(item, ledger_or_account=ledger)
         if validated is None:
             return None, "REDEMPTION_LEDGER_INVALID"
         rd_day, valid_item = validated
@@ -844,6 +1162,7 @@ def _verified_year_cycle_movements(
             c_day = _parse_date(item.get("cancelled_on"))
         except (TypeError, ValueError):
             return None, "CANCELLATION_LEDGER_INVALID"
+        c_limit = validate_wallet_limit_exception(ledger, as_of=c_day)["effective_wallet_limit"]
         if (
             type(c_id) is not str
             or not c_id.strip()
@@ -855,8 +1174,8 @@ def _verified_year_cycle_movements(
             or restored <= 0
             or type(b_before) is not int
             or type(b_after) is not int
-            or b_before < 0
-            or b_after < 0
+            or not 0 <= b_before <= c_limit
+            or not 0 <= b_after <= c_limit
             or b_after - b_before != restored
             or type(src) is not str
             or not src.strip()
@@ -894,6 +1213,7 @@ def _verified_year_cycle_movements(
             e_day = _parse_date(item.get("expired_on"))
         except (TypeError, ValueError):
             return None, "EXPIRATION_LEDGER_INVALID"
+        e_limit = validate_wallet_limit_exception(ledger, as_of=e_day)["effective_wallet_limit"]
         if (
             type(e_id) is not str
             or not e_id.strip()
@@ -902,8 +1222,8 @@ def _verified_year_cycle_movements(
             or e_pts <= 0
             or type(b_before) is not int
             or type(b_after) is not int
-            or b_before < 0
-            or b_after < 0
+            or not 0 <= b_before <= e_limit
+            or not 0 <= b_after <= e_limit
             or b_before - b_after != e_pts
             or type(src) is not str
             or not src.strip()
@@ -964,6 +1284,14 @@ def reconcile_calendar_year(
         raise ValueError(
             "The supplied current balance does not match saved manager state. "
             "Run a fresh read-only diagnostic first."
+        )
+    wallet_policy = evaluate_wallet_limit_policy(
+        account_state, observed_balance=current_balance, as_of=lots_as_of
+    )
+    if not wallet_policy["policy_valid"]:
+        raise ValueError(
+            "BALANCE_ABOVE_PUBLISHED_WALLET_LIMIT: Current wallet balance exceeds Xiaomi's "
+            "5,000-point wallet limit without explicit verified exception evidence."
         )
     if not isinstance(verified_point_lots, list):
         raise ValueError("verified_point_lots must be a list.")
@@ -1200,6 +1528,18 @@ def projected_valid_point_balance(
             return {"verified": False, "status": "POINT_LOTS_INVALID"}
         if sum(item["remaining_points"] for item in lots) != current_balance:
             return {"verified": False, "status": "POINT_LOTS_UNRECONCILED"}
+        wallet_policy = evaluate_wallet_limit_policy(
+            account_state, observed_balance=current_balance, as_of=day
+        )
+        if not wallet_policy["policy_valid"]:
+            return {
+                "verified": False,
+                "status": str(wallet_policy["status"]),
+                "observed_balance": current_balance,
+                "published_wallet_limit": PUBLISHED_WALLET_BALANCE_LIMIT,
+                "effective_wallet_limit": wallet_policy["effective_wallet_limit"],
+                "excess_above_published_limit": wallet_policy["excess_above_published_limit"],
+            }
 
         valid_points = 0
         expiring_points = 0
@@ -1269,6 +1609,19 @@ def annual_claim_budget(
         current_balance = account_state.get("last_known_points")
         if type(current_balance) is not int or current_balance < 0:
             return {"allowed": False, "status": "WALLET_BALANCE_OUT_OF_RANGE"}
+        wallet_policy = evaluate_wallet_limit_policy(
+            account_state, observed_balance=current_balance, as_of=day
+        )
+        if not wallet_policy["policy_valid"]:
+            return {
+                "allowed": False,
+                "status": str(wallet_policy["status"]),
+                "current_balance_points": current_balance,
+                "published_wallet_limit": PUBLISHED_WALLET_BALANCE_LIMIT,
+                "effective_wallet_limit": wallet_policy["effective_wallet_limit"],
+                "excess_above_published_limit": wallet_policy["excess_above_published_limit"],
+                "remaining_wallet_capacity": 0,
+            }
         if any(
             type(item) is not dict
             or type(item.get("remaining_points")) is not int
@@ -1438,22 +1791,24 @@ def record_redemption_transaction(
         raise ValueError("account_state must be a dictionary.")
 
     day = _parse_date(redeemed_on)
+    eff_limit = validate_wallet_limit_exception(account_state, as_of=day)["effective_wallet_limit"]
     if type(redeemed_points) is not int or redeemed_points <= 0:
         raise ValueError("redeemed_points must be a positive integer.")
     if (
         type(balance_before) is not int
         or balance_before < redeemed_points
+        or balance_before > eff_limit
     ):
         raise ValueError(
-            "balance_before must be an integer >= redeemed_points."
+            f"balance_before must be an integer between redeemed_points and {eff_limit:,}."
         )
     if (
         type(balance_after) is not int
         or balance_after != balance_before - redeemed_points
-        or balance_after < 0
+        or not 0 <= balance_after <= eff_limit
     ):
         raise ValueError(
-            "balance_after must equal balance_before - redeemed_points (non-negative)."
+            f"balance_after must equal balance_before - redeemed_points within 0..{eff_limit:,}."
         )
     if not isinstance(source, str) or not source.strip():
         raise ValueError("A redemption verification source is required.")
@@ -1645,6 +2000,7 @@ def record_redemption_cancellation(
     if not isinstance(account_state, dict):
         raise ValueError("account_state must be a dictionary.")
     day = _parse_date(cancelled_on)
+    eff_limit = validate_wallet_limit_exception(account_state, as_of=day)["effective_wallet_limit"]
     if not isinstance(original_transaction_id, str) or not original_transaction_id.strip():
         raise ValueError("original_transaction_id must be a non-empty string.")
     orig_id = original_transaction_id.strip()
@@ -1652,16 +2008,16 @@ def record_redemption_cancellation(
         raise ValueError("restored_points must be a positive integer.")
     if (
         type(balance_before) is not int
-        or balance_before < 0
+        or not 0 <= balance_before <= eff_limit
     ):
-        raise ValueError("balance_before must be a non-negative integer.")
+        raise ValueError(f"balance_before must be an integer within 0..{eff_limit:,}.")
     if (
         type(balance_after) is not int
         or balance_after != balance_before + restored_points
-        or balance_after < 0
+        or not 0 <= balance_after <= eff_limit
     ):
         raise ValueError(
-            "balance_after must equal a non-negative balance_before + restored_points."
+            f"balance_after must equal balance_before + restored_points within 0..{eff_limit:,}."
         )
     if not isinstance(source, str) or not source.strip():
         raise ValueError("A cancellation verification source is required.")
@@ -1772,7 +2128,7 @@ def record_redemption_cancellation(
     all_redemptions_by_id: dict[str, tuple[date, dict[str, Any]]] = {}
     valid_rdms: list[tuple[date, int, dict[str, Any]]] = []
     for r_idx, r_item in enumerate(ledger.get("redemptions", [])):
-        val_r = _validate_stored_redemption_entry(r_item)
+        val_r = _validate_stored_redemption_entry(r_item, ledger_or_account=ledger)
         if val_r is None:
             raise ValueError("Redemption ledger is invalid; original account state was left unchanged.")
         all_redemptions_by_id[str(val_r[1]["transaction_id"]).strip()] = val_r
@@ -1839,22 +2195,24 @@ def record_point_expiry_event(
     if not isinstance(account_state, dict):
         raise ValueError("account_state must be a dictionary.")
     day = _parse_date(expired_on)
+    eff_limit = validate_wallet_limit_exception(account_state, as_of=day)["effective_wallet_limit"]
     if type(expired_points) is not int or expired_points <= 0:
         raise ValueError("expired_points must be a positive integer.")
     if (
         type(balance_before) is not int
         or balance_before < expired_points
+        or balance_before > eff_limit
     ):
         raise ValueError(
-            "balance_before must be an integer >= expired_points."
+            f"balance_before must be an integer between expired_points and {eff_limit:,}."
         )
     if (
         type(balance_after) is not int
         or balance_after != balance_before - expired_points
-        or balance_after < 0
+        or not 0 <= balance_after <= eff_limit
     ):
         raise ValueError(
-            "balance_after must equal a non-negative balance_before - expired_points."
+            f"balance_after must equal balance_before - expired_points within 0..{eff_limit:,}."
         )
     if not isinstance(source, str) or not source.strip():
         raise ValueError("An expiry verification source is required.")
@@ -2011,6 +2369,7 @@ def _validated_events(ledger: dict[str, Any]) -> list[tuple[date, dict[str, Any]
         except (TypeError, ValueError):
             return None
 
+        ev_limit = validate_wallet_limit_exception(ledger, as_of=credited_on)["effective_wallet_limit"]
         expected_id = f"daily-fire:{credited_on.isoformat()}"
         if (
             type(event_id) is not str
@@ -2020,8 +2379,8 @@ def _validated_events(ledger: dict[str, Any]) -> list[tuple[date, dict[str, Any]
             or points not in (10, 110)
             or type(before_points) is not int
             or type(after_points) is not int
-            or before_points < 0
-            or after_points < 0
+            or not 0 <= before_points <= ev_limit
+            or not 0 <= after_points <= ev_limit
             or after_points - before_points != points
             or type(observed_delta) is not int
             or observed_delta != points
@@ -2065,6 +2424,7 @@ def _validated_cancellation_rows(
             c_day = _parse_date(item.get("cancelled_on"))
         except (TypeError, ValueError):
             return [], False
+        c_limit = validate_wallet_limit_exception(ledger, as_of=c_day)["effective_wallet_limit"]
         if (
             type(c_id) is not str
             or not c_id.strip()
@@ -2076,8 +2436,8 @@ def _validated_cancellation_rows(
             or restored <= 0
             or type(b_before) is not int
             or type(b_after) is not int
-            or b_before < 0
-            or b_after < 0
+            or not 0 <= b_before <= c_limit
+            or not 0 <= b_after <= c_limit
             or b_after - b_before != restored
             or type(src) is not str
             or not src.strip()
@@ -2238,7 +2598,8 @@ def _chronological_redemption_accounting(
     )
     net_redeemed = max(0, redeemed_pts - cancelled_for_tx)
     effective_post_bal = balance_after + cancelled_for_tx
-    timeline_ok = bool(cancel_integrity_ok and effective_post_bal >= 0)
+    eff_rdm_limit = validate_wallet_limit_exception(ledger, as_of=rd_date)["effective_wallet_limit"]
+    timeline_ok = bool(cancel_integrity_ok and 0 <= effective_post_bal <= eff_rdm_limit)
 
     # Collect post-redemption expirations, non-shadow adjustments, cancellations, and subsequent redemptions.
     movements_by_day: dict[date, list[dict[str, Any]]] = {}
@@ -2395,7 +2756,8 @@ def _chronological_redemption_accounting(
                 break
             chosen = pending.pop(matched_idx)
             running += int(chosen["delta"])
-            if running < 0:
+            day_limit = validate_wallet_limit_exception(ledger, as_of=d)["effective_wallet_limit"]
+            if not 0 <= running <= day_limit:
                 timeline_ok = False
                 break
         if not timeline_ok:
@@ -2418,7 +2780,7 @@ def _chronological_redemption_accounting(
                 if _parse_date(ev_item["credited_on"]) > cutoff:
                     has_future_activity = True
             for r_item in ledger.get("redemptions", []):
-                val_r = _validate_stored_redemption_entry(r_item)
+                val_r = _validate_stored_redemption_entry(r_item, ledger_or_account=ledger)
                 if val_r is not None and val_r[0] > cutoff:
                     has_future_activity = True
         if not has_future_activity and type(wallet_bal) is int and wallet_bal != running:
@@ -2461,7 +2823,7 @@ def latest_redemption_summary(
     all_redemptions_by_id: dict[str, tuple[date, dict[str, Any]]] = {}
     valid_redemptions: list[tuple[date, int, dict[str, Any]]] = []
     for idx, item in enumerate(redemptions):
-        validated = _validate_stored_redemption_entry(item)
+        validated = _validate_stored_redemption_entry(item, ledger_or_account=ledger)
         if validated is None:
             return None
         redeemed_on, valid_item = validated
@@ -2599,7 +2961,7 @@ def has_unattributed_decrease_without_redemption(
             return True
         if isinstance(redemptions, list):
             for item in redemptions:
-                validated = _validate_stored_redemption_entry(item)
+                validated = _validate_stored_redemption_entry(item, ledger_or_account=ledger)
                 if validated is None:
                     return True
                 rd_date, valid_item = validated
@@ -2633,6 +2995,7 @@ def has_unattributed_decrease_without_redemption(
                     or type(b_before) is not int
                     or type(b_after) is not int
                     or b_before - b_after != exp_pts
+                    or not 0 <= b_before <= validate_wallet_limit_exception(ledger, as_of=exp_date)["effective_wallet_limit"]
                     or b_after < 0
                     or item.get("expiry_evidence_basis") != "exact_xiaomi_record"
                 ):

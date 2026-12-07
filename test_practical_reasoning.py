@@ -983,7 +983,8 @@ class RecurringMonthlyAllocationTests(unittest.TestCase):
                 self.assertEqual(res["above_target"], expected_above)
                 self.assertEqual(res["above_target"], bal > 5000)
 
-        # Cases 5, 5001 & 5200 verified in full manager forecast: never invents new gap and preserves > 5000 semantics.
+        # Case 5 (5000) preserves provisional ready forecast when ledger is unverified; 5001 & 5200 without
+        # explicit Xiaomi exception fail closed as policy discrepancies despite a 0 mathematical gap!
         today = date(2026, 12, 7)
         for bal, expected_above in ((5000, False), (5001, True), (5200, True)):
             acc = {
@@ -996,9 +997,17 @@ class RecurringMonthlyAllocationTests(unittest.TestCase):
                 fc = manager.forecast_account_first_to_target(
                     1, {"accounts": {"1": acc}}, today, target_points=5000
                 )
+            self.assertEqual(fc["observed_balance"], bal)
             self.assertEqual(fc["recurring_requirement"]["required_additional_points"], 0)
             self.assertEqual(fc["recurring_requirement"]["above_target"], expected_above)
-            self.assertEqual(fc["mathematical_ready_date"], today.isoformat())
+            if bal <= 5000:
+                self.assertEqual(fc["mathematical_ready_date"], today.isoformat())
+            else:
+                self.assertEqual(fc["plan_status"], "NOT_CERTIFIABLE")
+                self.assertIsNone(fc["mathematical_ready_date"])
+                self.assertIsNone(fc["certified_ready_date"])
+                self.assertIsNone(fc["spendable_verified_balance"])
+                self.assertIn("BALANCE_ABOVE_PUBLISHED_WALLET_LIMIT", fc["blockers"])
 
     def test_a1_allocated_month1_and_month10_after_verified_full_redemption(self):
         # Exact lifecycle scenario (Req 4 & Req 10 #7, #11, #13, #14, #15, #16, #17):
@@ -1969,19 +1978,21 @@ class RecurringMonthlyAllocationTests(unittest.TestCase):
                 self.assertEqual(len(a1_slots_ij), 1)
                 self.assertEqual(a1_slots_ij[0]["month"], "2027-02")  # 1,500 pts from 3,500 @ 170/wk = 62d -> 2027-02-13 (in 2027-02-01..2027-02-14)!
 
-    def test_verified_above_target_balances_5001_and_5200_preserved_end_to_end(self):
+    def test_published_5000_wallet_limit_policy_discrepancy_and_verified_exception_end_to_end(self):
         import copy
+        import hashlib
         import tempfile
         from pathlib import Path
         import claim
 
-        # 1. Exact required_additional_points = max(0, 5000 - verified_actual_balance) across all 5 cases:
+        exc_sha = hashlib.sha256(b"xiaomi-account1-wallet-exception-5200").hexdigest()
+
+        # 1. Exact required_additional_points = max(0, 5000 - balance) across all 5 cases while preserving daily check-ins:
         for bal, exp_req in ((3000, 2000), (4990, 10), (5000, 0), (5001, 0), (5200, 0)):
             with self.subTest(balance=bal):
                 req = manager.adaptive_planner.recurring_accumulation_requirement(bal, 5000)
                 self.assertEqual(req["required_additional_points"], exp_req)
                 self.assertEqual(req["post_redemption_balance"], bal)
-                # Daily check-in remains allowed for every balance including 5,001 and 5,200:
                 self.assertEqual(
                     claim.adaptive_account_claim_gate(
                         controller_enabled=True,
@@ -1993,48 +2004,192 @@ class RecurringMonthlyAllocationTests(unittest.TestCase):
                     "CLAIM_ACTION_ALLOWED",
                 )
 
-        # 2. Provisional / untrusted 5,001 or 5,200 MUST still fail certification (no weakening of evidence):
+        # 2. Raw 5,001 & 5,200 observations are preserved accurately WITHOUT clamping,
+        #    and WITHOUT explicit Xiaomi exception evidence they MUST fail closed across all certification & allocation gates:
         today = date(2027, 1, 5)
-        untrusted = {
-            "last_known_points": 5200,
-            "points_updated_utc": "2027-01-05T04:00:00Z",
-            "session_health": "healthy",
-            "last_session_verified_at": "2027-01-05T04:00:00+05:30",
-        }
-        with patch.dict(os.environ, self._env_all_nine(), clear=True):
-            ass_untr = manager.assess_account_readiness(1, {"accounts": {"1": untrusted}}, today, 5000)
-            self.assertFalse(ass_untr["eligible_for_monthly_slot"])
-            self.assertEqual(ass_untr["readiness_status"], "NOT_CERTIFIABLE")
-            self.assertIn("POINT_LOTS_UNRECONCILED", ass_untr["certification_blockers"])
-            self.assertIsNone(
-                manager._validate_completed_allocation_record(
-                    "2027-01",
-                    {"account_id": 1, "ready_date": "2027-01-05", "verified_balance": 5200},
-                    {"accounts": {"1": untrusted}},
-                    today,
-                    5000,
-                )
-            )
-
-        # 3. Reconciled verified 5,001 and 5,200 balances (e.g., carryover + bonus) work end-to-end without clamping:
         for bal in (5001, 5200):
-            with self.subTest(reconciled_balance=bal):
-                acct = self._make_certified_account(
-                    balance=bal, observed_on="2027-01-05", weekly_rate=170, credited_2026=4800, credited_2027=0, credited_2028=0
-                )
-                acct["points_history"] = [{"date": "2026-12-08", "points": bal - 680}, {"date": "2027-01-05", "points": bal}]
+            with self.subTest(discrepancy_balance=bal):
+                acct_raw: dict[str, Any] = {
+                    "last_known_points": 4990,
+                    "session_health": "healthy",
+                    "last_session_verified_at": "2027-01-05T04:00:00+05:30",
+                    "points_history": [{"date": "2026-12-08", "points": 4310}],
+                }
+                manager.observe_balance_change(acct_raw, bal, 5000, "2027-01-05T04:00:00+05:30")
+                acct_raw["points_updated_utc"] = "2027-01-05T04:00:00Z"
+                manager.record_points_observation(acct_raw, "2027-01-05", bal)
+                self.assertEqual(acct_raw["last_known_points"], bal)
+                self.assertEqual(acct_raw["balance_history"][-1]["points"], bal)
+                self.assertEqual(acct_raw["points_history"][-1]["points"], bal)
+
+                # Even if lots/year were manually populated without valid exception evidence, certification fails closed:
+                acct_fake_reconciled = copy.deepcopy(acct_raw)
+                acct_fake_reconciled["mi_points_ledger"] = {
+                    "schema_version": 1,
+                    "tracking_started_on": "2026-12-01",
+                    "events": [],
+                    "uncredited_checkins": [],
+                    "balance_adjustments": [],
+                    "redemptions": [],
+                    "cancellations": [],
+                    "expirations": [],
+                    "point_lots_reconciled": True,
+                    "verified_point_lots": [
+                        {"credited_on": "2026-06-01", "estimated_expires_on": "2028-12-31", "remaining_points": bal}
+                    ],
+                    "calendar_years": {
+                        "2026": {
+                            "baseline_credited_points": 4800,
+                            "baseline_included_event_ids": [],
+                            "baseline_verified": True,
+                            "reconciled_through_date": "2026-12-31",
+                            "reconciliation_required": False,
+                            "reconciliation_reasons": [],
+                        },
+                        "2027": {
+                            "baseline_credited_points": 0,
+                            "baseline_included_event_ids": [],
+                            "baseline_verified": True,
+                            "reconciled_through_date": "2027-01-04",
+                            "reconciliation_required": False,
+                            "reconciliation_reasons": [],
+                        },
+                    },
+                }
+
+                st_bad: dict[str, Any] = {
+                    "version": 1,
+                    "accounts": {"1": acct_fake_reconciled},
+                    "completed_monthly_allocations": {
+                        "2027-01": {"account_id": 1, "ready_date": "2027-01-05", "verified_balance": bal}
+                    },
+                    "cycle_reservations": {
+                        "acct:1:cycle:0": {
+                            "cycle_id": "acct:1:cycle:0",
+                            "cycle_number": 0,
+                            "account_id": 1,
+                            "month": "2027-01",
+                            "year": 2027,
+                            "month_number": 1,
+                            "cycle_starting_balance": bal,
+                            "target_balance": 5000,
+                            "certified": True,
+                            "redeemed": False,
+                            "ledger_evidence": {"ready_date": "2027-01-05", "verified_balance": bal},
+                        }
+                    },
+                }
+                with patch.dict(os.environ, self._env_all_nine(), clear=True):
+                    month_proj = manager.account_projected_balance_at_month_start(acct_fake_reconciled, today, today, 5000)
+                    self.assertFalse(month_proj["verified"])
+                    self.assertEqual(month_proj["status"], "BALANCE_ABOVE_PUBLISHED_WALLET_LIMIT")
+
+                    ass = manager.assess_account_readiness(1, st_bad, today, 5000)
+                    self.assertFalse(ass["eligible_for_monthly_slot"])
+                    self.assertFalse(ass["has_verified_target_balance"])
+                    self.assertEqual(ass["readiness_status"], "NOT_CERTIFIABLE")
+                    self.assertEqual(ass["plan_status"], "NOT_CERTIFIABLE")
+                    self.assertIsNone(ass["certified_ready_date"])
+                    self.assertIsNone(ass["spendable_verified_balance"])
+                    self.assertEqual(ass["observed_balance"], bal)
+                    self.assertEqual(ass["raw_gap_to_target_points"], 0)
+                    self.assertEqual(ass["recurring_requirement"]["required_additional_points"], 0)
+                    self.assertIn("BALANCE_ABOVE_PUBLISHED_WALLET_LIMIT", ass["certification_blockers"])
+
+                    fc = manager.forecast_account_first_to_target(1, st_bad, today, target_points=5000)
+                    self.assertEqual(fc["observed_balance"], bal)
+                    self.assertEqual(fc["plan_status"], "NOT_CERTIFIABLE")
+                    self.assertFalse(fc["certifiable"])
+                    self.assertFalse(fc["is_guaranteed"])
+                    self.assertIsNone(fc["certified_ready_date"])
+                    self.assertIsNone(fc["mathematical_ready_date"])
+                    self.assertIsNone(fc["spendable_verified_balance"])
+                    self.assertIn("BALANCE_ABOVE_PUBLISHED_WALLET_LIMIT", fc["blockers"])
+
+                    self.assertIsNone(
+                        manager._validate_completed_allocation_record(
+                            "2027-01",
+                            st_bad["completed_monthly_allocations"]["2027-01"],
+                            st_bad,
+                            today,
+                            5000,
+                        )
+                    )
+                    manager.update_dynamic_monthly_calendar(st_bad, today, 5000, 170)
+                    self.assertEqual(st_bad["cycle_reservations"], {})
+                    self.assertEqual(
+                        [
+                            s for s in st_bad["monthly_allocations"]
+                            if s.get("account_id") is not None or s.get("certifiable")
+                        ],
+                        [],
+                    )
+                    manager.refresh_first_to_5000_forecast(st_bad, today, 5000, 170)
+                    self.assertIsNone(st_bad["provisional_staggered_plan"]["slots"][0]["account_id"])
+                    issues = manager.collect_manager_issues([], st_bad)
+                    self.assertTrue(any("BALANCE_ABOVE_PUBLISHED_WALLET_LIMIT" in item["fingerprint"] for item in issues))
+
+        # 3. With explicit attributable Xiaomi exception evidence up to 5,200, reconciled 5,001 & 5,200 certify,
+        #    while an expired or insufficient exception still fails closed!
+        def _build_certified_exception_account(
+            bal: int, *, allowed_max: int, expires_on: str | None = None, as_of: str = "2027-01-05"
+        ) -> dict[str, Any]:
+            acct = self._make_certified_account(
+                balance=5000, observed_on=as_of, weekly_rate=170, credited_2026=4800, credited_2027=0, credited_2028=0
+            )
+            acct["last_known_points"] = bal
+            manager.mi_points_ledger.record_verified_wallet_limit_exception(
+                acct,
+                allowed_max_balance=allowed_max,
+                verified_on="2027-01-04",
+                expires_on=expires_on,
+                reason="Xiaomi support verified carryover adjustment",
+                source="Xiaomi India Support Ticket #5200",
+                evidence_reference="Offline Xiaomi support letter #5200",
+                evidence_sha256=exc_sha,
+                reference_id=f"EXC-{bal}-{allowed_max}",
+            )
+            manager.mi_points_ledger.reconcile_calendar_year(
+                acct,
+                year=2027,
+                credited_points_before_tracking=0,
+                reconciled_through="2027-01-04",
+                source="Verified Xiaomi exception reconciliation",
+                current_balance_points=bal,
+                verified_point_lots=[
+                    {"credited_on": "2026-06-01", "expires_on": "2041-12-31", "remaining_points": bal}
+                ],
+                point_lots_as_of=as_of,
+            )
+            acct["points_history"] = [{"date": "2026-12-08", "points": bal - 680}, {"date": as_of, "points": bal}]
+            return acct
+
+        # Expired exception rejects new 2027-01-05 reconciliation AND fails readiness when checked after expiry:
+        with self.assertRaisesRegex(ValueError, "BALANCE_ABOVE_PUBLISHED_WALLET_LIMIT"):
+            _build_certified_exception_account(5200, allowed_max=5200, expires_on="2027-01-04", as_of="2027-01-05")
+        expired_exc = _build_certified_exception_account(5200, allowed_max=5200, expires_on="2027-01-04", as_of="2027-01-04")
+        expired_exc["points_updated_utc"] = "2027-01-05T04:00:00Z"
+        expired_exc["last_session_verified_at"] = "2027-01-05T04:00:00+05:30"
+        with patch.dict(os.environ, self._env_all_nine(), clear=True):
+            ass_exp = manager.assess_account_readiness(1, {"accounts": {"1": expired_exc}}, today, 5000)
+            self.assertFalse(ass_exp["eligible_for_monthly_slot"])
+            self.assertIn("BALANCE_ABOVE_PUBLISHED_WALLET_LIMIT", ass_exp["certification_blockers"])
+
+        for bal in (5001, 5200):
+            with self.subTest(verified_exception=bal):
+                acct = _build_certified_exception_account(bal, allowed_max=5200, expires_on="2027-02-28")
                 st = {"version": 1, "accounts": {"1": acct}}
                 with patch.dict(os.environ, self._env_all_nine(), clear=True):
                     ass = manager.assess_account_readiness(1, st, today, 5000)
                     self.assertTrue(ass["eligible_for_monthly_slot"], msg=ass["certification_blockers"])
                     self.assertEqual(ass["observed_balance"], bal)
+                    self.assertEqual(ass["spendable_verified_balance"], bal)
                     self.assertEqual(ass["projected_valid_balance"], bal)
                     self.assertEqual(ass["points_needed"], 0)
                     fc = manager.forecast_account_first_to_target(1, st, today, target_points=5000)
                     self.assertEqual(fc["observed_balance"], bal)
-                    self.assertEqual(fc["effective_points"], bal)
+                    self.assertEqual(fc["spendable_verified_balance"], bal)
                     self.assertEqual(fc["plan_status"], "FEASIBLE")
-                    # Explicit historical completion record at actual verified balance preserves 5,001 / 5,200 verbatim:
                     vrec = manager._validate_completed_allocation_record(
                         "2027-01",
                         {"account_id": 1, "ready_date": "2027-01-05", "verified_balance": bal},
@@ -2050,27 +2205,21 @@ class RecurringMonthlyAllocationTests(unittest.TestCase):
                 self.assertEqual(res0["cycle_starting_balance"], bal)
                 self.assertEqual(res0["ledger_evidence"]["verified_balance"], bal)
                 self.assertEqual(res0["points_required"], 0)
-                # Maintenance Telegram line at >5,000 stays in 170 streak mode and wallet_capacity=0:
                 pace = manager.account_weekly_pace_summary(acct, today, target_points=5000)
                 self.assertEqual(pace["mode"], "maintenance")
                 self.assertEqual(pace["planned_weekly_points"], 170)
 
-        # 4. Partial & full cancellation from 5,200 + subsequent Daily Fire & bonus credits + save/reload + idempotency:
+        # 4. Partial & full cancellation under verified 5,200 exception + Daily Fire & bonus + save/reload + expiry rollback:
         with tempfile.TemporaryDirectory() as tmp:
             state_path = Path(tmp) / "state.json"
             with patch.object(manager, "STATE_FILE", state_path), patch.dict(os.environ, self._env_all_nine(), clear=True):
-                # 4a. Account 1 starts at verified 5,200 -> allocates Month 2027-01 (cycle:0, balance=5,200) ->
-                #     redeems 500 (5,200 -> 4,700), then Daily Fire +10 (4,700 -> 4,710),
-                #     then partial cancellation +200 (4,710 -> 4,910), then verified bonus +200 (4,910 -> 5,110)!
-                a1 = self._make_certified_account(
-                    balance=5200, observed_on="2027-01-05", weekly_rate=170, credited_2026=4800, credited_2027=200, credited_2028=0
-                )
-                a1["points_history"] = [{"date": "2026-12-08", "points": 4520}, {"date": "2027-01-05", "points": 5200}]
+                a1 = _build_certified_exception_account(5200, allowed_max=5200, expires_on="2027-02-28")
+                a1["mi_points_ledger"]["calendar_years"]["2027"]["baseline_credited_points"] = 200
                 st = {"version": 1, "accounts": {"1": a1}}
                 manager.update_dynamic_monthly_calendar(st, date(2027, 1, 5), 5000, 170)
                 self.assertEqual(st["cycle_reservations"]["acct:1:cycle:0"]["cycle_starting_balance"], 5200)
 
-                # Full cancellation first on separate check: redeem 500 -> cancel all 500 -> cycle:0 stays unclosed at 5,200!
+                # Full cancellation first on separate copy: redeem 500 -> cancel all 500 -> cycle:0 stays unclosed at 5,200:
                 st_full = copy.deepcopy(st)
                 manager.mi_points_ledger.record_redemption_transaction(
                     st_full["accounts"]["1"],
@@ -2089,7 +2238,7 @@ class RecurringMonthlyAllocationTests(unittest.TestCase):
                 self.assertFalse(st_full["cycle_reservations"]["acct:1:cycle:0"]["redeemed"])
                 self.assertEqual(st_full["accounts"]["1"]["last_known_points"], 5200)
 
-                # Now partial cancellation + subsequent verified Daily Fire (+10) & bonus (+200) -> actual post_redemption 4,900, current 5,110!
+                # Partial cancellation + subsequent Daily Fire (+10) & bonus (+200) -> net post_redemption 4,900, current 5,110:
                 manager.mi_points_ledger.record_redemption_transaction(
                     st["accounts"]["1"],
                     redeemed_on="2027-01-06", redeemed_points=500, balance_before=5200, balance_after=4700,
@@ -2108,7 +2257,6 @@ class RecurringMonthlyAllocationTests(unittest.TestCase):
                     source="Partial refund +200",
                     verified_post_cancellation_lots=[{"credited_on": "2026-06-01", "expires_on": "2041-12-31", "remaining_points": 4910}],
                 )
-                # Verified purchase/promo credit +200 restores above target cleanly to 5,110:
                 manager.mi_points_ledger.record_verified_credit_adjustment(
                     st["accounts"]["1"], observed_on="2027-01-09", delta_points=200,
                     attribution="purchase_credit", source="Verified order bonus", reference_id="bonus-5110",
@@ -2122,7 +2270,6 @@ class RecurringMonthlyAllocationTests(unittest.TestCase):
                 st["accounts"]["1"]["last_session_verified_at"] = "2027-01-09T04:00:00+05:30"
                 st["accounts"]["1"]["points_history"] = [{"date": "2026-12-12", "points": 4430}, {"date": "2027-01-09", "points": 5110}]
 
-                # Verify chronological accounting + idempotency + save/reload + cycle:1 monthly reconstruction:
                 for _ in range(5):
                     manager.sync_cycle_reservations(st, date(2027, 1, 9), 5000)
                 manager.save_state(st)
@@ -2139,37 +2286,12 @@ class RecurringMonthlyAllocationTests(unittest.TestCase):
                 self.assertEqual(c0["subsequent_other_adjustments"], 200)
                 self.assertEqual(c0["current_reconciled_balance"], 5110)
 
-                # Also verify a >5,000 partial redemption ending above 5,000 (5,200 -> 5,100 -> cancel +50 -> 5,150 -> gap 0):
-                b1 = self._make_certified_account(
-                    balance=5200, observed_on="2027-01-05", weekly_rate=170, credited_2026=5000, credited_2027=0, credited_2028=0
-                )
-                b1["points_history"] = [{"date": "2026-12-08", "points": 4520}, {"date": "2027-01-05", "points": 5200}]
-                st2 = {"version": 1, "accounts": {"1": b1}}
-                manager.update_dynamic_monthly_calendar(st2, date(2027, 1, 5), 5000, 170)
-                manager.mi_points_ledger.record_redemption_transaction(
-                    st2["accounts"]["1"],
-                    redeemed_on="2027-01-06", redeemed_points=100, balance_before=5200, balance_after=5100,
-                    source="Small voucher from 5,200", transaction_id="rdm-5200-gt5k", **self._checkout("XMIN-5200-GT", 100),
-                    verified_post_redemption_lots=[{"credited_on": "2026-06-01", "expires_on": "2041-12-31", "remaining_points": 5100}],
-                )
-                manager.mi_points_ledger.record_redemption_cancellation(
-                    st2["accounts"]["1"],
-                    cancelled_on="2027-01-07", original_transaction_id="rdm-5200-gt5k",
-                    restored_points=50, balance_before=5100, balance_after=5150, cancellation_id="cnl-5150",
-                    source="Partial cancel 50 preserving >5,000",
-                    verified_post_cancellation_lots=[{"credited_on": "2026-06-01", "expires_on": "2041-12-31", "remaining_points": 5150}],
-                )
-                st2["accounts"]["1"]["points_updated_utc"] = "2027-01-08T04:00:00Z"
-                st2["accounts"]["1"]["last_session_verified_at"] = "2027-01-08T04:00:00+05:30"
-                manager.update_dynamic_monthly_calendar(st2, date(2027, 1, 8), 5000, 170)
-                c0_gt = st2["cycle_reservations"]["acct:1:cycle:0"]
-                self.assertEqual(c0_gt["original_post_redemption_balance"], 5100)
-                self.assertEqual(c0_gt["post_redemption_balance"], 5150)
-                self.assertEqual(manager.adaptive_planner.recurring_accumulation_requirement(c0_gt["post_redemption_balance"], 5000)["required_additional_points"], 0)
-                # cycle:1 qualifies immediately in 2027-02 (next open slot after 2027-01 cycle:0!) at 5,150 without being clamped to 5,000:
-                a1_gt = [s for s in st2["monthly_allocations"] if s["account_id"] == 1 and s.get("cycle_key") == "acct:1:cycle:1"]
-                self.assertEqual(len(a1_gt), 1)
-                self.assertEqual(a1_gt[0]["month"], "2027-02")
+                # Once exception expires (e.g. 2027-03-01), unredeemed cycle:1 >5,000 stops certifying!
+                reloaded["accounts"]["1"]["points_updated_utc"] = "2027-03-01T04:00:00Z"
+                reloaded["accounts"]["1"]["last_session_verified_at"] = "2027-03-01T04:00:00+05:30"
+                ass_after_exp = manager.assess_account_readiness(1, reloaded, date(2027, 3, 1), 5000)
+                self.assertFalse(ass_after_exp["eligible_for_monthly_slot"])
+                self.assertIn("BALANCE_ABOVE_PUBLISHED_WALLET_LIMIT", ass_after_exp["certification_blockers"])
 
 
 if __name__ == "__main__":
