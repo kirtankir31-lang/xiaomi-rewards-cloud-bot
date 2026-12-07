@@ -132,14 +132,14 @@ The manager stores verified balances, date-stamped balance history, recorded red
 
 ### Dynamic refill calculation from recorded redemptions
 
-A refill countdown starts only after an actual redemption transaction is recorded (`mi_points_ledger.record_redemption_transaction`) and the resulting balance and point lots are reconciled. Redemptions may be partial or complete:
+A refill countdown starts only after an actual redemption transaction is recorded (`scripts/record_mi_points_redemption.py` / `mi_points_ledger.record_redemption_transaction`) and the resulting balance and point lots are reconciled. Redemptions may be partial or complete:
 
 - Redeeming **2,500** from a 5,000-point wallet leaves **2,500** points (a 2,500-point remaining gap before post-redemption credits).
 - Redeeming all **5,000** points leaves **0** points (a 5,000-point gap).
-- Additional verified Daily Fire credits earned after the redemption reduce the remaining gap based on actual reconciled balance and valid unexpired point lots.
+- Additional verified Daily Fire credits earned after the redemption reduce the remaining gap based on actual reconciled balance and valid unexpired point lots. Same-day credits require reliable chronological/balance ordering (`redeemed_at` vs `credited_at` timestamps, explicit `same_day_order`, or proof that the Daily Fire credit produced `balance_before`); ambiguous same-day ordering fails closed with `SAME_DAY_CREDIT_ORDER_UNVERIFIED`.
 - Refill duration is projected from that account's own verified observed earning rate (never borrowed from another account or assumed to be 170/week).
 
-If an unattributed balance drop occurs without a recorded redemption, the manager flags it, leaves point lots unreconciled, and marks certified refill readiness as `NOT_CERTIFIABLE` (`REDEMPTION_NOT_RECORDED` / `POINT_LOTS_UNRECONCILED`) until the owner records the transaction and reconciles the remaining lots. Likewise, if the ledger is unreconciled, annual allowance is unknown or exhausted, expiry information is insufficient, or the observed earning rate is untrusted, the scheduler marks readiness as `NOT_CERTIFIABLE` with the exact blocker and does not manufacture a readiness date.
+Configuration eligibility and verified session readiness are separated: configuring a session secret allows running an initial read-only diagnostic, whereas automated daily claims and monthly-slot certification require `session_verified` (`session_health="healthy"` and `last_session_verified_at` present). Likewise, if an unattributed balance drop occurs without a recorded redemption, the manager flags it, leaves point lots unreconciled, and marks certified refill readiness as `NOT_CERTIFIABLE` (`REDEMPTION_NOT_RECORDED` / `POINT_LOTS_UNRECONCILED`) until the owner records the transaction and reconciles the remaining lots. If the ledger is unreconciled, annual allowance is unknown or exhausted, expiry information is insufficient, same-day credit ordering is unverified, or the observed earning rate is untrusted, the scheduler marks readiness as `NOT_CERTIFIABLE` with the exact blocker and does not manufacture a readiness date.
 
 Future slot ranking evaluates all nine primary accounts dynamically from their real verified readiness without any fixed order or nine-month wait. After a recorded redemption, newly verified credits, expiry changes, or annual allowance updates, all nine accounts are re-evaluated and whichever eligible account is genuinely ready earliest takes the next open monthly slot. If no account is certifiable, the slot is explicitly reported as `NOT_CERTIFIABLE`.
 
@@ -166,6 +166,25 @@ The manager uses `mi_points_ledger.py` as a conservative per-account accounting 
 The expiry date stored for a new verified credit uses the end of the month one year after credit, matching the FAQ's 5 March 2025 → 31 March 2026 example. It remains labelled as an estimate because the actual expiry shown in the Xiaomi account is authoritative. During owner reconciliation, an exact expiry date from Xiaomi can be supplied for each remaining lot. The bot does not invent historical credit lots or infer redemption order. Expired lots, mismatched lot sums, unknown positive movements, or negative balance movements close the account's annual-credit/refill forecast budget until the owner reconciles the remaining balance and lots; they do not independently suppress an otherwise eligible Daily Fire check-in.
 
 **Accounting versus action gates:** a missing annual baseline, unexplained positive credit, or unreconciled point lots makes the credit ledger and refill forecast conservative or unavailable; these conditions alone do not put an otherwise eligible Daily Fire check-in into read-only mode. A fresh live-balance mismatch, missing/invalid wallet data, closed global release switch, unavailable streak data where required for a slow plan, ambiguous control, or unhealthy session can still hold an action. Manual reconciliation must be based on Xiaomi's account records, not the bot's balance history alone.
+
+### Owner redemption recording utility
+
+Do not hand-edit `data/multi_account_state.json` after redeeming Mi Points. First run a read-only diagnostic so `last_known_points` and `points_updated_utc` reflect the post-redemption wallet balance on the current Asia/Kolkata date, then record the verified transaction with `scripts/record_mi_points_redemption.py` (dry-run by default; requires `--apply`, creates a timestamped backup, and writes atomically):
+
+```powershell
+python .\scripts\record_mi_points_redemption.py `
+  --account-id 2 `
+  --redeemed-on 2027-08-07 `
+  --redeemed-points 2500 `
+  --balance-before 5000 `
+  --balance-after 2500 `
+  --source "Xiaomi wallet voucher history checked on 2027-08-07" `
+  --point-lots-json .\local_post_redemption_lots.json `
+  --confirm-point-lots-reconciled
+# Review dry-run output, then rerun the exact command with --apply to save.
+```
+
+If a redemption happens on the same calendar day as a Daily Fire credit, supply `--redeemed-at` (timezone-aware ISO datetime) or `--same-day-order after_daily_credit|before_daily_credit` so post-redemption credits are classified strictly rather than guessed.
 
 ### Owner reconciliation utility
 

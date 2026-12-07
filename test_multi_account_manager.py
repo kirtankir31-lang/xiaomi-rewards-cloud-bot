@@ -52,6 +52,10 @@ class MultiAccountManagerTests(unittest.TestCase):
             date.fromisoformat(observed_on)
             if observed_on else start + manager.timedelta(days=28)
         )
+        account["session_health"] = "healthy"
+        account["last_session_verified_at"] = (
+            f"{balance_observed_on.isoformat()}T04:00:00+05:30"
+        )
         account["points_updated_utc"] = (
             f"{balance_observed_on.isoformat()}T04:00:00Z"
         )
@@ -1680,7 +1684,7 @@ class MultiAccountManagerTests(unittest.TestCase):
 
     def test_recorded_additional_redemption_updates_remaining_gap(self):
         account = {
-            "last_known_points": 2500,
+            "last_known_points": 5000,
             "ready_cycle_open": False,
             "points_history": [
                 {"date": "2027-07-03", "points": 4150},
@@ -1720,13 +1724,23 @@ class MultiAccountManagerTests(unittest.TestCase):
 
     def test_positive_earning_after_recorded_redemption_reduces_remaining_gap(self):
         account = {
-            "last_known_points": 4000,
+            "last_known_points": 5000,
             "ready_cycle_open": False,
             "points_history": [
                 {"date": "2027-08-20", "points": 3200},
                 {"date": "2027-09-20", "points": 4000},
             ],
         }
+        manager.mi_points_ledger.record_redemption_transaction(
+            account,
+            redeemed_on="2027-08-20",
+            redeemed_points=1800,
+            balance_before=5000,
+            balance_after=3200,
+            transaction_id="tx-partial",
+            source="test partial redemption",
+        )
+        account["last_known_points"] = 4000
         manager.mi_points_ledger.reconcile_calendar_year(
             account,
             year=2027,
@@ -1741,16 +1755,6 @@ class MultiAccountManagerTests(unittest.TestCase):
                 "source": "test fixture",
             }],
         )
-        manager.mi_points_ledger.record_redemption_transaction(
-            account,
-            redeemed_on="2027-08-20",
-            redeemed_points=1800,
-            balance_before=5000,
-            balance_after=3200,
-            transaction_id="tx-partial",
-            source="test partial redemption",
-        )
-        account["mi_points_ledger"]["point_lots_reconciled"] = True
         manager.observe_balance_change(
             account, 4000, 5000, "2027-09-20T01:00:00+05:30"
         )
@@ -2908,6 +2912,96 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertEqual(assessment["primary_blocker"], "ANNUAL_CAP_HEADROOM_INSUFFICIENT")
         self.assertIsNone(assessment["certified_ready_date"])
         self.assertTrue(assessment["theoretical_forecast"]["is_theoretical_only"])
+
+    def test_configured_secret_alone_does_not_certify_session_or_monthly_slot(self):
+        self.set_empty_account_env()
+        today = date(2026, 12, 6)
+        os.environ["MI_STORAGE_STATE_ACCOUNT5_B64"] = "SESSION_5"
+        os.environ["ENABLE_DAILY_CLAIM_ACCOUNT5"] = "true"
+        state = {"accounts": {}}
+        self.mark_calendar_ready(state, 5, 5000, observed_on=today.isoformat())
+        acct = state["accounts"]["5"]
+        # Simulate a newly added or replaced secret that has not yet passed a read-only diagnostic.
+        acct.pop("session_health", None)
+        acct.pop("last_session_verified_at", None)
+
+        self.assertTrue(manager.account_is_rotation_eligible(5, state))
+        self.assertTrue(manager.account_requires_initial_diagnostic(acct))
+        verified, status = manager.account_session_verification_status(5, state)
+        self.assertFalse(verified)
+        self.assertEqual(status, "SESSION_NOT_VERIFIED_BY_DIAGNOSTIC")
+
+        assessment = manager.assess_account_readiness(
+            5, state, today, target_points=5000, target_month=date(2026, 12, 1)
+        )
+        self.assertTrue(assessment["configured_for_operation"])
+        self.assertFalse(assessment["session_verified"])
+        self.assertFalse(assessment["operational_for_daily_claims"])
+        self.assertFalse(assessment["eligible_for_monthly_slot"])
+        self.assertEqual(assessment["primary_blocker"], "SESSION_NOT_VERIFIED_BY_DIAGNOSTIC")
+
+        plan = manager.update_dynamic_monthly_calendar(state, today, 5000, 170)
+        self.assertEqual(plan["configured_active_accounts"], 1)
+        self.assertEqual(plan["verified_session_accounts_count"], 0)
+        self.assertIsNone(plan["current_slot_account_id"])
+        self.assertFalse(plan["current_slot_available"])
+
+        # After an initial read-only diagnostic verifies session health, slot certification unlocks.
+        manager.update_account_session_health(
+            acct, "DIAGNOSTIC_ONLY", f"{today.isoformat()}T04:05:00+05:30"
+        )
+        unlocked = manager.assess_account_readiness(
+            5, state, today, target_points=5000, target_month=date(2026, 12, 1)
+        )
+        self.assertTrue(unlocked["session_verified"])
+        self.assertTrue(unlocked["operational_for_daily_claims"])
+        self.assertTrue(unlocked["eligible_for_monthly_slot"])
+
+    def test_ambiguous_same_day_credit_and_redemption_fails_closed_for_monthly_slot(self):
+        self.set_empty_account_env()
+        today = date(2027, 6, 5)
+        os.environ["MI_STORAGE_STATE_ACCOUNT4_B64"] = "SESSION_4"
+        os.environ["ENABLE_DAILY_CLAIM_ACCOUNT4"] = "true"
+        state = {"accounts": {}}
+        self.mark_calendar_ready(state, 4, 4000, observed_on=today.isoformat())
+        acct = state["accounts"]["4"]
+        acct["mi_points_ledger"]["calendar_years"]["2027"]["baseline_credited_points"] = 0
+        # Same-day Daily Fire event 4000 -> 4110 and same-day redemption 5000 -> 2500
+        # without timestamps or explicit same_day_order cannot establish ordering safely.
+        manager.mi_points_ledger.record_verified_daily_fire_credit(
+            acct,
+            credited_on=today,
+            before_points=4000,
+            after_points=4110,
+            result_name="DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            expected_credit_points=110,
+        )
+        acct["last_known_points"] = 5000
+        manager.mi_points_ledger.record_redemption_transaction(
+            acct,
+            redeemed_on=today,
+            redeemed_points=2500,
+            balance_before=5000,
+            balance_after=2500,
+            transaction_id="tx-ambig-mgr",
+            source="Xiaomi voucher",
+            verified_post_redemption_lots=[{
+                "credited_on": "2027-01-01",
+                "expires_on": "2041-12-31",
+                "remaining_points": 2500,
+            }],
+        )
+        acct["points_history"] = [
+            {"date": "2027-05-08", "points": 3320},
+            {"date": "2027-06-05", "points": 4000},
+        ]
+        blocked = manager.assess_account_readiness(
+            4, state, today, target_points=5000, target_month=date(2027, 10, 1)
+        )
+        self.assertFalse(blocked["eligible_for_monthly_slot"])
+        self.assertEqual(blocked["readiness_status"], "NOT_CERTIFIABLE")
+        self.assertIn("SAME_DAY_CREDIT_ORDER_UNVERIFIED", blocked["certification_blockers"])
+        self.assertIsNone(blocked["certified_ready_date"])
 
     def test_current_year_monthly_slot_requires_current_year_ledger_budget(self):
         self.set_empty_account_env()

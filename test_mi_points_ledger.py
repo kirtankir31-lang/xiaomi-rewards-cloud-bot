@@ -1,3 +1,4 @@
+import copy
 import json
 import tempfile
 import unittest
@@ -7,6 +8,10 @@ from pathlib import Path
 import mi_points_ledger as ledger
 from scripts.reconcile_mi_points_ledger import reconcile_state_file
 from scripts.reconcile_mi_points_ledger_fleet import reconcile_fleet_state_file
+from scripts.record_mi_points_redemption import (
+    main as record_redemption_cli_main,
+    record_redemption_in_state_file,
+)
 
 def reconcile_for_test(account, year, credited, through, source):
     account.setdefault("last_known_points", 0)
@@ -1235,6 +1240,427 @@ class MiPointsLedgerTests(unittest.TestCase):
             source="Xiaomi voucher",
         )
         self.assertFalse(ledger.has_unattributed_decrease_without_redemption(account))
+
+    def test_record_redemption_transaction_is_atomic_on_every_validation_error(self):
+        base_account = {
+            "last_known_points": 5000,
+            "ready_cycle_open": True,
+            "spend_seen_since_ready": False,
+        }
+        ledger.reconcile_calendar_year(
+            base_account,
+            year=2027,
+            credited_points_before_tracking=2000,
+            reconciled_through="2027-08-01",
+            source="Owner verified",
+            current_balance_points=5000,
+            verified_point_lots=[{
+                "credited_on": "2026-08-01",
+                "remaining_points": 5000,
+                "expires_on": "2041-12-31",
+                "source": "test",
+            }],
+        )
+        invalid_cases = (
+            {
+                "name": "malformed_lots_not_a_list",
+                "kwargs": {
+                    "redeemed_on": "2027-08-07",
+                    "redeemed_points": 2500,
+                    "balance_before": 5000,
+                    "balance_after": 2500,
+                    "source": "voucher",
+                    "verified_post_redemption_lots": {"credited_on": "2026-08-01", "remaining_points": 2500},
+                },
+            },
+            {
+                "name": "malformed_lot_bool_remaining_points",
+                "kwargs": {
+                    "redeemed_on": "2027-08-07",
+                    "redeemed_points": 4999,
+                    "balance_before": 5000,
+                    "balance_after": 1,
+                    "source": "voucher",
+                    "verified_post_redemption_lots": [{"credited_on": "2026-08-01", "remaining_points": True}],
+                },
+            },
+            {
+                "name": "expired_post_redemption_lot",
+                "kwargs": {
+                    "redeemed_on": "2027-08-07",
+                    "redeemed_points": 2500,
+                    "balance_before": 5000,
+                    "balance_after": 2500,
+                    "source": "voucher",
+                    "verified_post_redemption_lots": [{
+                        "credited_on": "2026-08-01",
+                        "expires_on": "2027-08-07",
+                        "remaining_points": 2500,
+                    }],
+                },
+            },
+            {
+                "name": "mismatched_post_redemption_lot_sum",
+                "kwargs": {
+                    "redeemed_on": "2027-08-07",
+                    "redeemed_points": 2500,
+                    "balance_before": 5000,
+                    "balance_after": 2500,
+                    "source": "voucher",
+                    "verified_post_redemption_lots": [{
+                        "credited_on": "2026-08-01",
+                        "expires_on": "2041-12-31",
+                        "remaining_points": 2400,
+                    }],
+                },
+            },
+            {
+                "name": "invalid_balance_before_above_cap",
+                "kwargs": {
+                    "redeemed_on": "2027-08-07",
+                    "redeemed_points": 1000,
+                    "balance_before": 5500,
+                    "balance_after": 4500,
+                    "source": "voucher",
+                },
+            },
+            {
+                "name": "invalid_negative_redeemed_points",
+                "kwargs": {
+                    "redeemed_on": "2027-08-07",
+                    "redeemed_points": -100,
+                    "balance_before": 5000,
+                    "balance_after": 5000,
+                    "source": "voucher",
+                },
+            },
+            {
+                "name": "invalid_bool_redeemed_points",
+                "kwargs": {
+                    "redeemed_on": "2027-08-07",
+                    "redeemed_points": True,
+                    "balance_before": 5000,
+                    "balance_after": 4999,
+                    "source": "voucher",
+                },
+            },
+        )
+        for case in invalid_cases:
+            with self.subTest(case=case["name"]):
+                account = copy.deepcopy(base_account)
+                snapshot = copy.deepcopy(account)
+                with self.assertRaises(ValueError):
+                    ledger.record_redemption_transaction(account, **case["kwargs"])
+                self.assertEqual(account, snapshot)
+
+    def test_duplicate_and_conflicting_transaction_id_preserve_atomicity(self):
+        account = {"last_known_points": 5000}
+        ledger.reconcile_calendar_year(
+            account,
+            year=2027,
+            credited_points_before_tracking=1000,
+            reconciled_through="2027-08-01",
+            source="Owner verified",
+            current_balance_points=5000,
+            verified_point_lots=[{
+                "credited_on": "2026-08-01",
+                "remaining_points": 5000,
+                "expires_on": "2041-12-31",
+                "source": "test",
+            }],
+        )
+        first = ledger.record_redemption_transaction(
+            account,
+            redeemed_on="2027-08-07",
+            redeemed_points=2500,
+            balance_before=5000,
+            balance_after=2500,
+            transaction_id="tx-dup-check",
+            source="Xiaomi voucher",
+            verified_post_redemption_lots=[{
+                "credited_on": "2026-08-01",
+                "remaining_points": 2500,
+                "expires_on": "2041-12-31",
+            }],
+        )
+        self.assertTrue(first["recorded"])
+        after_first = copy.deepcopy(account)
+
+        # Identical replay is idempotent and leaves state untouched.
+        replay = ledger.record_redemption_transaction(
+            account,
+            redeemed_on="2027-08-07",
+            redeemed_points=2500,
+            balance_before=5000,
+            balance_after=2500,
+            transaction_id="tx-dup-check",
+            source="Xiaomi voucher",
+            verified_post_redemption_lots=[{
+                "credited_on": "2026-08-01",
+                "remaining_points": 2500,
+                "expires_on": "2041-12-31",
+            }],
+        )
+        self.assertFalse(replay["recorded"])
+        self.assertEqual(replay["reason"], "duplicate_redemption")
+        self.assertEqual(account, after_first)
+
+        # Conflicting duplicate transaction_id raises and leaves state untouched.
+        with self.assertRaisesRegex(ValueError, "Conflicting redemption transaction ID"):
+            ledger.record_redemption_transaction(
+                account,
+                redeemed_on="2027-08-07",
+                redeemed_points=1000,
+                balance_before=5000,
+                balance_after=4000,
+                transaction_id="tx-dup-check",
+                source="Different amount",
+            )
+        self.assertEqual(account, after_first)
+
+    def test_same_day_daily_fire_and_redemption_ordering_rules(self):
+        # 1. Pre-redemption credit proved by reaching balance_before -> 0 post-redemption credit.
+        acct_pre_bal = {"last_known_points": 4990}
+        ledger.record_verified_daily_fire_credit(
+            acct_pre_bal,
+            credited_on="2027-08-07",
+            before_points=4990,
+            after_points=5000,
+            result_name="DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            expected_credit_points=10,
+        )
+        ledger.record_redemption_transaction(
+            acct_pre_bal,
+            redeemed_on="2027-08-07",
+            redeemed_points=2500,
+            balance_before=5000,
+            balance_after=2500,
+            transaction_id="tx-pre-bal",
+            source="Xiaomi voucher",
+        )
+        summary_pre_bal = ledger.latest_redemption_summary(acct_pre_bal)
+        self.assertTrue(summary_pre_bal["same_day_ordering_verified"])
+        self.assertEqual(summary_pre_bal["verified_credits_after_redemption"], 0)
+        self.assertEqual(summary_pre_bal["expected_balance_from_redemption"], 2500)
+
+        # 2. Ambiguous same-day credit without timestamps/order where ev_after != balance_before -> fail closed!
+        acct_ambiguous = {"last_known_points": 4000}
+        ledger.record_verified_daily_fire_credit(
+            acct_ambiguous,
+            credited_on="2027-08-07",
+            before_points=4000,
+            after_points=4110,
+            result_name="DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            expected_credit_points=110,
+        )
+        acct_ambiguous["last_known_points"] = 5000
+        ledger.record_redemption_transaction(
+            acct_ambiguous,
+            redeemed_on="2027-08-07",
+            redeemed_points=2500,
+            balance_before=5000,
+            balance_after=2500,
+            transaction_id="tx-ambig",
+            source="Xiaomi voucher",
+        )
+        summary_ambig = ledger.latest_redemption_summary(acct_ambiguous)
+        self.assertFalse(summary_ambig["same_day_ordering_verified"])
+        self.assertEqual(summary_ambig["same_day_ordering_status"], "SAME_DAY_CREDIT_ORDER_UNVERIFIED")
+        self.assertIsNone(summary_ambig["verified_credits_after_redemption"])
+
+        # 3. Same-day credit earlier than redemption proved via explicit timestamps -> NOT counted post-redemption.
+        acct_ts_pre = {"last_known_points": 4000}
+        ledger.record_verified_daily_fire_credit(
+            acct_ts_pre,
+            credited_on="2027-08-07",
+            before_points=4000,
+            after_points=4110,
+            result_name="DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            expected_credit_points=110,
+            credited_at="2027-08-07T00:15:00+05:30",
+        )
+        acct_ts_pre["last_known_points"] = 5000
+        ledger.record_redemption_transaction(
+            acct_ts_pre,
+            redeemed_on="2027-08-07",
+            redeemed_points=2500,
+            balance_before=5000,
+            balance_after=2500,
+            transaction_id="tx-ts-pre",
+            source="Xiaomi voucher",
+            redeemed_at="2027-08-07T14:30:00+05:30",
+        )
+        summary_ts_pre = ledger.latest_redemption_summary(acct_ts_pre)
+        self.assertTrue(summary_ts_pre["same_day_ordering_verified"])
+        self.assertEqual(summary_ts_pre["verified_credits_after_redemption"], 0)
+
+        # 4. Same-day credit AFTER redemption proved via timestamps -> counted post-redemption.
+        acct_ts_post = {"last_known_points": 5000}
+        ledger.record_redemption_transaction(
+            acct_ts_post,
+            redeemed_on="2027-08-07",
+            redeemed_points=2500,
+            balance_before=5000,
+            balance_after=2500,
+            transaction_id="tx-ts-post",
+            source="Xiaomi voucher",
+            redeemed_at="2027-08-07T00:05:00+05:30",
+        )
+        ledger.record_verified_daily_fire_credit(
+            acct_ts_post,
+            credited_on="2027-08-07",
+            before_points=2500,
+            after_points=2610,
+            result_name="DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            expected_credit_points=110,
+            credited_at="2027-08-07T01:15:00+05:30",
+        )
+        summary_ts_post = ledger.latest_redemption_summary(acct_ts_post)
+        self.assertTrue(summary_ts_post["same_day_ordering_verified"])
+        self.assertEqual(summary_ts_post["verified_credits_after_redemption"], 110)
+        self.assertEqual(summary_ts_post["expected_balance_from_redemption"], 2610)
+
+        # 5. Same-day explicit ordering flag after_daily_credit keeps pre-redemption credit excluded.
+        acct_flag = {"last_known_points": 4000}
+        ledger.record_verified_daily_fire_credit(
+            acct_flag,
+            credited_on="2027-08-07",
+            before_points=4000,
+            after_points=4110,
+            result_name="DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            expected_credit_points=110,
+        )
+        acct_flag["last_known_points"] = 5000
+        ledger.record_redemption_transaction(
+            acct_flag,
+            redeemed_on="2027-08-07",
+            redeemed_points=2500,
+            balance_before=5000,
+            balance_after=2500,
+            transaction_id="tx-flag",
+            source="Xiaomi voucher",
+            same_day_order="after_daily_credit",
+        )
+        summary_flag = ledger.latest_redemption_summary(acct_flag)
+        self.assertTrue(summary_flag["same_day_ordering_verified"])
+        self.assertEqual(summary_flag["verified_credits_after_redemption"], 0)
+
+    def test_redemption_cli_dry_run_apply_backup_and_validation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            state_path = root / "state.json"
+            lots_path = root / "lots.json"
+            base_state = {
+                "accounts": {
+                    "2": {
+                        "label": "KIRTAN",
+                        "last_known_points": 2500,
+                        "points_updated_utc": "2027-08-07T04:00:00Z",
+                    }
+                }
+            }
+            ledger.reconcile_calendar_year(
+                base_state["accounts"]["2"],
+                year=2027,
+                credited_points_before_tracking=3000,
+                reconciled_through="2027-08-01",
+                source="Owner verified",
+                current_balance_points=2500,
+                verified_point_lots=[{
+                    "credited_on": "2027-01-01",
+                    "expires_on": "2041-12-31",
+                    "remaining_points": 2500,
+                }],
+            )
+            state_path.write_text(json.dumps(base_state, indent=2) + "\n", encoding="utf-8")
+            original_raw = state_path.read_text(encoding="utf-8")
+            lots_payload = [{
+                "credited_on": "2027-01-01",
+                "expires_on": "2041-12-31",
+                "remaining_points": 2500,
+            }]
+            lots_path.write_text(json.dumps(lots_payload), encoding="utf-8")
+
+            # Dry run makes zero writes and zero backups.
+            dry = record_redemption_in_state_file(
+                state_path,
+                account_id=2,
+                redeemed_on="2027-08-07",
+                redeemed_points=2500,
+                balance_before=5000,
+                balance_after=2500,
+                source="Xiaomi voucher checked 2027-08-07",
+                transaction_id="cli-rdm-1",
+                verified_post_redemption_lots=lots_payload,
+                confirm_point_lots_reconciled=True,
+                as_of_date=date(2027, 8, 7),
+                apply=False,
+            )
+            self.assertFalse(dry["_applied"])
+            self.assertIsNone(dry["_backup_path"])
+            self.assertEqual(dry["remaining_points_to_5000"], 2500)
+            self.assertEqual(state_path.read_text(encoding="utf-8"), original_raw)
+            self.assertEqual(list(root.glob("*.pre-redemption.*.bak")), [])
+
+            # Explicit apply persists atomically and writes one backup.
+            applied = record_redemption_in_state_file(
+                state_path,
+                account_id=2,
+                redeemed_on="2027-08-07",
+                redeemed_points=2500,
+                balance_before=5000,
+                balance_after=2500,
+                source="Xiaomi voucher checked 2027-08-07",
+                transaction_id="cli-rdm-1",
+                verified_post_redemption_lots=lots_payload,
+                confirm_point_lots_reconciled=True,
+                as_of_date=date(2027, 8, 7),
+                apply=True,
+            )
+            self.assertTrue(applied["_applied"])
+            self.assertTrue(Path(applied["_backup_path"]).is_file())
+            self.assertEqual(Path(applied["_backup_path"]).read_text(encoding="utf-8"), original_raw)
+            saved = json.loads(state_path.read_text(encoding="utf-8"))
+            acc2_ledger = saved["accounts"]["2"]["mi_points_ledger"]
+            self.assertEqual(len(acc2_ledger["redemptions"]), 1)
+            self.assertTrue(acc2_ledger["point_lots_reconciled"])
+            self.assertEqual(acc2_ledger["calendar_years"]["2027"]["baseline_credited_points"], 3000)
+
+            # Stale wallet snapshot is rejected without touching the state file.
+            before_err = state_path.read_text(encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "current India date"):
+                record_redemption_in_state_file(
+                    state_path,
+                    account_id=2,
+                    redeemed_on="2027-08-07",
+                    redeemed_points=2500,
+                    balance_before=5000,
+                    balance_after=2500,
+                    source="stale check",
+                    as_of_date=date(2027, 8, 8),
+                    apply=True,
+                )
+            self.assertEqual(state_path.read_text(encoding="utf-8"), before_err)
+
+            # CLI entrypoint works cleanly in dry-run mode on real argv.
+            from datetime import datetime, timezone
+            now_ist_day = datetime.now(ledger._IST).date().isoformat()
+            live_state = json.loads(state_path.read_text(encoding="utf-8"))
+            live_state["accounts"]["2"]["last_known_points"] = 2000
+            live_state["accounts"]["2"]["points_updated_utc"] = datetime.now(timezone.utc).isoformat()
+            state_path.write_text(json.dumps(live_state, indent=2) + "\n", encoding="utf-8")
+            before_cli = state_path.read_text(encoding="utf-8")
+            rc = record_redemption_cli_main([
+                "--state-file", str(state_path),
+                "--account-id", "2",
+                "--redeemed-on", now_ist_day,
+                "--redeemed-points", "500",
+                "--balance-before", "2500",
+                "--balance-after", "2000",
+                "--source", "cli dry-run argv check",
+            ])
+            self.assertEqual(rc, 0)
+            self.assertEqual(state_path.read_text(encoding="utf-8"), before_cli)
 
 if __name__ == "__main__":
     unittest.main()

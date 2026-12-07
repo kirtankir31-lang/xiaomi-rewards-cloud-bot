@@ -17,7 +17,7 @@ The bot targets only the Daily Fire check-in control on:
 
 The scheduled workflow starts at 00:15 IST and retries at 01:15 and 02:15 IST. One concurrency group serializes the runs, and the state persistence step fetches/rebases before pushing manager state to `main`.
 
-The configured run order is:
+The sequential daily runner processes all nine primary accounts in the operational order below (this is only the daily script execution order, **not** a monthly slot priority or fixed rotation):
 
 1. KIRTAN (A2)
 2. PANAK (A1)
@@ -57,7 +57,7 @@ The manager refreshes Xiaomi's live check-in/streak state before a click, compar
 
 ## 5,000-point readiness planner
 
-The planner dynamically evaluates all nine primary accounts to identify an eligible account with a verified, non-expiring 5,000-point wallet during days 1–14 of each monthly slot. No account has a fixed month or privileged position. Refill countdowns start only after a recorded redemption transaction (`record_redemption_transaction`) and reconciled point lots, using account-specific verified earning history, remaining annual allowance, and point-lot expiry projections. When a ledger is unreconciled, annual allowance is unknown or exhausted, expiry data is insufficient, or the observed earning rate is untrusted, the slot is marked `NOT_CERTIFIABLE` rather than inventing a readiness date; the ideal 170-points/week figure is only a theoretical reference. Exact point lots must add up to the current wallet balance; estimates are marked separately from exact expiry dates.
+The planner dynamically evaluates all nine primary accounts to identify an eligible account with a verified, non-expiring 5,000-point wallet during days 1–14 of each monthly slot. No account has a fixed month or privileged position. Configuring a secret alone does not certify a session until a read-only diagnostic verifies session health (`SESSION_NOT_VERIFIED_BY_DIAGNOSTIC`). Refill countdowns start only after an owner-recorded redemption transaction (`scripts/record_mi_points_redemption.py` / `record_redemption_transaction`) and reconciled point lots, using account-specific verified earning history, remaining annual allowance, and point-lot expiry projections. When a ledger is unreconciled, annual allowance is unknown or exhausted, expiry data is insufficient, same-day credit ordering is ambiguous, or the observed earning rate is untrusted, the slot is marked `NOT_CERTIFIABLE` rather than inventing a readiness date; the ideal 170-points/week figure is only a theoretical reference. Exact point lots must add up to the current wallet balance; estimates are marked separately from exact expiry dates.
 
 ## Telegram status and operations
 

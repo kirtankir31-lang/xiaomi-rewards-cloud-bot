@@ -7,17 +7,47 @@ keep the annual-cap budget closed.
 """
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta
+import copy
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+try:
+    _IST = ZoneInfo("Asia/Kolkata")
+except ZoneInfoNotFoundError:
+    _IST = timezone(timedelta(hours=5, minutes=30))
 
 LEDGER_KEY = "mi_points_ledger"
 LEDGER_SCHEMA_VERSION = 1
 ANNUAL_ACCUMULATION_CAP = 5000
 MAX_DAILY_FIRE_CREDIT = 110
+VALID_SAME_DAY_ORDERS = ("after_daily_credit", "before_daily_credit")
 VERIFIED_CLAIM_RESULTS = {
     "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
     "DAILY_CLAIM_UI_CONFIRMED",
 }
+
+
+def _parse_aware_datetime(
+    value: str | datetime, *, expected_date: date | None = None
+) -> datetime:
+    """Parse a timezone-aware ISO datetime, optionally asserting its IST date."""
+    if isinstance(value, datetime):
+        parsed = value
+    elif isinstance(value, str):
+        raw = value.strip()
+        if not raw:
+            raise ValueError("Timestamps must be non-empty ISO datetimes.")
+        if raw.endswith("Z"):
+            raw = raw[:-1] + "+00:00"
+        parsed = datetime.fromisoformat(raw)
+    else:
+        raise ValueError("Timestamps must be timezone-aware ISO datetimes.")
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise ValueError("Timestamps must include a timezone offset.")
+    if expected_date is not None and parsed.astimezone(_IST).date() != expected_date:
+        raise ValueError("Timestamp date in Asia/Kolkata must match the transaction date.")
+    return parsed
 
 
 def _parse_date(value: str | date) -> date:
@@ -284,9 +314,14 @@ def record_verified_daily_fire_credit(
     after_points: int,
     result_name: str,
     expected_credit_points: int | None,
+    credited_at: str | datetime | None = None,
 ) -> dict[str, Any]:
     """Record credit only when live streak evidence and wallet delta agree."""
     day = _parse_date(credited_on)
+    parsed_credited_at = (
+        _parse_aware_datetime(credited_at, expected_date=day).isoformat()
+        if credited_at is not None else None
+    )
     ledger = ensure_account_ledger(account_state, day)
     delta = int(after_points) - int(before_points)
     year_state = ledger["calendar_years"][str(day.year)]
@@ -343,6 +378,8 @@ def record_verified_daily_fire_credit(
         "expiry_date_is_estimate": True,
         "expiry_basis": "India terms say one year from credit; confirm exact UI expiry",
     }
+    if parsed_credited_at is not None:
+        event["credited_at"] = parsed_credited_at
     ledger["events"].append(event)
 
     # Keep the persisted wallet snapshot synchronized with a verified post-claim
@@ -853,19 +890,30 @@ def record_redemption_transaction(
     balance_after: int,
     source: str,
     transaction_id: str | None = None,
+    redeemed_at: str | datetime | None = None,
+    same_day_order: str | None = None,
     verified_post_redemption_lots: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
-    """Record an owner-verified partial or full redemption transaction.
+    """Record an owner-verified partial or full redemption atomically.
 
-    Redeeming points lowers the wallet balance and starts a tracked refill gap
-    when the remaining balance is below target, without restoring calendar-year
-    accumulation headroom.
+    Every input and supplied point lot is fully validated before mutating
+    ``account_state``. On any validation error or conflicting duplicate ID, the
+    original ``account_state`` remains completely unchanged.
     """
+    if not isinstance(account_state, dict):
+        raise ValueError("account_state must be a dictionary.")
+
     day = _parse_date(redeemed_on)
     if type(redeemed_points) is not int or redeemed_points <= 0:
         raise ValueError("redeemed_points must be a positive integer.")
-    if type(balance_before) is not int or balance_before < redeemed_points:
-        raise ValueError("balance_before must be an integer >= redeemed_points.")
+    if (
+        type(balance_before) is not int
+        or balance_before < redeemed_points
+        or balance_before > ANNUAL_ACCUMULATION_CAP
+    ):
+        raise ValueError(
+            "balance_before must be an integer between redeemed_points and 5,000."
+        )
     if (
         type(balance_after) is not int
         or balance_after != balance_before - redeemed_points
@@ -874,18 +922,73 @@ def record_redemption_transaction(
         raise ValueError(
             "balance_after must equal balance_before - redeemed_points within 0..5,000."
         )
-    source_text = str(source).strip()
-    if not source_text:
+    if not isinstance(source, str) or not source.strip():
         raise ValueError("A redemption verification source is required.")
+    source_text = source.strip()
 
-    ledger = ensure_account_ledger(account_state, day)
-    redemptions = ledger.setdefault("redemptions", [])
-    tx_id = (
-        str(transaction_id).strip()
-        if transaction_id is not None and str(transaction_id).strip()
-        else f"redemption:{day.isoformat()}:{redeemed_points}:{balance_before}->{balance_after}"
+    if transaction_id is not None:
+        if not isinstance(transaction_id, str) or not transaction_id.strip():
+            raise ValueError("transaction_id must be a non-empty string when provided.")
+        tx_id = transaction_id.strip()
+    else:
+        tx_id = f"redemption:{day.isoformat()}:{redeemed_points}:{balance_before}->{balance_after}"
+
+    parsed_redeemed_at = (
+        _parse_aware_datetime(redeemed_at, expected_date=day).isoformat()
+        if redeemed_at is not None else None
     )
-    entry = {
+    if same_day_order is not None:
+        if not isinstance(same_day_order, str) or same_day_order not in VALID_SAME_DAY_ORDERS:
+            raise ValueError(
+                f"same_day_order must be one of {VALID_SAME_DAY_ORDERS} when provided."
+            )
+
+    normalized_lots: list[dict[str, Any]] | None = None
+    if verified_post_redemption_lots is not None:
+        if not isinstance(verified_post_redemption_lots, list):
+            raise ValueError("verified_post_redemption_lots must be a list.")
+        normalized_lots = []
+        for item in verified_post_redemption_lots:
+            if not isinstance(item, dict):
+                raise ValueError("Each point lot must be an object.")
+            credited_on = _parse_date(item.get("credited_on"))
+            raw_remaining = item.get("remaining_points")
+            if type(raw_remaining) is not int or raw_remaining <= 0:
+                raise ValueError(
+                    "Post-redemption point lots require positive integer remaining_points."
+                )
+            if credited_on > day:
+                raise ValueError(
+                    "Post-redemption point lot credited_on cannot be after redeemed_on."
+                )
+            supplied_expiry = item.get("expires_on") or item.get("estimated_expires_on")
+            if supplied_expiry and item.get("expiry_date_is_estimate") is not True:
+                expiry_date = _parse_date(supplied_expiry)
+                expiry_is_estimate = False
+            else:
+                expiry_date = (
+                    _parse_date(supplied_expiry)
+                    if supplied_expiry
+                    else _one_year_anniversary(credited_on)
+                )
+                expiry_is_estimate = True
+            if expiry_date < credited_on:
+                raise ValueError("A point lot expiry date cannot precede its credit date.")
+            if expiry_date <= day:
+                raise ValueError("Post-redemption point lots must not already be expired.")
+            normalized_lots.append({
+                "credited_on": credited_on.isoformat(),
+                "remaining_points": raw_remaining,
+                "estimated_expires_on": expiry_date.isoformat(),
+                "expiry_date_is_estimate": expiry_is_estimate,
+                "source": str(item.get("source") or source_text)[:240],
+            })
+        if sum(item["remaining_points"] for item in normalized_lots) != balance_after:
+            raise ValueError(
+                "Remaining post-redemption point lots must sum exactly to balance_after."
+            )
+
+    entry: dict[str, Any] = {
         "transaction_id": tx_id,
         "redeemed_on": day.isoformat(),
         "redeemed_points": redeemed_points,
@@ -893,6 +996,15 @@ def record_redemption_transaction(
         "balance_after": balance_after,
         "source": source_text[:240],
     }
+    if parsed_redeemed_at is not None:
+        entry["redeemed_at"] = parsed_redeemed_at
+    if same_day_order is not None:
+        entry["same_day_order"] = same_day_order
+
+    # Work on an isolated copy until every invariant and wallet check succeeds.
+    staged = copy.deepcopy(account_state)
+    ledger = ensure_account_ledger(staged, day)
+    redemptions = ledger.setdefault("redemptions", [])
 
     existing = next(
         (
@@ -903,77 +1015,40 @@ def record_redemption_transaction(
     )
     if existing is not None:
         if existing == entry:
-            return {"recorded": False, "reason": "duplicate_redemption", "redemption": existing}
-        ledger["point_lots_reconciled"] = False
-        ledger["point_lot_reconciliation_reason"] = (
-            "Conflicting redemption transaction ID encountered; reconcile from Xiaomi records."
+            return {"recorded": False, "reason": "duplicate_redemption", "redemption": copy.deepcopy(existing)}
+        raise ValueError(
+            f"Conflicting redemption transaction ID {tx_id!r} already exists; "
+            "original account state was left unchanged."
         )
-        return {"recorded": False, "reason": "conflicting_redemption"}
+
+    wallet_snapshot = staged.get("last_known_points")
+    if wallet_snapshot is not None and (
+        type(wallet_snapshot) is not int or wallet_snapshot not in (balance_before, balance_after)
+    ):
+        raise ValueError(
+            "Saved wallet snapshot does not match redemption balance_before or balance_after."
+        )
 
     redemptions.append(entry)
-    wallet_snapshot = account_state.get("last_known_points")
-    if wallet_snapshot is None or wallet_snapshot in (balance_before, balance_after):
-        account_state["last_known_points"] = balance_after
-    else:
-        ledger["point_lots_reconciled"] = False
-        ledger["point_lot_reconciliation_reason"] = (
-            "Recorded redemption did not match the persisted wallet snapshot."
-        )
+    staged["last_known_points"] = balance_after
 
     if balance_after < ANNUAL_ACCUMULATION_CAP:
-        account_state["ready_cycle_open"] = False
-        account_state["spend_seen_since_ready"] = True
+        staged["ready_cycle_open"] = False
+        staged["spend_seen_since_ready"] = True
 
-    if verified_post_redemption_lots is not None:
-        if not isinstance(verified_post_redemption_lots, list):
-            raise ValueError("verified_post_redemption_lots must be a list.")
-        normalized_lots: list[dict[str, Any]] = []
-        for item in verified_post_redemption_lots:
-            if not isinstance(item, dict):
-                raise ValueError("Each point lot must be an object.")
-            credited_on = _parse_date(item.get("credited_on"))
-            remaining = int(item.get("remaining_points", -1))
-            if credited_on > day or remaining <= 0:
-                raise ValueError(
-                    "Post-redemption point lots require valid credit dates and positive amounts."
-                )
-            supplied_expiry = item.get("expires_on") or item.get("estimated_expires_on")
-            if supplied_expiry and item.get("expiry_date_is_estimate") is not True:
-                expiry_date = _parse_date(supplied_expiry)
-                expiry_is_estimate = False
-            else:
-                expiry_date = _parse_date(supplied_expiry) if supplied_expiry else _one_year_anniversary(credited_on)
-                expiry_is_estimate = True
-            if expiry_date <= day:
-                raise ValueError("Post-redemption point lots must not already be expired.")
-            normalized_lots.append({
-                "credited_on": credited_on.isoformat(),
-                "remaining_points": remaining,
-                "estimated_expires_on": expiry_date.isoformat(),
-                "expiry_date_is_estimate": expiry_is_estimate,
-                "source": str(item.get("source") or source_text)[:240],
-            })
-        if sum(item["remaining_points"] for item in normalized_lots) != balance_after:
-            raise ValueError(
-                "Remaining post-redemption point lots must sum exactly to balance_after."
-            )
-        if account_state.get("last_known_points") == balance_after:
-            ledger["verified_point_lots"] = normalized_lots
-            ledger["point_lots_reconciled"] = True
-            ledger["point_lot_reconciliation_reason"] = None
-        else:
-            ledger["point_lots_reconciled"] = False
-            ledger["point_lot_reconciliation_reason"] = (
-                "Post-redemption balance does not match saved wallet snapshot yet; "
-                "run a fresh read-only diagnostic or reconcile remaining point lots."
-            )
+    if normalized_lots is not None:
+        ledger["verified_point_lots"] = normalized_lots
+        ledger["point_lots_reconciled"] = True
+        ledger["point_lot_reconciliation_reason"] = None
     else:
         ledger["point_lots_reconciled"] = False
         ledger["point_lot_reconciliation_reason"] = (
             "Redemption recorded; reconcile remaining point lots from Xiaomi records."
         )
 
-    return {"recorded": True, "redemption": entry}
+    account_state.clear()
+    account_state.update(staged)
+    return {"recorded": True, "redemption": copy.deepcopy(entry)}
 
 
 def _validated_events(ledger: dict[str, Any]) -> list[tuple[date, dict[str, Any]]] | None:
@@ -1066,6 +1141,8 @@ def latest_redemption_summary(
     balance_after = int(latest["balance_after"])
 
     credits_after = 0
+    same_day_ordering_verified = True
+    same_day_ordering_status = "UNAMBIGUOUS"
     validated = _validated_events(ledger)
     if validated is None:
         return None
@@ -1077,8 +1154,50 @@ def latest_redemption_summary(
         elif event_date == latest_date:
             ev_before = int(event["before_points"])
             ev_after = int(event["after_points"])
-            if ev_before >= balance_after and ev_after != balance_before:
-                credits_after += int(event["points"])
+            ev_points = int(event["points"])
+
+            # Explicit timestamp comparison takes precedence when both are present.
+            ev_at_raw = event.get("credited_at")
+            rd_at_raw = latest.get("redeemed_at")
+            same_day_order = latest.get("same_day_order")
+            if ev_at_raw is not None and rd_at_raw is not None:
+                try:
+                    ev_at = _parse_aware_datetime(ev_at_raw, expected_date=latest_date)
+                    rd_at = _parse_aware_datetime(rd_at_raw, expected_date=latest_date)
+                except ValueError:
+                    same_day_ordering_verified = False
+                    same_day_ordering_status = "SAME_DAY_CREDIT_ORDER_UNVERIFIED"
+                    continue
+                if ev_at == rd_at:
+                    same_day_ordering_verified = False
+                    same_day_ordering_status = "SAME_DAY_CREDIT_ORDER_UNVERIFIED"
+                elif ev_at < rd_at:
+                    if same_day_order == "before_daily_credit":
+                        same_day_ordering_verified = False
+                        same_day_ordering_status = "SAME_DAY_CREDIT_ORDER_UNVERIFIED"
+                else:
+                    if same_day_order == "after_daily_credit" or ev_before < balance_after:
+                        same_day_ordering_verified = False
+                        same_day_ordering_status = "SAME_DAY_CREDIT_ORDER_UNVERIFIED"
+                    else:
+                        credits_after += ev_points
+            elif same_day_order in VALID_SAME_DAY_ORDERS:
+                if same_day_order == "after_daily_credit":
+                    # Pre-redemption Daily Fire credit happened first; never add to post-redemption credits.
+                    pass
+                else:
+                    if ev_before < balance_after or ev_after <= balance_after:
+                        same_day_ordering_verified = False
+                        same_day_ordering_status = "SAME_DAY_CREDIT_ORDER_UNVERIFIED"
+                    else:
+                        credits_after += ev_points
+            elif ev_after == balance_before:
+                # Wallet delta landed directly at the pre-redemption balance -> credit occurred first.
+                pass
+            else:
+                # Without reliable same-day ordering evidence, fail closed rather than guessing.
+                same_day_ordering_verified = False
+                same_day_ordering_status = "SAME_DAY_CREDIT_ORDER_UNVERIFIED"
 
     return {
         "transaction_id": latest.get("transaction_id"),
@@ -1087,8 +1206,14 @@ def latest_redemption_summary(
         "balance_before": balance_before,
         "balance_after": balance_after,
         "source": latest.get("source"),
-        "verified_credits_after_redemption": credits_after,
-        "expected_balance_from_redemption": balance_after + credits_after,
+        "redeemed_at": latest.get("redeemed_at"),
+        "same_day_order": latest.get("same_day_order"),
+        "same_day_ordering_verified": same_day_ordering_verified,
+        "same_day_ordering_status": same_day_ordering_status,
+        "verified_credits_after_redemption": credits_after if same_day_ordering_verified else None,
+        "expected_balance_from_redemption": (
+            balance_after + credits_after if same_day_ordering_verified else None
+        ),
     }
 
 

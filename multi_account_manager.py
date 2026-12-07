@@ -342,7 +342,7 @@ MIN_PACE_OBSERVATION_DAYS = 28
 BALANCE_MILESTONE_THRESHOLDS = (4800, 4900, 4990)
 TARGET_AIM_DAY = 7
 TARGET_WINDOW_DAYS = 14
-ROTATION_CYCLE_MONTHS = len(ROTATION_ACCOUNT_IDS)
+PRIMARY_ACCOUNT_COUNT = len(ROTATION_ACCOUNT_IDS)
 
 
 def current_open_slot_month(today: date) -> date:
@@ -1238,6 +1238,13 @@ def account_requires_initial_diagnostic(account_state: dict[str, Any]) -> bool:
 def account_is_rotation_eligible(
     account_id: int, state: dict[str, Any]
 ) -> bool:
+    """Return True when the account has configuration + non-quarantined status.
+
+    Note: configuration eligibility is distinct from verified session readiness.
+    A newly configured or replaced secret is eligible to run an initial
+    read-only diagnostic, but cannot be certified for a monthly redemption slot
+    until ``account_session_verification_status`` confirms a verified session.
+    """
     storage, enabled = account_configuration(account_id)
     if not storage or not enabled or account_requires_manual_reauth(state, account_id):
         return False
@@ -1245,6 +1252,25 @@ def account_is_rotation_eligible(
     if account_state.get("session_health") == "degraded":
         return False
     return True
+
+
+def account_session_verification_status(
+    account_id: int, state: dict[str, Any]
+) -> tuple[bool, str]:
+    """Return (is_session_verified, status_code) independently of secret presence."""
+    storage, enabled = account_configuration(account_id)
+    if not storage:
+        return False, "MISSING_SESSION_SECRET"
+    if not enabled:
+        return False, "CLAIMS_DISABLED"
+    if account_requires_manual_reauth(state, account_id):
+        return False, "LOGIN_REQUIRED"
+    account_state = state.get("accounts", {}).get(str(account_id), {})
+    if isinstance(account_state, dict) and account_state.get("session_health") == "degraded":
+        return False, "SESSION_DEGRADED"
+    if not isinstance(account_state, dict) or account_requires_initial_diagnostic(account_state):
+        return False, "SESSION_NOT_VERIFIED_BY_DIAGNOSTIC"
+    return True, "VERIFIED"
 
 
 def _multi_year_annual_budget_check(
@@ -1390,16 +1416,24 @@ def assess_account_readiness(
     if not isinstance(account, dict):
         account = {}
 
-    operational_blockers: list[str] = []
+    configuration_blockers: list[str] = []
     if not storage:
-        operational_blockers.append("MISSING_SESSION_SECRET")
+        configuration_blockers.append("MISSING_SESSION_SECRET")
     if not enabled:
-        operational_blockers.append("CLAIMS_DISABLED")
+        configuration_blockers.append("CLAIMS_DISABLED")
+    configured_for_operation = len(configuration_blockers) == 0
+
+    session_verified, session_verification_status = account_session_verification_status(
+        account_id, state
+    )
+    operational_blockers = list(configuration_blockers)
     if account_requires_manual_reauth(state, account_id):
         operational_blockers.append("LOGIN_REQUIRED")
     if account.get("session_health") == "degraded":
         operational_blockers.append("SESSION_DEGRADED")
-    operational_for_daily_claims = len(operational_blockers) == 0
+    if configured_for_operation and not session_verified and session_verification_status == "SESSION_NOT_VERIFIED_BY_DIAGNOSTIC":
+        operational_blockers.append("SESSION_NOT_VERIFIED_BY_DIAGNOSTIC")
+    operational_for_daily_claims = configured_for_operation and session_verified
 
     observed_on = points_balance_observed_on(account)
     raw_points = account.get("last_known_points")
@@ -1448,8 +1482,10 @@ def assess_account_readiness(
             has_verified_target_balance = False
 
     blockers: list[str] = []
-    if not operational_for_daily_claims:
+    if not configured_for_operation:
         blockers.append("ACCOUNT_SESSION_OR_CLAIM_CONFIGURATION_INELIGIBLE")
+    elif not session_verified:
+        blockers.append(session_verification_status)
     if (
         CLAIM_PROBATION_REQUIRED_FOR_ACTIVATION
         and not account_claim_probation_progress(state, account_id, today)["complete"]
@@ -1478,6 +1514,11 @@ def assess_account_readiness(
         projected_valid_balance = current_balance if balance_is_fresh and current_balance is not None else 0
 
     points_needed = max(0, int(target_points) - projected_valid_balance)
+
+    if redemption is not None and redemption.get("same_day_ordering_verified") is False:
+        blockers.append(
+            str(redemption.get("same_day_ordering_status") or "SAME_DAY_CREDIT_ORDER_UNVERIFIED")
+        )
 
     # Reaching 5,000 never starts a refill countdown; dropping below 5,000 after
     # a ready cycle or decrease requires an actual recorded redemption before a
@@ -1591,6 +1632,10 @@ def assess_account_readiness(
         "account_id": account_id,
         "label": account_display_name(account_id),
         "month": slot_month.strftime("%Y-%m"),
+        "configured_for_operation": configured_for_operation,
+        "configuration_blockers": configuration_blockers,
+        "session_verified": session_verified,
+        "session_verification_status": session_verification_status,
         "operational_for_daily_claims": operational_for_daily_claims,
         "operational_blockers": operational_blockers,
         "has_verified_target_balance": has_verified_target_balance,
@@ -1923,9 +1968,9 @@ def child_environment(
 
 def proportional_recovery_target_date(
     anchor_date: date, current_balance: int, target_points: int,
-    full_cycle_months: int = ROTATION_CYCLE_MONTHS,
+    full_cycle_months: int = PRIMARY_ACCOUNT_COUNT,
 ) -> tuple[date, int]:
-    """Scale the next refill date to the real balance gap after a ready-cycle decrease."""
+    """Theoretical reference helper only; never used by live dynamic scheduling."""
     if target_points <= 0 or full_cycle_months <= 0:
         raise ValueError("target_points and full_cycle_months must be positive")
     next_month = add_months(date(anchor_date.year, anchor_date.month, 1), full_cycle_months)
@@ -1987,7 +2032,13 @@ def observe_balance_change(
             isinstance(ledger, dict)
             and ledger.get("point_lots_reconciled") is True
         )
-        if redemption is not None and not balance_decreased and not unattributed_drop and lots_reconciled:
+        if (
+            redemption is not None
+            and redemption.get("same_day_ordering_verified", True)
+            and not balance_decreased
+            and not unattributed_drop
+            and lots_reconciled
+        ):
             account_state.update({
                 "recovery_anchor_date": redemption["redeemed_on"],
                 "recovery_gap_points": max(0, target_points - current),
@@ -2391,6 +2442,7 @@ def run_one_account(
                 after_points=int(record["after_points"]),
                 result_name=str(record["result"]),
                 expected_credit_points=record.get("expected_daily_fire_credit_points"),
+                credited_at=health_observed_at,
             )
             if observed_balance_delta is not None and observed_balance_delta != run_points_delta:
                 mi_points_ledger.record_unattributed_balance_change(
@@ -2767,7 +2819,7 @@ def update_dynamic_monthly_calendar(
         window_end = month + timedelta(days=TARGET_WINDOW_DAYS - 1)
         current_target_day = date(month.year, month.month, TARGET_AIM_DAY)
         steady_required_rate = minimum_weekly_rate_for_account_cycle(
-            target_points, current_target_day, ROTATION_CYCLE_MONTHS
+            target_points, current_target_day, PRIMARY_ACCOUNT_COUNT
         )
 
         certified_candidates: list[tuple[int, date, int, int, dict[str, Any]]] = []
@@ -2926,6 +2978,10 @@ def update_dynamic_monthly_calendar(
         1 for account_id in ROTATION_ACCOUNT_IDS
         if account_is_rotation_eligible(account_id, state)
     )
+    verified_session_accounts_count = sum(
+        1 for account_id in ROTATION_ACCOUNT_IDS
+        if account_session_verification_status(account_id, state)[0]
+    )
     probation_complete_count = sum(
         1 for account_id in ROTATION_ACCOUNT_IDS
         if account_claim_probation_progress(state, account_id, today)["complete"]
@@ -3037,7 +3093,8 @@ def update_dynamic_monthly_calendar(
         "required_weekly_rate_points": next_required_rate,
         "healthy_assigned_accounts": eligible_for_current_slot_count,
         "ready_for_monthly_slot_accounts": eligible_for_current_slot_count,
-        "operational_accounts_count": configured_active_count,
+        "operational_accounts_count": verified_session_accounts_count,
+        "verified_session_accounts_count": verified_session_accounts_count,
         "verified_balance_accounts_count": verified_balance_accounts_count,
         "eligible_for_current_slot_count": eligible_for_current_slot_count,
         "configured_active_accounts": configured_active_count,
@@ -3367,8 +3424,8 @@ def collect_manager_issues(
     # Xiaomi India's published Mi Points terms state a 5,000-point
     # per-account calendar-year accumulation cap and a 5,000-point balance
     # cap. Until the Daily Fire treatment and account eligibility are clarified
-    # with Xiaomi, surface the arithmetic limit rather than presenting a
-    # nine-month refill calendar as an assured monthly-redemption supply.
+    # with Xiaomi, surface the arithmetic limit rather than presenting any
+    # refill calendar as an assured monthly-redemption supply.
     policy_capacity = adaptive_planner.validate_fresh_monthly_target_capacity(
         monthly_target=5000,
         fresh_targets_per_year=12,
@@ -3814,35 +3871,53 @@ def main() -> int:
     )
     adaptive_plans = prepare_all_adaptive_plans(state, today, target_points)
 
-    print(f"Xiaomi nine-account manager | {now_ist.isoformat()} | mode={mode}")
     print(
-        f"Monthly goal: {target_points} points by the 7th, with a valid readiness window "
-        f"on days 1-14. No multi-day claim-probation period is required for activation. "
-        f"New or replaced sessions still need one successful read-only diagnostic before the first click. "
-        f"{fallback_points_per_week}/week is a planning fallback, not proof of earning capacity. "
-        f"A measured rate requires {MIN_PACE_OBSERVATION_DAYS} elapsed days of the account's own balance history."
+        f"Xiaomi nine-account manager | {now_ist.isoformat()} | mode={mode} "
+        "(all 9 primary accounts; dynamic event-driven slot selection)"
     )
     print(
-        f"Active monthly rotation: {len(ROTATION_ACCOUNT_IDS)} accounts; "
-        f"break-even is approximately {minimum_weekly_rate_for_rotation(target_points, len(ROTATION_ACCOUNT_IDS))} "
-        "net points/week per account from zero."
+        f"Monthly target reference: {target_points} points (readiness window days 1-14). "
+        f"New or replaced secrets stay unverified until one read-only diagnostic succeeds; "
+        f"daily check-ins continue even at {target_points:,}+ points. "
+        f"170 pts/7 days is an ideal mathematical reference only, not guaranteed earnings."
     )
-    for account_key, plan in sorted(
-        schedule.items(), key=lambda item: item[1].get("target_ready_month", "9999-99")
-    ):
-        account_id = int(account_key)
-        pace = plan.get("planning_rate_points_per_week", fallback_points_per_week)
-        print(
-            f"  {account_display_name(account_id)}: start {plan.get('planned_activation_date', 'unplanned')} "
-            f"(pace {pace}/week; {plan.get('pacing_source', 'not yet measured')}; "
-            f"capacity {plan.get('capacity_status', 'UNVERIFIED')}) "
-            f"-> aim {plan['target_ready_date']} "
-            f"(window {plan['target_window_start']} to {plan['target_window_end']})"
+    print(
+        f"Primary accounts ({len(ROTATION_ACCOUNT_IDS)} equal): "
+        f"{', '.join(f'{account_display_name(i)} (A{i})' for i in ROTATION_ACCOUNT_IDS)}. "
+        f"Theoretical single-cycle fleet break-even reference: ~{minimum_weekly_rate_for_rotation(target_points, len(ROTATION_ACCOUNT_IDS))} "
+        "net pts/week per account from zero."
+    )
+    for account_id in ROTATION_ACCOUNT_IDS:
+        acc_state = state.get("accounts", {}).get(str(account_id), {})
+        if not isinstance(acc_state, dict):
+            acc_state = {}
+        _, session_status = account_session_verification_status(account_id, state)
+        assessment = assess_account_readiness(
+            account_id, state, today, target_points=target_points,
+            ideal_points_per_week=fallback_points_per_week,
         )
-    rotation_text = " -> ".join(
-        f"{account_display_name(account_id)} (A{account_id})" for account_id in ROTATION_ACCOUNT_IDS
-    )
-    print(f"Monthly rotation: {rotation_text} (nine active slots; HIRAL A6 active).")
+        slot_plan = schedule.get(str(account_id), {})
+        if isinstance(slot_plan, dict) and slot_plan.get("target_ready_month"):
+            print(
+                f"  {account_display_name(account_id)} (A{account_id}): CERTIFIED slot={slot_plan['target_ready_month']} "
+                f"(ready {assessment['certified_ready_date']}; rate={assessment['observed_weekly_rate_points']}/week; "
+                f"session={session_status})"
+            )
+        else:
+            print(
+                f"  {account_display_name(account_id)} (A{account_id}): NOT_CERTIFIABLE "
+                f"(blocker={assessment['primary_blocker']}; session={session_status}; "
+                f"balance={assessment['observed_balance']})"
+            )
+    slot_summary_parts = [
+        (
+            f"{item['month']}={item['label']}(A{item['account_id']})"
+            if item.get("account_id") is not None
+            else f"{item['month']}=NOT_CERTIFIABLE({item.get('primary_blocker', 'UNKNOWN')})"
+        )
+        for item in state.get("annual_calendar", [])[:3]
+    ]
+    print(f"Dynamic event-driven slots (next 3 windows): {' | '.join(slot_summary_parts) or 'none'}")
     print(
         "Adaptive pacing uses only 10/20/30/40/50/60/170 points per seven-day segment. "
         "Every segment schedules at least one check-in; 170 means seven consecutive claims."

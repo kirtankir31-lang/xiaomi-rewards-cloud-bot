@@ -412,13 +412,11 @@ def proportional_refill_due_date(
     target_points: int,
     full_cycle_days: int,
 ) -> date:
-    """Scale a refill runway to the balance still needed, using a full-cycle baseline.
+    """Theoretical benchmark helper; scale days linearly across ``full_cycle_days``.
 
-    A full target gap receives the complete baseline interval. A partial gap
-    receives the same fraction of that interval, rounded up to a whole day.
-    The caller supplies the real calendar-anniversary day count (for example,
-    the exact nine-month interval), so leap years and month lengths are handled
-    outside this pure helper.
+    Not used to schedule live monthly slots (which are strictly event-driven from
+    recorded redemptions and verified account earning history). The caller supplies
+    a synthetic ``full_cycle_days`` baseline for theoretical math comparisons.
     """
     if target_points <= 0 or full_cycle_days <= 0:
         raise ValueError("target_points and full_cycle_days must be positive")
@@ -475,7 +473,7 @@ def steady_state_rotation_allocation(
     target_points: int = 5000,
     cycle_days: int = 274,
 ) -> dict[str, object]:
-    """Provide a reproducible nine-month single-account refill allocation."""
+    """Theoretical mathematical benchmark for a single synthetic cycle length; not live scheduling."""
     if target_points < 0 or cycle_days <= 0:
         raise ValueError("invalid target or cycle length")
     lengths: list[int] = []
