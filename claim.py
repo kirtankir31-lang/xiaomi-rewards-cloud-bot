@@ -142,19 +142,44 @@ def adaptive_expected_balance_gate(
     expected_balance,
     observed_balance,
 ) -> str:
-    """Reject a click if the live wallet differs from the manager's ledger snapshot."""
+    """Classify the wallet delta while failing closed on decreases or missing data.
+
+    - Exact 0 delta returns BALANCE_SNAPSHOT_MATCH.
+    - Exact +10 returns EXACT_PLUS_10_LIKELY_MANUAL_CLAIM_CHECK_LIVE_BUTTON (a
+      likely manual daily claim hint; live Xiaomi status and weekly pacing
+      still control whether a click may proceed).
+    - Other positive increases (e.g. +5, +37, +49, +227) return
+      POSITIVE_BALANCE_INCREASE_CHECK_LIVE_BUTTON (possible purchase/promotional
+      credits; never proof of a manual claim).
+    - Negative deltas return BALANCE_SNAPSHOT_MISMATCH_REQUIRES_RECONCILIATION.
+    - Missing, invalid, or negative observed/expected balances fail closed.
+    """
     if not controller_enabled:
         return "LEGACY_CONTROLLER_NOT_GATED"
+    if isinstance(observed_balance, bool):
+        return "BALANCE_UNAVAILABLE_HOLD"
     try:
-        expected = int(str(expected_balance).replace(",", "").strip())
         observed = int(str(observed_balance).replace(",", "").strip())
     except (TypeError, ValueError):
+        return "BALANCE_UNAVAILABLE_HOLD"
+    if observed < 0:
+        return "BALANCE_UNAVAILABLE_HOLD"
+    if isinstance(expected_balance, bool):
         return "BALANCE_EXPECTATION_UNAVAILABLE_HOLD"
-    if expected < 0 or observed < 0:
+    try:
+        expected = int(str(expected_balance).replace(",", "").strip())
+    except (TypeError, ValueError):
         return "BALANCE_EXPECTATION_UNAVAILABLE_HOLD"
-    if observed != expected:
-        return "BALANCE_SNAPSHOT_MISMATCH_REQUIRES_RECONCILIATION"
-    return "BALANCE_SNAPSHOT_MATCH"
+    if expected < 0:
+        return "BALANCE_EXPECTATION_UNAVAILABLE_HOLD"
+    delta = observed - expected
+    if delta == 10:
+        return "EXACT_PLUS_10_LIKELY_MANUAL_CLAIM_CHECK_LIVE_BUTTON"
+    if delta == 0:
+        return "BALANCE_SNAPSHOT_MATCH"
+    if delta > 0:
+        return "POSITIVE_BALANCE_INCREASE_CHECK_LIVE_BUTTON"
+    return "BALANCE_SNAPSHOT_MISMATCH_REQUIRES_RECONCILIATION"
 
 
 def target_balance_claim_decision(balance, target_points: int = 5000) -> str:
@@ -1386,7 +1411,29 @@ async def main(exit_on_finish=True):
                         ),
                         observed_balance=before_points,
                     )
-                    if balance_snapshot_gate != "BALANCE_SNAPSHOT_MATCH":
+                    non_blocking_balance_states = {
+                        "BALANCE_SNAPSHOT_MATCH",
+                        "EXACT_PLUS_10_LIKELY_MANUAL_CLAIM_CHECK_LIVE_BUTTON",
+                        "POSITIVE_BALANCE_INCREASE_CHECK_LIVE_BUTTON",
+                    }
+                    if balance_snapshot_gate == "EXACT_PLUS_10_LIKELY_MANUAL_CLAIM_CHECK_LIVE_BUTTON":
+                        details.append(
+                            "Wallet increased by +10 since saved snapshot; treating as a likely manual claim "
+                            "and verifying live Xiaomi claim status. Weekly pacing still applies."
+                        )
+                    elif balance_snapshot_gate == "POSITIVE_BALANCE_INCREASE_CHECK_LIVE_BUTTON":
+                        details.append(
+                            "Wallet increased by a non-10 positive amount since saved snapshot; not proof of a "
+                            "manual claim. Verifying live Xiaomi claim status and weekly pacing."
+                        )
+                    elif balance_snapshot_gate != "BALANCE_SNAPSHOT_MATCH":
+                        details.append(
+                            f"Balance gate held before click: {balance_snapshot_gate}; "
+                            "negative, missing, or invalid balance data fails closed."
+                        )
+                    if live_rewardcenter is not None and live_rewardcenter.get("has_signed_today") is True:
+                        safety_decision = "XIAOMI_ALREADY_SIGNED_TODAY"
+                    elif balance_snapshot_gate not in non_blocking_balance_states:
                         safety_decision = balance_snapshot_gate
                     else:
                         target_gate = adaptive_account_claim_gate(
@@ -1471,9 +1518,19 @@ async def main(exit_on_finish=True):
                 "WALLET_CAPACITY_BUDGET_UNAVAILABLE_HOLD",
                 "WALLET_CAPACITY_UNAVAILABLE_HOLD",
             }:
+                hold_reason = (
+                    "No click sent: wallet decreased unexpectedly or required balance data was unavailable."
+                    if safety_decision in {
+                        "BALANCE_SNAPSHOT_MISMATCH_REQUIRES_RECONCILIATION",
+                        "BALANCE_EXPECTATION_UNAVAILABLE_HOLD",
+                        "BALANCE_SNAPSHOT_CHANGED_BEFORE_CLICK_HOLD",
+                        "BALANCE_UNAVAILABLE_HOLD",
+                    }
+                    else "No click sent: a slow-pace claim requires verified live streak state and must not create an unplanned seventh-day commitment."
+                )
                 gate_result, gate_details, clicks = (
                     safety_decision,
-                    ["No click sent: a slow-pace claim requires verified live streak state and must not create an unplanned seventh-day commitment."],
+                    [hold_reason],
                     0,
                 )
             else:
