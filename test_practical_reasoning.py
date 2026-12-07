@@ -678,7 +678,9 @@ class PracticalReasoningTests(unittest.TestCase):
             "persisted_prior_snapshot",
         )
         self.assertEqual(a2_reasoning["pre_action_calculation"]["has_now_points"], 1200)
-        self.assertEqual(a2_reasoning["pre_action_calculation"]["needs_points"], 3800)
+        # Pre-action snapshot is from yesterday (stale), so projected_valid_points=0 -> needs_points=5000!
+        self.assertEqual(a2_reasoning["pre_action_calculation"]["projected_valid_points"], 0)
+        self.assertEqual(a2_reasoning["pre_action_calculation"]["needs_points"], 5000)
         # Post-action verified situation and recalculated outlook reflect actual +110 outcome:
         self.assertEqual(
             a2_reasoning["post_action_situation"]["balance_observation_provenance"],
@@ -687,6 +689,7 @@ class PracticalReasoningTests(unittest.TestCase):
         self.assertEqual(a2_reasoning["post_action_situation"]["fresh_child_observed_balance"], 1200)
         self.assertEqual(a2_reasoning["post_action_situation"]["fresh_child_after_balance"], 1310)
         self.assertEqual(a2_reasoning["post_action_calculation"]["has_now_points"], 1310)
+        self.assertEqual(a2_reasoning["post_action_calculation"]["projected_valid_points"], 1310)
         self.assertEqual(a2_reasoning["post_action_calculation"]["needs_points"], 3690)
         self.assertEqual(a2_reasoning["post_action_verification"]["decision_reason"], "PROTECT_SEVENTH_DAY_BONUS")
         self.assertEqual(a2_reasoning["post_action_verification"]["result"], "DAILY_CLAIM_VERIFIED_POINTS_INCREASED")
