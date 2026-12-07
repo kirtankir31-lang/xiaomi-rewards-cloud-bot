@@ -303,6 +303,42 @@ async def run_tests():
         passed_2a, f"gate={mismatch_result}, clicks={mismatch_clicks}",
     )
 
+    # Case 2b: a fresh Xiaomi signed-today response prevents a duplicate click.
+    original_fetch_rewardcenter = claim.fetch_rewardcenter_api_status
+    async def signed_today_status(page, refresh=False):
+        return {
+            "http": 200,
+            "errno": 0,
+            "errmsg": "",
+            "userSign": {"hasSignedToday": True, "signContinuousDay": 1},
+        }
+    claim.fetch_rewardcenter_api_status = signed_today_status
+    signed_fire = MockElement(visible=True, enabled=True)
+    signed_page = MockPage({
+        VERIFIED_DAILY_FIRE_SELECTOR: MockLocator([signed_fire]),
+    })
+    signed_state, signed_control, _ = await inspect_daily_fire_state(signed_page)
+    signed_gate, _, signed_clicks = await dispatch_claim_gate(
+        page=signed_page,
+        claim_state="AVAILABLE",
+        target_control=signed_fire,
+        bot_mode="claim",
+        enable_claim=True,
+        selector=VERIFIED_DAILY_FIRE_SELECTOR,
+    )
+    claim.fetch_rewardcenter_api_status = original_fetch_rewardcenter
+    passed_2b = (
+        signed_state == "CLAIMED"
+        and signed_control is None
+        and signed_gate == "ALREADY_CLAIMED_NO_ACTION"
+        and signed_clicks == 0
+        and signed_fire.clicked_count == 0
+    )
+    log_result(
+        "2b", "Fresh Xiaomi signed-today status blocks a duplicate button click",
+        passed_2b, f"state={signed_state}, gate={signed_gate}, clicks={signed_clicks}",
+    )
+
     # Case 2b: adaptive claim can proceed only when the final live wallet still matches.
     wallet_match_fire = MockElement(visible=True, enabled=True)
     wallet_match_page = MockPage({
