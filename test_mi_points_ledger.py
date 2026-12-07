@@ -6,6 +6,7 @@ from pathlib import Path
 
 import mi_points_ledger as ledger
 from scripts.reconcile_mi_points_ledger import reconcile_state_file
+from scripts.reconcile_mi_points_ledger_fleet import reconcile_fleet_state_file
 
 def reconcile_for_test(account, year, credited, through, source):
     account.setdefault("last_known_points", 0)
@@ -1003,6 +1004,118 @@ class MiPointsLedgerTests(unittest.TestCase):
         self.assertFalse(budget["allowed"])
         self.assertEqual(budget["status"], "ANNUAL_CAP_HEADROOM_INSUFFICIENT")
         self.assertEqual(budget["remaining_annual_headroom"], 169)
+
+
+    def _fleet_reconciliation_fixture(self, path):
+        state = {
+            "accounts": {
+                "1": {
+                    "last_known_points": 100,
+                    "points_updated_utc": "2026-12-07T04:00:00Z",
+                },
+                "2": {
+                    "last_known_points": 200,
+                    "points_updated_utc": "2026-12-07T04:00:00Z",
+                },
+            }
+        }
+        path.write_text(json.dumps(state, indent=2), encoding="utf-8")
+        return [
+            {
+                "account_id": 1,
+                "year": 2026,
+                "credited_points_through_date": 100,
+                "reconciled_through": "2026-12-06",
+                "source": "Owner-verified Xiaomi account history for account 1",
+                "current_balance_points": 100,
+                "verified_point_lots": [{
+                    "credited_on": "2025-06-01",
+                    "remaining_points": 100,
+                    "expires_on": "2027-06-30",
+                    "source": "Xiaomi points/expiry history",
+                }],
+            },
+            {
+                "account_id": 2,
+                "year": 2026,
+                "credited_points_through_date": 200,
+                "reconciled_through": "2026-12-06",
+                "source": "Owner-verified Xiaomi account history for account 2",
+                "current_balance_points": 200,
+                "verified_point_lots": [{
+                    "credited_on": "2025-08-01",
+                    "remaining_points": 200,
+                    "expires_on": "2027-08-31",
+                    "source": "Xiaomi points/expiry history",
+                }],
+            },
+        ]
+
+    def test_fleet_reconciliation_dry_run_validates_all_accounts_without_writing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "state.json"
+            records = self._fleet_reconciliation_fixture(path)
+            original = path.read_text(encoding="utf-8")
+            result = reconcile_fleet_state_file(
+                path,
+                reconciliations=records,
+                confirm_point_lots_reconciled=True,
+                as_of_date=date(2026, 12, 7),
+                apply=False,
+            )
+            self.assertFalse(result["applied"])
+            self.assertEqual(result["account_count"], 2)
+            self.assertTrue(all(item["point_lots_reconciled"] for item in result["accounts"]))
+            self.assertEqual(path.read_text(encoding="utf-8"), original)
+            self.assertEqual(list(Path(directory).glob("*.pre-fleet-reconcile.*.bak")), [])
+
+    def test_fleet_reconciliation_apply_writes_all_accounts_with_one_backup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "state.json"
+            records = self._fleet_reconciliation_fixture(path)
+            result = reconcile_fleet_state_file(
+                path,
+                reconciliations=records,
+                confirm_point_lots_reconciled=True,
+                as_of_date=date(2026, 12, 7),
+                apply=True,
+            )
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            self.assertTrue(result["applied"])
+            self.assertEqual(result["account_count"], 2)
+            self.assertTrue(saved["accounts"]["1"]["mi_points_ledger"]["point_lots_reconciled"])
+            self.assertTrue(saved["accounts"]["2"]["mi_points_ledger"]["point_lots_reconciled"])
+            self.assertTrue(Path(result["backup_path"]).is_file())
+            self.assertEqual(len(list(Path(directory).glob("*.pre-fleet-reconcile.*.bak"))), 1)
+
+    def test_fleet_reconciliation_failure_is_atomic_and_creates_no_backup(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "state.json"
+            records = self._fleet_reconciliation_fixture(path)
+            records[1]["current_balance_points"] = 201
+            original = path.read_text(encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "does not match fresh saved balance"):
+                reconcile_fleet_state_file(
+                    path,
+                    reconciliations=records,
+                    confirm_point_lots_reconciled=True,
+                    as_of_date=date(2026, 12, 7),
+                    apply=True,
+                )
+            self.assertEqual(path.read_text(encoding="utf-8"), original)
+            self.assertEqual(list(Path(directory).glob("*.pre-fleet-reconcile.*.bak")), [])
+
+    def test_fleet_reconciliation_requires_explicit_owner_confirmation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "state.json"
+            records = self._fleet_reconciliation_fixture(path)
+            with self.assertRaisesRegex(ValueError, "Explicit confirmation is required"):
+                reconcile_fleet_state_file(
+                    path,
+                    reconciliations=records,
+                    confirm_point_lots_reconciled=False,
+                    as_of_date=date(2026, 12, 7),
+                )
 
 if __name__ == "__main__":
     unittest.main()
