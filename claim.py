@@ -98,14 +98,14 @@ def adaptive_wallet_capacity_claim_gate(
         return parsed if parsed >= 0 else None
 
     if type(max_wallet_balance) is not int or max_wallet_balance <= 0:
-        return "WALLET_CAPACITY_UNAVAILABLE_HOLD"
+        return "WALLET_CAPACITY_UNKNOWN_CHECK_LIVE_BUTTON"
     balance = parse_nonnegative(observed_balance)
     if balance is None:
-        return "WALLET_CAPACITY_UNAVAILABLE_HOLD"
+        return "WALLET_CAPACITY_UNKNOWN_CHECK_LIVE_BUTTON"
 
     expected = 110 if expected_credit_points is None else parse_nonnegative(expected_credit_points)
     if expected not in {10, 110}:
-        return "WALLET_CAPACITY_UNAVAILABLE_HOLD"
+        return "WALLET_CAPACITY_UNKNOWN_CHECK_LIVE_BUTTON"
 
     reserve = parse_nonnegative(wallet_reserve_points)
     # Missing/closed credit reservations are not a reason to miss the daily
@@ -133,7 +133,10 @@ def adaptive_account_claim_gate(
         return "LEGACY_CONTROLLER_NOT_GATED"
     if not global_release:
         return "ADAPTIVE_CLAIMS_RELEASE_GATE_CLOSED"
-    return target_balance_claim_decision(observed_balance, target_points)
+    # Balance availability, target balance, and annual point-credit budget
+    # describe wallet/accounting state. They never veto a live AVAILABLE
+    # Daily Fire button; dispatch_claim_gate owns the actual button decision.
+    return "CLAIM_ACTION_ALLOWED"
 
 
 def adaptive_expected_balance_gate(
@@ -1419,6 +1422,7 @@ async def main(exit_on_finish=True):
                                 if wallet_capacity_gate in {
                                     "WALLET_CAPACITY_AVAILABLE",
                                     "WALLET_CREDIT_MAY_LAPSE",
+                                    "WALLET_CAPACITY_UNKNOWN_CHECK_LIVE_BUTTON",
                                 }:
                                     safety_decision = pace_decision
                                     if wallet_capacity_gate == "WALLET_CREDIT_MAY_LAPSE":
