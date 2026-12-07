@@ -1193,18 +1193,19 @@ def account_is_calendar_ready(
     )
 
 
-def account_can_fill_monthly_slot(
+def account_monthly_slot_eligibility(
     account_id: int, state: dict[str, Any], today: date, target_month: date,
     target_points: int,
-) -> bool:
-    """Check whether maximum permitted tiers can meet this slot by day 14."""
+) -> tuple[bool, str | None]:
+    """Return monthly-slot eligibility plus a precise, user-safe blocker code."""
     if not account_is_rotation_eligible(account_id, state):
-        return False
+        return False, "ACCOUNT_SESSION_OR_CLAIM_CONFIGURATION_INELIGIBLE"
     if (
         CLAIM_PROBATION_REQUIRED_FOR_ACTIVATION
         and not account_claim_probation_progress(state, account_id, today)["complete"]
     ):
-        return False
+        return False, "CLAIM_PROBATION_REQUIRED"
+
     account = state.get("accounts", {}).get(str(account_id), {})
     try:
         balance = max(0, int(account.get("last_known_points") or 0))
@@ -1212,7 +1213,7 @@ def account_can_fill_monthly_slot(
         balance = 0
     window_end = target_month + timedelta(days=TARGET_WINDOW_DAYS - 1)
     if window_end < today:
-        return False
+        return False, "MONTHLY_READINESS_WINDOW_EXPIRED"
 
     # The observed wallet is authoritative. Never let a stale point-lot
     # projection make a below-target wallet appear ready without a verified
@@ -1223,23 +1224,25 @@ def account_can_fill_monthly_slot(
             account, today, required_credit_points=target_points - balance
         )
         if not annual_budget.get("allowed"):
-            return False
+            return False, str(annual_budget.get("status") or "ANNUAL_CREDIT_BUDGET_UNAVAILABLE")
 
     month_balance = account_projected_balance_at_month_start(
         account, today, target_month, target_points
     )
     if not month_balance.get("verified"):
-        return False
+        return False, str(month_balance.get("status") or "POINT_LOT_PROJECTION_UNVERIFIED")
     projected_start_balance = max(
         0, int(month_balance.get("projected_valid_points") or 0)
     )
     if projected_start_balance >= target_points:
-        return True
+        return True, None
     if not month_balance.get("window_projection_verified"):
-        return False
+        return False, str(
+            month_balance.get("status") or "EXPIRY_WINDOW_PROJECTION_UNVERIFIED"
+        )
     projected_balance = month_balance.get("projected_valid_points_at_window_end")
     if type(projected_balance) is not int:
-        return False
+        return False, "PROJECTED_WINDOW_BALANCE_UNAVAILABLE"
     projected_balance = max(0, projected_balance)
 
     # For a slot in the current calendar year, the current annual ledger can
@@ -1253,7 +1256,7 @@ def account_can_fill_monthly_slot(
             required_credit_points=max(1, target_points - balance),
         )
         if not annual_budget.get("allowed"):
-            return False
+            return False, str(annual_budget.get("status") or "ANNUAL_CREDIT_BUDGET_UNAVAILABLE")
 
     # Maximum-tier feasibility is a hard upper bound, not proof that the
     # account's measured earning rate can meet the window.
@@ -1268,7 +1271,7 @@ def account_can_fill_monthly_slot(
     expiry_adjusted_ready = today + timedelta(days=expiry_adjusted_days)
     estimated_ready = max(estimated_ready, expiry_adjusted_ready)
     if estimated_ready > window_end:
-        return False
+        return False, "ESTIMATED_READY_AFTER_MONTHLY_WINDOW"
     max_calendar = adaptive_planner.build_weekly_calendar(
         start_date=today,
         deadline=window_end,
@@ -1276,15 +1279,28 @@ def account_can_fill_monthly_slot(
         target=target_points,
     )
     if not max_calendar.get("feasible"):
-        return False
+        return False, "MAXIMUM_REWARD_CALENDAR_INFEASIBLE"
 
     # A future-year result is a mathematical forecast only; it is not a claim
     # release. The calendar's separate annual_ledger_status remains authoritative.
     if annual_budget is None:
-        return True
+        return True, None
     planned_credits = max(0, int(max_calendar.get("planned_points", 0)))
     remaining_cap = int(annual_budget.get("remaining_annual_headroom", 0))
-    return remaining_cap >= max(planned_credits, mi_points_ledger.MAX_DAILY_FIRE_CREDIT)
+    if remaining_cap < max(planned_credits, mi_points_ledger.MAX_DAILY_FIRE_CREDIT):
+        return False, "ANNUAL_CREDIT_HEADROOM_INSUFFICIENT"
+    return True, None
+
+
+def account_can_fill_monthly_slot(
+    account_id: int, state: dict[str, Any], today: date, target_month: date,
+    target_points: int,
+) -> bool:
+    """Backward-compatible boolean view of the detailed monthly-slot check."""
+    eligible, _ = account_monthly_slot_eligibility(
+        account_id, state, today, target_month, target_points
+    )
+    return eligible
 
 
 def update_account_session_health(
@@ -2426,20 +2442,25 @@ def update_dynamic_monthly_calendar(
         current_id = ROTATION_ACCOUNT_IDS[months_from_anchor % len(ROTATION_ACCOUNT_IDS)]
 
     original_current_id = current_id
-    current_available = account_can_fill_monthly_slot(
+    current_available, current_slot_blocker = account_monthly_slot_eligibility(
         current_id, state, today, first_slot_month, target_points
     )
     slot_available = current_available
     replacement_details = None
+    replacement_blocker_counts: dict[str, int] = {}
 
     if not current_available:
         replacements = []
+        replacement_blocker_counts[current_slot_blocker or "UNKNOWN_BLOCKER"] = 1
         for order_index, account_id in enumerate(ROTATION_ACCOUNT_IDS):
             if account_id == original_current_id:
                 continue
-            if not account_can_fill_monthly_slot(
+            eligible, blocker = account_monthly_slot_eligibility(
                 account_id, state, today, first_slot_month, target_points
-            ):
+            )
+            if not eligible:
+                key = blocker or "UNKNOWN_BLOCKER"
+                replacement_blocker_counts[key] = replacement_blocker_counts.get(key, 0) + 1
                 continue
             ready, pace, source, measured = _estimated_ready_date(
                 state, account_id, today, target_points, fallback_points_per_week
@@ -2450,14 +2471,27 @@ def update_dynamic_monthly_calendar(
             _, _, current_id, _, _ = replacements[0]
             slot_available = True
             replacement_details = (
-                f"Account {original_current_id} unavailable or unverified; "
+                f"Account {original_current_id} failed monthly-slot check "
+                f"({current_slot_blocker or 'UNKNOWN_BLOCKER'}); "
                 f"Account {current_id} temporarily covers its slot."
             )
         else:
             slot_available = False
+            blocker_summary = ", ".join(
+                f"{name}={count}"
+                for name, count in sorted(
+                    replacement_blocker_counts.items(),
+                    key=lambda item: (-item[1], item[0]),
+                )
+            )
             replacement_details = (
-                f"Account {original_current_id} has not passed active-claim verification "
-                "and no verified replacement is ready."
+                f"Account {original_current_id} is blocked by "
+                f"{current_slot_blocker or 'UNKNOWN_BLOCKER'}. "
+                "No replacement passed the same expiry-, balance-, pace-, and "
+                f"annual-ledger-aware monthly readiness checks. "
+                f"Blockers across {len(ROTATION_ACCOUNT_IDS)} configured accounts: "
+                f"{blocker_summary}. This is a calendar eligibility result; it "
+                "does not by itself mean the saved login sessions are expired."
             )
 
     displaced_id = None
@@ -2872,8 +2906,11 @@ def update_dynamic_monthly_calendar(
         "current_slot_account_id": current_id,
         "current_slot_month": first_slot_key,
         "current_slot_available": slot_available,
+        "current_slot_blocker_status": current_slot_blocker,
+        "replacement_blocker_counts": replacement_blocker_counts,
         "current_slot_policy_ready": current_policy_ready,
         "current_slot_annual_ledger_status": current_budget.get("status"),
+        "current_slot_expiry_projection_status": current_projection.get("status"),
         "slot_replacement_reason": replacement_details,
         "rotation_size": rotation_size,
         "required_weekly_rate_points": next_required_rate,
@@ -3238,13 +3275,18 @@ def collect_manager_issues(
     candidate = state.get("next_month_candidate", {})
     if isinstance(candidate, dict) and candidate.get("current_slot_available") is False:
         month = str(candidate.get("current_slot_month") or candidate.get("month") or "current")
-        reason = str(candidate.get("slot_replacement_reason") or "No eligible account can cover the slot.")
+        reason = str(candidate.get("slot_replacement_reason") or "No account passed the monthly readiness checks.")
+        blocker = str(candidate.get("current_slot_blocker_status") or "UNCLASSIFIED_READINESS_BLOCK")
         issues.append({
             "account_id": 0,
             "label": "FLEET",
-            "title": "No verified account can currently cover the monthly slot",
-            "action": f"Monthly slot {month} is uncovered. {reason} Check account sessions, login status, balances, and earning forecasts immediately.",
-            "fingerprint": f"MONTHLY_SLOT_UNCOVERED|{month}|{reason}",
+            "title": "Monthly slot is not currently certifiable",
+            "action": (
+                f"Monthly slot {month} is not certified. Primary blocker: {blocker}. "
+                f"{reason} Review the specific point-lot, expiry, annual-credit, balance, "
+                "pace, or session blocker before marking the slot ready."
+            ),
+            "fingerprint": f"MONTHLY_SLOT_NOT_CERTIFIABLE|{month}|{blocker}|{reason}",
         })
 
     if (
