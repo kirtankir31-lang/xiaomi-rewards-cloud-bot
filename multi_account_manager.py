@@ -4102,7 +4102,7 @@ def format_manager_telegram_summary(
         for item in strategic_pauses:
             next_claim = item.get("next_claim_date")
             resume_text = (
-                f"resumes {format_short_date(next_claim)}"
+                f"next planned claim {format_short_date(next_claim)}"
                 if isinstance(next_claim, date)
                 else "next claim date unavailable — calendar review needed"
             )
@@ -4110,6 +4110,7 @@ def format_manager_telegram_summary(
                 f"• {account_display_name(item['account_id'])} "
                 f"(A{item['account_id']}) — Tier {item['tier']}; {resume_text}"
             )
+        lines.append("ℹ️ Dates are planner targets; fresh Xiaomi checks still apply.")
 
     lines.extend([
         "━━━━━━━━━━━━━━━━━━",
