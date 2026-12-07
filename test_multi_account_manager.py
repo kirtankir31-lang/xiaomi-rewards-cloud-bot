@@ -316,76 +316,63 @@ class MultiAccountManagerTests(unittest.TestCase):
             )
         )
 
-    def test_fresh_diagnostic_releases_scheduled_claim_only_when_live_streak_is_safe(self):
+    def test_fresh_diagnostic_button_drives_claim_even_outside_planned_calendar(self):
         today = date(2026, 12, 6)
-        def record(streak, signed=False, observed="2026-12-06T00:15:00+05:30"):
+
+        def record(streak=2, signed=False, observed="2026-12-06T00:15:00+05:30"):
             return {
                 "result": "DIAGNOSTIC_ONLY",
-                "before_points": 5000,
+                "daily_fire_state": "AVAILABLE",
+                "daily_fire_control_present": True,
                 "xiaomi_streak_source": "rewardcenter_api",
                 "xiaomi_streak_observed_at": observed,
                 "xiaomi_has_signed_today": signed,
                 "xiaomi_streak_days": streak,
             }
 
+        # No wallet reading and no scheduled claim date are required when the
+        # fresh diagnostic sees Xiaomi's actual available Daily Claim button.
         self.assertEqual(
             manager.fresh_diagnostic_claim_decision(
-                record(6), today, scheduled_claim=False, weekly_tier=10
+                record(), today, scheduled_claim=False, weekly_tier=10
             ),
-            "PROTECT_SEVENTH_DAY_BONUS",
+            "DAILY_FIRE_BUTTON_DRIVEN_CLAIM",
         )
         self.assertEqual(
             manager.fresh_diagnostic_claim_decision(
-                dict(record(6), before_points=5000),
-                today,
-                scheduled_claim=False,
-                weekly_tier=None,
+                record(streak=6), today, scheduled_claim=False, weekly_tier=10
             ),
-            "PROTECT_SEVENTH_DAY_BONUS",
-        )
-        self.assertEqual(
-            manager.fresh_diagnostic_claim_decision(
-                record(6),
-                today,
-                scheduled_claim=False,
-                weekly_tier=None,
-            ),
-            "PROTECT_SEVENTH_DAY_BONUS",
-        )
-        self.assertEqual(
-            manager.fresh_diagnostic_claim_decision(
-                record(5), today, scheduled_claim=True, weekly_tier=170
-            ),
-            "SIXTH_DAY_CLAIM_COMMIT_TO_SEVENTH_DAY",
-        )
-        self.assertEqual(
-            manager.fresh_diagnostic_claim_decision(
-                record(4), today, scheduled_claim=True, weekly_tier=60
-            ),
-            "FOLLOW_WEEKLY_TIER_60_CALENDAR",
-        )
-        self.assertEqual(
-            manager.fresh_diagnostic_claim_decision(
-                record(5), today, scheduled_claim=True, weekly_tier=60
-            ),
-            "BREAK_STREAK_BEFORE_UNPLANNED_SEVENTH_DAY_BONUS",
+            "DAILY_FIRE_BUTTON_DRIVEN_CLAIM",
         )
         self.assertIsNone(
             manager.fresh_diagnostic_claim_decision(
-                record(6, signed=True), today, scheduled_claim=True, weekly_tier=10
+                record(signed=True), today, scheduled_claim=False, weekly_tier=10
             )
         )
         self.assertIsNone(
             manager.fresh_diagnostic_claim_decision(
-                record(4, observed="2026-12-05T23:59:00+05:30"),
-                today, scheduled_claim=True, weekly_tier=60
+                record(observed="2026-12-05T23:59:00+05:30"),
+                today, scheduled_claim=False, weekly_tier=10
             )
         )
         self.assertIsNone(
             manager.fresh_diagnostic_claim_decision(
-                dict(record(4), xiaomi_streak_source="untrusted"),
-                today, scheduled_claim=True, weekly_tier=60
+                dict(record(), daily_fire_control_present=False),
+                today, scheduled_claim=False, weekly_tier=10
             )
+        )
+        self.assertIsNone(
+            manager.fresh_diagnostic_claim_decision(
+                dict(record(), daily_fire_state="UNKNOWN"),
+                today, scheduled_claim=False, weekly_tier=10
+            )
+        )
+        self.assertEqual(
+            manager.fresh_diagnostic_claim_decision(
+                dict(record(), xiaomi_streak_source="unavailable"),
+                today, scheduled_claim=False, weekly_tier=None
+            ),
+            "DAILY_FIRE_BUTTON_DRIVEN_CLAIM",
         )
 
     def test_slow_weekly_tier_breaks_before_an_unplanned_sixth_consecutive_claim(self):
@@ -2624,6 +2611,27 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertIn("60,000", policy["action"])
         self.assertIn("shortfall", policy["action"])
 
+    def test_issue_alert_counts_fleet_warning_separately_from_account_issue(self):
+        message = manager.format_manager_issue_alert([
+            {
+                "account_id": 2,
+                "label": "KIRTAN",
+                "title": "Wallet balance needs ledger reconciliation",
+                "action": "Reconcile the points ledger.",
+            },
+            {
+                "account_id": 0,
+                "label": "FLEET",
+                "title": "Monthly slot is not currently certifiable",
+                "action": "Point-lot history is incomplete.",
+            },
+        ])
+        self.assertIn("2 issues: 1 account issue + 1 fleet warning", message)
+        self.assertIn("ACCOUNT — KIRTAN (A2)", message)
+        self.assertIn("FLEET — Monthly slot is not currently certifiable", message)
+        self.assertNotIn("2 accounts", message)
+        self.assertNotIn("FLEET (A0)", message)
+
     def test_issue_alert_identifies_logged_out_session_and_missing_secret(self):
         results = [
             {"account_id": 7, "configured": True, "enabled": True, "result": "LOGIN_REQUIRED"},
@@ -3336,21 +3344,23 @@ class MultiAccountManagerTests(unittest.TestCase):
         )
 
 
-    def test_live_wallet_snapshot_mismatch_raises_reconciliation_alert(self):
+    def test_wallet_snapshot_mismatch_is_an_accounting_warning_not_a_claim_veto(self):
         issues = manager.collect_manager_issues(
             [{
                 "account_id": 2,
                 "configured": True,
-                "result": "BALANCE_SNAPSHOT_MISMATCH_REQUIRES_RECONCILIATION",
+                "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+                "balance_snapshot_gate": "BALANCE_SNAPSHOT_MISMATCH_OBSERVED",
             }],
             {"accounts": {"2": {"label": "KIRTAN"}}},
         )
         issue = next(
             item for item in issues
-            if item["title"] == "Live wallet differs from the reconciled balance snapshot"
+            if item["title"] == "Wallet balance needs ledger reconciliation"
         )
-        self.assertIn("No claim click was sent", issue["action"])
+        self.assertIn("does not block", issue["action"])
         self.assertIn("reconcile Xiaomi's actual", issue["action"])
+        self.assertNotIn("No claim click was sent", issue["action"])
 
     def test_post_redemption_same_year_refill_certifies_above_5000_gross_credits(self):
         self.set_empty_account_env()
