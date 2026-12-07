@@ -41,6 +41,8 @@ VERIFIED_CLAIM_RESULTS = {
     "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
     "DAILY_CLAIM_UI_CONFIRMED",
 }
+VERIFIED_MANUAL_CLAIM_RESULT = "DAILY_FIRE_MANUAL_VERIFIED_BY_REWARDCENTER_API"
+VERIFIED_DAILY_FIRE_EVENT_RESULTS = VERIFIED_CLAIM_RESULTS | {VERIFIED_MANUAL_CLAIM_RESULT}
 VERIFIED_CREDIT_ATTRIBUTIONS = frozenset({
     "daily_fire",
     "daily_fire_manual",
@@ -397,7 +399,7 @@ def _annual_event_points(
             or observed_delta != points
             or type(calendar_year) is not int
             or calendar_year != credited_on.year
-            or result_name not in VERIFIED_CLAIM_RESULTS
+            or result_name not in VERIFIED_DAILY_FIRE_EVENT_RESULTS
         ):
             return None
 
@@ -1426,6 +1428,150 @@ def record_verified_daily_fire_credit(
     return {"recorded": True, "event": event}
 
 
+def record_verified_manual_daily_fire_credit(
+    account_state: dict[str, Any],
+    *,
+    credited_on: str | date,
+    before_points: int,
+    after_points: int,
+    has_signed_today: bool,
+    streak_days: int,
+    prior_streak_days: int,
+    streak_source: str,
+    observed_at: str | datetime,
+) -> dict[str, Any]:
+    """Record a manual same-IST-day Daily Fire credit only with full Xiaomi API + streak + delta proof.
+
+    Never infers Daily Fire solely from a positive wallet delta or classifies a
+    purchase/promo bonus as Daily Fire: ``has_signed_today`` from ``rewardcenter_api``,
+    strict streak advancement ``prior_streak_days + 1 == streak_days``, and exact
+    ``10`` (days 1..6) or ``110`` (day 7) delta on ``credited_on`` must all agree.
+    """
+    day = _parse_date(credited_on)
+    parsed_observed_at = _parse_aware_datetime(observed_at, expected_date=day).isoformat()
+    ledger = ensure_account_ledger(account_state, day)
+    year_state = ledger["calendar_years"][str(day.year)]
+
+    if (
+        type(before_points) is not int
+        or type(after_points) is not int
+        or before_points < 0
+        or after_points < 0
+    ):
+        return {"recorded": False, "reason": "invalid_manual_claim_balance"}
+
+    delta = int(after_points) - int(before_points)
+    event_id = f"daily-fire:{day.isoformat()}"
+    existing = next(
+        (
+            item for item in ledger["events"]
+            if isinstance(item, dict) and item.get("event_id") == event_id
+        ),
+        None,
+    )
+    if existing is not None:
+        same = (
+            existing.get("observed_balance_delta") == delta
+            and existing.get("before_points") == int(before_points)
+            and existing.get("after_points") == int(after_points)
+        )
+        if not same:
+            mark_year_reconciliation_required(
+                account_state,
+                observed_on=day,
+                reason="conflicting_daily_fire_credit_observation",
+            )
+        return {"recorded": False, "reason": "duplicate_or_conflicting_event"}
+
+    exc_limit = validate_wallet_limit_exception(account_state, as_of=day)["effective_wallet_limit"]
+    expected_credit: int | None = None
+    if (
+        streak_source == "rewardcenter_api"
+        and has_signed_today is True
+        and type(streak_days) is int
+        and 1 <= streak_days <= 7
+        and type(prior_streak_days) is int
+        and 0 <= prior_streak_days <= 6
+        and streak_days == prior_streak_days + 1
+    ):
+        expected_credit = 110 if streak_days == 7 else 10
+
+    if expected_credit is None:
+        reason = "manual_daily_fire_streak_evidence_insufficient"
+    elif delta != expected_credit:
+        reason = "wallet_delta_did_not_match_expected_daily_fire_credit"
+    elif int(before_points) > exc_limit or int(after_points) > exc_limit:
+        reason = "balance_above_published_wallet_limit"
+    else:
+        reason = None
+
+    if reason is not None:
+        mark_year_reconciliation_required(account_state, observed_on=day, reason=reason)
+        return {"recorded": False, "reason": reason, "observed_delta": delta}
+
+    source_text = "verified_manual_daily_fire_rewardcenter_api_and_delta"
+    event = {
+        "event_id": event_id,
+        "credited_on": day.isoformat(),
+        "calendar_year": day.year,
+        "points": expected_credit,
+        "observed_balance_delta": delta,
+        "source": source_text,
+        "result": VERIFIED_MANUAL_CLAIM_RESULT,
+        "manual_claim": True,
+        "xiaomi_streak_days": streak_days,
+        "before_points": int(before_points),
+        "after_points": int(after_points),
+        "estimated_expires_on": _one_year_anniversary(day).isoformat(),
+        "expiry_date_is_estimate": True,
+        "expiry_basis": "India terms say one year from credit; confirm exact UI expiry",
+        "observed_at": parsed_observed_at,
+    }
+    ledger["events"].append(event)
+    _append_forward_point_lot(
+        ledger,
+        lot_id=event_id,
+        credited_on=day,
+        points=delta,
+        expires_on=_parse_date(event["estimated_expires_on"]),
+        expiry_date_is_estimate=True,
+        source=source_text,
+    )
+
+    wallet_snapshot = account_state.get("last_known_points")
+    if wallet_snapshot is None or wallet_snapshot in (int(before_points), int(after_points)):
+        account_state["last_known_points"] = int(after_points)
+    else:
+        ledger["point_lots_reconciled"] = False
+        ledger["legacy_point_lots_status"] = LEGACY_STATUS_UNKNOWN
+        ledger["point_lot_reconciliation_reason"] = (
+            "Verified manual credit event did not match the persisted wallet snapshot."
+        )
+
+    if ledger.get("point_lots_reconciled") is True:
+        lots = ledger.get("verified_point_lots", [])
+        try:
+            known_lot_balance = sum(int(item.get("remaining_points", 0)) for item in lots)
+        except (AttributeError, TypeError, ValueError):
+            known_lot_balance = -1
+        if known_lot_balance == int(before_points):
+            lots.append({
+                "credited_on": day.isoformat(),
+                "remaining_points": delta,
+                "estimated_expires_on": event["estimated_expires_on"],
+                "expiry_date_is_estimate": True,
+                "source": source_text,
+            })
+            ledger["verified_point_lots"] = lots
+        else:
+            ledger["point_lots_reconciled"] = False
+            ledger["legacy_point_lots_status"] = LEGACY_STATUS_UNKNOWN
+            ledger["point_lot_reconciliation_reason"] = (
+                "Verified point lots did not match the pre-claim wallet balance."
+            )
+    return {"recorded": True, "event": event}
+
+
 def mark_year_reconciliation_required(
     account_state: dict[str, Any],
     *,
@@ -1768,52 +1914,103 @@ def _verified_year_cycle_movements(
     year: int,
     through_date: date,
 ) -> tuple[dict[str, Any] | None, str | None]:
-    """Validate redemptions, cancellation restorations, and expiry rows for a year."""
+    """Validate redemptions, cancellation restorations, and expiry rows for a year.
+
+    Isolates strictly previous-year (``< year``) invalid/legacy rows that do not
+    participate in ``year`` (or later) redemptions or cross-year cancellations,
+    while enforcing strict cross-year integrity whenever a prior-year redemption is
+    referenced by a cancellation in ``year`` or later.
+    """
     redemptions_raw = ledger.get("redemptions", [])
     if not isinstance(redemptions_raw, list):
         return None, "REDEMPTION_LEDGER_INVALID"
-    redemptions_by_id: dict[str, tuple[date, dict[str, Any]]] = {}
-    for item in redemptions_raw:
-        validated = _validate_stored_redemption_entry(item, ledger_or_account=ledger)
-        if validated is None:
-            return None, "REDEMPTION_LEDGER_INVALID"
-        rd_day, valid_item = validated
-        tx_key = str(valid_item["transaction_id"]).strip()
-        if tx_key in redemptions_by_id:
-            return None, "REDEMPTION_LEDGER_INVALID"
-        redemptions_by_id[tx_key] = (rd_day, valid_item)
 
     cancellations_raw = ledger.get("cancellations", [])
     if cancellations_raw is None:
         cancellations_raw = []
     if not isinstance(cancellations_raw, list):
         return None, "CANCELLATION_LEDGER_INVALID"
+
+    # First pass over cancellations: enforce structural uniqueness/parseable dates
+    # and discover every prior-year redemption referenced by a cancellation >= year.
+    parsed_cancellations: list[tuple[date, str, str, dict[str, Any]]] = []
     seen_cancel_ids: set[str] = set()
-    cancelled_per_tx: dict[str, int] = {}
-    cancelled_for_year_redemptions = 0
-    same_year_restored_points = 0
+    cross_year_referenced_tx_ids: set[str] = set()
     for item in cancellations_raw:
         if type(item) is not dict:
             return None, "CANCELLATION_LEDGER_INVALID"
         c_id = item.get("cancellation_id")
         orig_id = item.get("original_transaction_id")
-        restored = item.get("restored_points")
-        b_before = item.get("balance_before")
-        b_after = item.get("balance_after")
-        src = item.get("source")
         try:
             c_day = _parse_date(item.get("cancelled_on"))
         except (TypeError, ValueError):
             return None, "CANCELLATION_LEDGER_INVALID"
-        c_limit = validate_wallet_limit_exception(ledger, as_of=c_day)["effective_wallet_limit"]
         if (
             type(c_id) is not str
             or not c_id.strip()
             or c_id.strip() in seen_cancel_ids
             or type(orig_id) is not str
             or not orig_id.strip()
-            or orig_id.strip() not in redemptions_by_id
-            or type(restored) is not int
+        ):
+            return None, "CANCELLATION_LEDGER_INVALID"
+        c_id_clean = c_id.strip()
+        orig_id_clean = orig_id.strip()
+        seen_cancel_ids.add(c_id_clean)
+        parsed_cancellations.append((c_day, c_id_clean, orig_id_clean, item))
+        if c_day.year >= year:
+            cross_year_referenced_tx_ids.add(orig_id_clean)
+
+    # Pass over redemptions: enforce unique IDs/parseable dates across all rows, and
+    # strictly validate every redemption in >= year or linked to a cancellation >= year.
+    raw_redemptions_meta: dict[str, tuple[date, dict[str, Any]]] = {}
+    redemptions_by_id: dict[str, tuple[date, dict[str, Any]]] = {}
+    for item in redemptions_raw:
+        if type(item) is not dict:
+            return None, "REDEMPTION_LEDGER_INVALID"
+        tx_id = item.get("transaction_id")
+        try:
+            rd_day = _parse_date(item.get("redeemed_on"))
+        except (TypeError, ValueError):
+            return None, "REDEMPTION_LEDGER_INVALID"
+        if type(tx_id) is not str or not tx_id.strip():
+            return None, "REDEMPTION_LEDGER_INVALID"
+        tx_key = tx_id.strip()
+        if tx_key in raw_redemptions_meta:
+            return None, "REDEMPTION_LEDGER_INVALID"
+        raw_redemptions_meta[tx_key] = (rd_day, item)
+
+        if rd_day.year >= year or tx_key in cross_year_referenced_tx_ids:
+            validated = _validate_stored_redemption_entry(item, ledger_or_account=ledger)
+            if validated is None:
+                return None, "REDEMPTION_LEDGER_INVALID"
+            redemptions_by_id[tx_key] = validated
+
+    # Second pass over cancellations: enforce full validation for any cancellation in >= year,
+    # for any same-year/future redemption, and for all cancellations linked to a cross-year redemption.
+    cancelled_per_tx: dict[str, int] = {}
+    cancelled_for_year_redemptions = 0
+    same_year_restored_points = 0
+    for c_day, _c_id, orig_id_clean, item in parsed_cancellations:
+        orig_meta = raw_redemptions_meta.get(orig_id_clean)
+        orig_year_ge = orig_meta is not None and orig_meta[0].year >= year
+        affects_target_or_later = (
+            c_day.year >= year
+            or orig_year_ge
+            or orig_id_clean in cross_year_referenced_tx_ids
+        )
+        if not affects_target_or_later:
+            # Isolated previous-year cancellation unrelated to target year or cross-year state.
+            continue
+
+        if orig_id_clean not in redemptions_by_id:
+            return None, "CANCELLATION_LEDGER_INVALID"
+        restored = item.get("restored_points")
+        b_before = item.get("balance_before")
+        b_after = item.get("balance_after")
+        src = item.get("source")
+        c_limit = validate_wallet_limit_exception(ledger, as_of=c_day)["effective_wallet_limit"]
+        if (
+            type(restored) is not int
             or restored <= 0
             or type(b_before) is not int
             or type(b_after) is not int
@@ -1824,14 +2021,13 @@ def _verified_year_cycle_movements(
             or not src.strip()
         ):
             return None, "CANCELLATION_LEDGER_INVALID"
-        orig_day, orig_row = redemptions_by_id[orig_id.strip()]
+        orig_day, orig_row = redemptions_by_id[orig_id_clean]
         if c_day < orig_day:
             return None, "CANCELLATION_LEDGER_INVALID"
-        total_for_tx = cancelled_per_tx.get(orig_id.strip(), 0) + restored
+        total_for_tx = cancelled_per_tx.get(orig_id_clean, 0) + restored
         if total_for_tx > int(orig_row["redeemed_points"]):
             return None, "CANCELLATION_LEDGER_INVALID"
-        seen_cancel_ids.add(c_id.strip())
-        cancelled_per_tx[orig_id.strip()] = total_for_tx
+        cancelled_per_tx[orig_id_clean] = total_for_tx
         if orig_day.year == year and orig_day <= through_date and c_day <= through_date:
             cancelled_for_year_redemptions += restored
         if c_day.year == year and c_day <= through_date:
@@ -1848,20 +2044,24 @@ def _verified_year_cycle_movements(
         if type(item) is not dict:
             return None, "EXPIRATION_LEDGER_INVALID"
         e_id = item.get("expiry_id")
-        e_pts = item.get("expired_points")
-        b_before = item.get("balance_before")
-        b_after = item.get("balance_after")
-        src = item.get("source")
         try:
             e_day = _parse_date(item.get("expired_on"))
         except (TypeError, ValueError):
             return None, "EXPIRATION_LEDGER_INVALID"
+        if type(e_id) is not str or not e_id.strip() or e_id.strip() in seen_exp_ids:
+            return None, "EXPIRATION_LEDGER_INVALID"
+        seen_exp_ids.add(e_id.strip())
+        if e_day.year < year:
+            # Previous-year expiration records belong to historical lot/expiry uncertainty,
+            # isolated in point_lots_reconciled=False rather than blocking new-year credit tracking.
+            continue
+        e_pts = item.get("expired_points")
+        b_before = item.get("balance_before")
+        b_after = item.get("balance_after")
+        src = item.get("source")
         e_limit = validate_wallet_limit_exception(ledger, as_of=e_day)["effective_wallet_limit"]
         if (
-            type(e_id) is not str
-            or not e_id.strip()
-            or e_id.strip() in seen_exp_ids
-            or type(e_pts) is not int
+            type(e_pts) is not int
             or e_pts <= 0
             or type(b_before) is not int
             or type(b_after) is not int
@@ -1874,7 +2074,6 @@ def _verified_year_cycle_movements(
             return None, "EXPIRATION_LEDGER_INVALID"
         if item.get("expiry_evidence_basis") != "exact_xiaomi_record":
             return None, "EXPIRATION_EVIDENCE_RECONCILIATION_REQUIRED"
-        seen_exp_ids.add(e_id.strip())
         if e_day.year == year and e_day <= through_date:
             expired_year_points += e_pts
 
@@ -3227,7 +3426,7 @@ def _validated_events(ledger: dict[str, Any]) -> list[tuple[date, dict[str, Any]
             or observed_delta != points
             or type(calendar_year) is not int
             or calendar_year != credited_on.year
-            or result_name not in VERIFIED_CLAIM_RESULTS
+            or result_name not in VERIFIED_DAILY_FIRE_EVENT_RESULTS
         ):
             return None
         seen.add(event_id)

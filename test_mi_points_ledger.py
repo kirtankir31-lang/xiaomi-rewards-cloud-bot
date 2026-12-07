@@ -3885,5 +3885,138 @@ class MiPointsLedgerTests(unittest.TestCase):
         self.assertEqual(b_2029["tracked_credited_points"], 0)
         self.assertEqual(b_2029["allowance_headroom"], 5000)
 
+    def test_rollover_isolation_for_previous_year_invalid_records_vs_cross_year_integrity(self):
+        import copy
+
+        # 1. Valid previous-year records (2026) roll cleanly into 2027, preserving cross-year cancel math:
+        acct_valid = {"last_known_points": 5000, "points_updated_utc": "2026-12-28T04:00:00Z"}
+        ledger.ensure_account_ledger(acct_valid, "2026-12-20")
+        ledger.record_redemption_transaction(
+            acct_valid,
+            redeemed_on="2026-12-28",
+            redeemed_points=1000,
+            balance_before=5000,
+            balance_after=4000,
+            source="Verified 2026 redemption",
+            transaction_id="rdm-2026-valid",
+            **sample_checkout_evidence("XMIN-2026-V", 1000),
+        )
+        acct_valid["last_known_points"] = 4000
+        # Roll cleanly into 2027 and cancel 300 of that 2026 redemption on 2027-01-03:
+        ledger.ensure_account_ledger(acct_valid, "2027-01-01")
+        self.assertTrue(acct_valid["mi_points_ledger"]["calendar_years"]["2027"]["baseline_verified"])
+        ledger.record_redemption_cancellation(
+            acct_valid,
+            cancelled_on="2027-01-03",
+            original_transaction_id="rdm-2026-valid",
+            restored_points=300,
+            balance_before=4000,
+            balance_after=4300,
+            cancellation_id="cnl-2027-300",
+            source="Cross-year partial cancel",
+        )
+        b_cross = ledger.annual_claim_budget(acct_valid, today="2027-01-03")
+        self.assertEqual(b_cross["status"], "POINT_LOTS_UNRECONCILED")
+        self.assertEqual(b_cross["legacy_annual_credits_status"], "VERIFIED")
+        self.assertEqual(b_cross["gross_calendar_year_credits"], 0)
+        # 2026 redemption does NOT expand 2027 annual cap (2027 gross_redeemed=0, effective_allowance=5000):
+        self.assertEqual(b_cross["verified_redeemed_points"], 0)
+        self.assertEqual(b_cross["remaining_annual_headroom"], 700)
+
+        # 2. Isolated invalid/legacy previous-year (2026) redemption, 2026-only cancellation, and 2026
+        #    unverified expiration must NOT unnecessarily block clean Jan 1, 2027 rollover:
+        acct_isolated = {"last_known_points": 3000, "points_updated_utc": "2026-12-30T04:00:00Z"}
+        ledger.ensure_account_ledger(acct_isolated, "2026-12-30")
+        acct_isolated["mi_points_ledger"]["redemptions"].append({
+            "transaction_id": "rdm-2026-legacy-incomplete",
+            "redeemed_on": "2026-09-10",
+            "redeemed_points": 500,
+            "balance_before": 3500,
+            "balance_after": 3000,
+            "source": "Legacy pre-checkout record",
+            # Missing checkout_evidence_sha256 / invalid fields
+        })
+        acct_isolated["mi_points_ledger"]["cancellations"].append({
+            "cancellation_id": "cnl-2026-orphaned",
+            "original_transaction_id": "rdm-2026-legacy-incomplete",
+            "cancelled_on": "2026-09-12",
+            "restored_points": -50,  # invalid 2026-only row
+            "balance_before": 3000,
+            "balance_after": 2950,
+            "source": "Corrupt 2026-only cancel",
+        })
+        acct_isolated["mi_points_ledger"]["expirations"].append({
+            "expiry_id": "exp-2026-legacy-no-basis",
+            "expired_on": "2026-10-01",
+            "expired_points": 200,
+            "balance_before": 3200,
+            "balance_after": 3000,
+            "source": "Legacy 2026 expiry without exact_xiaomi_record",
+        })
+        ledger_2027 = ledger.ensure_account_ledger(acct_isolated, "2027-01-01")
+        self.assertTrue(ledger_2027["calendar_years"]["2027"]["baseline_verified"])
+        self.assertEqual(ledger_2027["calendar_years"]["2027"]["baseline_credited_points"], 0)
+        self.assertFalse(ledger_2027["point_lots_reconciled"])
+        self.assertEqual(ledger_2027["legacy_point_lots_status"], "UNKNOWN")
+        b_iso = ledger.annual_claim_budget(acct_isolated, today="2027-01-01")
+        self.assertEqual(b_iso["legacy_annual_credits_status"], "VERIFIED")
+        self.assertEqual(b_iso["remaining_annual_headroom"], 2000)
+
+        # 3. Cross-year integrity MUST FAIL CLOSED whenever a previous-year record affects 2027:
+        # (a) Bad 2026 redemption referenced by a 2027 cancellation -> REDEMPTION_LEDGER_INVALID:
+        acct_bad_cross = copy.deepcopy(acct_isolated)
+        acct_bad_cross["mi_points_ledger"]["cancellations"] = [{
+            "cancellation_id": "cnl-2027-bad-target",
+            "original_transaction_id": "rdm-2026-legacy-incomplete",
+            "cancelled_on": "2027-01-02",
+            "restored_points": 100,
+            "balance_before": 3000,
+            "balance_after": 3100,
+            "source": "2027 cancel on invalid 2026 redemption",
+        }]
+        acct_bad_cross["mi_points_ledger"].pop("calendar_years")
+        acct_bad_cross["mi_points_ledger"]["calendar_years"] = {}
+        ledger.ensure_account_ledger(acct_bad_cross, "2027-01-02")
+        self.assertFalse(acct_bad_cross["mi_points_ledger"]["calendar_years"]["2027"]["baseline_verified"])
+        b_bad_cross = ledger.annual_claim_budget(acct_bad_cross, today="2027-01-02")
+        self.assertFalse(b_bad_cross["allowed"])
+        self.assertEqual(b_bad_cross["status"], "ANNUAL_BASELINE_UNVERIFIED")
+        self.assertIsNone(b_bad_cross["remaining_annual_headroom"])
+
+        # (b) Valid 2026 redemption (1,000) + valid 2026 partial cancel (600) + 2027 excess cancel (500):
+        #     total cancelled 1,100 > 1,000 MUST fail closed as CANCELLATION_LEDGER_INVALID!
+        acct_excess_cross = copy.deepcopy(acct_valid)
+        acct_excess_cross["mi_points_ledger"]["cancellations"][0]["restored_points"] = 600
+        acct_excess_cross["mi_points_ledger"]["cancellations"][0]["cancelled_on"] = "2026-12-29"
+        acct_excess_cross["mi_points_ledger"]["cancellations"][0]["balance_after"] = 4600
+        acct_excess_cross["mi_points_ledger"]["cancellations"].append({
+            "cancellation_id": "cnl-2027-excess-500",
+            "original_transaction_id": "rdm-2026-valid",
+            "cancelled_on": "2027-01-04",
+            "restored_points": 500,
+            "balance_before": 4600,
+            "balance_after": 5100,  # exceeds limit + cumulative 1,100 > 1,000
+            "source": "Excess cross-year cancel",
+        })
+        b_excess = ledger.annual_claim_budget(acct_excess_cross, today="2027-01-04")
+        self.assertFalse(b_excess["allowed"])
+        self.assertEqual(b_excess["status"], "CANCELLATION_LEDGER_INVALID")
+
+        # (c) Unverified expiration in 2027 itself (same year) MUST STILL fail closed:
+        acct_2027_exp = {"last_known_points": 3000, "points_updated_utc": "2026-12-30T04:00:00Z"}
+        ledger.ensure_account_ledger(acct_2027_exp, "2026-12-30")
+        ledger.ensure_account_ledger(acct_2027_exp, "2027-01-01")
+        acct_2027_exp["mi_points_ledger"]["expirations"].append({
+            "expiry_id": "exp-2027-no-basis",
+            "expired_on": "2027-01-02",
+            "expired_points": 100,
+            "balance_before": 3000,
+            "balance_after": 2900,
+            "source": "2027 unverified expiry row",
+        })
+        b_exp_2027 = ledger.annual_claim_budget(acct_2027_exp, today="2027-01-03")
+        self.assertFalse(b_exp_2027["allowed"])
+        self.assertEqual(b_exp_2027["status"], "EXPIRATION_EVIDENCE_RECONCILIATION_REQUIRED")
+
 if __name__ == "__main__":
     unittest.main()

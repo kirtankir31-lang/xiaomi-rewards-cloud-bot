@@ -2996,6 +2996,15 @@ def run_one_account(
     previous["claims_enabled"] = enabled
     health_observed_at = datetime.now(IST).isoformat(timespec="seconds")
 
+    ledger_day = datetime.now(IST).date()
+    pre_run_balance_date = points_balance_observed_on(previous)
+    pre_run_already_signed_today = (
+        previous.get("xiaomi_has_signed_today") is True
+        and _state_date(previous.get("xiaomi_streak_observed_at") or previous.get("xiaomi_streak_observed_date")) == ledger_day
+    )
+    pre_run_streak = streak_memory.reconstruct_streak_from_history(previous, as_of_date=ledger_day)
+    recon: dict[str, Any] = {}
+
     # Persist only typed fields captured from Xiaomi's real reward-center API.
     api_has_signed = record.get("xiaomi_has_signed_today")
     api_streak = record.get("xiaomi_streak_days")
@@ -3079,9 +3088,9 @@ def run_one_account(
             run_points_delta = None
     record["run_points_delta"] = run_points_delta
 
-    # Preserve only verified claim-window credit deltas. Other positive or
-    # negative balance movements are explicitly unattributed and close the
-    # per-account release budget until the owner reconciles the account history.
+    # Preserve only verified claim-window credit deltas or strictly corroborated
+    # same-IST-day manual Daily Fire check-ins. Any ambiguous increase or
+    # uncorroborated bonus remains unattributed and closes annual budget headroom.
     ledger_day = datetime.now(IST).date()
     mi_points_ledger.ensure_account_ledger(previous, ledger_day)
     if str(record.get("result")) in mi_points_ledger.VERIFIED_CLAIM_RESULTS:
@@ -3139,13 +3148,83 @@ def run_one_account(
                 observed_on=ledger_day,
                 reason="Automated Daily Fire claim was confirmed but its credited balance delta was unavailable",
             )
-    elif observed_balance_delta not in (None, 0):
-        mi_points_ledger.record_unattributed_balance_change(
-            previous,
-            observed_on=ledger_day,
-            delta_points=observed_balance_delta,
-            reason="Balance changed outside a verified automated Daily Fire credit window",
+    else:
+        manual_attributed = False
+        daily_fire_id = f"daily-fire:{ledger_day.isoformat()}"
+        ledger_obj = previous.get(mi_points_ledger.LEDGER_KEY)
+        has_today_event = isinstance(ledger_obj, dict) and any(
+            isinstance(ev, dict) and ev.get("event_id") == daily_fire_id
+            for ev in (ledger_obj.get("events") or [])
         )
+        streak_mem_obj = previous.get(streak_memory.STREAK_MEMORY_KEY)
+        has_streak_conflict = bool(
+            recon.get("conflict")
+            or (isinstance(streak_mem_obj, dict) and streak_mem_obj.get("conflict_active"))
+        )
+        prior_streak_val = (
+            pre_run_streak.get("streak_days")
+            if isinstance(pre_run_streak, dict)
+            and pre_run_streak.get("status") == "KNOWN"
+            and pre_run_streak.get("signed_today") is not True
+            and type(pre_run_streak.get("streak_days")) is int
+            else None
+        )
+        continuous_prior_balance = (
+            pre_run_balance_date is not None
+            and pre_run_balance_date in (ledger_day - timedelta(days=1), ledger_day)
+            and type(prior_balance) is int
+            and type(known_points) is int
+        )
+        if (
+            str(record.get("result")) in {"ALREADY_CLAIMED_NO_ACTION", "DIAGNOSTIC_ONLY"}
+            and not has_today_event
+            and not pre_run_already_signed_today
+            and not has_streak_conflict
+            and record.get("xiaomi_streak_source") == "rewardcenter_api"
+            and api_has_signed is True
+            and type(api_streak) is int
+            and 1 <= api_streak <= 7
+            and api_observed_date == ledger_day
+            and prior_streak_val is not None
+            and api_streak == prior_streak_val + 1
+            and continuous_prior_balance
+        ):
+            expected_manual = 110 if api_streak == 7 else 10
+            if observed_balance_delta == expected_manual and 0 <= int(prior_balance) <= 5000 and 0 <= int(known_points) <= 5000:
+                manual_res = mi_points_ledger.record_verified_manual_daily_fire_credit(
+                    previous,
+                    credited_on=ledger_day,
+                    before_points=int(prior_balance),
+                    after_points=int(known_points),
+                    has_signed_today=True,
+                    streak_days=api_streak,
+                    prior_streak_days=prior_streak_val,
+                    streak_source="rewardcenter_api",
+                    observed_at=api_observed_at,
+                )
+                manual_attributed = bool(manual_res.get("recorded"))
+                if manual_attributed:
+                    record["manual_daily_fire_attributed"] = True
+                    record["manual_daily_fire_points"] = expected_manual
+            elif observed_balance_delta == 0 and int(prior_balance) >= mi_points_ledger.PUBLISHED_WALLET_BALANCE_LIMIT and int(known_points) == int(prior_balance):
+                mi_points_ledger.record_uncredited_daily_fire_observation(
+                    previous,
+                    credited_on=ledger_day,
+                    before_points=int(prior_balance),
+                    after_points=int(known_points),
+                    expected_credit_points=expected_manual,
+                )
+                record["credit_status"] = "NO_NET_CREDIT_OBSERVED"
+                previous["last_daily_fire_credit_status"] = "NO_NET_CREDIT_OBSERVED"
+                manual_attributed = True
+
+        if not manual_attributed and observed_balance_delta not in (None, 0):
+            mi_points_ledger.record_unattributed_balance_change(
+                previous,
+                observed_on=ledger_day,
+                delta_points=observed_balance_delta,
+                reason="Balance changed outside a verified automated Daily Fire credit window",
+            )
 
     if known_points is not None:
         observed_at = datetime.now(IST).isoformat(timespec="seconds")
@@ -5445,12 +5524,24 @@ def update_dynamic_monthly_calendar(
     forecast_bundle = refresh_first_to_5000_forecast(
         state, today, target_points, fallback_points_per_week
     )
+    ready_now_ids = [
+        int(item["account_id"])
+        for item in forecast_bundle.get("accounts_ranked", [])
+        if isinstance(item, dict)
+        and item.get("immediate_readiness_state") == "READY_NOW"
+        and type(item.get("account_id")) is int
+    ]
+    next_plan["ready_now_account_ids"] = sorted(ready_now_ids)
+    next_plan["ready_now_accounts_count"] = len(ready_now_ids)
     next_plan["first_to_5000_summary"] = [
         {
             "rank": item.get("forecast_rank"),
             "account_id": item.get("account_id"),
             "label": item.get("label"),
             "plan_status": item.get("plan_status"),
+            "readiness_state": item.get("readiness_state"),
+            "immediate_readiness_state": item.get("immediate_readiness_state"),
+            "future_window_expiry_safe": item.get("future_window_expiry_safe"),
             "mathematical_ready_date": item.get("mathematical_ready_date"),
             "expiry_safe_ready_date": item.get("expiry_safe_ready_date"),
             "certified_ready_date": item.get("certified_ready_date"),

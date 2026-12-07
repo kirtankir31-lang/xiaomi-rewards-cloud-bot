@@ -2407,6 +2407,220 @@ class RecurringMonthlyAllocationTests(unittest.TestCase):
                 self.assertEqual(fc1_2028["legacy_point_lots_status"], "UNKNOWN")
                 self.assertEqual(fc1_2028["remaining_annual_headroom"], 1600)
 
+    def test_manual_daily_fire_claim_attribution_vs_non_daily_fire_fail_closed(self):
+        import subprocess
+        from datetime import datetime as real_datetime
+        import streak_memory
+
+        class _FrozenDateTime(real_datetime):
+            fixed_now = real_datetime.fromisoformat("2027-01-01T00:15:00+05:30")
+
+            @classmethod
+            def now(cls, tz=None):
+                if tz is not None:
+                    return cls.fixed_now.astimezone(tz)
+                return cls.fixed_now.replace(tzinfo=None)
+
+        def _seed_yesterday_account(balance: int, streak_days: int, observed_on: str = "2026-12-31") -> dict[str, Any]:
+            acct: dict[str, Any] = {
+                "last_known_points": balance,
+                "points_updated_utc": f"{observed_on}T00:15:00Z",
+                "session_health": "healthy",
+                "last_session_verified_at": f"{observed_on}T00:15:00+05:30",
+            }
+            obs_dt = real_datetime.fromisoformat(f"{observed_on}T00:15:00+05:30")
+            streak_memory.reconcile_live_streak_observation(
+                acct, has_signed_today=True, streak_days=streak_days, observed_at=obs_dt
+            )
+            manager.mi_points_ledger.ensure_account_ledger(
+                acct, date.fromisoformat(observed_on), opening_balance=balance, observed_at=obs_dt
+            )
+            return acct
+
+        def _run_mocked(acct: dict[str, Any], diag_lines: str, account_id: int = 1):
+            with tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                art = root / "artifacts"
+                art.mkdir(parents=True)
+                claim_py = root / "claim.py"
+                claim_py.write_text("# mock\n", encoding="utf-8")
+                state = {"version": 1, "accounts": {str(account_id): acct}}
+
+                def fake_run(cmd, **kwargs):
+                    (art / "diagnostic.txt").write_text(diag_lines, encoding="utf-8")
+                    return subprocess.CompletedProcess(cmd, 0)
+
+                with (
+                    patch.object(manager, "ROOT", root),
+                    patch.object(manager, "ARTIFACTS_DIR", art),
+                    patch.object(manager, "MANAGER_ARTIFACTS_DIR", art / "multi-account"),
+                    patch.object(manager, "CLAIM_SCRIPT", claim_py),
+                    patch.object(manager, "datetime", _FrozenDateTime),
+                    patch.object(manager.subprocess, "run", side_effect=fake_run),
+                    patch.dict(os.environ, self._env_all_nine(), clear=True),
+                ):
+                    rec = manager.run_one_account(account_id, state, "claim", 540)
+                return rec, state["accounts"][str(account_id)]
+
+        # 1. Valid manual Day-3 (+10) on same IST day via rewardcenter_api + streak 2->3 + delta +10:
+        a_day3 = _seed_yesterday_account(1000, streak_days=2, observed_on="2026-12-31")
+        rec3, updated3 = _run_mocked(
+            a_day3,
+            "result=ALREADY_CLAIMED_NO_ACTION\n"
+            "before_points=1010\nafter_points=1010\n"
+            "xiaomi_has_signed_today=true\nxiaomi_streak_days=3\n"
+            "xiaomi_streak_source=rewardcenter_api\n"
+            "xiaomi_streak_observed_at=2027-01-01T00:15:00+05:30\n",
+        )
+        self.assertTrue(rec3.get("manual_daily_fire_attributed"))
+        self.assertEqual(rec3.get("manual_daily_fire_points"), 10)
+        events3 = updated3["mi_points_ledger"]["events"]
+        self.assertEqual(len(events3), 1)
+        self.assertEqual(events3[0]["points"], 10)
+        self.assertEqual(events3[0]["result"], manager.mi_points_ledger.VERIFIED_MANUAL_CLAIM_RESULT)
+        self.assertTrue(events3[0]["manual_claim"])
+        self.assertFalse(updated3["mi_points_ledger"]["calendar_years"]["2027"]["reconciliation_required"])
+        # Still NOT treated as a bot click in probation:
+        self.assertEqual(updated3.get("claim_probation", {}).get("automated_claim_days", []), [])
+
+        # 2. Valid manual Day-7 (+110) via rewardcenter_api + streak 6->7 + delta +110:
+        a_day7 = _seed_yesterday_account(2000, streak_days=6, observed_on="2026-12-31")
+        rec7, updated7 = _run_mocked(
+            a_day7,
+            "result=ALREADY_CLAIMED_NO_ACTION\n"
+            "before_points=2110\nafter_points=2110\n"
+            "xiaomi_has_signed_today=true\nxiaomi_streak_days=7\n"
+            "xiaomi_streak_source=rewardcenter_api\n"
+            "xiaomi_streak_observed_at=2027-01-01T00:15:00+05:30\n",
+        )
+        self.assertTrue(rec7.get("manual_daily_fire_attributed"))
+        self.assertEqual(rec7.get("manual_daily_fire_points"), 110)
+        self.assertEqual(updated7["mi_points_ledger"]["events"][0]["points"], 110)
+        self.assertFalse(updated7["mi_points_ledger"]["calendar_years"]["2027"]["reconciliation_required"])
+
+        # 3. Purchase/promo +10 with has_signed_today=False MUST NEVER be inferred as Daily Fire:
+        a_promo10 = _seed_yesterday_account(1000, streak_days=2, observed_on="2026-12-31")
+        rec_p10, upd_p10 = _run_mocked(
+            a_promo10,
+            "result=DIAGNOSTIC_ONLY\n"
+            "before_points=1010\nafter_points=1010\n"
+            "xiaomi_has_signed_today=false\nxiaomi_streak_days=2\n"
+            "xiaomi_streak_source=rewardcenter_api\n"
+            "xiaomi_streak_observed_at=2027-01-01T00:15:00+05:30\n",
+        )
+        self.assertFalse(rec_p10.get("manual_daily_fire_attributed"))
+        self.assertEqual(upd_p10["mi_points_ledger"]["events"], [])
+        self.assertEqual(upd_p10["mi_points_ledger"]["balance_adjustments"][-1]["attribution"], "unknown")
+        self.assertTrue(upd_p10["mi_points_ledger"]["calendar_years"]["2027"]["reconciliation_required"])
+
+        # 4. Day-3 check-in + +100 promo bonus (= +110) on streak=3 MUST fail closed as unknown (never 110 Daily Fire):
+        a_mixed = _seed_yesterday_account(1000, streak_days=2, observed_on="2026-12-31")
+        rec_mix, upd_mix = _run_mocked(
+            a_mixed,
+            "result=ALREADY_CLAIMED_NO_ACTION\n"
+            "before_points=1110\nafter_points=1110\n"
+            "xiaomi_has_signed_today=true\nxiaomi_streak_days=3\n"
+            "xiaomi_streak_source=rewardcenter_api\n"
+            "xiaomi_streak_observed_at=2027-01-01T00:15:00+05:30\n",
+        )
+        self.assertFalse(rec_mix.get("manual_daily_fire_attributed"))
+        self.assertEqual(upd_mix["mi_points_ledger"]["events"], [])
+        self.assertEqual(upd_mix["mi_points_ledger"]["balance_adjustments"][-1]["attribution"], "unknown")
+        self.assertTrue(upd_mix["mi_points_ledger"]["calendar_years"]["2027"]["reconciliation_required"])
+
+        # 5. Multi-day gap (4 days old balance) with +10 MUST fail closed:
+        a_gap = _seed_yesterday_account(1000, streak_days=2, observed_on="2026-12-28")
+        rec_gap, upd_gap = _run_mocked(
+            a_gap,
+            "result=ALREADY_CLAIMED_NO_ACTION\n"
+            "before_points=1010\nafter_points=1010\n"
+            "xiaomi_has_signed_today=true\nxiaomi_streak_days=3\n"
+            "xiaomi_streak_source=rewardcenter_api\n"
+            "xiaomi_streak_observed_at=2027-01-01T00:15:00+05:30\n",
+        )
+        self.assertFalse(rec_gap.get("manual_daily_fire_attributed"))
+        self.assertEqual(upd_gap["mi_points_ledger"]["events"], [])
+        self.assertEqual(upd_gap["mi_points_ledger"]["balance_adjustments"][-1]["attribution"], "unknown")
+
+        # 6. Direct record_verified_daily_fire_credit with ALREADY_CLAIMED_NO_ACTION still fails closed:
+        direct_res = manager.mi_points_ledger.record_verified_daily_fire_credit(
+            {"last_known_points": 1000},
+            credited_on="2027-01-02",
+            before_points=1000,
+            after_points=1010,
+            result_name="ALREADY_CLAIMED_NO_ACTION",
+            expected_credit_points=10,
+        )
+        self.assertFalse(direct_res["recorded"])
+        self.assertEqual(direct_res["reason"], "claim_result_not_independently_verified")
+
+    def test_ready_now_vs_current_and_future_month_allocation_and_reservations(self):
+        today_in_window = date(2026, 12, 5)  # Day 5 (inside Dec 1..14)
+
+        # Case 1: Fresh 5,000 policy-valid balance in days 1..14 with UNRESOLVED legacy lots:
+        # -> READY_NOW accurately reported, future_window_expiry_safe=False,
+        # -> current-month slot remains NOT_CERTIFIABLE and creates NO cycle reservation.
+        acct_unrec: dict[str, Any] = {
+            "last_known_points": 5000,
+            "points_updated_utc": "2026-12-05T03:00:00Z",
+            "session_health": "healthy",
+            "last_session_verified_at": "2026-12-05T03:00:00+05:30",
+        }
+        manager.observe_balance_change(acct_unrec, 5000, 5000, "2026-12-05T03:00:00+05:30")
+        acct_unrec["points_updated_utc"] = "2026-12-05T03:00:00Z"
+        state_unrec = {"version": 1, "accounts": {"1": acct_unrec}}
+        with patch.dict(os.environ, self._env_all_nine(), clear=True):
+            ass_cur = manager.assess_account_readiness(1, state_unrec, today_in_window, 5000, target_month=date(2026, 12, 1))
+            self.assertEqual(ass_cur["immediate_readiness_state"], "READY_NOW")
+            self.assertIsNotNone(ass_cur["ready_now_observed_at"])
+            self.assertTrue(ass_cur["has_verified_target_balance"])
+            self.assertFalse(ass_cur["future_window_expiry_safe"])
+            self.assertFalse(ass_cur["eligible_for_monthly_slot"])
+            self.assertEqual(ass_cur["primary_blocker"], "POINT_LOTS_UNRECONCILED")
+
+            plan_unrec = manager.update_dynamic_monthly_calendar(state_unrec, today_in_window, 5000, 170)
+            self.assertEqual(state_unrec["annual_calendar"][0]["slot_status"], "NOT_CERTIFIABLE")
+            self.assertEqual(state_unrec.get("cycle_reservations", {}), {})
+            self.assertEqual([s for s in state_unrec["monthly_allocations"] if s.get("certifiable")], [])
+            self.assertIn(1, plan_unrec["ready_now_account_ids"])
+            self.assertEqual(plan_unrec["ready_now_accounts_count"], 1)
+
+        # Case 2: Reconciled 5,000 balance expiring Dec 10 (mid current window Dec 1..14):
+        # -> Current month (2026-12) knows today Dec 5 is READY_NOW (future_window_expiry_safe=False),
+        # -> Future month (2027-01) is NEVER falsely certified!
+        acct_expiring = self._make_certified_account(
+            balance=5000, observed_on="2026-12-05", weekly_rate=170, expires_on="2026-12-10", credited_2026=1000
+        )
+        state_exp = {"version": 1, "accounts": {"1": acct_expiring}}
+        with patch.dict(os.environ, self._env_all_nine(), clear=True):
+            ass_dec = manager.assess_account_readiness(1, state_exp, today_in_window, 5000, target_month=date(2026, 12, 1))
+            self.assertEqual(ass_dec["immediate_readiness_state"], "READY_NOW")
+            self.assertFalse(ass_dec["future_window_expiry_safe"])
+            ass_jan = manager.assess_account_readiness(1, state_exp, today_in_window, 5000, target_month=date(2027, 1, 1))
+            self.assertFalse(ass_jan["eligible_for_monthly_slot"])
+            self.assertEqual(ass_jan["primary_blocker"], "POINTS_EXPIRING_BEFORE_WINDOW")
+            self.assertIsNone(ass_jan["certified_ready_date"])
+
+        # Case 3: Reconciled 5,000 safe through 2041 reserves current month ONLY (never reused in future months):
+        acct_safe = self._make_certified_account(
+            balance=5000, observed_on="2026-12-05", weekly_rate=170, credited_2026=1000, credited_2027=0, credited_2028=0
+        )
+        state_safe = {"version": 1, "accounts": {"1": acct_safe}}
+        with patch.dict(os.environ, self._env_all_nine(), clear=True):
+            ass_safe = manager.assess_account_readiness(1, state_safe, today_in_window, 5000, target_month=date(2026, 12, 1))
+            self.assertEqual(ass_safe["immediate_readiness_state"], "READY_NOW")
+            self.assertTrue(ass_safe["future_window_expiry_safe"])
+            self.assertTrue(ass_safe["eligible_for_monthly_slot"])
+            manager.update_dynamic_monthly_calendar(state_safe, today_in_window, 5000, 170)
+            self.assertEqual(state_safe["monthly_allocations"][0]["account_id"], 1)
+            self.assertEqual(state_safe["monthly_allocations"][0]["month"], "2026-12")
+            self.assertEqual(list(state_safe["cycle_reservations"].keys()), ["acct:1:cycle:0"])
+            # Remaining months must NEVER reuse unredeemed acct:1:cycle:0!
+            self.assertEqual(
+                [s["month"] for s in state_safe["monthly_allocations"] if s.get("account_id") == 1],
+                ["2026-12"],
+            )
+
 
 if __name__ == "__main__":
     unittest.main()
