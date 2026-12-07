@@ -3602,15 +3602,48 @@ def collect_manager_issues(
             else:
                 action = "The claim could not be verified. Review the GitHub Actions log before changing the session or selector."
         else:
-            continue
+            title = ""
+            action = ""
 
-        issues.append({
-            "account_id": account_id,
-            "label": account_display_name(account_id),
-            "title": title,
-            "action": action,
-            "fingerprint": f"{result_name}|{title}",
-        })
+        if title:
+            issues.append({
+                "account_id": account_id,
+                "label": account_display_name(account_id),
+                "title": title,
+                "action": action,
+                "fingerprint": f"{result_name}|{title}",
+            })
+
+        # Retain independent wallet-reconciliation / balance-read alerts even when
+        # Xiaomi confirms today's check-in is already complete (ALREADY_CLAIMED_NO_ACTION).
+        snapshot_gate = str(record.get("balance_snapshot_gate") or "")
+        if snapshot_gate in {
+            "BALANCE_SNAPSHOT_MISMATCH_REQUIRES_RECONCILIATION",
+            "BALANCE_EXPECTATION_UNAVAILABLE_HOLD",
+            "BALANCE_SNAPSHOT_CHANGED_BEFORE_CLICK_HOLD",
+        } and result_name != snapshot_gate:
+            issues.append({
+                "account_id": account_id,
+                "label": account_display_name(account_id),
+                "title": "Live wallet differs from the reconciled balance snapshot",
+                "action": (
+                    "No claim click was sent. The manager has recorded the latest visible "
+                    "wallet balance, but the point-lot/annual ledger is held until you "
+                    "reconcile Xiaomi's actual credit, redemption and expiry history."
+                ),
+                "fingerprint": f"{snapshot_gate}|Live wallet differs from the reconciled balance snapshot",
+            })
+        elif snapshot_gate == "BALANCE_UNAVAILABLE_HOLD" and result_name != "BALANCE_UNAVAILABLE_HOLD":
+            issues.append({
+                "account_id": account_id,
+                "label": account_display_name(account_id),
+                "title": "Live wallet balance could not be verified",
+                "action": (
+                    "No claim click was sent. Xiaomi confirmed today's daily status, but "
+                    "the live wallet balance could not be read reliably; review the diagnostic log."
+                ),
+                "fingerprint": "BALANCE_UNAVAILABLE_HOLD|Live wallet balance could not be verified",
+            })
 
     # A forecast that cannot reach 5,000 by the end of the assigned 1st-14th
     # window is a planning incident, even if every browser session is healthy.
