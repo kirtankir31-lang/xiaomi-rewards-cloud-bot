@@ -19,29 +19,25 @@ from __future__ import annotations
 
 import argparse
 import copy
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime
 import hashlib
 import json
-import os
 from pathlib import Path
-import shutil
 import sys
-import tempfile
 from typing import Any, Callable
-from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 ROOT = Path(__file__).resolve().parent.parent
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 import mi_points_ledger
-
-
-try:
-    IST = ZoneInfo("Asia/Kolkata")
-except ZoneInfoNotFoundError:
-    # India has no daylight-saving changes; fixed offset is a safe Windows fallback.
-    IST = timezone(timedelta(hours=5, minutes=30))
+from scripts._state_file_safety import (
+    IST,
+    atomic_write_json_with_backup,
+    file_sha256,
+    load_verified_state_file,
+    require_fresh_wallet_snapshot,
+)
 
 
 def _require_fresh_wallet_snapshot(
@@ -50,34 +46,17 @@ def _require_fresh_wallet_snapshot(
     expected_balance_after: int,
     today_ist: date,
 ) -> None:
-    saved_points = account.get("last_known_points")
-    if type(saved_points) is not int or saved_points != expected_balance_after:
-        raise ValueError(
-            "Saved wallet balance does not match --balance-after; run a fresh "
-            "read-only diagnostic first after completing the Xiaomi redemption."
-        )
-    observed_raw = account.get("points_updated_utc")
-    if not isinstance(observed_raw, str) or not observed_raw.strip():
-        raise ValueError(
-            "Saved wallet balance has no observation timestamp; run a fresh read-only diagnostic first."
-        )
-    try:
-        observed_at = datetime.fromisoformat(observed_raw.strip().replace("Z", "+00:00"))
-    except ValueError as exc:
-        raise ValueError(
-            "Saved wallet observation timestamp is invalid; run a fresh read-only diagnostic first."
-        ) from exc
-    if observed_at.tzinfo is None:
-        observed_at = observed_at.replace(tzinfo=timezone.utc)
-    if observed_at.astimezone(IST).date() != today_ist:
-        raise ValueError(
-            "Saved wallet balance was not observed on the current India date; "
-            "run a fresh read-only diagnostic before recording a redemption."
-        )
+    require_fresh_wallet_snapshot(
+        account,
+        expected_balance_after=expected_balance_after,
+        today_ist=today_ist,
+        action_description="completing the Xiaomi redemption",
+        after_flag_name="--balance-after",
+    )
 
 
 def _file_sha256(path: Path) -> str:
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+    return file_sha256(path)
 
 
 def _atomic_write_json_with_backup(
@@ -87,38 +66,13 @@ def _atomic_write_json_with_backup(
     expected_sha256: str,
     _before_replace_hook: Callable[[Path], None] | None = None,
 ) -> str:
-    if _file_sha256(state_file) != expected_sha256:
-        raise RuntimeError(
-            "State file changed concurrently since it was read; aborting without overwriting."
-        )
-    stamp = datetime.now(IST).strftime("%Y%m%dT%H%M%S%f")
-    backup = state_file.with_name(f"{state_file.name}.pre-redemption.{stamp}.bak")
-    shutil.copy2(state_file, backup)
-    fd, tmp_name = tempfile.mkstemp(
-        prefix=f".{state_file.name}.",
-        suffix=".tmp",
-        dir=str(state_file.parent),
+    return atomic_write_json_with_backup(
+        state_file,
+        state,
+        expected_sha256=expected_sha256,
+        backup_tag="pre-redemption",
+        _before_replace_hook=_before_replace_hook,
     )
-    tmp_path = Path(tmp_name)
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as handle:
-            handle.write(json.dumps(state, indent=2, ensure_ascii=False) + "\n")
-            handle.flush()
-            os.fsync(handle.fileno())
-        if _before_replace_hook is not None:
-            _before_replace_hook(state_file)
-        if _file_sha256(state_file) != expected_sha256:
-            raise RuntimeError(
-                "State file changed concurrently since it was read; aborting without overwriting."
-            )
-        os.replace(tmp_path, state_file)
-    except Exception:
-        if tmp_path.exists():
-            tmp_path.unlink(missing_ok=True)
-        if backup.exists():
-            backup.unlink(missing_ok=True)
-        raise
-    return str(backup)
 
 
 def record_redemption_in_state_file(
@@ -164,14 +118,7 @@ def record_redemption_in_state_file(
             "--confirm-point-lots-reconciled requires --point-lots-json."
         )
 
-    if not state_file.is_file():
-        raise FileNotFoundError(f"Manager state file not found: {state_file}")
-
-    original_bytes = state_file.read_bytes()
-    expected_sha256 = hashlib.sha256(original_bytes).hexdigest()
-    original_state = json.loads(original_bytes.decode("utf-8"))
-    if not isinstance(original_state, dict) or not isinstance(original_state.get("accounts"), dict):
-        raise ValueError("Manager state has no valid accounts object")
+    original_state, expected_sha256 = load_verified_state_file(state_file)
 
     key = str(account_id)
     if key not in original_state["accounts"] or not isinstance(original_state["accounts"][key], dict):

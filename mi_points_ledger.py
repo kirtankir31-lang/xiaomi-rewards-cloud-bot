@@ -1773,6 +1773,7 @@ def record_point_expiry_event(
     balance_after: int,
     source: str,
     expiry_id: str | None = None,
+    expiry_evidence_basis: str | None = None,
     verified_post_expiry_lots: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Record a verified Mi Points expiry event atomically without reopening earning capacity."""
@@ -1800,6 +1801,22 @@ def record_point_expiry_event(
     if not isinstance(source, str) or not source.strip():
         raise ValueError("An expiry verification source is required.")
     source_text = source.strip()
+
+    normalized_basis: str | None = None
+    if expiry_evidence_basis is not None:
+        if not isinstance(expiry_evidence_basis, str) or not expiry_evidence_basis.strip():
+            raise ValueError("expiry_evidence_basis must be a non-empty string when supplied.")
+        candidate_basis = expiry_evidence_basis.strip()
+        if candidate_basis == "estimated_date_elapsed":
+            raise ValueError(
+                "Cannot infer point expiry merely because an estimated expiry date elapsed; "
+                "verify exact expired points in Xiaomi's Mi Points history first."
+            )
+        if candidate_basis != "exact_xiaomi_record":
+            raise ValueError(
+                "expiry_evidence_basis must be 'exact_xiaomi_record' for confirmed expiry events."
+            )
+        normalized_basis = candidate_basis
 
     if expiry_id is not None:
         if not isinstance(expiry_id, str) or not expiry_id.strip():
@@ -1829,6 +1846,8 @@ def record_point_expiry_event(
         "balance_after": balance_after,
         "source": source_text[:240],
     }
+    if normalized_basis is not None:
+        entry["expiry_evidence_basis"] = normalized_basis
 
     staged = copy.deepcopy(account_state)
     ledger = ensure_account_ledger(staged, day)

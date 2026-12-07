@@ -197,6 +197,40 @@ python .\scripts\record_mi_points_redemption.py `
 
 The recorder requires the Xiaomi order reference, non-empty eligible product line items and values, explicit excluded items (or `--no-excluded-items`), Xiaomi's displayed maximum redeemable points limit, a non-sensitive checkout evidence reference plus a 64-character SHA-256 digest (and persistent `--apply` writes require `--checkout-evidence-file` to exist and be readable so the recorder computes and optionally cross-checks the SHA-256 directly from the file), and actual redeemed points. It rejects any transaction exceeding the displayed checkout limit or lacking/failing checkout evidence verification, without inventing any rounding formula. If a redemption happens on the same calendar day as a Daily Fire credit, supply `--redeemed-at` (timezone-aware ISO datetime) or `--same-day-order after_daily_credit|before_daily_credit` so post-redemption credits are classified strictly rather than guessed.
 
+### Owner cancellation restoration and expiry recording utility
+
+When Xiaomi cancels a previously redeemed order and restores points, or when points actually expire in Xiaomi's Mi Points history, run a fresh read-only diagnostic first so `last_known_points` and `points_updated_utc` match the post-event wallet balance on the current Asia/Kolkata date, then use `scripts/record_mi_points_adjustment.py` (dry-run by default; requires `--apply`, creates a timestamped backup, checks SHA-256 optimistic concurrency, and writes atomically):
+
+```powershell
+# 1. Record an owner-verified redemption cancellation restoration (reduces net redeemed capacity; never creates gross credits):
+python .\scripts\record_mi_points_adjustment.py cancellation `
+  --account-id 2 `
+  --cancelled-on 2027-08-08 `
+  --original-transaction-id rdm-20270807 `
+  --cancellation-id cnl-20270808 `
+  --restored-points 2500 `
+  --balance-before 2500 `
+  --balance-after 5000 `
+  --source "Xiaomi order cancellation confirmation checked on 2027-08-08" `
+  --point-lots-json .\local_post_cancellation_lots.json `
+  --confirm-point-lots-reconciled
+# Review the dry-run summary, then rerun with --apply to save atomically.
+
+# 2. Record an owner-verified Xiaomi point expiry event (never creates earned credits; never reopens capacity):
+python .\scripts\record_mi_points_adjustment.py expiry `
+  --account-id 2 `
+  --expired-on 2027-08-15 `
+  --expiry-id exp-20270815 `
+  --expired-points 500 `
+  --balance-before 5000 `
+  --balance-after 4500 `
+  --expiry-evidence-basis exact_xiaomi_record `
+  --source "Xiaomi Mi Points expiry history checked on 2027-08-15"
+# Supply --point-lots-json and --confirm-point-lots-reconciled only when remaining lots are verified.
+# Without --point-lots-json, the expiry event is preserved and point lots stay unreconciled so forecasts stay fail-closed.
+# Never infer expiry merely because an estimated expiry date has elapsed; rerun with --apply only after verifying the dry-run output.
+```
+
 ### Owner reconciliation utility
 
 The state file is not reconciled by changing a boolean. Use the helper only after Xiaomi's credit/expiry records have been reviewed for that account:

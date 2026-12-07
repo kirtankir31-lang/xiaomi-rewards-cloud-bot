@@ -13,6 +13,11 @@ from scripts.record_mi_points_redemption import (
     main as record_redemption_cli_main,
     record_redemption_in_state_file,
 )
+from scripts.record_mi_points_adjustment import (
+    main as record_adjustment_cli_main,
+    record_cancellation_in_state_file,
+    record_expiry_in_state_file,
+)
 
 def sample_checkout_evidence(
     order_ref: str = "XMIN-ORDER-001",
@@ -2927,6 +2932,389 @@ class MiPointsLedgerTests(unittest.TestCase):
                     apply=True,
                 )
             self.assertEqual(state_path.read_text(encoding="utf-8"), saved_before_changed)
+
+    def test_adjustment_cli_cancellation_restoration_dry_run_apply_partial_and_atomicity(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            state_path = root / "multi_account_state.json"
+            from datetime import datetime
+            now_ist_dt = datetime.now(ledger._IST)
+            today_iso = now_ist_dt.date().isoformat()
+            past_year = now_ist_dt.date().year
+
+            acct = {"last_known_points": 5000}
+            ledger.reconcile_calendar_year(
+                acct,
+                year=past_year,
+                credited_points_before_tracking=5000,
+                reconciled_through=f"{past_year}-01-01",
+                source="Cycle 1 earned 5000",
+                current_balance_points=5000,
+                verified_point_lots=[{
+                    "credited_on": f"{past_year}-01-01",
+                    "expires_on": f"{past_year + 2}-12-31",
+                    "remaining_points": 5000,
+                }],
+            )
+            ledger.record_redemption_transaction(
+                acct,
+                redeemed_on=f"{past_year}-01-05",
+                redeemed_points=2500,
+                balance_before=5000,
+                balance_after=2500,
+                transaction_id="rdm-cancel-orig",
+                source="Xiaomi mixed cart order",
+                **sample_checkout_evidence("XMIN-CNL-ORIG", max_points=2500),
+                verified_post_redemption_lots=[{
+                    "credited_on": f"{past_year}-01-01",
+                    "expires_on": f"{past_year + 2}-12-31",
+                    "remaining_points": 2500,
+                }],
+            )
+            # First partial restoration: 2500 -> 3500; wallet reflects fresh 3500 today.
+            acct["last_known_points"] = 3500
+            acct["points_updated_utc"] = now_ist_dt.isoformat(timespec="seconds")
+            state_path.write_text(
+                json.dumps({"accounts": {"2": acct}}, indent=2) + "\n",
+                encoding="utf-8",
+            )
+            original_raw = state_path.read_text(encoding="utf-8")
+
+            lots_3500 = root / "lots_3500.json"
+            lots_3500.write_text(
+                json.dumps([{
+                    "credited_on": f"{past_year}-01-01",
+                    "expires_on": f"{past_year + 2}-12-31",
+                    "remaining_points": 3500,
+                }]),
+                encoding="utf-8",
+            )
+
+            # Dry run by default: succeeds without changing file or creating backup.
+            dry_rc = record_adjustment_cli_main([
+                "cancellation",
+                "--state-file", str(state_path),
+                "--account-id", "2",
+                "--cancelled-on", today_iso,
+                "--original-transaction-id", "rdm-cancel-orig",
+                "--cancellation-id", "cnl-part-1",
+                "--restored-points", "1000",
+                "--balance-before", "2500",
+                "--balance-after", "3500",
+                "--source", "Xiaomi partial refund confirmation",
+                "--point-lots-json", str(lots_3500),
+                "--confirm-point-lots-reconciled",
+            ])
+            self.assertEqual(dry_rc, 0)
+            self.assertEqual(state_path.read_text(encoding="utf-8"), original_raw)
+            self.assertEqual(list(root.glob("*.pre-cancellation.*.bak")), [])
+
+            # Validation errors must leave state and directory untouched even when apply=True.
+            for bad_kwargs in (
+                {"original_transaction_id": "nonexistent-rdm", "cancellation_id": "cnl-bad-1"},
+                {"cancelled_on": f"{past_year}-01-02", "cancellation_id": "cnl-bad-2"},
+                {"restored_points": 1200, "cancellation_id": "cnl-bad-3"},
+                {"restored_points": 2600, "balance_after": 5100, "cancellation_id": "cnl-bad-4"},
+                {
+                    "cancellation_id": "cnl-bad-5",
+                    "verified_post_cancellation_lots": [{"credited_on": f"{past_year}-01-01", "expires_on": f"{past_year + 2}-12-31", "remaining_points": 999}],
+                    "confirm_point_lots_reconciled": True,
+                },
+            ):
+                params = {
+                    "account_id": 2,
+                    "cancelled_on": today_iso,
+                    "original_transaction_id": "rdm-cancel-orig",
+                    "cancellation_id": "cnl-default",
+                    "restored_points": 1000,
+                    "balance_before": 2500,
+                    "balance_after": 3500,
+                    "source": "Invalid test",
+                    "as_of_date": now_ist_dt.date(),
+                    "apply": True,
+                }
+                params.update(bad_kwargs)
+                with self.assertRaises(ValueError):
+                    record_cancellation_in_state_file(state_path, **params)
+                self.assertEqual(state_path.read_text(encoding="utf-8"), original_raw)
+                self.assertEqual(list(root.glob("*.pre-cancellation.*.bak")), [])
+
+            # Concurrency SHA-256 guard aborts cleanly without overwriting external modification.
+            def mutate_concurrently(path: Path) -> None:
+                data = json.loads(path.read_text(encoding="utf-8"))
+                data["concurrent_marker"] = True
+                path.write_text(json.dumps(data), encoding="utf-8")
+
+            with self.assertRaisesRegex(RuntimeError, "changed concurrently"):
+                record_cancellation_in_state_file(
+                    state_path,
+                    account_id=2,
+                    cancelled_on=today_iso,
+                    original_transaction_id="rdm-cancel-orig",
+                    cancellation_id="cnl-part-1",
+                    restored_points=1000,
+                    balance_before=2500,
+                    balance_after=3500,
+                    source="Concurrency abort check",
+                    verified_post_cancellation_lots=json.loads(lots_3500.read_text(encoding="utf-8")),
+                    confirm_point_lots_reconciled=True,
+                    as_of_date=now_ist_dt.date(),
+                    apply=True,
+                    _before_replace_hook=mutate_concurrently,
+                )
+            # Clean up marker back to original_raw and proceed with clean apply.
+            state_path.write_text(original_raw, encoding="utf-8")
+
+            apply_rc = record_adjustment_cli_main([
+                "cancellation",
+                "--state-file", str(state_path),
+                "--account-id", "2",
+                "--cancelled-on", today_iso,
+                "--cancelled-at", now_ist_dt.isoformat(timespec="seconds"),
+                "--original-transaction-id", "rdm-cancel-orig",
+                "--cancellation-id", "cnl-part-1",
+                "--restored-points", "1000",
+                "--balance-before", "2500",
+                "--balance-after", "3500",
+                "--source", "Xiaomi partial refund confirmation",
+                "--point-lots-json", str(lots_3500),
+                "--confirm-point-lots-reconciled",
+                "--apply",
+            ])
+            self.assertEqual(apply_rc, 0)
+            self.assertEqual(len(list(root.glob("*.pre-cancellation.*.bak"))), 1)
+
+            # Duplicate identical cancellation is idempotent (no new backup/write).
+            dup_res = record_cancellation_in_state_file(
+                state_path,
+                account_id=2,
+                cancelled_on=today_iso,
+                cancelled_at=now_ist_dt.isoformat(timespec="seconds"),
+                original_transaction_id="rdm-cancel-orig",
+                cancellation_id="cnl-part-1",
+                restored_points=1000,
+                balance_before=2500,
+                balance_after=3500,
+                source="Xiaomi partial refund confirmation",
+                as_of_date=now_ist_dt.date(),
+                apply=True,
+            )
+            self.assertFalse(dup_res["recorded"])
+            self.assertEqual(dup_res["reason"], "duplicate_cancellation")
+            self.assertEqual(len(list(root.glob("*.pre-cancellation.*.bak"))), 1)
+
+            # Conflicting duplicate ID fails atomically.
+            with self.assertRaisesRegex(ValueError, "Conflicting cancellation ID"):
+                record_cancellation_in_state_file(
+                    state_path,
+                    account_id=2,
+                    cancelled_on=today_iso,
+                    original_transaction_id="rdm-cancel-orig",
+                    cancellation_id="cnl-part-1",
+                    restored_points=1000,
+                    balance_before=2500,
+                    balance_after=3500,
+                    source="Different conflicting source",
+                    as_of_date=now_ist_dt.date(),
+                    apply=True,
+                )
+
+            # Remaining uncancelled = 1500. Trying to restore 1600 fails cleanly.
+            saved_state = json.loads(state_path.read_text(encoding="utf-8"))
+            saved_state["accounts"]["2"]["last_known_points"] = 5000
+            saved_state["accounts"]["2"]["points_updated_utc"] = now_ist_dt.isoformat(timespec="seconds")
+            state_path.write_text(json.dumps(saved_state, indent=2) + "\n", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "cannot exceed remaining uncancelled"):
+                record_cancellation_in_state_file(
+                    state_path,
+                    account_id=2,
+                    cancelled_on=today_iso,
+                    original_transaction_id="rdm-cancel-orig",
+                    cancellation_id="cnl-over-second",
+                    restored_points=1600,
+                    balance_before=3400,
+                    balance_after=5000,
+                    source="Excess second cancellation",
+                    as_of_date=now_ist_dt.date(),
+                    apply=True,
+                )
+
+            # Valid second partial cancellation of 1500 (3500 -> 5000) restores remaining uncancelled exact balance & preserves 5,000 gross credits.
+            ok2 = record_cancellation_in_state_file(
+                state_path,
+                account_id=2,
+                cancelled_on=today_iso,
+                original_transaction_id="rdm-cancel-orig",
+                cancellation_id="cnl-part-2",
+                restored_points=1500,
+                balance_before=3500,
+                balance_after=5000,
+                source="Second Xiaomi partial refund",
+                verified_post_cancellation_lots=[{
+                    "credited_on": f"{past_year}-01-01",
+                    "expires_on": f"{past_year + 2}-12-31",
+                    "remaining_points": 5000,
+                }],
+                confirm_point_lots_reconciled=True,
+                as_of_date=now_ist_dt.date(),
+                apply=True,
+            )
+            self.assertTrue(ok2["recorded"])
+            self.assertEqual(ok2["verified_net_redeemed_points"], 0)
+            final_state = json.loads(state_path.read_text(encoding="utf-8"))
+            final_acct = final_state["accounts"]["2"]
+            self.assertEqual(
+                final_acct["mi_points_ledger"]["calendar_years"][str(past_year)]["baseline_credited_points"],
+                5000,
+            )
+            self.assertEqual(final_acct["mi_points_ledger"]["events"], [])
+
+    def test_adjustment_cli_expiry_exact_evidence_and_unreconciled_fail_closed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            state_path = root / "multi_account_state.json"
+            from datetime import datetime
+            now_ist_dt = datetime.now(ledger._IST)
+            today_iso = now_ist_dt.date().isoformat()
+            past_year = now_ist_dt.date().year
+
+            acct = {"last_known_points": 5000}
+            ledger.reconcile_calendar_year(
+                acct,
+                year=past_year,
+                credited_points_before_tracking=5000,
+                reconciled_through=f"{past_year}-01-01",
+                source="Cycle 1 earned 5000",
+                current_balance_points=5000,
+                verified_point_lots=[{
+                    "credited_on": f"{past_year}-01-01",
+                    "expires_on": f"{past_year + 2}-12-31",
+                    "remaining_points": 5000,
+                }],
+            )
+            acct["last_known_points"] = 4500
+            acct["points_updated_utc"] = now_ist_dt.isoformat(timespec="seconds")
+            state_path.write_text(
+                json.dumps({"accounts": {"2": acct}}, indent=2) + "\n",
+                encoding="utf-8",
+            )
+            original_raw = state_path.read_text(encoding="utf-8")
+
+            # Must NEVER infer expiry merely because an estimated expiry date has passed.
+            with self.assertRaisesRegex(ValueError, "estimated expiry date elapsed"):
+                record_expiry_in_state_file(
+                    state_path,
+                    account_id=2,
+                    expired_on=today_iso,
+                    expiry_id="exp-estimated-only",
+                    expired_points=500,
+                    balance_before=5000,
+                    balance_after=4500,
+                    source="Inferred passed anniversary estimate",
+                    expiry_evidence_basis="estimated_date_elapsed",
+                    as_of_date=now_ist_dt.date(),
+                    apply=True,
+                )
+            self.assertEqual(state_path.read_text(encoding="utf-8"), original_raw)
+
+            # Applying without --point-lots-json preserves event cleanly and keeps point_lots_reconciled=False.
+            rc = record_adjustment_cli_main([
+                "expiry",
+                "--state-file", str(state_path),
+                "--account-id", "2",
+                "--expired-on", today_iso,
+                "--expiry-id", "exp-exact-500",
+                "--expired-points", "500",
+                "--balance-before", "5000",
+                "--balance-after", "4500",
+                "--expiry-evidence-basis", "exact_xiaomi_record",
+                "--source", "Xiaomi Mi Points expiry statement",
+                "--apply",
+            ])
+            self.assertEqual(rc, 0)
+            self.assertEqual(len(list(root.glob("*.pre-expiry.*.bak"))), 1)
+            saved = json.loads(state_path.read_text(encoding="utf-8"))
+            saved_acct = saved["accounts"]["2"]
+            self.assertFalse(saved_acct["mi_points_ledger"]["point_lots_reconciled"])
+            self.assertEqual(
+                ledger.annual_claim_budget(saved_acct, today=today_iso)["status"],
+                "POINT_LOTS_UNRECONCILED",
+            )
+            self.assertFalse(
+                ledger.projected_valid_point_balance(saved_acct, as_of=today_iso)["verified"]
+            )
+            self.assertEqual(saved_acct["mi_points_ledger"]["expirations"][0]["expiry_evidence_basis"], "exact_xiaomi_record")
+
+            # Idempotent replay + conflicting duplicate rejection.
+            replay = record_expiry_in_state_file(
+                state_path,
+                account_id=2,
+                expired_on=today_iso,
+                expiry_id="exp-exact-500",
+                expired_points=500,
+                balance_before=5000,
+                balance_after=4500,
+                source="Xiaomi Mi Points expiry statement",
+                expiry_evidence_basis="exact_xiaomi_record",
+                as_of_date=now_ist_dt.date(),
+                apply=True,
+            )
+            self.assertFalse(replay["recorded"])
+            self.assertEqual(replay["reason"], "duplicate_expiry")
+            with self.assertRaisesRegex(ValueError, "Conflicting expiry ID"):
+                record_expiry_in_state_file(
+                    state_path,
+                    account_id=2,
+                    expired_on=today_iso,
+                    expiry_id="exp-exact-500",
+                    expired_points=400,
+                    balance_before=4900,
+                    balance_after=4500,
+                    source="Tampered duplicate",
+                    expiry_evidence_basis="exact_xiaomi_record",
+                    as_of_date=now_ist_dt.date(),
+                    apply=True,
+                )
+
+            # Second exact expiry with verified exact remaining lots totaling balance_after succeeds and never reopens capacity.
+            saved_acct["last_known_points"] = 4000
+            state_path.write_text(json.dumps(saved, indent=2) + "\n", encoding="utf-8")
+            lots_4000 = root / "lots_4000.json"
+            lots_4000.write_text(
+                json.dumps([
+                    {"credited_on": f"{past_year}-01-01", "expires_on": f"{past_year + 2}-12-31", "remaining_points": 3000},
+                    {"credited_on": f"{past_year}-01-02", "remaining_points": 1000},
+                ]),
+                encoding="utf-8",
+            )
+            rc2 = record_adjustment_cli_main([
+                "expiry",
+                "--state-file", str(state_path),
+                "--account-id", "2",
+                "--expired-on", today_iso,
+                "--expiry-id", "exp-exact-next-500",
+                "--expired-points", "500",
+                "--balance-before", "4500",
+                "--balance-after", "4000",
+                "--expiry-evidence-basis", "exact_xiaomi_record",
+                "--source", "Second exact Xiaomi expiry statement",
+                "--point-lots-json", str(lots_4000),
+                "--confirm-point-lots-reconciled",
+                "--apply",
+            ])
+            self.assertEqual(rc2, 0)
+            after_all = json.loads(state_path.read_text(encoding="utf-8"))["accounts"]["2"]
+            proj = ledger.projected_valid_point_balance(after_all, as_of=today_iso)
+            self.assertTrue(proj["verified"])
+            self.assertEqual(proj["exact_expiry_lot_count"], 1)
+            self.assertEqual(proj["estimate_based_lot_count"], 1)
+            self.assertEqual(proj["expiry_confidence"], "MIXED_EXACT_AND_ESTIMATED")
+            budget = ledger.annual_claim_budget(after_all, today=today_iso)
+            self.assertFalse(budget["allowed"])
+            self.assertEqual(budget["gross_calendar_year_credits"], 5000)
+            self.assertEqual(budget["verified_net_redeemed_points"], 0)
+            self.assertEqual(budget["verified_expired_points"], 1000)
+            self.assertEqual(budget["remaining_annual_headroom"], 0)
 
 if __name__ == "__main__":
     unittest.main()
