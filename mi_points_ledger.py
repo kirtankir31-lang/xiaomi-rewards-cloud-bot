@@ -1428,6 +1428,18 @@ def record_verified_daily_fire_credit(
     return {"recorded": True, "event": event}
 
 
+WEAK_DAILY_FIRE_EVIDENCE_SOURCES = frozenset({
+    "",
+    "rewardcenter_api",
+    "points_center",
+    "points_center_balance_only",
+    "wallet_delta",
+    "balance_delta",
+    "inferred",
+    "aggregate_balance",
+})
+
+
 def record_verified_manual_daily_fire_credit(
     account_state: dict[str, Any],
     *,
@@ -1439,18 +1451,30 @@ def record_verified_manual_daily_fire_credit(
     prior_streak_days: int,
     streak_source: str,
     observed_at: str | datetime,
+    credit_transaction_id: str | None = None,
+    credit_evidence_source: str | None = None,
+    credit_evidence_reference: str | None = None,
+    credit_points: int | None = None,
+    credited_at: str | datetime | None = None,
 ) -> dict[str, Any]:
-    """Record a manual same-IST-day Daily Fire credit only with full Xiaomi API + streak + delta proof.
+    """Record a manual same-IST-day Daily Fire credit only with independent credit-level Xiaomi evidence.
 
-    Never infers Daily Fire solely from a positive wallet delta or classifies a
-    purchase/promo bonus as Daily Fire: ``has_signed_today`` from ``rewardcenter_api``,
-    strict streak advancement ``prior_streak_days + 1 == streak_days``, and exact
-    ``10`` (days 1..6) or ``110`` (day 7) delta on ``credited_on`` must all agree.
+    Because ``/in/loyalty/rewardcenter`` exposes only check-in boolean/streak
+    counters (not transactions or credited amounts) and aggregate wallet deltas
+    can collide with independent +10/+110 purchase or promotional bonuses,
+    inference from ``has_signed_today`` + streak + wallet delta is rejected.
+    Independent credit-level Xiaomi transaction evidence
+    (``credit_transaction_id``, non-inference ``credit_evidence_source``,
+    ``credit_evidence_reference``, and exact ``credit_points``) is mandatory.
     """
     day = _parse_date(credited_on)
     parsed_observed_at = _parse_aware_datetime(observed_at, expected_date=day).isoformat()
+    parsed_credited_at = (
+        _parse_aware_datetime(credited_at, expected_date=day).isoformat()
+        if credited_at is not None
+        else None
+    )
     ledger = ensure_account_ledger(account_state, day)
-    year_state = ledger["calendar_years"][str(day.year)]
 
     if (
         type(before_points) is not int
@@ -1462,25 +1486,49 @@ def record_verified_manual_daily_fire_credit(
 
     delta = int(after_points) - int(before_points)
     event_id = f"daily-fire:{day.isoformat()}"
+    tx_id = str(credit_transaction_id).strip() if isinstance(credit_transaction_id, str) else ""
+    ev_src = str(credit_evidence_source).strip() if isinstance(credit_evidence_source, str) else ""
+    ev_ref = str(credit_evidence_reference).strip() if isinstance(credit_evidence_reference, str) else ""
+
+    for adj in ledger.get("balance_adjustments", []):
+        if isinstance(adj, dict) and tx_id and str(adj.get("reference_id") or "").strip() == tx_id:
+            mark_year_reconciliation_required(
+                account_state,
+                observed_on=day,
+                reason="conflicting_daily_fire_transaction_id_with_adjustment",
+            )
+            return {"recorded": False, "reason": "duplicate_or_conflicting_event"}
+
     existing = next(
         (
             item for item in ledger["events"]
-            if isinstance(item, dict) and item.get("event_id") == event_id
+            if isinstance(item, dict)
+            and (
+                item.get("event_id") == event_id
+                or (tx_id and str(item.get("credit_transaction_id") or "").strip() == tx_id)
+            )
         ),
         None,
     )
     if existing is not None:
         same = (
-            existing.get("observed_balance_delta") == delta
+            existing.get("event_id") == event_id
+            and bool(tx_id)
+            and str(existing.get("credit_transaction_id") or "").strip() == tx_id
+            and existing.get("points") == credit_points
+            and existing.get("observed_balance_delta") == delta
             and existing.get("before_points") == int(before_points)
             and existing.get("after_points") == int(after_points)
+            and existing.get("credit_evidence_source") == ev_src
+            and existing.get("credit_evidence_reference") == ev_ref
         )
-        if not same:
-            mark_year_reconciliation_required(
-                account_state,
-                observed_on=day,
-                reason="conflicting_daily_fire_credit_observation",
-            )
+        if same:
+            return {"recorded": False, "reason": "duplicate_event", "event": existing}
+        mark_year_reconciliation_required(
+            account_state,
+            observed_on=day,
+            reason="conflicting_daily_fire_credit_observation",
+        )
         return {"recorded": False, "reason": "duplicate_or_conflicting_event"}
 
     exc_limit = validate_wallet_limit_exception(account_state, as_of=day)["effective_wallet_limit"]
@@ -1496,10 +1544,14 @@ def record_verified_manual_daily_fire_credit(
     ):
         expected_credit = 110 if streak_days == 7 else 10
 
-    if expected_credit is None:
+    if not tx_id or not ev_src or ev_src.lower() in WEAK_DAILY_FIRE_EVIDENCE_SOURCES or not ev_ref:
+        reason = "manual_daily_fire_credit_evidence_missing"
+    elif expected_credit is None:
         reason = "manual_daily_fire_streak_evidence_insufficient"
-    elif delta != expected_credit:
-        reason = "wallet_delta_did_not_match_expected_daily_fire_credit"
+    elif type(credit_points) is not int or credit_points != expected_credit:
+        reason = "credit_transaction_amount_mismatch"
+    elif delta != credit_points:
+        reason = "wallet_delta_did_not_match_verified_credit_evidence"
     elif int(before_points) > exc_limit or int(after_points) > exc_limit:
         reason = "balance_above_published_wallet_limit"
     else:
@@ -1509,16 +1561,19 @@ def record_verified_manual_daily_fire_credit(
         mark_year_reconciliation_required(account_state, observed_on=day, reason=reason)
         return {"recorded": False, "reason": reason, "observed_delta": delta}
 
-    source_text = "verified_manual_daily_fire_rewardcenter_api_and_delta"
+    source_text = f"verified_manual_daily_fire:{ev_src}"
     event = {
         "event_id": event_id,
         "credited_on": day.isoformat(),
         "calendar_year": day.year,
-        "points": expected_credit,
+        "points": int(credit_points),
         "observed_balance_delta": delta,
         "source": source_text,
         "result": VERIFIED_MANUAL_CLAIM_RESULT,
         "manual_claim": True,
+        "credit_transaction_id": tx_id,
+        "credit_evidence_source": ev_src,
+        "credit_evidence_reference": ev_ref,
         "xiaomi_streak_days": streak_days,
         "before_points": int(before_points),
         "after_points": int(after_points),
@@ -1527,12 +1582,14 @@ def record_verified_manual_daily_fire_credit(
         "expiry_basis": "India terms say one year from credit; confirm exact UI expiry",
         "observed_at": parsed_observed_at,
     }
+    if parsed_credited_at is not None:
+        event["credited_at"] = parsed_credited_at
     ledger["events"].append(event)
     _append_forward_point_lot(
         ledger,
         lot_id=event_id,
         credited_on=day,
-        points=delta,
+        points=int(credit_points),
         expires_on=_parse_date(event["estimated_expires_on"]),
         expiry_date_is_estimate=True,
         source=source_text,
@@ -1554,10 +1611,10 @@ def record_verified_manual_daily_fire_credit(
             known_lot_balance = sum(int(item.get("remaining_points", 0)) for item in lots)
         except (AttributeError, TypeError, ValueError):
             known_lot_balance = -1
-        if known_lot_balance == int(before_points):
+        if known_lot_balance == int(before_points) and delta == int(credit_points):
             lots.append({
                 "credited_on": day.isoformat(),
-                "remaining_points": delta,
+                "remaining_points": int(credit_points),
                 "estimated_expires_on": event["estimated_expires_on"],
                 "expiry_date_is_estimate": True,
                 "source": source_text,

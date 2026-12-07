@@ -132,11 +132,16 @@ def _runner_up_reason(
     return f"Tied on verified readiness metrics; deterministic tie-break selected A{winner_id} over A{alt_id}."
 
 
-def _slot_quality_key(assessment: dict[str, Any]) -> tuple[int, str, int]:
-    """Meaningful per-slot readiness metrics (verified target, ready date, valid points)."""
+def _slot_quality_key(assessment: dict[str, Any]) -> tuple[int, int, str, int]:
+    """Meaningful per-slot readiness metrics (certified first, verified target, ready date, valid points)."""
     return (
+        0 if assessment.get("eligible_for_monthly_slot") else 1,
         0 if assessment.get("has_verified_target_balance") else 1,
-        str(assessment.get("certified_ready_date") or "9999-99-99"),
+        str(
+            assessment.get("certified_ready_date")
+            or assessment.get("immediate_ready_date")
+            or "9999-99-99"
+        ),
         -(int(assessment.get("projected_valid_balance") or 0)),
     )
 
@@ -148,10 +153,21 @@ def _slot_expiry_loss(assessment: dict[str, Any]) -> int:
     )
 
 
-def _is_hard_eligible_candidate(ass: dict[str, Any]) -> bool:
+def _is_hard_eligible_candidate(
+    ass: dict[str, Any],
+    *,
+    allow_immediate_unreconciled: bool = False,
+) -> bool:
     """Enforce hard certification/eligibility constraints independently of DP scores."""
     if not isinstance(ass, dict):
         return False
+    if (
+        allow_immediate_unreconciled
+        and ass.get("immediate_current_month_allocation_eligible") is True
+        and ass.get("immediate_readiness_state") == "READY_NOW"
+        and ass.get("has_verified_target_balance") is True
+    ):
+        return True
     if ass.get("eligible_for_monthly_slot") is False:
         return False
     if ass.get("provisional") is True or ass.get("certified") is False:
@@ -218,10 +234,16 @@ def choose_best_monthly_fleet_plan(
     per_month_sorted: list[list[tuple[int, dict[str, Any], str]]] = []
     months_per_token: dict[str, set[int]] = {}
     for m_idx, entry in enumerate(month_entries):
+        allow_immediate_unreconciled = (
+            m_idx == 0 and int(entry.get("month_offset", m_idx)) == 0
+        )
         raw_candidates: dict[int, dict[str, Any]] = {
             int(aid): ass
             for aid, ass in (entry.get("candidates") or {}).items()
-            if _is_hard_eligible_candidate(ass)
+            if _is_hard_eligible_candidate(
+                ass,
+                allow_immediate_unreconciled=allow_immediate_unreconciled,
+            )
         }
         sorted_cands = [
             (aid, ass, _candidate_cycle_token(aid, ass))
@@ -245,7 +267,7 @@ def choose_best_monthly_fleet_plan(
             mask |= bit_by_token.get(token, 0)
         future_live_mask[m_idx] = mask
 
-    empty_quality = (9, "9999-99-99", 0)
+    empty_quality = (9, 9, "9999-99-99", 0)
     memo: dict[tuple[int, int, bool], tuple[tuple[Any, ...], tuple[int | None, ...], tuple[str | None, ...]]] = {}
 
     def solve(

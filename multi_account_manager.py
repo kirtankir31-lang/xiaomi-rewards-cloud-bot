@@ -2173,6 +2173,28 @@ def assess_account_readiness(
         slot_plan_status = "NOT_CERTIFIABLE"
         certified_date_iso = None
 
+    is_current_calendar_month = slot_month == date(today.year, today.month, 1)
+    immediate_only_blockers = {
+        "POINT_LOTS_UNRECONCILED",
+        "EXPIRY_WINDOW_PROJECTION_UNVERIFIED",
+        "POINT_LOT_EXPIRY_RECONCILIATION_REQUIRED",
+    }
+    immediate_current_month_allocation_eligible = bool(
+        is_current_calendar_month
+        and 1 <= today.day <= TARGET_WINDOW_DAYS
+        and not eligible_for_monthly_slot
+        and not ledger_reconciled
+        and has_verified_target_balance
+        and configured_for_operation
+        and session_verified
+        and policy_valid
+        and bool(blockers)
+        and set(blockers) <= immediate_only_blockers
+    )
+    immediate_ready_date_iso = (
+        today.isoformat() if immediate_current_month_allocation_eligible else None
+    )
+
     month_window_expiry_safe: bool | None = None
     if ledger_reconciled and policy_valid:
         if month_balance.get("verified") and month_balance.get("window_projection_verified"):
@@ -2268,6 +2290,8 @@ def assess_account_readiness(
         ),
         "expiry_projection": month_balance,
         "theoretical_forecast": theoretical_forecast,
+        "immediate_current_month_allocation_eligible": immediate_current_month_allocation_eligible,
+        "immediate_ready_date": immediate_ready_date_iso,
         **disclosure,
     }
 
@@ -3149,18 +3173,12 @@ def run_one_account(
                 reason="Automated Daily Fire claim was confirmed but its credited balance delta was unavailable",
             )
     else:
-        manual_attributed = False
-        daily_fire_id = f"daily-fire:{ledger_day.isoformat()}"
-        ledger_obj = previous.get(mi_points_ledger.LEDGER_KEY)
-        has_today_event = isinstance(ledger_obj, dict) and any(
-            isinstance(ev, dict) and ev.get("event_id") == daily_fire_id
-            for ev in (ledger_obj.get("events") or [])
-        )
-        streak_mem_obj = previous.get(streak_memory.STREAK_MEMORY_KEY)
-        has_streak_conflict = bool(
-            recon.get("conflict")
-            or (isinstance(streak_mem_obj, dict) and streak_mem_obj.get("conflict_active"))
-        )
+        # /in/loyalty/rewardcenter exposes check-in boolean/streak counters only
+        # (never transaction IDs or credited point amounts), and aggregate wallet
+        # deltas can collide with +10/+110 purchase or promotional bonuses.
+        # Keep check-in verification separate from credit attribution; NEVER infer
+        # Daily Fire credits from ALREADY_CLAIMED_NO_ACTION or wallet deltas.
+        uncredited_at_cap_recorded = False
         prior_streak_val = (
             pre_run_streak.get("streak_days")
             if isinstance(pre_run_streak, dict)
@@ -3177,9 +3195,7 @@ def run_one_account(
         )
         if (
             str(record.get("result")) in {"ALREADY_CLAIMED_NO_ACTION", "DIAGNOSTIC_ONLY"}
-            and not has_today_event
             and not pre_run_already_signed_today
-            and not has_streak_conflict
             and record.get("xiaomi_streak_source") == "rewardcenter_api"
             and api_has_signed is True
             and type(api_streak) is int
@@ -3188,37 +3204,23 @@ def run_one_account(
             and prior_streak_val is not None
             and api_streak == prior_streak_val + 1
             and continuous_prior_balance
+            and observed_balance_delta == 0
+            and int(prior_balance) >= mi_points_ledger.PUBLISHED_WALLET_BALANCE_LIMIT
+            and int(known_points) == int(prior_balance)
         ):
-            expected_manual = 110 if api_streak == 7 else 10
-            if observed_balance_delta == expected_manual and 0 <= int(prior_balance) <= 5000 and 0 <= int(known_points) <= 5000:
-                manual_res = mi_points_ledger.record_verified_manual_daily_fire_credit(
-                    previous,
-                    credited_on=ledger_day,
-                    before_points=int(prior_balance),
-                    after_points=int(known_points),
-                    has_signed_today=True,
-                    streak_days=api_streak,
-                    prior_streak_days=prior_streak_val,
-                    streak_source="rewardcenter_api",
-                    observed_at=api_observed_at,
-                )
-                manual_attributed = bool(manual_res.get("recorded"))
-                if manual_attributed:
-                    record["manual_daily_fire_attributed"] = True
-                    record["manual_daily_fire_points"] = expected_manual
-            elif observed_balance_delta == 0 and int(prior_balance) >= mi_points_ledger.PUBLISHED_WALLET_BALANCE_LIMIT and int(known_points) == int(prior_balance):
-                mi_points_ledger.record_uncredited_daily_fire_observation(
-                    previous,
-                    credited_on=ledger_day,
-                    before_points=int(prior_balance),
-                    after_points=int(known_points),
-                    expected_credit_points=expected_manual,
-                )
-                record["credit_status"] = "NO_NET_CREDIT_OBSERVED"
-                previous["last_daily_fire_credit_status"] = "NO_NET_CREDIT_OBSERVED"
-                manual_attributed = True
+            expected_at_cap = 110 if api_streak == 7 else 10
+            mi_points_ledger.record_uncredited_daily_fire_observation(
+                previous,
+                credited_on=ledger_day,
+                before_points=int(prior_balance),
+                after_points=int(known_points),
+                expected_credit_points=expected_at_cap,
+            )
+            record["credit_status"] = "NO_NET_CREDIT_OBSERVED"
+            previous["last_daily_fire_credit_status"] = "NO_NET_CREDIT_OBSERVED"
+            uncredited_at_cap_recorded = True
 
-        if not manual_attributed and observed_balance_delta not in (None, 0):
+        if not uncredited_at_cap_recorded and observed_balance_delta not in (None, 0):
             mi_points_ledger.record_unattributed_balance_change(
                 previous,
                 observed_on=ledger_day,
@@ -4593,6 +4595,101 @@ def _redemption_matches_reservation(
     return True
 
 
+def validate_slot_allocation_before_redemption(
+    state: dict[str, Any],
+    month_key: str,
+    today: date,
+    target_points: int = 5000,
+) -> dict[str, Any]:
+    """Revalidate an allocated monthly slot against live Xiaomi state before redemption.
+
+    Fails closed when wallet balance dropped below ``target_points``, exceeds the
+    published 5,000 limit, snapshot is stale (not observed on ``today``), or session
+    health fails, without clearing or silently reallocating the slot to another account.
+    """
+    reservations = state.get("cycle_reservations", {}) if isinstance(state, dict) else {}
+    res_rec = next(
+        (
+            val
+            for val in reservations.values()
+            if isinstance(val, dict) and str(val.get("month") or "") == str(month_key)
+        ),
+        None,
+    ) if isinstance(reservations, dict) else None
+
+    aid = res_rec.get("account_id") if isinstance(res_rec, dict) else None
+    if type(aid) is not int or aid not in ROTATION_ACCOUNT_IDS:
+        return {
+            "allowed": False,
+            "month": month_key,
+            "account_id": aid,
+            "blockers": ["NO_SLOT_ALLOCATION"],
+            "primary_blocker": "NO_SLOT_ALLOCATION",
+            "reservation": res_rec,
+        }
+
+    blockers: list[str] = []
+    if res_rec.get("redeemed") is True:
+        blockers.append("CYCLE_ALREADY_REDEEMED")
+    if res_rec.get("immediate_readiness_allocation") is True and res_rec.get("certified") is False:
+        current_month_key = date(today.year, today.month, 1).strftime("%Y-%m")
+        if str(month_key) != current_month_key or not (1 <= today.day <= TARGET_WINDOW_DAYS):
+            blockers.append("MONTHLY_READINESS_WINDOW_EXPIRED")
+
+    accounts_map = state.get("accounts", {}) if isinstance(state, dict) else {}
+    account = accounts_map.get(str(aid), {}) if isinstance(accounts_map, dict) else {}
+    observed_bal = (
+        account.get("last_known_points")
+        if isinstance(account, dict) and type(account.get("last_known_points")) is int
+        else None
+    )
+    observed_on = points_balance_observed_on(account)
+    if observed_bal is None:
+        blockers.append("BALANCE_UNAVAILABLE")
+    else:
+        if observed_on != today:
+            blockers.append("BALANCE_SNAPSHOT_STALE")
+        wallet_policy = mi_points_ledger.evaluate_wallet_limit_policy(
+            account, observed_balance=observed_bal, as_of=today
+        )
+        if not wallet_policy.get("policy_valid"):
+            blockers.append(
+                str(wallet_policy.get("status") or "BALANCE_ABOVE_PUBLISHED_WALLET_LIMIT")
+            )
+        if observed_bal < int(target_points):
+            blockers.append("BALANCE_BELOW_TARGET")
+
+    storage, enabled = account_configuration(aid)
+    configured = bool(storage and enabled)
+    session_ok, session_status = account_session_verification_status(aid, state)
+    if not configured:
+        blockers.append("ACCOUNT_SESSION_OR_CLAIM_CONFIGURATION_INELIGIBLE")
+    elif not session_ok:
+        blockers.append(session_status)
+
+    if res_rec.get("certified") is True:
+        ledger = account.get(mi_points_ledger.LEDGER_KEY) if isinstance(account, dict) else None
+        if not (isinstance(ledger, dict) and ledger.get("point_lots_reconciled") is True):
+            blockers.append("POINT_LOTS_UNRECONCILED")
+        else:
+            today_proj = mi_points_ledger.projected_valid_point_balance(account, as_of=today)
+            if not today_proj.get("verified") or int(today_proj.get("projected_valid_points") or 0) < int(target_points):
+                blockers.append("VERIFIED_VALID_BALANCE_BELOW_TARGET")
+
+    return {
+        "allowed": len(blockers) == 0,
+        "month": month_key,
+        "account_id": aid,
+        "observed_balance": observed_bal,
+        "observed_on": observed_on.isoformat() if observed_on else None,
+        "certified": bool(res_rec.get("certified")),
+        "immediate_readiness_allocation": bool(res_rec.get("immediate_readiness_allocation")),
+        "blockers": blockers,
+        "primary_blocker": blockers[0] if blockers else None,
+        "reservation": res_rec,
+    }
+
+
 def sync_cycle_reservations(
     state: dict[str, Any],
     today: date,
@@ -4758,7 +4855,11 @@ def sync_cycle_reservations(
                 if net_rdm_pts <= 0 or type(eff_post_bal) is not int or not (0 <= eff_post_bal <= chosen_limit):
                     res["redeemed"] = False
                     if res.get("status") == "CLOSED_BY_REDEMPTION":
-                        res["status"] = "COMPLETED"
+                        res["status"] = (
+                            "IMMEDIATE_READY_NOW"
+                            if res.get("immediate_readiness_allocation") is True and res.get("certified") is False
+                            else "COMPLETED"
+                        )
                     res["closed_by_redemption_id"] = None
                     res["closed_on"] = None
                     res["original_post_redemption_balance"] = None
@@ -4789,7 +4890,11 @@ def sync_cycle_reservations(
             else:
                 res["redeemed"] = False
                 if res.get("status") == "CLOSED_BY_REDEMPTION":
-                    res["status"] = "COMPLETED"
+                    res["status"] = (
+                        "IMMEDIATE_READY_NOW"
+                        if res.get("immediate_readiness_allocation") is True and res.get("certified") is False
+                        else "COMPLETED"
+                    )
                 res["closed_by_redemption_id"] = None
                 res["closed_on"] = None
                 res["original_post_redemption_balance"] = None
@@ -4955,13 +5060,19 @@ def update_dynamic_monthly_calendar(
         res_rec = reserved_by_month.get(month_key)
         res_ev = (res_rec.get("ledger_evidence") or {}) if isinstance(res_rec, dict) else {}
         res_vbal_raw = res_ev.get("verified_balance")
+        is_res_certified = isinstance(res_rec, dict) and res_rec.get("certified") is True
+        is_res_immediate = (
+            isinstance(res_rec, dict)
+            and res_rec.get("certified") is False
+            and res_rec.get("immediate_readiness_allocation") is True
+        )
         res_ready_dt = (
             _parse_iso_ready_date_in_window(
                 res_ev.get("ready_date"),
                 month_key,
                 max(today, window_end),
             )
-            if isinstance(res_rec, dict) and res_rec.get("certified") is True
+            if (is_res_certified or is_res_immediate)
             else None
         )
         res_acct_obj = (
@@ -4989,9 +5100,39 @@ def update_dynamic_monthly_calendar(
             and bool(res_bal_policy.get("policy_valid"))
             and bool(res_live_policy.get("policy_valid"))
         )
-        if not res_vbal_valid:
+        blocked_reservation: dict[str, Any] | None = None
+        if res_rec is not None and is_res_immediate and res_ready_dt is not None:
+            if res_rec.get("redeemed") is True:
+                if not res_vbal_valid:
+                    res_ready_dt = None
+            else:
+                pre_check = validate_slot_allocation_before_redemption(
+                    state, month_key, today, target_points=target_points
+                )
+                if pre_check["allowed"]:
+                    res_rec.pop("pre_redemption_blocked", None)
+                    res_rec.pop("pre_redemption_blockers", None)
+                    res_rec.pop("pre_redemption_checked_on", None)
+                else:
+                    res_rec["pre_redemption_blocked"] = True
+                    res_rec["pre_redemption_blockers"] = list(pre_check["blockers"])
+                    res_rec["pre_redemption_checked_on"] = today.isoformat()
+                    blocked_reservation = pre_check
+                    pre_consumed_cycle_keys.add(str(res_rec["cycle_id"]))
+        elif not res_vbal_valid:
             res_ready_dt = None
-        if res_rec is not None and res_ready_dt is not None:
+
+        if res_rec is not None and blocked_reservation is not None:
+            for account_id in ROTATION_ACCOUNT_IDS:
+                assessments_for_month[account_id] = assess_account_readiness(
+                    account_id,
+                    state,
+                    today,
+                    target_points=target_points,
+                    target_month=month,
+                    ideal_points_per_week=fallback_points_per_week,
+                )
+        elif res_rec is not None and res_ready_dt is not None:
             res_aid = int(res_rec["account_id"])
             for account_id in ROTATION_ACCOUNT_IDS:
                 assessments_for_month[account_id] = assess_account_readiness(
@@ -5008,6 +5149,10 @@ def update_dynamic_monthly_calendar(
                 res_acct_obj, as_of=res_ready_dt
             )["effective_wallet_limit"]
             verified_bal = ev.get("verified_balance")
+            if is_res_immediate and res_rec.get("redeemed") is not True:
+                live_bal = res_acct_obj.get("last_known_points") if isinstance(res_acct_obj, dict) else None
+                if type(live_bal) is int and 0 <= live_bal <= res_limit_m:
+                    verified_bal = live_bal
             if type(verified_bal) is not int or not (0 <= verified_bal <= res_limit_m):
                 verified_bal = parse_points(res_base.get("projected_valid_balance"))
             if verified_bal is None or verified_bal < target_points or verified_bal > res_limit_m:
@@ -5021,31 +5166,54 @@ def update_dynamic_monthly_calendar(
                 if res_rec.get("redeemed") is True
                 else str(res_rec["cycle_id"])
             )
-            res_base.update({
-                "eligible_for_monthly_slot": True,
-                "certified_ready": True,
-                "has_verified_target_balance": verified_bal >= target_points,
-                "readiness_status": "VERIFIED_BALANCE_READY" if verified_bal >= target_points else "CERTIFIED_ON_TRACK",
-                "plan_status": "FEASIBLE",
-                "primary_blocker": None,
-                "certification_blockers": [],
-                "certified_ready_date": res_ready_dt.isoformat(),
-                "projected_valid_balance": verified_bal,
-                "points_needed": max(0, int(target_points) - verified_bal),
-                "cycle_key": res_cycle_key,
-                "cycle_number": int(res_rec.get("cycle_number") or 0),
-                "completed_allocation": bool(res_rec.get("redeemed") or res_rec.get("status") == "COMPLETED"),
-                "reserved_allocation": True,
-                "expiry_projection": {
-                    "verified": True,
-                    "status": "VERIFIED_LOT_PROJECTION",
-                    "projected_valid_points": verified_bal,
-                    "projected_valid_points_at_window_end": verified_bal,
-                    "points_expired_before_window": 0,
-                    "points_expiring_during_window": 0,
-                    "expiry_confidence": "EXACT_OWNER_RECONCILED",
-                },
-            })
+            if is_res_immediate:
+                res_base.update({
+                    "eligible_for_monthly_slot": False,
+                    "certified_ready": False,
+                    "immediate_current_month_allocation_eligible": True,
+                    "immediate_readiness_allocation": True,
+                    "immediate_readiness_state": "READY_NOW",
+                    "immediate_ready_date": res_ready_dt.isoformat(),
+                    "future_window_expiry_safe": False,
+                    "has_verified_target_balance": verified_bal >= target_points,
+                    "readiness_status": "READY_NOW",
+                    "plan_status": "IMMEDIATE_READY_NOW",
+                    "primary_blocker": "POINT_LOTS_UNRECONCILED",
+                    "certification_blockers": ["POINT_LOTS_UNRECONCILED"],
+                    "certified_ready_date": None,
+                    "projected_valid_balance": verified_bal,
+                    "points_needed": max(0, int(target_points) - verified_bal),
+                    "cycle_key": res_cycle_key,
+                    "cycle_number": int(res_rec.get("cycle_number") or 0),
+                    "completed_allocation": bool(res_rec.get("redeemed")),
+                    "reserved_allocation": True,
+                })
+            else:
+                res_base.update({
+                    "eligible_for_monthly_slot": True,
+                    "certified_ready": True,
+                    "has_verified_target_balance": verified_bal >= target_points,
+                    "readiness_status": "VERIFIED_BALANCE_READY" if verified_bal >= target_points else "CERTIFIED_ON_TRACK",
+                    "plan_status": "FEASIBLE",
+                    "primary_blocker": None,
+                    "certification_blockers": [],
+                    "certified_ready_date": res_ready_dt.isoformat(),
+                    "projected_valid_balance": verified_bal,
+                    "points_needed": max(0, int(target_points) - verified_bal),
+                    "cycle_key": res_cycle_key,
+                    "cycle_number": int(res_rec.get("cycle_number") or 0),
+                    "completed_allocation": bool(res_rec.get("redeemed") or res_rec.get("status") == "COMPLETED"),
+                    "reserved_allocation": True,
+                    "expiry_projection": {
+                        "verified": True,
+                        "status": "VERIFIED_LOT_PROJECTION",
+                        "projected_valid_points": verified_bal,
+                        "projected_valid_points_at_window_end": verified_bal,
+                        "points_expired_before_window": 0,
+                        "points_expiring_during_window": 0,
+                        "expiry_confidence": "EXACT_OWNER_RECONCILED",
+                    },
+                })
             assessments_for_month[res_aid] = res_base
             eligible_candidates[res_aid] = res_base
         else:
@@ -5060,12 +5228,14 @@ def update_dynamic_monthly_calendar(
                 )
                 assessments_for_month[account_id] = assessment
                 c_key = str(assessment.get("cycle_key") or f"acct:{account_id}:cycle:0")
-                if (
-                    c_key not in pre_consumed_cycle_keys
-                    and assessment["eligible_for_monthly_slot"]
-                    and assessment["certified_ready_date"]
-                ):
-                    eligible_candidates[account_id] = assessment
+                if c_key not in pre_consumed_cycle_keys:
+                    if assessment["eligible_for_monthly_slot"] and assessment["certified_ready_date"]:
+                        eligible_candidates[account_id] = assessment
+                    elif (
+                        month_offset == 0
+                        and assessment.get("immediate_current_month_allocation_eligible")
+                    ):
+                        eligible_candidates[account_id] = assessment
         month_specs.append({
             "month_offset": month_offset,
             "month_date": month,
@@ -5076,6 +5246,7 @@ def update_dynamic_monthly_calendar(
             "steady_required_rate": steady_required_rate,
             "assessments": assessments_for_month,
             "candidates": eligible_candidates,
+            "blocked_reservation": blocked_reservation,
         })
 
     fleet_plan = practical_reasoning.choose_best_monthly_fleet_plan(month_specs)
@@ -5104,10 +5275,15 @@ def update_dynamic_monthly_calendar(
             m0_policy = mi_points_ledger.evaluate_wallet_limit_policy(
                 acct_m0, observed_balance=m0_obs_bal, as_of=today
             )
+            m0_is_certified = bool(m0_ass.get("certified_ready"))
+            m0_is_immediate = (
+                not m0_is_certified
+                and bool(m0_ass.get("immediate_current_month_allocation_eligible"))
+            )
             if (
                 existing_res is None
                 and type(m0_obs_bal) is int
-                and m0_ass.get("certified_ready")
+                and (m0_is_certified or m0_is_immediate)
                 and m0_policy["policy_valid"]
             ):
                 rdm_m0 = mi_points_ledger.latest_redemption_summary(acct_m0, today=today)
@@ -5139,33 +5315,77 @@ def update_dynamic_monthly_calendar(
                 else:
                     start_bal_m0 = int(m0_obs_bal)
                     source_rdm_id = None
-                reservations[str(m0_key)] = {
-                    "cycle_id": str(m0_key),
-                    "cycle_number": cnum_m0,
-                    "account_id": int(m0_winner),
-                    "label": account_display_name(int(m0_winner)),
-                    "month": m0_spec["month"],
-                    "year": m0_spec["month_date"].year,
-                    "month_number": m0_spec["month_date"].month,
-                    "cycle_starting_balance": start_bal_m0,
-                    "target_balance": int(target_points),
-                    "points_required": max(0, int(target_points) - start_bal_m0),
-                    "status": "CERTIFIED_READY" if m0_ass.get("has_verified_target_balance") else "RESERVED",
-                    "provisional": False,
-                    "certified": True,
-                    "ledger_evidence": {
+
+                if m0_is_certified:
+                    m0_res_status = "CERTIFIED_READY" if m0_ass.get("has_verified_target_balance") else "RESERVED"
+                    m0_ledger_evidence = {
                         "ready_date": m0_ass.get("certified_ready_date"),
                         "verified_balance": int(m0_obs_bal),
                         "projected_valid_balance": int(m0_ass.get("projected_valid_balance") or 0),
                         "annual_ledger_status": m0_ass.get("annual_ledger_status"),
                         "source_redemption_tx_id": source_rdm_id,
-                    },
-                    "redeemed": False,
-                    "closed_by_redemption_id": None,
-                    "closed_on": None,
-                    "post_redemption_balance": None,
-                    "reserved_on": today.isoformat(),
-                }
+                    }
+                    m0_res_record = {
+                        "cycle_id": str(m0_key),
+                        "cycle_number": cnum_m0,
+                        "account_id": int(m0_winner),
+                        "label": account_display_name(int(m0_winner)),
+                        "month": m0_spec["month"],
+                        "year": m0_spec["month_date"].year,
+                        "month_number": m0_spec["month_date"].month,
+                        "cycle_starting_balance": start_bal_m0,
+                        "target_balance": int(target_points),
+                        "points_required": max(0, int(target_points) - start_bal_m0),
+                        "status": m0_res_status,
+                        "provisional": False,
+                        "certified": True,
+                        "ledger_evidence": m0_ledger_evidence,
+                        "redeemed": False,
+                        "closed_by_redemption_id": None,
+                        "closed_on": None,
+                        "post_redemption_balance": None,
+                        "reserved_on": today.isoformat(),
+                    }
+                else:
+                    raw_obs_ts = (
+                        acct_m0.get("points_updated_utc")
+                        or m0_ass.get("ready_now_observed_at")
+                        or m0_ass.get("balance_observed_at")
+                    )
+                    m0_ledger_evidence = {
+                        "ready_date": today.isoformat(),
+                        "ready_at": str(raw_obs_ts) if isinstance(raw_obs_ts, str) and "T" in raw_obs_ts else None,
+                        "verified_balance": int(m0_obs_bal),
+                        "projected_valid_balance": int(m0_ass.get("projected_valid_balance") or 0),
+                        "annual_ledger_status": m0_ass.get("annual_ledger_status"),
+                        "evidence_source": m0_ass.get("balance_observed_source") or "xiaomi_points_center_observation",
+                        "source": "immediate_ready_now_current_month_observation",
+                        "source_redemption_tx_id": source_rdm_id,
+                    }
+                    m0_res_record = {
+                        "cycle_id": str(m0_key),
+                        "cycle_number": cnum_m0,
+                        "account_id": int(m0_winner),
+                        "label": account_display_name(int(m0_winner)),
+                        "month": m0_spec["month"],
+                        "year": m0_spec["month_date"].year,
+                        "month_number": m0_spec["month_date"].month,
+                        "cycle_starting_balance": start_bal_m0,
+                        "target_balance": int(target_points),
+                        "points_required": max(0, int(target_points) - start_bal_m0),
+                        "status": "IMMEDIATE_READY_NOW",
+                        "provisional": False,
+                        "certified": False,
+                        "immediate_readiness_allocation": True,
+                        "future_window_expiry_safe": False,
+                        "ledger_evidence": m0_ledger_evidence,
+                        "redeemed": False,
+                        "closed_by_redemption_id": None,
+                        "closed_on": None,
+                        "post_redemption_balance": None,
+                        "reserved_on": today.isoformat(),
+                    }
+                reservations[str(m0_key)] = m0_res_record
 
     for month_offset, spec in enumerate(month_specs):
         month = spec["month_date"]
@@ -5210,13 +5430,23 @@ def update_dynamic_monthly_calendar(
         )
         if winner_id is not None and winner_id in eligible_candidates:
             winner = eligible_candidates[winner_id]
+            winner_certified = bool(winner.get("eligible_for_monthly_slot") and winner.get("certified", True))
+            winner_immediate = bool(
+                not winner_certified
+                and winner.get("immediate_current_month_allocation_eligible")
+            )
+            winner_ready_str = (
+                winner["certified_ready_date"]
+                if winner_certified
+                else (winner.get("immediate_ready_date") or current_target_day.isoformat())
+            )
             if winner_cycle_key:
                 consumed_cycle_keys_so_far.add(str(winner_cycle_key))
             existing_plan = schedule.get(str(winner_id))
             if not isinstance(existing_plan, dict):
                 schedule[str(winner_id)] = {
                     "target_ready_month": month_key,
-                    "target_ready_date": current_target_day.isoformat(),
+                    "target_ready_date": str(winner_ready_str or current_target_day.isoformat()),
                     "target_window_start": month.isoformat(),
                     "target_window_end": window_end.isoformat(),
                     "assigned_months": [month_key],
@@ -5232,8 +5462,12 @@ def update_dynamic_monthly_calendar(
                 "cycle_key": winner_cycle_key,
                 "cycle_number": winner.get("cycle_number", 0),
                 "completed": bool(winner.get("completed_allocation")),
-                "plan_status": "FEASIBLE",
-                "certifiable": True,
+                "plan_status": "FEASIBLE" if winner_certified else "IMMEDIATE_READY_NOW",
+                "certifiable": winner_certified,
+                "immediate_readiness_allocation": winner_immediate,
+                "future_window_expiry_safe": (
+                    bool(winner.get("future_window_expiry_safe")) if winner_certified else False
+                ),
             })
             account_state = state.get("accounts", {}).get(str(winner_id), {})
             probation = account_claim_probation_progress(state, winner_id, today)
@@ -5255,7 +5489,8 @@ def update_dynamic_monthly_calendar(
                 "window_start": month.isoformat(),
                 "window_end": window_end.isoformat(),
                 "pace_start_date": pace_start.isoformat(),
-                "estimated_ready_date": winner["certified_ready_date"],
+                "estimated_ready_date": winner["certified_ready_date"] if winner_certified else None,
+                "immediate_ready_date": winner.get("immediate_ready_date") if winner_immediate else None,
                 "projected_balance_at_window_start": exp_proj.get("projected_valid_points"),
                 "projected_balance_at_window_end": exp_proj.get("projected_valid_points_at_window_end"),
                 "points_expiring_before_window": exp_proj.get("points_expired_before_window"),
@@ -5267,13 +5502,18 @@ def update_dynamic_monthly_calendar(
                 "measured_weekly_rate_points": winner["observed_weekly_rate_points"],
                 "required_weekly_rate_points": slot_required_rate,
                 "steady_state_required_weekly_rate_points": steady_required_rate,
-                "slot_status": "ON_TRACK",
-                "plan_status": "FEASIBLE",
-                "readiness_status": winner["readiness_status"],
-                "certifiable": True,
+                "slot_status": "ON_TRACK" if winner_certified else "IMMEDIATE_READY_NOW",
+                "plan_status": "FEASIBLE" if winner_certified else "IMMEDIATE_READY_NOW",
+                "readiness_status": winner["readiness_status"] if winner_certified else "READY_NOW",
+                "certifiable": winner_certified,
+                "immediate_readiness_allocation": winner_immediate,
+                "future_window_expiry_safe": (
+                    bool(winner.get("future_window_expiry_safe")) if winner_certified else False
+                ),
                 "operational_for_daily_claims": winner["operational_for_daily_claims"],
-                "eligible_for_monthly_slot": True,
+                "eligible_for_monthly_slot": winner_certified,
                 "has_verified_target_balance": winner["has_verified_target_balance"],
+                "primary_blocker": None if winner_certified else winner.get("primary_blocker"),
                 "theoretical_forecast": winner["theoretical_forecast"],
                 "redemption_summary": redemption,
                 "annual_ledger_status": winner["annual_ledger_status"],
@@ -5292,27 +5532,38 @@ def update_dynamic_monthly_calendar(
                 second_slot_assessment = winner
                 second_slot_blockers = month_blocker_counts
         else:
-            primary_blocker = (
-                sorted(month_blocker_counts.items(), key=lambda item: (-item[1], item[0]))[0][0]
-                if month_blocker_counts else "NO_ELIGIBLE_ACCOUNT"
-            )
-            unused_assessments = [
-                assessments_for_month[aid]
-                for aid in ROTATION_ACCOUNT_IDS
-                if str(assessments_for_month[aid].get("cycle_key") or f"acct:{aid}:cycle:0")
-                not in consumed_cycle_keys_so_far
-            ]
-            if unused_assessments and all(
-                ass.get("plan_status") == "FORECAST_UNAVAILABLE" for ass in unused_assessments
-            ):
-                slot_plan_status = "FORECAST_UNAVAILABLE"
-            elif unused_assessments and all(
-                ass.get("plan_status") in {"NOT_FEASIBLE", "FORECAST_UNAVAILABLE"}
-                for ass in unused_assessments
-            ):
-                slot_plan_status = "NOT_FEASIBLE"
+            blocked_res = spec.get("blocked_reservation")
+            if isinstance(blocked_res, dict):
+                primary_blocker = str(blocked_res.get("primary_blocker") or "PRE_REDEMPTION_REVALIDATION_FAILED")
+                for b_code in blocked_res.get("blockers") or []:
+                    month_blocker_counts[str(b_code)] = month_blocker_counts.get(str(b_code), 0) + 1
+                slot_plan_status = "PRE_REDEMPTION_BLOCKED"
+                slot_status_str = "PRE_REDEMPTION_BLOCKED"
+                slot_label_str = f"BLOCKED_A{blocked_res.get('account_id')}"
             else:
-                slot_plan_status = "NOT_CERTIFIABLE"
+                primary_blocker = (
+                    sorted(month_blocker_counts.items(), key=lambda item: (-item[1], item[0]))[0][0]
+                    if month_blocker_counts else "NO_ELIGIBLE_ACCOUNT"
+                )
+                unused_assessments = [
+                    assessments_for_month[aid]
+                    for aid in ROTATION_ACCOUNT_IDS
+                    if str(assessments_for_month[aid].get("cycle_key") or f"acct:{aid}:cycle:0")
+                    not in consumed_cycle_keys_so_far
+                ]
+                if unused_assessments and all(
+                    ass.get("plan_status") == "FORECAST_UNAVAILABLE" for ass in unused_assessments
+                ):
+                    slot_plan_status = "FORECAST_UNAVAILABLE"
+                elif unused_assessments and all(
+                    ass.get("plan_status") in {"NOT_FEASIBLE", "FORECAST_UNAVAILABLE"}
+                    for ass in unused_assessments
+                ):
+                    slot_plan_status = "NOT_FEASIBLE"
+                else:
+                    slot_plan_status = "NOT_CERTIFIABLE"
+                slot_status_str = "NOT_CERTIFIABLE"
+                slot_label_str = "NOT_CERTIFIABLE"
             theoretical_ideal = None
             if theoretical_candidates:
                 theoretical_candidates.sort(key=lambda item: (item[0], item[1]))
@@ -5328,7 +5579,8 @@ def update_dynamic_monthly_calendar(
             entry = {
                 "month": month_key,
                 "account_id": None,
-                "label": "NOT_CERTIFIABLE",
+                "reserved_account_id": blocked_res.get("account_id") if isinstance(blocked_res, dict) else None,
+                "label": slot_label_str,
                 "target_day": current_target_day.isoformat(),
                 "window_start": month.isoformat(),
                 "window_end": window_end.isoformat(),
@@ -5343,10 +5595,13 @@ def update_dynamic_monthly_calendar(
                 "measured_weekly_rate_points": None,
                 "required_weekly_rate_points": None,
                 "steady_state_required_weekly_rate_points": steady_required_rate,
-                "slot_status": "NOT_CERTIFIABLE",
+                "slot_status": slot_status_str,
                 "plan_status": slot_plan_status,
-                "readiness_status": "NOT_CERTIFIABLE",
+                "readiness_status": slot_status_str,
                 "certifiable": False,
+                "future_window_expiry_safe": False,
+                "pre_redemption_blocked": isinstance(blocked_res, dict),
+                "pre_redemption_validation": blocked_res if isinstance(blocked_res, dict) else None,
                 "operational_for_daily_claims": False,
                 "eligible_for_monthly_slot": False,
                 "has_verified_target_balance": False,
@@ -5361,12 +5616,14 @@ def update_dynamic_monthly_calendar(
             monthly_allocations.append({
                 "month": month_key,
                 "account_id": None,
+                "reserved_account_id": blocked_res.get("account_id") if isinstance(blocked_res, dict) else None,
                 "label": None,
                 "cycle_key": None,
                 "cycle_number": None,
                 "completed": False,
                 "plan_status": slot_plan_status,
                 "certifiable": False,
+                "pre_redemption_blocked": isinstance(blocked_res, dict),
             })
             annual_calendar.append(entry)
             if month_offset == 0:
@@ -5421,9 +5678,16 @@ def update_dynamic_monthly_calendar(
     )
 
     slot0_available = bool(slot0.get("certifiable"))
+    slot0_immediate = bool(slot0.get("immediate_readiness_allocation"))
     slot0_blocker = slot0.get("primary_blocker") if not slot0_available else None
     slot0_reason = None
-    if not slot0_available:
+    if slot0_immediate and slot0.get("account_id") is not None:
+        slot0_reason = (
+            f"A{slot0['account_id']} holds immediate current-month ({first_slot_key}) READY_NOW "
+            f"allocation (5,000+ observed in days 1-{TARGET_WINDOW_DAYS}); historical point lots "
+            "remain uncertified (future_window_expiry_safe=False)."
+        )
+    elif not slot0_available:
         blocker_summary = ", ".join(
             f"{name}={count}"
             for name, count in sorted(
@@ -5477,6 +5741,7 @@ def update_dynamic_monthly_calendar(
         "current_slot_account_id": slot0.get("account_id"),
         "current_slot_month": first_slot_key,
         "current_slot_available": slot0_available,
+        "current_slot_immediate_ready": slot0_immediate,
         "current_slot_blocker_status": slot0_blocker,
         "replacement_blocker_counts": first_slot_blockers,
         "current_slot_policy_ready": slot0_available,
@@ -5504,7 +5769,12 @@ def update_dynamic_monthly_calendar(
         "required_accounts": len(ROTATION_ACCOUNT_IDS),
         "configuration_status": configuration_status,
         "fleet_plan_rationale": fleet_plan.get("fleet_plan_rationale"),
-        "filled_certified_slots": fleet_plan.get("filled_slots"),
+        "filled_certified_slots": sum(
+            1 for item in monthly_allocations if item.get("certifiable")
+        ),
+        "filled_immediate_slots": sum(
+            1 for item in monthly_allocations if item.get("immediate_readiness_allocation")
+        ),
         "greedy_baseline_filled_slots": fleet_plan.get("greedy_baseline_filled_slots"),
         "slot_comparisons": slot_comparisons[:3],
     }
@@ -6412,7 +6682,10 @@ def _format_account_plan_line(
 
     if open_res is not None:
         res_month = _sanitize_telegram_text(open_res.get("month"), max_len=16)
-        alloc_part = f"Reserved {res_month}; needs verified redemption for next cycle"
+        if open_res.get("immediate_readiness_allocation") is True and open_res.get("certified") is False:
+            alloc_part = f"Immediate slot {res_month} (not certified); needs verified redemption"
+        else:
+            alloc_part = f"Reserved {res_month}; needs verified redemption for next cycle"
     elif certified_months:
         alloc_part = f"Certified slot {', '.join(certified_months)}"
     else:

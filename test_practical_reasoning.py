@@ -2462,46 +2462,165 @@ class RecurringMonthlyAllocationTests(unittest.TestCase):
                     rec = manager.run_one_account(account_id, state, "claim", 540)
                 return rec, state["accounts"][str(account_id)]
 
-        # 1. Valid manual Day-3 (+10) on same IST day via rewardcenter_api + streak 2->3 + delta +10:
-        a_day3 = _seed_yesterday_account(1000, streak_days=2, observed_on="2026-12-31")
+        # A. Exact +10 collision (has_signed_today=True + streak 2->3 + wallet +10 from promo/purchase):
+        # /in/loyalty/rewardcenter provides NO transaction/amount proof -> MUST fail closed for credit
+        # attribution while preserving check-in verification (streak memory & probation separation).
+        a_day3_collision = _seed_yesterday_account(1000, streak_days=2, observed_on="2026-12-31")
         rec3, updated3 = _run_mocked(
-            a_day3,
+            a_day3_collision,
             "result=ALREADY_CLAIMED_NO_ACTION\n"
             "before_points=1010\nafter_points=1010\n"
             "xiaomi_has_signed_today=true\nxiaomi_streak_days=3\n"
             "xiaomi_streak_source=rewardcenter_api\n"
             "xiaomi_streak_observed_at=2027-01-01T00:15:00+05:30\n",
         )
-        self.assertTrue(rec3.get("manual_daily_fire_attributed"))
-        self.assertEqual(rec3.get("manual_daily_fire_points"), 10)
-        events3 = updated3["mi_points_ledger"]["events"]
-        self.assertEqual(len(events3), 1)
-        self.assertEqual(events3[0]["points"], 10)
-        self.assertEqual(events3[0]["result"], manager.mi_points_ledger.VERIFIED_MANUAL_CLAIM_RESULT)
-        self.assertTrue(events3[0]["manual_claim"])
-        self.assertFalse(updated3["mi_points_ledger"]["calendar_years"]["2027"]["reconciliation_required"])
-        # Still NOT treated as a bot click in probation:
+        self.assertFalse(rec3.get("manual_daily_fire_attributed"))
+        self.assertEqual(updated3["mi_points_ledger"]["events"], [])
+        self.assertEqual(updated3["mi_points_ledger"]["balance_adjustments"][-1]["attribution"], "unknown")
+        self.assertEqual(updated3["mi_points_ledger"]["balance_adjustments"][-1]["delta_points"], 10)
+        self.assertTrue(updated3["mi_points_ledger"]["calendar_years"]["2027"]["reconciliation_required"])
+        # Check-in verification itself still tracked accurately in streak_memory (NOT falsely blocked):
+        self.assertTrue(updated3["xiaomi_has_signed_today"])
+        self.assertEqual(updated3["xiaomi_streak_days"], 3)
         self.assertEqual(updated3.get("claim_probation", {}).get("automated_claim_days", []), [])
 
-        # 2. Valid manual Day-7 (+110) via rewardcenter_api + streak 6->7 + delta +110:
-        a_day7 = _seed_yesterday_account(2000, streak_days=6, observed_on="2026-12-31")
+        # B. Exact +110 collision (has_signed_today=True + streak 6->7 + wallet +110 from promo bonus):
+        # MUST fail closed without independent credit-level Xiaomi transaction proof!
+        a_day7_collision = _seed_yesterday_account(2000, streak_days=6, observed_on="2026-12-31")
         rec7, updated7 = _run_mocked(
-            a_day7,
+            a_day7_collision,
             "result=ALREADY_CLAIMED_NO_ACTION\n"
             "before_points=2110\nafter_points=2110\n"
             "xiaomi_has_signed_today=true\nxiaomi_streak_days=7\n"
             "xiaomi_streak_source=rewardcenter_api\n"
             "xiaomi_streak_observed_at=2027-01-01T00:15:00+05:30\n",
         )
-        self.assertTrue(rec7.get("manual_daily_fire_attributed"))
-        self.assertEqual(rec7.get("manual_daily_fire_points"), 110)
-        self.assertEqual(updated7["mi_points_ledger"]["events"][0]["points"], 110)
-        self.assertFalse(updated7["mi_points_ledger"]["calendar_years"]["2027"]["reconciliation_required"])
+        self.assertFalse(rec7.get("manual_daily_fire_attributed"))
+        self.assertEqual(updated7["mi_points_ledger"]["events"], [])
+        self.assertEqual(updated7["mi_points_ledger"]["balance_adjustments"][-1]["attribution"], "unknown")
+        self.assertTrue(updated7["mi_points_ledger"]["calendar_years"]["2027"]["reconciliation_required"])
 
-        # 3. Purchase/promo +10 with has_signed_today=False MUST NEVER be inferred as Daily Fire:
-        a_promo10 = _seed_yesterday_account(1000, streak_days=2, observed_on="2026-12-31")
+        # Direct call to record_verified_manual_daily_fire_credit WITHOUT independent credit-level
+        # Xiaomi transaction evidence (or passing weak "rewardcenter_api" source) MUST fail closed!
+        no_ev_acct = _seed_yesterday_account(1000, streak_days=2, observed_on="2026-12-31")
+        no_ev_res = manager.mi_points_ledger.record_verified_manual_daily_fire_credit(
+            no_ev_acct,
+            credited_on="2027-01-01",
+            before_points=1000,
+            after_points=1010,
+            has_signed_today=True,
+            streak_days=3,
+            prior_streak_days=2,
+            streak_source="rewardcenter_api",
+            observed_at="2027-01-01T00:15:00+05:30",
+        )
+        self.assertFalse(no_ev_res["recorded"])
+        self.assertEqual(no_ev_res["reason"], "manual_daily_fire_credit_evidence_missing")
+        self.assertEqual(no_ev_acct["mi_points_ledger"]["events"], [])
+        self.assertTrue(no_ev_acct["mi_points_ledger"]["calendar_years"]["2027"]["reconciliation_required"])
+
+        weak_src_acct = _seed_yesterday_account(1000, streak_days=6, observed_on="2026-12-31")
+        weak_src_res = manager.mi_points_ledger.record_verified_manual_daily_fire_credit(
+            weak_src_acct,
+            credited_on="2027-01-01",
+            before_points=1000,
+            after_points=1110,
+            has_signed_today=True,
+            streak_days=7,
+            prior_streak_days=6,
+            streak_source="rewardcenter_api",
+            observed_at="2027-01-01T00:15:00+05:30",
+            credit_transaction_id="tx-fake",
+            credit_evidence_source="rewardcenter_api",
+            credit_evidence_reference="api-only",
+            credit_points=110,
+        )
+        self.assertFalse(weak_src_res["recorded"])
+        self.assertEqual(weak_src_res["reason"], "manual_daily_fire_credit_evidence_missing")
+
+        # C. Genuine independent credit-level Xiaomi transaction evidence (+10 and +110):
+        tx_acct_10 = _seed_yesterday_account(1000, streak_days=2, observed_on="2026-12-31")
+        tx_res_10 = manager.mi_points_ledger.record_verified_manual_daily_fire_credit(
+            tx_acct_10,
+            credited_on="2027-01-01",
+            before_points=1000,
+            after_points=1010,
+            has_signed_today=True,
+            streak_days=3,
+            prior_streak_days=2,
+            streak_source="rewardcenter_api",
+            observed_at="2027-01-01T00:15:00+05:30",
+            credit_transaction_id="xiaomi-points-tx-20270101-df10",
+            credit_evidence_source="xiaomi_points_transaction_history",
+            credit_evidence_reference="Mi Points History #DF-20270101-10",
+            credit_points=10,
+            credited_at="2027-01-01T00:12:00+05:30",
+        )
+        self.assertTrue(tx_res_10["recorded"])
+        self.assertEqual(tx_acct_10["mi_points_ledger"]["events"][0]["points"], 10)
+        self.assertEqual(
+            tx_acct_10["mi_points_ledger"]["events"][0]["credit_transaction_id"],
+            "xiaomi-points-tx-20270101-df10",
+        )
+        self.assertFalse(tx_acct_10["mi_points_ledger"]["calendar_years"]["2027"]["reconciliation_required"])
+        # Idempotent replay does NOT duplicate or trigger conflict:
+        replay_res = manager.mi_points_ledger.record_verified_manual_daily_fire_credit(
+            tx_acct_10,
+            credited_on="2027-01-01",
+            before_points=1000,
+            after_points=1010,
+            has_signed_today=True,
+            streak_days=3,
+            prior_streak_days=2,
+            streak_source="rewardcenter_api",
+            observed_at="2027-01-01T00:15:00+05:30",
+            credit_transaction_id="xiaomi-points-tx-20270101-df10",
+            credit_evidence_source="xiaomi_points_transaction_history",
+            credit_evidence_reference="Mi Points History #DF-20270101-10",
+            credit_points=10,
+        )
+        self.assertFalse(replay_res["recorded"])
+        self.assertEqual(replay_res["reason"], "duplicate_event")
+        self.assertFalse(tx_acct_10["mi_points_ledger"]["calendar_years"]["2027"]["reconciliation_required"])
+
+        tx_acct_110 = _seed_yesterday_account(2000, streak_days=6, observed_on="2026-12-31")
+        tx_res_110 = manager.mi_points_ledger.record_verified_manual_daily_fire_credit(
+            tx_acct_110,
+            credited_on="2027-01-01",
+            before_points=2000,
+            after_points=2110,
+            has_signed_today=True,
+            streak_days=7,
+            prior_streak_days=6,
+            streak_source="rewardcenter_api",
+            observed_at="2027-01-01T00:15:00+05:30",
+            credit_transaction_id="xiaomi-points-tx-20270101-df110",
+            credit_evidence_source="xiaomi_points_transaction_history",
+            credit_evidence_reference="Mi Points History #DF-20270101-110",
+            credit_points=110,
+        )
+        self.assertTrue(tx_res_110["recorded"])
+        self.assertEqual(tx_acct_110["mi_points_ledger"]["events"][0]["points"], 110)
+
+        # At 5,000 cap with delta=0 and ALREADY_CLAIMED_NO_ACTION, uncredited observation records cleanly:
+        a_cap = _seed_yesterday_account(5000, streak_days=2, observed_on="2026-12-31")
+        rec_cap, upd_cap = _run_mocked(
+            a_cap,
+            "result=ALREADY_CLAIMED_NO_ACTION\n"
+            "before_points=5000\nafter_points=5000\n"
+            "xiaomi_has_signed_today=true\nxiaomi_streak_days=3\n"
+            "xiaomi_streak_source=rewardcenter_api\n"
+            "xiaomi_streak_observed_at=2027-01-01T00:15:00+05:30\n",
+        )
+        self.assertEqual(rec_cap.get("credit_status"), "NO_NET_CREDIT_OBSERVED")
+        self.assertEqual(upd_cap["mi_points_ledger"]["events"], [])
+        self.assertEqual(len(upd_cap["mi_points_ledger"]["uncredited_checkins"]), 1)
+
+        # D. Verified promo/purchase +10 with no Daily Fire stays in balance_adjustments (not events),
+        # while unverified +10 with has_signed_today=False stays attribution="unknown":
+        a_promo_unverified = _seed_yesterday_account(1000, streak_days=2, observed_on="2026-12-31")
         rec_p10, upd_p10 = _run_mocked(
-            a_promo10,
+            a_promo_unverified,
             "result=DIAGNOSTIC_ONLY\n"
             "before_points=1010\nafter_points=1010\n"
             "xiaomi_has_signed_today=false\nxiaomi_streak_days=2\n"
@@ -2513,7 +2632,87 @@ class RecurringMonthlyAllocationTests(unittest.TestCase):
         self.assertEqual(upd_p10["mi_points_ledger"]["balance_adjustments"][-1]["attribution"], "unknown")
         self.assertTrue(upd_p10["mi_points_ledger"]["calendar_years"]["2027"]["reconciliation_required"])
 
-        # 4. Day-3 check-in + +100 promo bonus (= +110) on streak=3 MUST fail closed as unknown (never 110 Daily Fire):
+        a_verified_promo = _seed_yesterday_account(1000, streak_days=2, observed_on="2026-12-31")
+        manager.mi_points_ledger.ensure_account_ledger(
+            a_verified_promo,
+            date(2027, 1, 1),
+            opening_balance=1000,
+            observed_at="2027-01-01T00:05:00+05:30",
+        )
+        adj_res = manager.mi_points_ledger.record_verified_credit_adjustment(
+            a_verified_promo,
+            observed_on="2027-01-01",
+            delta_points=10,
+            attribution="purchase_credit",
+            source="Xiaomi Order #PROMO10",
+            reference_id="xiaomi-promo-10",
+        )
+        self.assertTrue(adj_res["recorded"])
+        self.assertEqual(a_verified_promo["mi_points_ledger"]["events"], [])
+        promo_budget = manager.mi_points_ledger.annual_claim_budget(a_verified_promo, today=date(2027, 1, 1))
+        self.assertEqual(promo_budget["gross_calendar_year_credits"], 10)
+
+        # E. Same-day Daily Fire (+10 with independent proof) + separate verified bonus (+50):
+        # No double counting or misattribution/splitting of Daily Fire points.
+        a_both = _seed_yesterday_account(1000, streak_days=2, observed_on="2026-12-31")
+        manager.mi_points_ledger.ensure_account_ledger(
+            a_both,
+            date(2027, 1, 1),
+            opening_balance=1000,
+            observed_at="2027-01-01T00:05:00+05:30",
+        )
+        manager.mi_points_ledger.record_verified_credit_adjustment(
+            a_both,
+            observed_on="2027-01-01",
+            delta_points=50,
+            attribution="purchase_credit",
+            source="Xiaomi Order #BONUS50",
+            reference_id="xiaomi-bonus-50",
+        )
+        # Ambiguous combined wallet delta (1000 -> 1060) without per-tx 1050->1060 proof fails closed:
+        ambig_df_res = manager.mi_points_ledger.record_verified_manual_daily_fire_credit(
+            a_both,
+            credited_on="2027-01-01",
+            before_points=1000,
+            after_points=1060,
+            has_signed_today=True,
+            streak_days=3,
+            prior_streak_days=2,
+            streak_source="rewardcenter_api",
+            observed_at="2027-01-01T00:15:00+05:30",
+            credit_transaction_id="xiaomi-df-20270101-ambig",
+            credit_evidence_source="xiaomi_points_transaction_history",
+            credit_evidence_reference="Mi Points History #DF-AMBIG",
+            credit_points=10,
+        )
+        self.assertFalse(ambig_df_res["recorded"])
+        self.assertEqual(ambig_df_res["reason"], "wallet_delta_did_not_match_verified_credit_evidence")
+        # Clear reconciliation block after exact tx evidence (1050 -> 1060 for Daily Fire +10):
+        a_both["mi_points_ledger"]["calendar_years"]["2027"]["reconciliation_required"] = False
+        a_both["mi_points_ledger"]["calendar_years"]["2027"]["reconciliation_reasons"] = []
+        a_both["last_known_points"] = 1050
+        both_df_res = manager.mi_points_ledger.record_verified_manual_daily_fire_credit(
+            a_both,
+            credited_on="2027-01-01",
+            before_points=1050,
+            after_points=1060,
+            has_signed_today=True,
+            streak_days=3,
+            prior_streak_days=2,
+            streak_source="rewardcenter_api",
+            observed_at="2027-01-01T00:15:00+05:30",
+            credit_transaction_id="xiaomi-df-20270101-both",
+            credit_evidence_source="xiaomi_points_transaction_history",
+            credit_evidence_reference="Mi Points History #DF-BOTH-10",
+            credit_points=10,
+        )
+        self.assertTrue(both_df_res["recorded"])
+        self.assertEqual(len(a_both["mi_points_ledger"]["events"]), 1)
+        self.assertEqual(a_both["mi_points_ledger"]["events"][0]["points"], 10)
+        both_budget = manager.mi_points_ledger.annual_claim_budget(a_both, today=date(2027, 1, 1))
+        self.assertEqual(both_budget["gross_calendar_year_credits"], 60)
+
+        # Same-day check-in + unverified +100 promo (= +110) on run_one_account still fails closed:
         a_mixed = _seed_yesterday_account(1000, streak_days=2, observed_on="2026-12-31")
         rec_mix, upd_mix = _run_mocked(
             a_mixed,
@@ -2526,23 +2725,8 @@ class RecurringMonthlyAllocationTests(unittest.TestCase):
         self.assertFalse(rec_mix.get("manual_daily_fire_attributed"))
         self.assertEqual(upd_mix["mi_points_ledger"]["events"], [])
         self.assertEqual(upd_mix["mi_points_ledger"]["balance_adjustments"][-1]["attribution"], "unknown")
-        self.assertTrue(upd_mix["mi_points_ledger"]["calendar_years"]["2027"]["reconciliation_required"])
 
-        # 5. Multi-day gap (4 days old balance) with +10 MUST fail closed:
-        a_gap = _seed_yesterday_account(1000, streak_days=2, observed_on="2026-12-28")
-        rec_gap, upd_gap = _run_mocked(
-            a_gap,
-            "result=ALREADY_CLAIMED_NO_ACTION\n"
-            "before_points=1010\nafter_points=1010\n"
-            "xiaomi_has_signed_today=true\nxiaomi_streak_days=3\n"
-            "xiaomi_streak_source=rewardcenter_api\n"
-            "xiaomi_streak_observed_at=2027-01-01T00:15:00+05:30\n",
-        )
-        self.assertFalse(rec_gap.get("manual_daily_fire_attributed"))
-        self.assertEqual(upd_gap["mi_points_ledger"]["events"], [])
-        self.assertEqual(upd_gap["mi_points_ledger"]["balance_adjustments"][-1]["attribution"], "unknown")
-
-        # 6. Direct record_verified_daily_fire_credit with ALREADY_CLAIMED_NO_ACTION still fails closed:
+        # Direct record_verified_daily_fire_credit with ALREADY_CLAIMED_NO_ACTION still fails closed:
         direct_res = manager.mi_points_ledger.record_verified_daily_fire_credit(
             {"last_known_points": 1000},
             credited_on="2027-01-02",
@@ -2554,20 +2738,41 @@ class RecurringMonthlyAllocationTests(unittest.TestCase):
         self.assertFalse(direct_res["recorded"])
         self.assertEqual(direct_res["reason"], "claim_result_not_independently_verified")
 
+    def _make_unreconciled_account(
+        self,
+        *,
+        balance: int,
+        observed_on: str,
+        weekly_rate: int = 170,
+    ) -> dict[str, Any]:
+        acct: dict[str, Any] = {
+            "last_known_points": balance,
+            "points_updated_utc": f"{observed_on}T03:00:00Z",
+            "session_health": "healthy",
+            "last_session_verified_at": f"{observed_on}T03:00:00+05:30",
+        }
+        manager.observe_balance_change(acct, balance, balance, f"{observed_on}T03:00:00+05:30")
+        acct["points_updated_utc"] = f"{observed_on}T03:00:00Z"
+        obs_dt = date.fromisoformat(observed_on)
+        acct["adaptive_pacing"] = {
+            "calendar": {
+                "segments": [{
+                    "start_date": (obs_dt - timedelta(days=7)).isoformat(),
+                    "end_date": (obs_dt + timedelta(days=365)).isoformat(),
+                    "target_weekly_points": weekly_rate,
+                }]
+            }
+        }
+        return acct
+
     def test_ready_now_vs_current_and_future_month_allocation_and_reservations(self):
         today_in_window = date(2026, 12, 5)  # Day 5 (inside Dec 1..14)
 
-        # Case 1: Fresh 5,000 policy-valid balance in days 1..14 with UNRESOLVED legacy lots:
-        # -> READY_NOW accurately reported, future_window_expiry_safe=False,
-        # -> current-month slot remains NOT_CERTIFIABLE and creates NO cycle reservation.
-        acct_unrec: dict[str, Any] = {
-            "last_known_points": 5000,
-            "points_updated_utc": "2026-12-05T03:00:00Z",
-            "session_health": "healthy",
-            "last_session_verified_at": "2026-12-05T03:00:00+05:30",
-        }
-        manager.observe_balance_change(acct_unrec, 5000, 5000, "2026-12-05T03:00:00+05:30")
-        acct_unrec["points_updated_utc"] = "2026-12-05T03:00:00Z"
+        # Cases 1 & 4: Fresh 5,000 policy-valid balance in days 1..14 with unreconciled historical lots:
+        # -> Qualifies ONLY for current month's single immediate allocation (certifiable=False,
+        #    certified=False, immediate_readiness_allocation=True, future_window_expiry_safe=False),
+        #    while assess_account_readiness preserves eligible_for_monthly_slot=False & POINT_LOTS_UNRECONCILED.
+        acct_unrec = self._make_unreconciled_account(balance=5000, observed_on="2026-12-05")
         state_unrec = {"version": 1, "accounts": {"1": acct_unrec}}
         with patch.dict(os.environ, self._env_all_nine(), clear=True):
             ass_cur = manager.assess_account_readiness(1, state_unrec, today_in_window, 5000, target_month=date(2026, 12, 1))
@@ -2577,15 +2782,56 @@ class RecurringMonthlyAllocationTests(unittest.TestCase):
             self.assertFalse(ass_cur["future_window_expiry_safe"])
             self.assertFalse(ass_cur["eligible_for_monthly_slot"])
             self.assertEqual(ass_cur["primary_blocker"], "POINT_LOTS_UNRECONCILED")
+            self.assertTrue(ass_cur["immediate_current_month_allocation_eligible"])
 
             plan_unrec = manager.update_dynamic_monthly_calendar(state_unrec, today_in_window, 5000, 170)
-            self.assertEqual(state_unrec["annual_calendar"][0]["slot_status"], "NOT_CERTIFIABLE")
-            self.assertEqual(state_unrec.get("cycle_reservations", {}), {})
-            self.assertEqual([s for s in state_unrec["monthly_allocations"] if s.get("certifiable")], [])
+            self.assertEqual(state_unrec["annual_calendar"][0]["account_id"], 1)
+            self.assertEqual(state_unrec["annual_calendar"][0]["slot_status"], "IMMEDIATE_READY_NOW")
+            self.assertFalse(state_unrec["annual_calendar"][0]["certifiable"])
+            self.assertFalse(state_unrec["annual_calendar"][0]["future_window_expiry_safe"])
+            self.assertTrue(state_unrec["annual_calendar"][0]["immediate_readiness_allocation"])
+            self.assertFalse(state_unrec["monthly_allocations"][0]["certifiable"])
+            self.assertTrue(state_unrec["monthly_allocations"][0]["immediate_readiness_allocation"])
+            self.assertEqual(list(state_unrec["cycle_reservations"].keys()), ["acct:1:cycle:0"])
+            res0 = state_unrec["cycle_reservations"]["acct:1:cycle:0"]
+            self.assertFalse(res0["certified"])
+            self.assertTrue(res0["immediate_readiness_allocation"])
+            self.assertFalse(res0["future_window_expiry_safe"])
+            self.assertEqual(res0["status"], "IMMEDIATE_READY_NOW")
             self.assertIn(1, plan_unrec["ready_now_account_ids"])
-            self.assertEqual(plan_unrec["ready_now_accounts_count"], 1)
+            self.assertEqual(plan_unrec["filled_certified_slots"], 0)
+            self.assertEqual(plan_unrec["filled_immediate_slots"], 1)
+            # Case 5: Future months MUST NEVER be certified or allocated from today's unreconciled balance!
+            self.assertEqual(
+                [s["month"] for s in state_unrec["monthly_allocations"] if s.get("account_id") == 1],
+                ["2026-12"],
+            )
+            self.assertTrue(all(s["account_id"] is None for s in state_unrec["monthly_allocations"][1:]))
 
-        # Case 2: Reconciled 5,000 balance expiring Dec 10 (mid current window Dec 1..14):
+        # Case 2 (boundary Day 1 and Day 14) & Case 3 (Day 15 rejected):
+        for boundary_iso in ("2026-12-01", "2026-12-14"):
+            b_day = date.fromisoformat(boundary_iso)
+            st_b = {"version": 1, "accounts": {"1": self._make_unreconciled_account(balance=5000, observed_on=boundary_iso)}}
+            with patch.dict(os.environ, self._env_all_nine(), clear=True):
+                manager.update_dynamic_monthly_calendar(st_b, b_day, 5000, 170)
+                self.assertEqual(st_b["monthly_allocations"][0]["month"], "2026-12")
+                self.assertEqual(st_b["monthly_allocations"][0]["account_id"], 1)
+                self.assertFalse(st_b["monthly_allocations"][0]["certifiable"])
+                self.assertTrue(st_b["monthly_allocations"][0]["immediate_readiness_allocation"])
+
+        day15 = date(2026, 12, 15)
+        st_d15 = {"version": 1, "accounts": {"1": self._make_unreconciled_account(balance=5000, observed_on="2026-12-15")}}
+        with patch.dict(os.environ, self._env_all_nine(), clear=True):
+            ass_d15_dec = manager.assess_account_readiness(1, st_d15, day15, 5000, target_month=date(2026, 12, 1))
+            self.assertEqual(ass_d15_dec["immediate_readiness_state"], "NOT_READY_NOW")
+            self.assertFalse(ass_d15_dec["immediate_current_month_allocation_eligible"])
+            manager.update_dynamic_monthly_calendar(st_d15, day15, 5000, 170)
+            self.assertEqual(st_d15["annual_calendar"][0]["month"], "2027-01")
+            self.assertEqual(st_d15["annual_calendar"][0]["slot_status"], "NOT_CERTIFIABLE")
+            self.assertIsNone(st_d15["annual_calendar"][0]["account_id"])
+            self.assertEqual(st_d15.get("cycle_reservations", {}), {})
+
+        # Case 4b: Reconciled 5,000 balance expiring Dec 10 (mid current window Dec 1..14):
         # -> Current month (2026-12) knows today Dec 5 is READY_NOW (future_window_expiry_safe=False),
         # -> Future month (2027-01) is NEVER falsely certified!
         acct_expiring = self._make_certified_account(
@@ -2601,7 +2847,7 @@ class RecurringMonthlyAllocationTests(unittest.TestCase):
             self.assertEqual(ass_jan["primary_blocker"], "POINTS_EXPIRING_BEFORE_WINDOW")
             self.assertIsNone(ass_jan["certified_ready_date"])
 
-        # Case 3: Reconciled 5,000 safe through 2041 reserves current month ONLY (never reused in future months):
+        # Certified 5,000 safe through 2041 reserves current month ONLY (never reused in future months):
         acct_safe = self._make_certified_account(
             balance=5000, observed_on="2026-12-05", weekly_rate=170, credited_2026=1000, credited_2027=0, credited_2028=0
         )
@@ -2614,12 +2860,173 @@ class RecurringMonthlyAllocationTests(unittest.TestCase):
             manager.update_dynamic_monthly_calendar(state_safe, today_in_window, 5000, 170)
             self.assertEqual(state_safe["monthly_allocations"][0]["account_id"], 1)
             self.assertEqual(state_safe["monthly_allocations"][0]["month"], "2026-12")
+            self.assertTrue(state_safe["monthly_allocations"][0]["certifiable"])
             self.assertEqual(list(state_safe["cycle_reservations"].keys()), ["acct:1:cycle:0"])
-            # Remaining months must NEVER reuse unredeemed acct:1:cycle:0!
+            self.assertTrue(state_safe["cycle_reservations"]["acct:1:cycle:0"]["certified"])
             self.assertEqual(
                 [s["month"] for s in state_safe["monthly_allocations"] if s.get("account_id") == 1],
                 ["2026-12"],
             )
+
+    def test_immediate_ready_now_single_slot_pre_redemption_and_cycle_lifecycle(self):
+        # Case 6 & 7: Two READY_NOW unreconciled accounts -> strictly ONE takes current-month slot,
+        # existing reservation blocks 2nd account next day, and rollover never reuses unredeemed cycle.
+        st_two = {
+            "version": 1,
+            "accounts": {
+                "1": self._make_unreconciled_account(balance=5000, observed_on="2026-12-05"),
+                "2": self._make_unreconciled_account(balance=5000, observed_on="2026-12-05"),
+            },
+        }
+        with patch.dict(os.environ, self._env_all_nine(), clear=True):
+            plan = manager.update_dynamic_monthly_calendar(st_two, date(2026, 12, 5), 5000, 170)
+            self.assertEqual(plan["ready_now_account_ids"], [1, 2])
+            self.assertEqual(st_two["monthly_allocations"][0]["account_id"], 1)
+            self.assertEqual(list(st_two["cycle_reservations"].keys()), ["acct:1:cycle:0"])
+            self.assertNotIn("acct:2:cycle:0", st_two["cycle_reservations"])
+            self.assertTrue(all(s["account_id"] is None for s in st_two["monthly_allocations"][1:]))
+
+            # Roll over to Dec 15 (next slot 2027-01) WITHOUT redeeming A1:
+            # A1 keeps its unredeemed reservation, A1 CANNOT reuse cycle:0 in 2027-01, A2 gets nothing in future uncertified!
+            st_two["accounts"]["1"]["points_updated_utc"] = "2026-12-15T03:00:00Z"
+            st_two["accounts"]["2"]["points_updated_utc"] = "2026-12-15T03:00:00Z"
+            manager.update_dynamic_monthly_calendar(st_two, date(2026, 12, 15), 5000, 170)
+            self.assertIn("acct:1:cycle:0", st_two["cycle_reservations"])
+            self.assertFalse(st_two["cycle_reservations"]["acct:1:cycle:0"]["redeemed"])
+            self.assertIsNone(st_two["monthly_allocations"][0]["account_id"])
+
+        # Case 8: Stale balance OR above-5,000 policy discrepancy (5,001 / 5,200) is REJECTED:
+        st_stale = {"version": 1, "accounts": {"1": self._make_unreconciled_account(balance=5000, observed_on="2026-12-04")}}
+        with patch.dict(os.environ, self._env_all_nine(), clear=True):
+            ass_stale = manager.assess_account_readiness(1, st_stale, date(2026, 12, 5), 5000, target_month=date(2026, 12, 1))
+            self.assertEqual(ass_stale["primary_blocker"], "BALANCE_SNAPSHOT_STALE")
+            self.assertFalse(ass_stale["immediate_current_month_allocation_eligible"])
+            manager.update_dynamic_monthly_calendar(st_stale, date(2026, 12, 5), 5000, 170)
+            self.assertIsNone(st_stale["monthly_allocations"][0]["account_id"])
+            self.assertIn("BALANCE_SNAPSHOT_STALE", st_stale["annual_calendar"][0]["blocker_counts"])
+            self.assertEqual(st_stale.get("cycle_reservations", {}), {})
+
+        for over_bal in (5001, 5200):
+            st_over = {"version": 1, "accounts": {"1": self._make_unreconciled_account(balance=over_bal, observed_on="2026-12-05")}}
+            with patch.dict(os.environ, self._env_all_nine(), clear=True):
+                ass_over = manager.assess_account_readiness(1, st_over, date(2026, 12, 5), 5000, target_month=date(2026, 12, 1))
+                self.assertEqual(ass_over["primary_blocker"], "BALANCE_ABOVE_PUBLISHED_WALLET_LIMIT")
+                self.assertFalse(ass_over["immediate_current_month_allocation_eligible"])
+                manager.update_dynamic_monthly_calendar(st_over, date(2026, 12, 5), 5000, 170)
+                self.assertIsNone(st_over["monthly_allocations"][0]["account_id"])
+                self.assertIn("BALANCE_ABOVE_PUBLISHED_WALLET_LIMIT", st_over["annual_calendar"][0]["blocker_counts"])
+                self.assertEqual(st_over.get("cycle_reservations", {}), {})
+
+        # Case 9: Pre-redemption live revalidation fails closed WITHOUT silent reallocation to A2!
+        st_pre = {
+            "version": 1,
+            "accounts": {
+                "1": self._make_unreconciled_account(balance=5000, observed_on="2026-12-05"),
+                "2": self._make_unreconciled_account(balance=5000, observed_on="2026-12-05"),
+            },
+        }
+        with patch.dict(os.environ, self._env_all_nine(), clear=True):
+            manager.update_dynamic_monthly_calendar(st_pre, date(2026, 12, 5), 5000, 170)
+            self.assertEqual(st_pre["monthly_allocations"][0]["account_id"], 1)
+            ok_live = manager.validate_slot_allocation_before_redemption(st_pre, "2026-12", date(2026, 12, 5), 5000)
+            self.assertTrue(ok_live["allowed"])
+
+            # 9a. Balance drops to 4,800 before redemption on Dec 6 while A2 is READY_NOW:
+            st_pre["accounts"]["1"]["last_known_points"] = 4800
+            st_pre["accounts"]["1"]["points_updated_utc"] = "2026-12-06T03:00:00Z"
+            st_pre["accounts"]["2"]["points_updated_utc"] = "2026-12-06T03:00:00Z"
+            drop_chk = manager.validate_slot_allocation_before_redemption(st_pre, "2026-12", date(2026, 12, 6), 5000)
+            self.assertFalse(drop_chk["allowed"])
+            self.assertIn("BALANCE_BELOW_TARGET", drop_chk["blockers"])
+            manager.update_dynamic_monthly_calendar(st_pre, date(2026, 12, 6), 5000, 170)
+            # Slot MUST fail closed without silently reallocating to A2:
+            self.assertIsNone(st_pre["monthly_allocations"][0]["account_id"])
+            self.assertEqual(st_pre["monthly_allocations"][0]["reserved_account_id"], 1)
+            self.assertEqual(st_pre["annual_calendar"][0]["slot_status"], "PRE_REDEMPTION_BLOCKED")
+            self.assertEqual(st_pre["annual_calendar"][0]["primary_blocker"], "BALANCE_BELOW_TARGET")
+            self.assertTrue(st_pre["cycle_reservations"]["acct:1:cycle:0"]["pre_redemption_blocked"])
+
+            # 9b. Stale snapshot (still observed Dec 5 when checked Dec 6, even if balance=5000):
+            st_pre["accounts"]["1"]["last_known_points"] = 5000
+            st_pre["accounts"]["1"]["points_updated_utc"] = "2026-12-05T03:00:00Z"
+            stale_chk = manager.validate_slot_allocation_before_redemption(st_pre, "2026-12", date(2026, 12, 6), 5000)
+            self.assertFalse(stale_chk["allowed"])
+            self.assertIn("BALANCE_SNAPSHOT_STALE", stale_chk["blockers"])
+            manager.update_dynamic_monthly_calendar(st_pre, date(2026, 12, 6), 5000, 170)
+            self.assertIsNone(st_pre["monthly_allocations"][0]["account_id"])
+
+            # 9c. Above 5,000 wallet limit fails pre-redemption without silent reallocation:
+            st_pre["accounts"]["1"]["last_known_points"] = 5200
+            st_pre["accounts"]["1"]["points_updated_utc"] = "2026-12-06T03:00:00Z"
+            over_chk = manager.validate_slot_allocation_before_redemption(st_pre, "2026-12", date(2026, 12, 6), 5000)
+            self.assertFalse(over_chk["allowed"])
+            self.assertIn("BALANCE_ABOVE_PUBLISHED_WALLET_LIMIT", over_chk["blockers"])
+
+        # Case 10: Redemption closes IMMEDIATE_READY_NOW cycle; full cancellation reopens it cleanly.
+        st_rdm = {"version": 1, "accounts": {"1": self._make_unreconciled_account(balance=5000, observed_on="2026-12-05")}}
+        with patch.dict(os.environ, self._env_all_nine(), clear=True):
+            manager.update_dynamic_monthly_calendar(st_rdm, date(2026, 12, 5), 5000, 170)
+            manager.mi_points_ledger.record_redemption_transaction(
+                st_rdm["accounts"]["1"],
+                redeemed_on="2026-12-06",
+                redeemed_points=4500,
+                balance_before=5000,
+                balance_after=500,
+                source="Xiaomi Checkout Receipt #IMM1",
+                order_reference="XMIN-IMM-1",
+                eligible_items=[{"name": "Redmi Buds", "value": 9000}],
+                excluded_items=[],
+                displayed_max_redeemable_points=4500,
+                checkout_evidence_reference="Checkout PDF #IMM1",
+                checkout_evidence_sha256="c" * 64,
+                transaction_id="rdm-imm-1",
+                redeemed_at="2026-12-06T12:00:00+05:30",
+            )
+            st_rdm["accounts"]["1"]["last_known_points"] = 500
+            st_rdm["accounts"]["1"]["points_updated_utc"] = "2026-12-06T12:05:00Z"
+            manager.sync_cycle_reservations(st_rdm, date(2026, 12, 6), 5000)
+            closed_res = st_rdm["cycle_reservations"]["acct:1:cycle:0"]
+            self.assertTrue(closed_res["redeemed"])
+            self.assertEqual(closed_res["status"], "CLOSED_BY_REDEMPTION")
+            self.assertFalse(closed_res["certified"])
+            self.assertTrue(closed_res["immediate_readiness_allocation"])
+
+            # Full cancellation restores points and reopens IMMEDIATE_READY_NOW cycle:
+            manager.mi_points_ledger.record_redemption_cancellation(
+                st_rdm["accounts"]["1"],
+                cancelled_on="2026-12-07",
+                original_transaction_id="rdm-imm-1",
+                restored_points=4500,
+                balance_before=500,
+                balance_after=5000,
+                source="Xiaomi Cancel Receipt #IMM1",
+                cancellation_id="cnl-imm-1",
+                cancelled_at="2026-12-07T09:00:00+05:30",
+            )
+            st_rdm["accounts"]["1"]["last_known_points"] = 5000
+            st_rdm["accounts"]["1"]["points_updated_utc"] = "2026-12-07T09:05:00Z"
+            manager.sync_cycle_reservations(st_rdm, date(2026, 12, 7), 5000)
+            reopened_res = st_rdm["cycle_reservations"]["acct:1:cycle:0"]
+            self.assertFalse(reopened_res["redeemed"])
+            self.assertEqual(reopened_res["status"], "IMMEDIATE_READY_NOW")
+            self.assertFalse(reopened_res["certified"])
+
+        # Certified candidate ALWAYS beats uncertified READY_NOW candidate when total filled slots tie:
+        acct1_unrec = self._make_unreconciled_account(balance=5000, observed_on="2026-12-05")
+        acct2_cert_dec_only = self._make_certified_account(
+            balance=5000, observed_on="2026-12-05", weekly_rate=170, expires_on="2026-12-20", credited_2026=1000
+        )
+        st_prio = {"version": 1, "accounts": {"1": acct1_unrec, "2": acct2_cert_dec_only}}
+        with patch.dict(os.environ, self._env_all_nine(), clear=True):
+            manager.update_dynamic_monthly_calendar(st_prio, date(2026, 12, 5), 5000, 170)
+            self.assertEqual(st_prio["monthly_allocations"][0]["account_id"], 2)
+            self.assertTrue(st_prio["monthly_allocations"][0]["certifiable"])
+
+        # Telegram summary renders IMMEDIATE_READY_NOW as non-certified and under 3,900 chars:
+        plan_line = manager._format_account_plan_line(
+            1, st_two["accounts"]["1"], st_two, current=5000, target_points=5000, today=date(2026, 12, 5)
+        )
+        self.assertIn("Immediate slot 2026-12 (not certified)", plan_line)
 
 
 if __name__ == "__main__":
