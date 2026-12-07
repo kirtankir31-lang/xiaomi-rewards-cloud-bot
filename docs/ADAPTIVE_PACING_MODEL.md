@@ -6,6 +6,19 @@
 
 Maintain at least one eligible account with a verified balance of 5,000 Mi Points during days 1–14 of each monthly slot. The monthly calendar aims for the 7th day so there is recovery time through the 14th. The nine active slots rotate through KIRTAN (A2), PANAK (A1), MAYUR (A3), DEV (A4), MAHENDRA (A5), HIRAL (A6), VIMAL (A7), VIKAS (A8), and DHAVAL (A9).
 
+### All nine IDs are primary accounts
+
+All nine IDs are first-class members of the live monthly rotation: KIRTAN (A2), PANAK (A1), MAYUR (A3), DEV (A4), MAHENDRA (A5), HIRAL (A6), VIMAL (A7), VIKAS (A8), and DHAVAL (A9). There is no backup, standby, or buffer account. Every configured ID continues its own daily check-in schedule, including after its wallet reaches 5,000; no account is parked simply because another account has the current month's redemption turn.
+
+The nine consecutive first-use slots are June 2027 through February 2028 in the listed order. KIRTAN (A2) returns in **March 2028**, the tenth monthly slot when June 2027 is counted as slot one. The 9-month interval is the configured account-to-account return interval; it is not a claim that an account takes nine months to earn 5,000.
+
+### Throughput arithmetic versus policy eligibility
+
+At the maximum planned pace of 170 points per complete seven-day segment, a 5,000-point gap requires `ceil(5000 × 7 ÷ 170) = 206 days`. From a 7 June target date, six calendar months provide only 183 days (about 4,445 points), while seven months provide 214 days (about 5,200 points). Thus **seven is the theoretical minimum monthly rotation size on reward-speed arithmetic alone**; the configured nine accounts are all primary accounts and give each account a nine-month return interval, not two buffer accounts.
+
+This throughput calculation is conditional, not a guarantee of credited points. Xiaomi India's published Rewards Club terms currently state both a maximum accumulation of 5,000 points per calendar year and a maximum wallet balance of 5,000; points receivable after either limit is reached may lapse. The amount already credited in the current calendar year is therefore decisive: redeeming a wallet balance does not itself reset that year's accumulation counter. The annual ledger, verified point lots, expiry projection, and any written Xiaomi clarification that specifically changes the treatment of Daily Fire credits must govern each real refill forecast. See the [current Xiaomi India terms](https://www.mi.com/in/support/terms/mi-points/).
+
+
 The calendar distinguishes three different outcomes:
 
 1. **A balance is ready:** Xiaomi has freshly shown at least 5,000 points.
