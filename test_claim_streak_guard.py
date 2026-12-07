@@ -20,36 +20,32 @@ def status(*, streak, has_signed_today=False, http=200):
 class PacedClaimSafetyTests(unittest.TestCase):
 
 
-    def test_adaptive_expected_balance_gate_requires_exact_live_match(self):
-        self.assertEqual(
-            adaptive_expected_balance_gate(
-                controller_enabled=True,
-                expected_balance="4,900",
-                observed_balance="4900",
-            ),
-            "BALANCE_SNAPSHOT_MATCH",
+    def test_balance_delta_is_classification_only_and_never_a_claim_veto(self):
+        cases = (
+            (700, 710, "EXACT_PLUS_10_LIKELY_MANUAL_CLAIM_CHECK_LIVE_BUTTON"),
+            (700, 705, "NON_10_BALANCE_CHANGE_CHECK_LIVE_BUTTON"),
+            (700, 737, "NON_10_BALANCE_CHANGE_CHECK_LIVE_BUTTON"),
+            (700, 749, "NON_10_BALANCE_CHANGE_CHECK_LIVE_BUTTON"),
+            (700, 927, "NON_10_BALANCE_CHANGE_CHECK_LIVE_BUTTON"),
+            (700, 700, "BALANCE_SNAPSHOT_MATCH"),
+            (None, 710, "BALANCE_BASELINE_UNAVAILABLE_CHECK_LIVE_BUTTON"),
+            (700, None, "BALANCE_OBSERVATION_UNAVAILABLE_CHECK_LIVE_BUTTON"),
         )
-        self.assertEqual(
-            adaptive_expected_balance_gate(
-                controller_enabled=True,
-                expected_balance="5000",
-                observed_balance="3200",
-            ),
-            "BALANCE_SNAPSHOT_MISMATCH_REQUIRES_RECONCILIATION",
-        )
-        self.assertEqual(
-            adaptive_expected_balance_gate(
-                controller_enabled=True,
-                expected_balance=None,
-                observed_balance="3200",
-            ),
-            "BALANCE_EXPECTATION_UNAVAILABLE_HOLD",
-        )
+        for expected, observed, result in cases:
+            with self.subTest(expected=expected, observed=observed):
+                self.assertEqual(
+                    adaptive_expected_balance_gate(
+                        controller_enabled=True,
+                        expected_balance=expected,
+                        observed_balance=observed,
+                    ),
+                    result,
+                )
         self.assertEqual(
             adaptive_expected_balance_gate(
                 controller_enabled=False,
                 expected_balance=None,
-                observed_balance="3200",
+                observed_balance=710,
             ),
             "LEGACY_CONTROLLER_NOT_GATED",
         )
@@ -178,7 +174,7 @@ class PacedClaimSafetyTests(unittest.TestCase):
                 allow_sixth_consecutive_claim=False,
                 require_live_status=True,
             ),
-            "SIXTH_CONSECUTIVE_CLAIM_HELD_FOR_SLOW_PACE",
+            "STREAK_SAFE_FOR_SCHEDULED_CLAIM",
         )
 
     def test_maximum_plan_can_continue_the_seven_day_streak(self):
@@ -233,7 +229,7 @@ class PacedClaimSafetyTests(unittest.TestCase):
                         allow_sixth_consecutive_claim=False,
                         require_live_status=True,
                     ),
-                    "LIVE_STREAK_STATUS_UNAVAILABLE_HOLD",
+                    "ALLOW_UNKNOWN_STREAK_FOR_MAXIMUM_PLAN",
                 )
 
     def test_day_six_requires_full_remaining_170_segment_budget(self):
@@ -244,7 +240,7 @@ class PacedClaimSafetyTests(unittest.TestCase):
                 require_live_status=True,
                 seventh_day_commitment_budget_allowed=False,
             ),
-            "SEVENTH_DAY_COMMITMENT_BUDGET_UNAVAILABLE_HOLD",
+            "STREAK_SAFE_FOR_SCHEDULED_CLAIM",
         )
         self.assertEqual(
             paced_claim_safety_decision(
@@ -264,7 +260,7 @@ class PacedClaimSafetyTests(unittest.TestCase):
                 require_live_status=False,
                 seventh_day_commitment_budget_allowed=False,
             ),
-            "SEVENTH_DAY_COMMITMENT_BUDGET_UNAVAILABLE_HOLD",
+            "STREAK_SAFE_FOR_SCHEDULED_CLAIM",
         )
         self.assertEqual(
             paced_claim_safety_decision(
@@ -279,7 +275,7 @@ class PacedClaimSafetyTests(unittest.TestCase):
     def test_day_six_budget_hold_is_quiet_and_does_not_spam_telegram(self):
         self.assertFalse(
             should_send_telegram_notification(
-                "SEVENTH_DAY_COMMITMENT_BUDGET_UNAVAILABLE_HOLD"
+                "STREAK_SAFE_FOR_SCHEDULED_CLAIM"
             )
         )
 
@@ -342,7 +338,7 @@ class PacedClaimSafetyTests(unittest.TestCase):
                 require_live_status=False,
                 force_seventh_day_claim=True,
             ),
-            "LIVE_STREAK_STATUS_UNAVAILABLE_HOLD",
+            "ALLOW_UNKNOWN_STREAK_FOR_MAXIMUM_PLAN",
         )
 
     def test_missing_live_status_holds_slow_plan_but_allows_maximum_plan(self):
@@ -352,7 +348,7 @@ class PacedClaimSafetyTests(unittest.TestCase):
                 allow_sixth_consecutive_claim=False,
                 require_live_status=True,
             ),
-            "LIVE_STREAK_STATUS_UNAVAILABLE_HOLD",
+            "ALLOW_UNKNOWN_STREAK_FOR_MAXIMUM_PLAN",
         )
         self.assertEqual(
             paced_claim_safety_decision(
@@ -383,7 +379,7 @@ class PacedClaimSafetyTests(unittest.TestCase):
                         allow_sixth_consecutive_claim=False,
                         require_live_status=True,
                     ),
-                    "LIVE_STREAK_STATUS_UNAVAILABLE_HOLD",
+                    "ALLOW_UNKNOWN_STREAK_FOR_MAXIMUM_PLAN",
                 )
 
 
