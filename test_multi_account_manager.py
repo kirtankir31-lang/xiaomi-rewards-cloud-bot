@@ -1073,6 +1073,38 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertEqual(manager.next_rotation_target_month(2, date(2028, 3, 14)), date(2028, 3, 1))
         self.assertEqual(manager.next_rotation_target_month(2, date(2028, 3, 15)), date(2028, 12, 1))
 
+    def test_all_nine_ids_are_primary_and_kirtan_returns_in_tenth_month(self):
+        expected_order = (2, 1, 3, 4, 5, 6, 7, 8, 9)
+        self.assertEqual(manager.CORE_ACCOUNT_IDS, expected_order)
+        self.assertEqual(manager.ACCOUNT_IDS, expected_order)
+        self.assertEqual(manager.ROTATION_ACCOUNT_IDS, expected_order)
+        self.assertEqual(manager.PARKED_ACCOUNT_IDS, ())
+
+        state = {}
+        schedule = manager.initialize_account_schedule(state, date(2026, 11, 20))
+        expected_months = {
+            "2": "2027-06", "1": "2027-07", "3": "2027-08",
+            "4": "2027-09", "5": "2027-10", "6": "2027-11",
+            "7": "2027-12", "8": "2028-01", "9": "2028-02",
+        }
+        self.assertEqual(
+            {key: value["target_ready_month"] for key, value in schedule.items()},
+            expected_months,
+        )
+        self.assertEqual(
+            manager.next_rotation_target_month(2, date(2028, 3, 7)),
+            date(2028, 3, 1),
+        )
+
+        six_month_rate = manager.minimum_weekly_rate_for_account_cycle(
+            5000, date(2027, 6, 7), 6
+        )
+        seven_month_rate = manager.minimum_weekly_rate_for_account_cycle(
+            5000, date(2027, 6, 7), 7
+        )
+        self.assertGreater(six_month_rate, 170)
+        self.assertLessEqual(seven_month_rate, 170)
+
     def test_monthly_reminder_only_runs_between_20th_and_26th(self):
         self.set_empty_account_env()
         for account_id in (2, 1, 3):
