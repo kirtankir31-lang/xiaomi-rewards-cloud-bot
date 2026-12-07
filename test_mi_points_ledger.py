@@ -3316,5 +3316,124 @@ class MiPointsLedgerTests(unittest.TestCase):
             self.assertEqual(budget["verified_expired_points"], 1000)
             self.assertEqual(budget["remaining_annual_headroom"], 0)
 
+    def test_phase3_audit_combined_cycles_order_ref_uniqueness_and_immutable_gross_credits(self):
+        # Combined same-year lifecycle:
+        # 1. Start Cycle 1 at 5,000 gross & 5,000 balance.
+        # 2. 500 points expire (5000 -> 4500): gross remains 5,000, expiry reopens 0 earning capacity.
+        # 3. Partial redemption of 2,500 (4500 -> 2000): gross remains 5,000; net redeemed = 2,500.
+        # 4. Partial cancellation of 500 (2000 -> 2500): gross remains 5,000; net redeemed drops to 2,000.
+        # 5. Effective allowance = 5,000 + 2,000 = 7,000 -> remaining earning headroom is 2,000,
+        #    even though remaining wallet space below 5,000 is 2,500 (500 expired stay closed).
+        acct = {"last_known_points": 5000}
+        ledger.reconcile_calendar_year(
+            acct,
+            year=2027,
+            credited_points_before_tracking=5000,
+            reconciled_through="2027-02-01",
+            source="Cycle 1 earned 5,000",
+            current_balance_points=5000,
+            verified_point_lots=[{
+                "credited_on": "2027-01-15",
+                "expires_on": "2040-12-31",
+                "remaining_points": 5000,
+            }],
+        )
+        ledger.record_point_expiry_event(
+            acct,
+            expired_on="2027-03-01",
+            expired_points=500,
+            balance_before=5000,
+            balance_after=4500,
+            expiry_id="exp-audit-1",
+            expiry_evidence_basis="exact_xiaomi_record",
+            source="Exact expiry statement",
+            verified_post_expiry_lots=[{
+                "credited_on": "2027-01-15",
+                "expires_on": "2040-12-31",
+                "remaining_points": 4500,
+            }],
+        )
+        ledger.record_redemption_transaction(
+            acct,
+            redeemed_on="2027-04-01",
+            redeemed_points=2500,
+            balance_before=4500,
+            balance_after=2000,
+            transaction_id="rdm-audit-1",
+            source="Xiaomi mixed cart",
+            **sample_checkout_evidence("XMIN-AUDIT-ORDER-1", max_points=2500),
+            verified_post_redemption_lots=[{
+                "credited_on": "2027-01-15",
+                "expires_on": "2040-12-31",
+                "remaining_points": 2000,
+            }],
+        )
+        # Distinct transaction_id reusing the same order_reference must fail atomically.
+        before_dup_order = copy.deepcopy(acct)
+        with self.assertRaisesRegex(ValueError, "order_reference"):
+            ledger.record_redemption_transaction(
+                acct,
+                redeemed_on="2027-04-02",
+                redeemed_points=1000,
+                balance_before=2000,
+                balance_after=1000,
+                transaction_id="rdm-audit-different-tx",
+                source="Duplicate order reference check",
+                **sample_checkout_evidence("XMIN-AUDIT-ORDER-1", max_points=2500),
+            )
+        self.assertEqual(acct, before_dup_order)
+
+        ledger.record_redemption_cancellation(
+            acct,
+            cancelled_on="2027-04-05",
+            original_transaction_id="rdm-audit-1",
+            restored_points=500,
+            balance_before=2000,
+            balance_after=2500,
+            cancellation_id="cnl-audit-500",
+            source="Partial order item refund",
+            verified_post_cancellation_lots=[{
+                "credited_on": "2027-01-15",
+                "expires_on": "2040-12-31",
+                "remaining_points": 2500,
+            }],
+        )
+        budget = ledger.annual_claim_budget(acct, today="2027-04-06", required_credit_points=10)
+        self.assertTrue(budget["allowed"])
+        self.assertEqual(budget["gross_calendar_year_credits"], 5000)
+        self.assertEqual(budget["verified_redeemed_points"], 2500)
+        self.assertEqual(budget["verified_cancelled_points"], 500)
+        self.assertEqual(budget["verified_net_redeemed_points"], 2000)
+        self.assertEqual(budget["verified_expired_points"], 500)
+        self.assertEqual(budget["remaining_wallet_capacity"], 2500)
+        self.assertEqual(budget["allowance_headroom"], 2000)
+        self.assertEqual(budget["remaining_annual_headroom"], 2000)
+
+        # Earn 2,000 points -> gross = 7,000 (immutable across wallet drops/unattributed adjustments).
+        bal = 2500
+        for idx in range(20):
+            day_str = f"2027-05-{idx + 1:02d}"
+            ledger.record_verified_daily_fire_credit(
+                acct,
+                credited_on=day_str,
+                before_points=bal,
+                after_points=bal + 10,
+                result_name="DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+                expected_credit_points=10,
+            )
+            bal += 10
+        # 200 added; reach 2000 via weekly cycles or reconcile cumulative gross = 7,000.
+        ledger.record_unattributed_balance_change(
+            acct, observed_on="2027-06-01", delta_points=-200, reason="Unexplained drop"
+        )
+        # Reconcile cannot lower baseline or invent credits; point lots without owner evidence stay blocked.
+        after_drop = ledger.annual_claim_budget(acct, today="2027-06-02", required_credit_points=10)
+        self.assertFalse(after_drop["allowed"])
+        self.assertEqual(after_drop["status"], "POINT_LOTS_UNRECONCILED")
+        self.assertTrue(ledger.has_unattributed_decrease_without_redemption(acct, today="2027-06-02"))
+        # Gross tracked credits remain 5,000 baseline + 200 verified events = 5,200 intact.
+        self.assertEqual(sum(ev["points"] for ev in acct["mi_points_ledger"]["events"]), 200)
+        self.assertEqual(acct["mi_points_ledger"]["calendar_years"]["2027"]["baseline_credited_points"], 5000)
+
 if __name__ == "__main__":
     unittest.main()
