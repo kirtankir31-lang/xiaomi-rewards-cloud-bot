@@ -691,248 +691,106 @@ async def fetch_rewardcenter_api_status(page, refresh=False):
 
 
 async def inspect_daily_fire_state(page):
-    """
-    Perform strict fail-closed three-state inspection of Xiaomi's Daily Fire control.
+    """Use Xiaomi's live enabled Daily Claim control as the primary availability signal.
 
-    States:
-    - AVAILABLE:
-        1. Points Center wallet evidence (.points-center__coin or .points-center__coin-current)
-           exists uniquely and is visible.
-        2. Sign-in widget (.points-center__signin) exists uniquely and is visible.
-        3. Availability label exists uniquely, is visible, and normalized text positively
-           matches 'Tap to collet' or 'Tap to collect'.
-        4. Fire target exists uniquely, is visible, and is enabled.
-        5. No contradictory completed streak (e.g. not 1/7 through 7/7).
-    - CLAIMED:
-        1. Points Center wallet evidence exists uniquely and is visible.
-        2. Sign-in widget exists uniquely and is visible.
-        3. Streak progress element (.points-center__signin-num-value) exists uniquely,
-           is visible, and normalized text matches '1/7' through '7/7'.
-        4. Fire target (.points-center__signin .points-center__signin-btn) is absent (count == 0).
-        5. Availability label (.points-center__signin-hand-text) is absent (count == 0).
-    - UNKNOWN:
-        Any incomplete, contradictory, ambiguous, or unexpected DOM state.
-        Timeout or any exception during DOM inspection.
-        Never permits a click.
-
-    Returns:
-        (state, target_control, details_reason)
-        state is strictly: 'AVAILABLE', 'CLAIMED', or 'UNKNOWN'
+    The wallet number, streak counter, and decorative availability label are not
+    prerequisites for clicking a real button. A valid Xiaomi API observation
+    that today's check-in is already signed still prevents a duplicate click.
     """
     try:
-        # 1. Sign-in widget verification
         widget_locator = page.locator(SIGNIN_WIDGET_SELECTOR)
-        widget_count = await widget_locator.count()
-        if widget_count != 1:
+        if await widget_locator.count() != 1:
             return (
                 "UNKNOWN",
                 None,
-                f"Sign-in widget '{SIGNIN_WIDGET_SELECTOR}' count is {widget_count} (expected exactly 1).",
+                f"Sign-in widget count is {await widget_locator.count()} (expected exactly 1).",
             )
         widget = widget_locator.first
         if not await widget.is_visible():
-            return (
-                "UNKNOWN",
-                None,
-                f"Sign-in widget '{SIGNIN_WIDGET_SELECTOR}' is not visible.",
-            )
-
-        # 2. Points Center wallet evidence verification
-        current_locator = page.locator(POINTS_CURRENT_SELECTOR)
-        coin_locator = page.locator(POINTS_BALANCE_SELECTOR)
-        has_current = (await current_locator.count() == 1) and (await current_locator.first.is_visible())
-        has_coin = (await coin_locator.count() == 1) and (await coin_locator.first.is_visible())
-        if not (has_current or has_coin):
-            return (
-                "UNKNOWN",
-                None,
-                "Points Center wallet evidence (.points-center__coin / .points-center__coin-current) is missing or not visible.",
-            )
-
-        # 3. Inspect streak progress counter
-        streak_locator = page.locator(SIGNIN_STREAK_SELECTOR)
-        streak_count = await streak_locator.count()
-        if streak_count != 1:
-            return (
-                "UNKNOWN",
-                None,
-                f"Streak progress counter '{SIGNIN_STREAK_SELECTOR}' count is {streak_count} (expected exactly 1).",
-            )
-        streak_el = streak_locator.first
-        if not await streak_el.is_visible():
-            return (
-                "UNKNOWN",
-                None,
-                f"Streak progress counter '{SIGNIN_STREAK_SELECTOR}' is not visible.",
-            )
-        raw_streak = await streak_el.inner_text()
-        streak_val = re.sub(r"\s+", "", raw_streak).strip()
-
-        # 4. Inspect interactive fire controls
-        label_locator = page.locator(AVAILABILITY_LABEL_SELECTOR)
-        label_count = await label_locator.count()
+            return ("UNKNOWN", None, "Xiaomi sign-in widget is not visible.")
 
         fire_locator = page.locator(VERIFIED_DAILY_FIRE_SELECTOR)
         fire_count = await fire_locator.count()
-
-        # Prefer Xiaomi's own reward-center status when the endpoint responds.
-        # Invalid API data is UNKNOWN (fail-closed); only a network/fetch failure
-        # falls back to the original visible-label method.
-        api_status = await fetch_rewardcenter_api_status(page)
-        if api_status is not None:
-            verified_api = validate_rewardcenter_api_status(api_status)
-            if verified_api is None:
-                return (
-                    "UNKNOWN",
-                    None,
-                    "Xiaomi reward-center API response failed strict validation; refusing to infer claim state.",
-                )
-
-            streak_match = re.fullmatch(r"([0-7])/7", streak_val)
-            if not streak_match or int(streak_match.group(1)) != verified_api["streak"]:
-                return (
-                    "UNKNOWN",
-                    None,
-                    f"Visible streak '{streak_val}' does not match Xiaomi API streak {verified_api['streak']}; refusing to infer claim state.",
-                )
-
-            if verified_api["has_signed_today"] is True:
-                return (
-                    "CLAIMED",
-                    None,
-                    f"Xiaomi reward-center API confirms hasSignedToday=True (streak: '{streak_val}'); no click required.",
-                )
-
-            if fire_count != 1:
-                return (
-                    "UNKNOWN",
-                    None,
-                    f"Xiaomi API says hasSignedToday=False, but fire target count is {fire_count} (expected exactly 1).",
-                )
-            if label_count > 1:
-                return (
-                    "UNKNOWN",
-                    None,
-                    f"Ambiguous availability label count={label_count}; refusing to click.",
-                )
-
-            fire_el = fire_locator.first
-            if not await fire_el.is_visible():
-                return (
-                    "UNKNOWN",
-                    None,
-                    f"Daily fire target '{VERIFIED_DAILY_FIRE_SELECTOR}' is not visible.",
-                )
-            if hasattr(fire_el, "is_enabled") and not await fire_el.is_enabled():
-                return (
-                    "UNKNOWN",
-                    None,
-                    f"Daily fire target '{VERIFIED_DAILY_FIRE_SELECTOR}' is not enabled.",
-                )
-
-            # If Xiaomi renders a label, it must agree. Absence is acceptable
-            # only because the successful API response is the availability proof.
-            if label_count == 1:
-                label_el = label_locator.first
-                if not await label_el.is_visible():
-                    return ("UNKNOWN", None, "Availability label exists but is not visible.")
-                normalized_label = re.sub(r"\s+", " ", await label_el.inner_text()).strip()
-                if not AVAILABLE_ACTION_TEXT.match(normalized_label):
-                    return (
-                        "UNKNOWN",
-                        None,
-                        f"Availability label '{normalized_label}' contradicts Xiaomi API availability; refusing to click.",
-                    )
-
-            return (
-                "AVAILABLE",
-                fire_el,
-                f"Xiaomi API confirms hasSignedToday=False (HTTP 200, errno 0), streak '{streak_val}', and one visible enabled fire target.",
-            )
-
-
-        # 1. State: Both controls ABSENT -> Check for CLAIMED completed state
-        if fire_count == 0 and label_count == 0:
-            if streak_val and COMPLETED_STREAK_PATTERN.match(streak_val):
-                return (
-                    "CLAIMED",
-                    None,
-                    f"Confirmed completed daily check-in (streak progress: '{streak_val}', fire target count=0, label count=0).",
-                )
+        if fire_count > 1:
             return (
                 "UNKNOWN",
                 None,
-                f"Daily fire button and label are absent, but streak progress '{streak_val}' is not a valid completed streak (1/7 through 7/7).",
+                f"Daily Claim button is ambiguous: {fire_count} matching controls.",
             )
 
-        # 2. State: Both controls PRESENT -> Check for AVAILABLE state
-        # (Streak progress may carry over from yesterday, e.g. 1/7 through 7/7)
-        if fire_count == 1 and label_count == 1:
-            if not streak_val or not VALID_STREAK_PATTERN.match(streak_val):
-                return (
-                    "UNKNOWN",
-                    None,
-                    f"Streak counter text '{streak_val}' is invalid (expected 0/7 through 7/7).",
-                )
+        # Fresh Xiaomi status is used to avoid duplicate claims, not to override
+        # a visible button merely because balance/streak data is unavailable.
+        api_status = await fetch_rewardcenter_api_status(page)
+        verified_api = validate_rewardcenter_api_status(api_status) if api_status is not None else None
 
-            label_el = label_locator.first
-            if not await label_el.is_visible():
-                return (
-                    "UNKNOWN",
-                    None,
-                    f"Availability label '{AVAILABILITY_LABEL_SELECTOR}' is not visible.",
-                )
-
-            raw_label = await label_el.inner_text()
-            normalized_label = re.sub(r"\s+", " ", raw_label).strip()
-            if not normalized_label:
-                return (
-                    "UNKNOWN",
-                    None,
-                    f"Availability label '{AVAILABILITY_LABEL_SELECTOR}' is empty.",
-                )
-
-            if not AVAILABLE_ACTION_TEXT.match(normalized_label):
-                return (
-                    "UNKNOWN",
-                    None,
-                    f"Availability label text '{normalized_label}' did not match expected available pattern ('Tap to collet' / 'Tap to collect').",
-                )
-
+        if fire_count == 1:
             fire_el = fire_locator.first
             if not await fire_el.is_visible():
-                return (
-                    "UNKNOWN",
-                    None,
-                    f"Daily fire target '{VERIFIED_DAILY_FIRE_SELECTOR}' is not visible.",
-                )
-
+                return ("UNKNOWN", None, "Daily Claim button exists but is not visible.")
             if hasattr(fire_el, "is_enabled") and not await fire_el.is_enabled():
-                return (
-                    "UNKNOWN",
-                    None,
-                    f"Daily fire target '{VERIFIED_DAILY_FIRE_SELECTOR}' is not enabled.",
-                )
+                return ("UNKNOWN", None, "Daily Claim button exists but is disabled.")
 
+            if verified_api is not None and verified_api["has_signed_today"] is True:
+                return (
+                    "CLAIMED",
+                    None,
+                    "Xiaomi reward-center API confirms today's check-in is already complete.",
+                )
             return (
                 "AVAILABLE",
                 fire_el,
-                f"Daily fire control is confirmed AVAILABLE (streak: '{streak_val}', label: '{normalized_label}', fire target count=1, visible=True).",
+                "One unique, visible, enabled Xiaomi Daily Claim button is present.",
             )
 
-        # 3. Partial, ambiguous, or contradictory DOM (e.g. fire_count != label_count, or count > 1)
+        # No actionable button: a valid API signed-today result is enough to
+        # recognize completion; otherwise retain conservative read-only status.
+        if verified_api is not None and verified_api["has_signed_today"] is True:
+            return (
+                "CLAIMED",
+                None,
+                "Xiaomi reward-center API confirms today's check-in is already complete.",
+            )
+
+        label_locator = page.locator(AVAILABILITY_LABEL_SELECTOR)
+        label_count = await label_locator.count()
+        if label_count > 0:
+            return (
+                "UNKNOWN",
+                None,
+                f"Availability label exists but Daily Claim button is absent (label count={label_count}).",
+            )
+
+        streak_locator = page.locator(SIGNIN_STREAK_SELECTOR)
+        if await streak_locator.count() == 1:
+            streak_el = streak_locator.first
+            if await streak_el.is_visible():
+                streak_val = re.sub(r"\\s+", "", await streak_el.inner_text()).strip()
+                wallet_current = page.locator(POINTS_CURRENT_SELECTOR)
+                wallet_coin = page.locator(POINTS_BALANCE_SELECTOR)
+                has_wallet = (
+                    (await wallet_current.count() == 1 and await wallet_current.first.is_visible())
+                    or (await wallet_coin.count() == 1 and await wallet_coin.first.is_visible())
+                )
+                if has_wallet and COMPLETED_STREAK_PATTERN.match(streak_val):
+                    return (
+                        "CLAIMED",
+                        None,
+                        f"No Daily Claim button is present and completion streak is '{streak_val}'.",
+                    )
+
         return (
             "UNKNOWN",
             None,
-            f"Partial or contradictory DOM: fire target count={fire_count}, label count={label_count}, streak='{streak_val}'.",
+            "Daily Claim button is absent and today's completion could not be verified.",
         )
-
     except Exception as exc:
         return (
             "UNKNOWN",
             None,
-            f"Exception during Daily Fire state inspection: {type(exc).__name__}: {sanitize_message(str(exc))}",
+            f"Exception during Daily Claim inspection: {type(exc).__name__}: {sanitize_message(str(exc))}",
         )
+
+
 
 
 async def find_daily_control(page):
@@ -952,18 +810,7 @@ async def dispatch_claim_gate(
     page, claim_state, target_control, bot_mode=None, enable_claim=None,
     selector=None, expected_live_balance=None,
 ):
-    """
-    Enforces the fail-closed claim click gate.
-    All 5 conditions must be strictly satisfied before any click:
-    1. State is strictly AVAILABLE.
-    2. bot_mode == "claim".
-    3. enable_claim is True.
-    4. selector matches VERIFIED_DAILY_FIRE_SELECTOR exactly.
-    5. Target count is exactly 1 and it is visible immediately prior to interaction.
-
-    Returns:
-        (gate_result, details_list, clicks_dispatched)
-    """
+    """Click once when Xiaomi's verified Daily Claim button is live and actionable."""
     if bot_mode is None:
         bot_mode = BOT_MODE
     if enable_claim is None:
@@ -972,149 +819,70 @@ async def dispatch_claim_gate(
         selector = CLAIM_BUTTON_SELECTOR
 
     gate_details = []
-
     if claim_state == "CLAIMED":
-        gate_details.append("Sign-in widget indicates daily check-in is already complete; no click dispatched.")
+        gate_details.append("Today's Xiaomi check-in is already complete; no click dispatched.")
         return ("ALREADY_CLAIMED_NO_ACTION", gate_details, 0)
-
-    if claim_state == "UNKNOWN":
-        gate_details.append("Daily Fire state could not be verified confidently; refusing to click (fail-closed).")
-        return ("CLAIM_STATE_UNCERTAIN", gate_details, 0)
-
     if claim_state != "AVAILABLE":
-        gate_details.append(f"Unexpected state '{claim_state}'; refusing click.")
+        gate_details.append("Daily Claim availability was not verified; no click dispatched.")
         return ("CLAIM_STATE_UNCERTAIN", gate_details, 0)
-
-    gate_details.append("Daily fire control presence: confirmed")
-
     if bot_mode != "claim":
-        gate_details.append("BOT_MODE is not exactly 'claim'; no click dispatched.")
+        gate_details.append("BOT_MODE is not 'claim'; no click dispatched.")
         return ("DIAGNOSTIC_ONLY", gate_details, 0)
-
     if not enable_claim:
         gate_details.append("ENABLE_DAILY_CLAIM is false; no click dispatched.")
         return ("DIAGNOSTIC_ONLY", gate_details, 0)
-
-    if not selector:
-        gate_details.append("Explicit claim selector is missing; refusing to click.")
-        return ("DAILY_FIRE_CONTROL_NOT_CONFIRMED", gate_details, 0)
-
     if selector != VERIFIED_DAILY_FIRE_SELECTOR:
-        gate_details.append(
-            f"Configured selector '{selector}' does not match verified selector "
-            f"'{VERIFIED_DAILY_FIRE_SELECTOR}'; refusing click."
-        )
+        gate_details.append("Configured selector does not match the verified Xiaomi Daily Claim selector.")
         return ("DAILY_FIRE_CONTROL_NOT_CONFIRMED", gate_details, 0)
-
     if target_control is None:
-        gate_details.append("Target control element is None; refusing to click.")
+        gate_details.append("The inspected Daily Claim button was missing; no click dispatched.")
         return ("DAILY_FIRE_CONTROL_NOT_CONFIRMED", gate_details, 0)
 
-    # Immediate pre-click safety rechecks (fail-closed)
     try:
-        # 1. Recheck streak counter count, visibility, and validity (0/7 through 7/7)
-        streak_locator = page.locator(SIGNIN_STREAK_SELECTOR)
-        if await streak_locator.count() != 1:
-            stk_count = await streak_locator.count()
-            gate_details.append(
-                f"Pre-click recheck failed: streak counter '{SIGNIN_STREAK_SELECTOR}' "
-                f"count is {stk_count} (expected exactly 1); refusing to click."
-            )
-            return ("CLAIM_STATE_UNCERTAIN", gate_details, 0)
-
-        streak_el = streak_locator.first
-        if not await streak_el.is_visible():
-            gate_details.append(
-                f"Pre-click recheck failed: streak counter '{SIGNIN_STREAK_SELECTOR}' is not visible; refusing to click."
-            )
-            return ("CLAIM_STATE_UNCERTAIN", gate_details, 0)
-
-        raw_streak = await streak_el.inner_text()
-        normalized_streak = re.sub(r"\s+", "", raw_streak).strip()
-        if not VALID_STREAK_PATTERN.match(normalized_streak):
-            gate_details.append(
-                f"Pre-click recheck failed: streak counter text '{normalized_streak}' is invalid (expected 0/7 through 7/7); refusing to click."
-            )
-            return ("CLAIM_STATE_UNCERTAIN", gate_details, 0)
-
-        # 2. Reconfirm status with a fresh Xiaomi API request immediately before interaction.
+        # A final live API read prevents a duplicate click if Xiaomi has already
+        # recorded today's sign-in since the first page inspection.
         fresh_api_status = await fetch_rewardcenter_api_status(page, refresh=True)
         if fresh_api_status is not None:
             fresh_api = validate_rewardcenter_api_status(fresh_api_status)
-            if fresh_api is None or fresh_api["has_signed_today"] is not False:
+            if fresh_api is not None and fresh_api["has_signed_today"] is True:
+                gate_details.append("Fresh Xiaomi API confirms today's check-in is already complete.")
+                return ("ALREADY_CLAIMED_NO_ACTION", gate_details, 0)
+            if fresh_api is None:
                 gate_details.append(
-                    "Pre-click API recheck failed: Xiaomi response is invalid or no longer confirms hasSignedToday=False; refusing to click."
+                    "Fresh Xiaomi API response was not usable; relying on the live enabled Daily Claim button."
                 )
-                return ("CLAIM_STATE_UNCERTAIN", gate_details, 0)
-            if fresh_api["streak"] != int(normalized_streak.split("/", 1)[0]):
-                gate_details.append(
-                    "Pre-click API recheck failed: API streak does not match the visible streak; refusing to click."
-                )
-                return ("CLAIM_STATE_UNCERTAIN", gate_details, 0)
 
-            # A present label must agree; a missing label is allowed only with
-            # this fresh, successful API confirmation.
-            label_locator = page.locator(AVAILABILITY_LABEL_SELECTOR)
-            label_count = await label_locator.count()
-            if label_count > 1:
-                gate_details.append("Pre-click API recheck failed: ambiguous availability labels; refusing to click.")
-                return ("CLAIM_STATE_UNCERTAIN", gate_details, 0)
-            if label_count == 1:
-                label_el = label_locator.first
-                if not await label_el.is_visible():
-                    gate_details.append("Pre-click API recheck failed: availability label is not visible; refusing to click.")
-                    return ("CLAIM_STATE_UNCERTAIN", gate_details, 0)
-                normalized_label = re.sub(r"\s+", " ", await label_el.inner_text()).strip()
-                if not AVAILABLE_ACTION_TEXT.match(normalized_label):
-                    gate_details.append("Pre-click API recheck failed: visible label contradicts API availability; refusing to click.")
-                    return ("CLAIM_STATE_UNCERTAIN", gate_details, 0)
-            gate_details.append("Fresh pre-click Xiaomi API response confirms hasSignedToday=False and matching streak.")
-        else:
-            # Fail-safe compatibility path: without an API response, retain the
-            # original strict requirement for the positive Tap-to-collect label.
-            label_locator = page.locator(AVAILABILITY_LABEL_SELECTOR)
-            if await label_locator.count() != 1:
-                lbl_count = await label_locator.count()
-                gate_details.append(
-                    f"Pre-click recheck failed: availability label '{AVAILABILITY_LABEL_SELECTOR}' count is {lbl_count} (expected exactly 1); refusing to click."
-                )
-                return ("CLAIM_STATE_UNCERTAIN", gate_details, 0)
-            label_el = label_locator.first
-            if not await label_el.is_visible():
-                gate_details.append("Pre-click recheck failed: availability label is not visible; refusing to click.")
-                return ("CLAIM_STATE_UNCERTAIN", gate_details, 0)
-            normalized_label = re.sub(r"\s+", " ", await label_el.inner_text()).strip()
-            if not AVAILABLE_ACTION_TEXT.match(normalized_label):
-                gate_details.append(
-                    f"Pre-click recheck failed: availability label text '{normalized_label}' does not match the expected available pattern; refusing to click."
-                )
-                return ("CLAIM_STATE_UNCERTAIN", gate_details, 0)
-
-        # 5. Recheck fire target count, visibility, and enabled state
         target_locator = page.locator(VERIFIED_DAILY_FIRE_SELECTOR)
         if await target_locator.count() != 1:
-            fire_count = await target_locator.count()
-            gate_details.append(
-                f"Pre-click recheck failed: target fire control count is {fire_count} (expected 1); refusing to click."
-            )
+            count = await target_locator.count()
+            gate_details.append(f"Final Daily Claim button count is {count}; exactly one is required.")
             return ("DAILY_FIRE_CONTROL_NOT_CONFIRMED", gate_details, 0)
-
         fresh_target = target_locator.first
         if not await fresh_target.is_visible():
-            gate_details.append(
-                "Pre-click recheck failed: target fire control is not visible; refusing to click."
-            )
+            gate_details.append("Final Daily Claim button is not visible.")
             return ("DAILY_FIRE_CONTROL_NOT_CONFIRMED", gate_details, 0)
-
         if hasattr(fresh_target, "is_enabled") and not await fresh_target.is_enabled():
-            gate_details.append(
-                "Pre-click recheck failed: target fire control is disabled; refusing to click."
-            )
+            gate_details.append("Final Daily Claim button is disabled.")
             return ("DAILY_FIRE_CONTROL_NOT_CONFIRMED", gate_details, 0)
 
-        # 7. Xiaomi animates this fire control continuously (btnMove). Pause only
-        # this verified target's visual animation so Playwright can perform its
-        # normal visibility/stability/hit-target checks. Never force the click.
+        # Wallet differences are kept for reconciliation only; they never veto
+        # an available Daily Claim button.
+        if expected_live_balance is not None:
+            try:
+                latest_balance = await get_points_balance(page)
+                expected_number = int(str(expected_live_balance).replace(",", "").strip())
+                latest_number = int(str(latest_balance).replace(",", "").strip())
+            except (TypeError, ValueError):
+                gate_details.append("Wallet recheck unavailable; continuing with the live Daily Claim button.")
+            else:
+                page._adaptive_last_balance_check = latest_number
+                if latest_number != expected_number:
+                    gate_details.append(
+                        f"Wallet changed from {expected_number} to {latest_number}; ledger warning only."
+                    )
+
+        # Pause only this verified animated control, then use an ordinary
+        # Playwright click with normal hit-target checks. Never force-click.
         await page.add_style_tag(
             content=(
                 f"{VERIFIED_DAILY_FIRE_SELECTOR} {{"
@@ -1124,14 +892,11 @@ async def dispatch_claim_gate(
             )
         )
         await page.wait_for_timeout(150)
-
         animation_state = await fresh_target.evaluate(
             "element => getComputedStyle(element).animationPlayState"
         )
         if any(value.strip().lower() != "paused" for value in animation_state.split(",")):
-            gate_details.append(
-                f"Pre-click recheck failed: fire-button animation was not paused (state={animation_state!r}); refusing to click."
-            )
+            gate_details.append(f"Daily Claim animation did not pause (state={animation_state!r}).")
             return ("DAILY_FIRE_CONTROL_NOT_CONFIRMED", gate_details, 0)
 
         first_box = await fresh_target.bounding_box()
@@ -1141,44 +906,19 @@ async def dispatch_claim_gate(
             abs(first_box[key] - second_box[key]) > 0.5
             for key in ("x", "y", "width", "height")
         ):
-            gate_details.append(
-                "Pre-click recheck failed: fire-button geometry remained unstable after pausing its animation; refusing to click."
-            )
+            gate_details.append("Daily Claim button remained unstable; no click dispatched.")
             return ("DAILY_FIRE_CONTROL_NOT_CONFIRMED", gate_details, 0)
 
-        # Re-read the wallet for the audit trail only. A balance change or an
-        # unavailable wallet number must never veto a visible, enabled Daily Claim
-        # control; the points ledger handles reconciliation independently.
-        if expected_live_balance is not None:
-            try:
-                latest_balance = await get_points_balance(page)
-            except Exception:
-                latest_balance = None
-            try:
-                expected_number = int(str(expected_live_balance).replace(",", "").strip())
-                latest_number = int(str(latest_balance).replace(",", "").strip())
-            except (TypeError, ValueError):
-                gate_details.append(
-                    "Wallet recheck was unavailable; continuing because Xiaomi's Daily Claim control remains available."
-                )
-            else:
-                page._adaptive_last_balance_check = latest_number
-                if latest_number != expected_number:
-                    gate_details.append(
-                        f"Wallet changed from {expected_number} to {latest_number}; "
-                        "this is an accounting warning only, so the available Daily Claim control will still be clicked."
-                    )
-
-        # Dispatch exactly one ordinary Playwright click. Do not use force=True.
         await fresh_target.click(timeout=10000)
+        gate_details.append("One ordinary click was dispatched to Xiaomi's visible enabled Daily Claim button.")
         return ("CLICK_DISPATCHED", gate_details, 1)
-
     except Exception as exc:
-        safe_err = sanitize_message(str(exc))
         gate_details.append(
-            f"Pre-click recheck raised exception: {type(exc).__name__}: {safe_err}; refusing to click."
+            f"Pre-click verification failed safely: {type(exc).__name__}: {sanitize_message(str(exc))}"
         )
         return ("CLAIM_STATE_UNCERTAIN", gate_details, 0)
+
+
 
 
 async def handle_startup_failure(error_msg: str, details: list = None):
@@ -1578,7 +1318,7 @@ async def main(exit_on_finish=True):
             f"client_viewport={client_viewport.get('width', 'unknown')}x{client_viewport.get('height', 'unknown')}",
             f"touchscreen_enabled={'yes' if has_touch else 'no'} (points={touch_points})",
             f"android_restriction_detected={'yes' if android_restriction_detected else 'no'}",
-            f"daily_fire_control_present={'yes' if (control is not None) else 'no'}",
+            f"daily_fire_control_present={'true' if (control is not None) else 'false'}",
             f"daily_fire_state={claim_state}",
             f"before_points={before_points}",
             f"after_points={after_points}",
