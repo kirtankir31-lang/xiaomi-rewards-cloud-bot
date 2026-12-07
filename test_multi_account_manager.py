@@ -2581,6 +2581,87 @@ class MultiAccountManagerTests(unittest.TestCase):
         for unwanted in ("12-MONTH CALENDAR", "NEXT MONTH", "probation", "break-even", "earning rate"):
             self.assertNotIn(unwanted, message)
 
+    def test_daily_summary_lists_strategic_pauses_with_next_claim_dates(self):
+        today = date(2026, 12, 7)
+        paused = {
+            3: (10, ["2026-12-13"]),
+            5: (10, ["2026-12-13"]),
+            7: (20, ["2026-12-09", "2026-12-13"]),
+            8: (20, ["2026-12-09", "2026-12-13"]),
+            9: (20, ["2026-12-09", "2026-12-13"]),
+        }
+        accounts = {}
+        results = []
+        for account_id, (tier, claim_dates) in paused.items():
+            accounts[str(account_id)] = {
+                "adaptive_pacing": {
+                    "calendar": {
+                        "start_date": "2026-12-07",
+                        "deadline": "2026-12-13",
+                        "segments": [{
+                            "start_date": "2026-12-07",
+                            "end_date": "2026-12-13",
+                            "tier": tier,
+                            "planned_claim_dates": claim_dates,
+                            "status": "PLANNED",
+                        }],
+                    }
+                }
+            }
+            results.append({
+                "account_id": account_id,
+                "configured": True,
+                "enabled": True,
+                "mode": "diagnostic",
+                "result": "DIAGNOSTIC_ONLY",
+                "decision_reason": f"WAIT_FOR_WEEKLY_TIER_{tier}_DATE",
+            })
+
+        # A completed check-in and a safety hold must never be described as
+        # strategic calendar pauses, even if their original decision was a wait.
+        for account_id, result_name in (
+            (4, "ALREADY_CLAIMED_NO_ACTION"),
+            (2, "BALANCE_SNAPSHOT_MISMATCH_REQUIRES_RECONCILIATION"),
+        ):
+            accounts[str(account_id)] = {
+                "adaptive_pacing": {
+                    "calendar": {
+                        "start_date": "2026-12-07",
+                        "deadline": "2026-12-13",
+                        "segments": [{
+                            "start_date": "2026-12-07",
+                            "end_date": "2026-12-13",
+                            "tier": 40,
+                            "planned_claim_dates": ["2026-12-09", "2026-12-13"],
+                            "status": "PLANNED",
+                        }],
+                    }
+                }
+            }
+            results.append({
+                "account_id": account_id,
+                "configured": True,
+                "enabled": True,
+                "mode": "diagnostic",
+                "result": result_name,
+                "decision_reason": "WAIT_FOR_WEEKLY_TIER_40_DATE",
+            })
+
+        message = manager.format_manager_telegram_summary(
+            results, {"accounts": accounts}, {}, today, "claim", 5000, {}, 0
+        )
+        self.assertIn("STRATEGICALLY PAUSED (5)", message)
+        self.assertIn("MAYUR (A3) — Tier 10; resumes 13 Dec 2026", message)
+        self.assertIn("MAHENDRA (A5) — Tier 10; resumes 13 Dec 2026", message)
+        self.assertIn("VIMAL (A7) — Tier 20; resumes 9 Dec 2026", message)
+        self.assertIn("VIKAS (A8) — Tier 20; resumes 9 Dec 2026", message)
+        self.assertIn("DHAVAL (A9) — Tier 20; resumes 9 Dec 2026", message)
+        pause_section = message.split("STRATEGICALLY PAUSED (5)", 1)[1].split(
+            "━━━━━━━━━━━━━━━━━━", 1
+        )[0]
+        self.assertNotIn("DEV (A4)", pause_section)
+        self.assertNotIn("KIRTAN (A2)", pause_section)
+
     def test_planner_infeasibility_and_uncovered_monthly_slot_raise_alerts(self):
         state = {
             "accounts": {
