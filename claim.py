@@ -730,6 +730,26 @@ async def inspect_daily_fire_state(page):
                 "One unique, visible, enabled Xiaomi Daily Claim button is present.",
             )
 
+        # When the action button is absent, retain the conservative legacy
+        # completion inference so completed check-ins are not mislabeled as errors.
+        streak_locator = page.locator(SIGNIN_STREAK_SELECTOR)
+        if await streak_locator.count() == 1:
+            streak_el = streak_locator.first
+            if await streak_el.is_visible():
+                streak_val = re.sub(r"\s+", "", await streak_el.inner_text()).strip()
+                current_wallet = page.locator(POINTS_CURRENT_SELECTOR)
+                coin_wallet = page.locator(POINTS_BALANCE_SELECTOR)
+                wallet_visible = (
+                    (await current_wallet.count() == 1 and await current_wallet.first.is_visible())
+                    or (await coin_wallet.count() == 1 and await coin_wallet.first.is_visible())
+                )
+                if wallet_visible and COMPLETED_STREAK_PATTERN.match(streak_val):
+                    return (
+                        "CLAIMED",
+                        None,
+                        f"No Daily Claim button is present and completed streak is '{streak_val}'.",
+                    )
+
         return (
             "UNKNOWN",
             None,
