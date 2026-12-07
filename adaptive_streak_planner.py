@@ -71,6 +71,30 @@ def validate_weekly_tier(points: int) -> int:
     return points
 
 
+def recurring_accumulation_requirement(
+    post_redemption_balance: int,
+    target_points: int = 5000,
+) -> dict[str, int | bool]:
+    """Compute exact recurring cycle gap from verified balance B using <= T threshold.
+
+    Let T = target_points (default 5,000) and B = post-redemption balance (>= 0):
+    R = max(0, T - B). Never resets B to 0 automatically and invents no gap when
+    B > T (e.g. 5,200) or B == T (5,000).
+    """
+    if type(post_redemption_balance) is not int or post_redemption_balance < 0:
+        raise ValueError("post_redemption_balance must be a non-negative integer")
+    if type(target_points) is not int or target_points <= 0:
+        raise ValueError("target_points must be a positive integer")
+    required = max(0, target_points - post_redemption_balance)
+    return {
+        "target_points": target_points,
+        "post_redemption_balance": post_redemption_balance,
+        "within_recurring_threshold": post_redemption_balance <= target_points,
+        "above_target": post_redemption_balance >= target_points,
+        "required_additional_points": required,
+    }
+
+
 def weekly_points_for_consecutive_claims(days: int) -> int:
     """Reward for 0..7 consecutive daily claims in a fresh streak cycle."""
     if type(days) is not int or not 0 <= days <= 7:

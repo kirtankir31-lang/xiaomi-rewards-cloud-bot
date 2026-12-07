@@ -1699,6 +1699,25 @@ def assess_account_readiness(
         ):
             days_needed = math.ceil(points_needed * 7 / measured_rate)
             certified_ready_date = earning_start + timedelta(days=days_needed)
+            # If the account also has an explicit active weekly-tier schedule, never certify
+            # earlier than its discrete tier-and-streak simulation reaches target.
+            adaptive = account.get("adaptive_pacing")
+            if isinstance(adaptive, dict):
+                cal = adaptive.get("calendar")
+                if isinstance(cal, dict) and isinstance(cal.get("segments"), list) and cal["segments"]:
+                    tail_end = str(cal["segments"][-1].get("end_date", ""))[:10]
+                    if tail_end >= earning_start.isoformat():
+                        sched_sim = adaptive_planner.simulate_discrete_first_to_target(
+                            start_date=earning_start,
+                            balance=projected_valid_balance,
+                            target=target_points,
+                            segments=cal["segments"],
+                            wallet_cap=max(5000, target_points),
+                        )
+                        if sched_sim.get("ready_date"):
+                            sched_dt = date.fromisoformat(str(sched_sim["ready_date"]))
+                            if sched_dt > certified_ready_date:
+                                certified_ready_date = sched_dt
             if earning_start <= window_end:
                 max_calendar = adaptive_planner.build_weekly_calendar(
                     start_date=earning_start,
@@ -1787,10 +1806,27 @@ def assess_account_readiness(
             certified_ready_date.isoformat() if certified_ready_date is not None else None
         )
 
+    cycle_number = (
+        int(redemption.get("redemption_count", 1))
+        if isinstance(redemption, dict)
+        else 0
+    )
+    cycle_key = f"acct:{account_id}:cycle:{cycle_number}"
+    recurring_requirement = (
+        adaptive_planner.recurring_accumulation_requirement(
+            current_balance, target_points
+        )
+        if current_balance is not None
+        else None
+    )
+
     return {
         "account_id": account_id,
         "label": account_display_name(account_id),
         "month": slot_month.strftime("%Y-%m"),
+        "cycle_number": cycle_number,
+        "cycle_key": cycle_key,
+        "recurring_requirement": recurring_requirement,
         "configured_for_operation": configured_for_operation,
         "configuration_blockers": configuration_blockers,
         "session_verified": session_verified,
@@ -3346,24 +3382,47 @@ def forecast_account_first_to_target(
         if expiring_lots is not None
         else None
     )
+    redemption_summary = mi_points_ledger.latest_redemption_summary(account, today=today)
+    cycle_number = (
+        int(redemption_summary.get("redemption_count", 1))
+        if isinstance(redemption_summary, dict)
+        else 0
+    )
+    cycle_key = f"acct:{account_id}:cycle:{cycle_number}"
+    recurring_req = adaptive_planner.recurring_accumulation_requirement(
+        effective_points, target_points
+    )
+    conditional_preview = {
+        "status": "CONDITIONAL",
+        "is_conditional": True,
+        "certified": False,
+        "assumed_in_optimizer": False,
+        "cycle_number": cycle_number + 1,
+        "note": (
+            "CONDITIONAL scenario only: subsequent reuse after achieving 5,000 requires "
+            "an actual verified redemption transaction and post-redemption wallet balance; "
+            "never assumed or reserved before redemption occurs."
+        ),
+    }
 
     if plan_status == "FEASIBLE":
         explanation = (
             f"Certified FEASIBLE: reaches {target_points:,} on {certified_ready_iso} "
-            f"(viable slot {viable_month_iso}; valid={effective_points:,}, rate={measured_rate}/wk, "
-            f"tiers={tier_seq[:4]})."
+            f"(viable slot {viable_month_iso}; valid={effective_points:,}, req={recurring_req['required_additional_points']:,}, "
+            f"rate={measured_rate}/wk, tiers={tier_seq[:4]}, cycle={cycle_number})."
         )
     elif plan_status == "NOT_FEASIBLE":
         explanation = (
             f"NOT_FEASIBLE: discrete/cap simulation blocked by {scheduled_sim.get('blocked_reason') or ', '.join(blockers)} "
-            f"(wallet={observed_balance:,}, tiers={tier_seq[:4]})."
+            f"(wallet={observed_balance:,}, tiers={tier_seq[:4]}, cycle={cycle_number})."
         )
     else:
         rate_note = f"observed {measured_rate}/wk" if measured_rate is not None else "tier schedule (rate <28d unverified)"
         explanation = (
             f"PROVISIONAL (not guaranteed): mathematical projection {math_ready_iso} "
-            f"(max-pace lower bound {max_ready_raw}; wallet={observed_balance:,}, streak={initial_streak}, "
-            f"tiers={tier_seq[:4]}, {rate_note}; uncertified due to: {', '.join(blockers) or session_status})."
+            f"(max-pace upper bound {max_ready_raw}; wallet={observed_balance:,}, req={recurring_req['required_additional_points']:,}, "
+            f"streak={initial_streak}, tiers={tier_seq[:4]}, {rate_note}, cycle={cycle_number}; "
+            f"uncertified due to: {', '.join(blockers) or session_status})."
         )
 
     return {
@@ -3378,8 +3437,13 @@ def forecast_account_first_to_target(
         "initial_streak_days": initial_streak,
         "signed_today": signed_today,
         "tier_sequence": tier_seq,
+        "cycle_number": cycle_number,
+        "cycle_key": cycle_key,
+        "recurring_requirement": recurring_req,
+        "conditional_recurring_preview": conditional_preview,
         "mathematical_ready_date": math_ready_iso,
         "max_pace_ready_date": max_ready_raw,
+        "max_pace_is_upper_bound": True,
         "expiry_safe_ready_date": expiry_safe_ready_iso,
         "certified_ready_date": certified_ready_iso,
         "earliest_viable_window_month": viable_month_iso,
@@ -3447,12 +3511,49 @@ def update_dynamic_monthly_calendar(
     state["displaced_slot_month"] = None
 
     schedule.clear()
-    used_account_ids: set[int] = set()
     annual_calendar: list[dict[str, Any]] = []
     first_slot_assessment: dict[str, Any] | None = None
     second_slot_assessment: dict[str, Any] | None = None
     first_slot_blockers: dict[str, int] = {}
     second_slot_blockers: dict[str, int] = {}
+
+    # Inspect confirmed completed allocations so redeemed past allocations open a new cycle
+    # without double-counting any still-unredeemed balance.
+    raw_completed = state.get("completed_monthly_allocations")
+    completed_by_month: dict[str, dict[str, Any]] = {}
+    if isinstance(raw_completed, dict):
+        for m_k, rec in raw_completed.items():
+            if isinstance(rec, dict) and rec.get("account_id") is not None:
+                completed_by_month[str(m_k)] = dict(rec)
+    elif isinstance(raw_completed, list):
+        for rec in raw_completed:
+            if isinstance(rec, dict) and rec.get("month") and rec.get("account_id") is not None:
+                completed_by_month[str(rec["month"])] = dict(rec)
+
+    redemptions_by_account: dict[int, list[dict[str, Any]]] = {}
+    for aid in ROTATION_ACCOUNT_IDS:
+        acct = state.get("accounts", {}).get(str(aid), {})
+        rdm = mi_points_ledger.latest_redemption_summary(acct, today=today)
+        redemptions_by_account[aid] = list(rdm.get("verified_redemptions", [])) if isinstance(rdm, dict) else []
+
+    # Pair completed slots chronologically 1-to-1 with verified redemptions >= slot month start.
+    completed_cycle_key_by_month: dict[str, str] = {}
+    for aid in ROTATION_ACCOUNT_IDS:
+        aid_months = sorted(
+            m_k for m_k, rec in completed_by_month.items() if int(rec["account_id"]) == aid
+        )
+        rdms = sorted(redemptions_by_account[aid], key=lambda item: str(item.get("redeemed_on", "")))
+        r_idx = 0
+        for m_k in aid_months:
+            month_start_iso = f"{m_k}-01"
+            while r_idx < len(rdms) and str(rdms[r_idx].get("redeemed_on", "")) < month_start_iso:
+                r_idx += 1
+            if r_idx < len(rdms):
+                completed_cycle_key_by_month[m_k] = f"acct:{aid}:completed:{m_k}"
+                r_idx += 1
+            else:
+                # Completed slot has not yet recorded a verified redemption -> still binds active cycle.
+                completed_cycle_key_by_month[m_k] = f"acct:{aid}:cycle:{len(rdms)}"
 
     month_specs: list[dict[str, Any]] = []
     for month_offset in range(12):
@@ -3465,18 +3566,61 @@ def update_dynamic_monthly_calendar(
         )
         assessments_for_month: dict[int, dict[str, Any]] = {}
         eligible_candidates: dict[int, dict[str, Any]] = {}
-        for account_id in ROTATION_ACCOUNT_IDS:
-            assessment = assess_account_readiness(
-                account_id,
-                state,
-                today,
-                target_points=target_points,
-                target_month=month,
-                ideal_points_per_week=fallback_points_per_week,
+        comp_rec = completed_by_month.get(month_key)
+        if comp_rec is not None:
+            comp_aid = int(comp_rec["account_id"])
+            for account_id in ROTATION_ACCOUNT_IDS:
+                assessments_for_month[account_id] = assess_account_readiness(
+                    account_id,
+                    state,
+                    today,
+                    target_points=target_points,
+                    target_month=month,
+                    ideal_points_per_week=fallback_points_per_week,
+                )
+            comp_base = dict(assessments_for_month.get(comp_aid, {}))
+            comp_cycle_key = completed_cycle_key_by_month.get(
+                month_key, f"acct:{comp_aid}:completed:{month_key}"
             )
-            assessments_for_month[account_id] = assessment
-            if assessment["eligible_for_monthly_slot"] and assessment["certified_ready_date"]:
-                eligible_candidates[account_id] = assessment
+            comp_bal = int(comp_rec.get("verified_balance") or target_points)
+            comp_base.update({
+                "eligible_for_monthly_slot": True,
+                "certified_ready": True,
+                "has_verified_target_balance": True,
+                "readiness_status": "VERIFIED_BALANCE_READY",
+                "plan_status": "FEASIBLE",
+                "primary_blocker": None,
+                "certification_blockers": [],
+                "certified_ready_date": str(comp_rec.get("ready_date") or f"{month_key}-01"),
+                "projected_valid_balance": comp_bal,
+                "points_needed": 0,
+                "cycle_key": comp_cycle_key,
+                "completed_allocation": True,
+                "expiry_projection": {
+                    "verified": True,
+                    "status": "VERIFIED_LOT_PROJECTION",
+                    "projected_valid_points": comp_bal,
+                    "projected_valid_points_at_window_end": comp_bal,
+                    "points_expired_before_window": 0,
+                    "points_expiring_during_window": 0,
+                    "expiry_confidence": "EXACT_OWNER_RECONCILED",
+                },
+            })
+            assessments_for_month[comp_aid] = comp_base
+            eligible_candidates[comp_aid] = comp_base
+        else:
+            for account_id in ROTATION_ACCOUNT_IDS:
+                assessment = assess_account_readiness(
+                    account_id,
+                    state,
+                    today,
+                    target_points=target_points,
+                    target_month=month,
+                    ideal_points_per_week=fallback_points_per_week,
+                )
+                assessments_for_month[account_id] = assessment
+                if assessment["eligible_for_monthly_slot"] and assessment["certified_ready_date"]:
+                    eligible_candidates[account_id] = assessment
         month_specs.append({
             "month_offset": month_offset,
             "month_date": month,
@@ -3491,7 +3635,10 @@ def update_dynamic_monthly_calendar(
 
     fleet_plan = practical_reasoning.choose_best_monthly_fleet_plan(month_specs)
     chosen_assignments = fleet_plan.get("chosen_assignments", [])
+    chosen_cycle_keys = fleet_plan.get("chosen_cycle_keys", [])
     slot_comparisons = fleet_plan.get("slot_comparisons", [])
+    monthly_allocations: list[dict[str, Any]] = []
+    consumed_cycle_keys_so_far: set[str] = set()
 
     for month_offset, spec in enumerate(month_specs):
         month = spec["month_date"]
@@ -3505,9 +3652,10 @@ def update_dynamic_monthly_calendar(
         month_blocker_counts: dict[str, int] = {}
         theoretical_candidates: list[tuple[date, int, dict[str, Any]]] = []
         for account_id in ROTATION_ACCOUNT_IDS:
-            if account_id in used_account_ids:
-                continue
             assessment = assessments_for_month[account_id]
+            c_key = str(assessment.get("cycle_key") or f"acct:{account_id}:cycle:0")
+            if c_key in consumed_cycle_keys_so_far:
+                continue
             if not (assessment["eligible_for_monthly_slot"] and assessment["certified_ready_date"]):
                 blocker_code = str(assessment.get("primary_blocker") or "NOT_CERTIFIABLE")
                 month_blocker_counts[blocker_code] = month_blocker_counts.get(blocker_code, 0) + 1
@@ -3523,6 +3671,11 @@ def update_dynamic_monthly_calendar(
             if month_offset < len(chosen_assignments)
             else None
         )
+        winner_cycle_key = (
+            chosen_cycle_keys[month_offset]
+            if month_offset < len(chosen_cycle_keys)
+            else None
+        )
         slot_comp = (
             slot_comparisons[month_offset]
             if month_offset < len(slot_comparisons)
@@ -3530,13 +3683,31 @@ def update_dynamic_monthly_calendar(
         )
         if winner_id is not None and winner_id in eligible_candidates:
             winner = eligible_candidates[winner_id]
-            used_account_ids.add(winner_id)
-            schedule[str(winner_id)] = {
-                "target_ready_month": month_key,
-                "target_ready_date": current_target_day.isoformat(),
-                "target_window_start": month.isoformat(),
-                "target_window_end": window_end.isoformat(),
-            }
+            if winner_cycle_key:
+                consumed_cycle_keys_so_far.add(str(winner_cycle_key))
+            existing_plan = schedule.get(str(winner_id))
+            if not isinstance(existing_plan, dict):
+                schedule[str(winner_id)] = {
+                    "target_ready_month": month_key,
+                    "target_ready_date": current_target_day.isoformat(),
+                    "target_window_start": month.isoformat(),
+                    "target_window_end": window_end.isoformat(),
+                    "assigned_months": [month_key],
+                }
+            else:
+                assigned = existing_plan.setdefault("assigned_months", [existing_plan.get("target_ready_month")])
+                if month_key not in assigned:
+                    assigned.append(month_key)
+            monthly_allocations.append({
+                "month": month_key,
+                "account_id": winner_id,
+                "label": account_display_name(winner_id),
+                "cycle_key": winner_cycle_key,
+                "cycle_number": winner.get("cycle_number", 0),
+                "completed": bool(winner.get("completed_allocation")),
+                "plan_status": "FEASIBLE",
+                "certifiable": True,
+            })
             account_state = state.get("accounts", {}).get(str(winner_id), {})
             probation = account_claim_probation_progress(state, winner_id, today)
             exp_proj = winner["expiry_projection"]
@@ -3601,7 +3772,8 @@ def update_dynamic_monthly_calendar(
             unused_assessments = [
                 assessments_for_month[aid]
                 for aid in ROTATION_ACCOUNT_IDS
-                if aid not in used_account_ids
+                if str(assessments_for_month[aid].get("cycle_key") or f"acct:{aid}:cycle:0")
+                not in consumed_cycle_keys_so_far
             ]
             if unused_assessments and all(
                 ass.get("plan_status") == "FORECAST_UNAVAILABLE" for ass in unused_assessments
@@ -3659,6 +3831,16 @@ def update_dynamic_monthly_calendar(
                 "probation_required_for_activation": CLAIM_PROBATION_REQUIRED_FOR_ACTIVATION,
                 "alternative_comparison": slot_comp,
             }
+            monthly_allocations.append({
+                "month": month_key,
+                "account_id": None,
+                "label": None,
+                "cycle_key": None,
+                "cycle_number": None,
+                "completed": False,
+                "plan_status": slot_plan_status,
+                "certifiable": False,
+            })
             annual_calendar.append(entry)
             if month_offset == 0:
                 first_slot_blockers = month_blocker_counts
@@ -3801,12 +3983,15 @@ def update_dynamic_monthly_calendar(
     }
     state["calendar_version"] = 6
     state["annual_calendar"] = annual_calendar
+    state["monthly_allocations"] = monthly_allocations
     state["next_month_candidate"] = next_plan
     state["fleet_plan_comparison"] = {
         "rationale": fleet_plan.get("fleet_plan_rationale"),
         "filled_slots": fleet_plan.get("filled_slots"),
         "greedy_baseline_filled_slots": fleet_plan.get("greedy_baseline_filled_slots"),
         "cumulative_expiry_loss_points": fleet_plan.get("cumulative_expiry_loss_points"),
+        "allocation_counts_by_account": fleet_plan.get("allocation_counts_by_account", {}),
+        "reused_account_ids": fleet_plan.get("reused_account_ids", []),
         "slot_comparisons": slot_comparisons,
     }
     forecast_bundle = refresh_first_to_5000_forecast(

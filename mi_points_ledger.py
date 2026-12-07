@@ -2094,6 +2094,17 @@ def latest_redemption_summary(
         "transaction_id": latest.get("transaction_id"),
         "redeemed_on": latest_date.isoformat(),
         "redeemed_points": int(latest["redeemed_points"]),
+        "redemption_count": len(valid_redemptions),
+        "verified_redemptions": [
+            {
+                "transaction_id": item.get("transaction_id"),
+                "redeemed_on": r_date.isoformat(),
+                "redeemed_points": int(item["redeemed_points"]),
+                "balance_before": int(item["balance_before"]),
+                "balance_after": int(item["balance_after"]),
+            }
+            for r_date, _, item in valid_redemptions
+        ],
         "cancelled_points": cancelled_for_latest,
         "net_redeemed_points": max(0, int(latest["redeemed_points"]) - cancelled_for_latest),
         "balance_before": balance_before,

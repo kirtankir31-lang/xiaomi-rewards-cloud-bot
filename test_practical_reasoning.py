@@ -888,5 +888,289 @@ class PracticalReasoningTests(unittest.TestCase):
             self.assertEqual(plan_rebound["starting_balance"], 100)
 
 
+class RecurringMonthlyAllocationTests(unittest.TestCase):
+    @staticmethod
+    def _checkout(order_ref: str, max_points: int = 5000) -> dict[str, object]:
+        import hashlib
+        return {
+            "order_reference": order_ref,
+            "eligible_items": [{"name": "Xiaomi Reward Voucher", "value": max_points}],
+            "excluded_items": [],
+            "displayed_max_redeemable_points": max_points,
+            "checkout_evidence_reference": f"checkout-{order_ref}",
+            "checkout_evidence_sha256": hashlib.sha256(order_ref.encode("utf-8")).hexdigest(),
+        }
+
+    @staticmethod
+    def _env_all_nine() -> dict[str, str]:
+        return {
+            **{f"MI_STORAGE_STATE_ACCOUNT{i}_B64": f"SESSION_{i}" for i in range(1, 10)},
+            **{f"ENABLE_DAILY_CLAIM_ACCOUNT{i}": "true" for i in range(1, 10)},
+        }
+
+    def _make_certified_account(
+        self,
+        *,
+        balance: int,
+        observed_on: str,
+        weekly_rate: int = 170,
+        expires_on: str = "2041-12-31",
+        credited_2026: int = 0,
+        credited_2027: int = 0,
+        credited_2028: int = 0,
+    ) -> dict[str, object]:
+        obs_dt = date.fromisoformat(observed_on)
+        acct: dict[str, object] = {
+            "last_known_points": balance,
+            "points_updated_utc": f"{observed_on}T04:00:00Z",
+            "session_health": "healthy",
+            "last_session_verified_at": f"{observed_on}T04:00:00+05:30",
+            "xiaomi_has_signed_today": False,
+            "xiaomi_streak_days": 0,
+            "xiaomi_streak_observed_at": f"{observed_on}T04:00:00+05:30",
+            "points_history": [
+                {"date": (obs_dt - timedelta(days=28)).isoformat(), "points": max(0, balance)},
+                {"date": observed_on, "points": max(0, balance) + int(weekly_rate * 4)},
+            ] if balance == 0 else [
+                {"date": (obs_dt - timedelta(days=28)).isoformat(), "points": max(0, balance - int(weekly_rate * 4))},
+                {"date": observed_on, "points": balance},
+            ],
+        }
+        lots = (
+            [{"credited_on": "2026-01-01", "expires_on": expires_on, "remaining_points": balance, "source": "fixture"}]
+            if balance > 0
+            else []
+        )
+        for yr, cred in ((2026, credited_2026), (2027, credited_2027), (2028, credited_2028)):
+            reconcile_date = (
+                f"{yr}-12-31"
+                if yr < obs_dt.year
+                else (
+                    f"{yr}-01-01"
+                    if yr > obs_dt.year or obs_dt == date(yr, 1, 1)
+                    else (obs_dt - timedelta(days=1)).isoformat()
+                )
+            )
+            if lots and date.fromisoformat(expires_on) <= date.fromisoformat(reconcile_date):
+                continue
+            manager.mi_points_ledger.reconcile_calendar_year(
+                acct,
+                year=yr,
+                credited_points_before_tracking=cred,
+                reconciled_through=reconcile_date,
+                source=f"fixture-{yr}",
+                current_balance_points=balance,
+                verified_point_lots=lots,
+            )
+        return acct
+
+    def test_recurring_threshold_arithmetic_all_six_cases(self):
+        # Cases 1-6: R = max(0, 5000 - B) with <= 5,000 lifecycle threshold.
+        cases = (
+            (0, 5000, True, True),
+            (3000, 2000, True, False),
+            (4990, 10, True, False),
+            (5000, 0, True, True),
+            (5200, 0, False, True),
+            (4999, 1, True, False),
+        )
+        for bal, expected_r, expected_thresh, _ in cases:
+            with self.subTest(balance=bal):
+                res = planner.recurring_accumulation_requirement(bal, 5000)
+                self.assertEqual(res["required_additional_points"], expected_r)
+                self.assertEqual(res["within_recurring_threshold"], expected_thresh)
+                self.assertEqual(res["above_target"], bal >= 5000)
+
+        # Case 5 verified in full manager forecast: 5,200 remaining never invents new gap.
+        today = date(2026, 12, 7)
+        acc_5200 = {
+            "last_known_points": 5200,
+            "points_updated_utc": "2026-12-07T04:00:00Z",
+            "session_health": "healthy",
+            "last_session_verified_at": "2026-12-07T04:00:00+05:30",
+        }
+        with patch.dict(os.environ, self._env_all_nine(), clear=True):
+            fc = manager.forecast_account_first_to_target(
+                1, {"accounts": {"1": acc_5200}}, today, target_points=5000
+            )
+        self.assertEqual(fc["recurring_requirement"]["required_additional_points"], 0)
+        self.assertEqual(fc["mathematical_ready_date"], today.isoformat())
+
+    def test_a1_allocated_month1_and_month10_after_verified_full_redemption(self):
+        # Exact lifecycle scenario (Req 4 & Req 10 #7, #11, #13, #14, #15, #16, #17):
+        # 1. A1 reached 5,000 and filled Month 1 (2026-12).
+        # 2. User redeemed all 5,000 -> verified balance 0 on 2026-12-07.
+        # 3. At 140/wk verified pace once 2027 annual headroom opens (2027-01-01),
+        #    ceil(5000*7/140)=250 days -> 2027-09-08 (Month 10 days 1-14!).
+        #    Note: 2027-09-08 misses Month 9 (2027-08-14) and qualifies for Month 10 (2027-09).
+        today = date(2026, 12, 8)
+        a1 = self._make_certified_account(
+            balance=5000,
+            observed_on="2026-12-07",
+            weekly_rate=140,
+            credited_2026=5000,
+        )
+        # Ensure clean 140/wk pre-redemption observed history: 4440 -> 5000 in 28 days.
+        a1["points_history"] = [
+            {"date": "2026-11-09", "points": 4440},
+            {"date": "2026-12-07", "points": 5000},
+        ]
+        # Verify allocation alone before redemption neither resets balance nor creates a redemption:
+        pre_state = {"accounts": {"1": json.loads(json.dumps(a1))}}
+        with patch.dict(os.environ, self._env_all_nine(), clear=True):
+            manager.update_dynamic_monthly_calendar(pre_state, date(2026, 12, 7), 5000, 170)
+        self.assertEqual(pre_state["accounts"]["1"]["last_known_points"], 5000)
+        self.assertEqual(pre_state["accounts"]["1"]["mi_points_ledger"]["redemptions"], [])
+        # Without redemption, A1's single 5,000 balance is allocated ONCE (never double-counted).
+        pre_a1_months = [s["month"] for s in pre_state["monthly_allocations"] if s["account_id"] == 1]
+        self.assertEqual(len(pre_a1_months), 1)
+        self.assertEqual(pre_a1_months, ["2026-12"])
+
+        # Now apply verified full redemption 5,000 -> 0 on 2026-12-07 with 2027 reconciled at 0.
+        manager.mi_points_ledger.record_redemption_transaction(
+            a1,
+            redeemed_on="2026-12-07",
+            redeemed_points=5000,
+            balance_before=5000,
+            balance_after=0,
+            source="Owner verified Xiaomi voucher full redemption",
+            transaction_id="rdm-a1-cycle1",
+            **self._checkout("XMIN-A1-C1", 5000),
+            verified_post_redemption_lots=[],
+        )
+        manager.observe_balance_change(a1, 0, 5000, "2026-12-08T04:00:00+05:30")
+        a1["last_known_points"] = 0
+        a1["points_updated_utc"] = "2026-12-08T04:00:00Z"
+        a1["last_session_verified_at"] = "2026-12-08T04:00:00+05:30"
+        # Restore pre-redemption observed pace (28 days) cleanly if decreased reset truncated points_history:
+        a1["points_history"] = [
+            {"date": "2026-11-09", "points": 4440},
+            {"date": "2026-12-07", "points": 5000},
+        ]
+
+        state = {
+            "completed_monthly_allocations": {
+                "2026-12": {"account_id": 1, "ready_date": "2026-12-01", "verified_balance": 5000}
+            },
+            "accounts": {"1": a1},
+        }
+        with patch.dict(os.environ, self._env_all_nine(), clear=True):
+            # Month 9 (2027-08) must be rejected because recovery ready date is 2027-09-04 (> 2027-08-14).
+            m9_ok, m9_blocker = manager.account_monthly_slot_eligibility(
+                1, state, today, date(2027, 8, 1), 5000
+            )
+            self.assertFalse(m9_ok)
+            self.assertEqual(m9_blocker, "ESTIMATED_READY_AFTER_MONTHLY_WINDOW")
+
+            # Month 10 (2027-09) must accept A1 for its second cycle!
+            m10_ok, m10_blocker = manager.account_monthly_slot_eligibility(
+                1, state, today, date(2027, 9, 1), 5000
+            )
+            self.assertTrue(m10_ok, msg=m10_blocker)
+
+            manager.update_dynamic_monthly_calendar(state, today, 5000, 170)
+
+        slots = state["monthly_allocations"]
+        self.assertEqual(len(slots), 12)
+        # Every month has at most 1 account ID.
+        months_seen = [s["month"] for s in slots]
+        self.assertEqual(len(months_seen), len(set(months_seen)))
+        # Same A1 ID appears in BOTH Month 1 (2026-12) and Month 10 (2027-09)!
+        a1_slots = [s["month"] for s in slots if s["account_id"] == 1]
+        self.assertEqual(a1_slots, ["2026-12", "2027-09"])
+        self.assertIn(1, state["fleet_plan_comparison"]["reused_account_ids"])
+        self.assertEqual(state["account_schedule"]["1"]["assigned_months"], ["2026-12", "2027-09"])
+        # No future unverified redemption is assumed to give A1 a third slot:
+        self.assertEqual(state["first_to_5000_forecast"]["accounts_ranked"][0]["conditional_recurring_preview"]["status"], "CONDITIONAL")
+
+    def test_partial_redemption_starts_from_remaining_balance_and_three_cycles_dp(self):
+        # Req 10 #8, #9, #10, #12, #18, #19, #20, #21, #22, #23:
+        today = date(2026, 12, 8)
+        partial = self._make_certified_account(balance=5000, observed_on="2026-12-07", weekly_rate=170, credited_2026=5000)
+        partial["points_history"] = [{"date": "2026-11-09", "points": 4320}, {"date": "2026-12-07", "points": 5000}]
+        partial["last_known_points"] = 3000
+        partial["points_updated_utc"] = "2026-12-08T04:00:00Z"
+        manager.mi_points_ledger.record_redemption_transaction(
+            partial,
+            redeemed_on="2026-12-07",
+            redeemed_points=2000,
+            balance_before=5000,
+            balance_after=3000,
+            source="Owner verified partial redemption",
+            transaction_id="rdm-partial-3000",
+            **self._checkout("XMIN-PART-3000", 2000),
+            verified_post_redemption_lots=[{"credited_on": "2026-01-01", "expires_on": "2041-12-31", "remaining_points": 3000}],
+        )
+        manager.observe_balance_change(partial, 3000, 5000, "2026-12-08T04:00:00+05:30")
+        self.assertEqual(partial["recovery_gap_points"], 2000)  # Partial starts from 3,000 (not 0!).
+
+        # Unverified redemption (spend_seen_since_ready without redemption tx) MUST stay blocked:
+        unverified = self._make_certified_account(balance=3000, observed_on="2026-12-08", weekly_rate=170, credited_2026=3000)
+        unverified["spend_seen_since_ready"] = True
+        with patch.dict(os.environ, self._env_all_nine(), clear=True):
+            ok_unver, blocker_unver = manager.account_monthly_slot_eligibility(
+                2, {"accounts": {"2": unverified}}, today, date(2027, 4, 1), 5000
+            )
+            self.assertFalse(ok_unver)
+            self.assertEqual(blocker_unver, "REDEMPTION_NOT_RECORDED")
+
+        # Day-15 readiness misses that month's 1..14 window, qualifies in the next month only if still valid:
+        a3 = self._make_certified_account(balance=4800, observed_on="2027-01-04", weekly_rate=130, credited_2027=0, expires_on="2027-02-20")
+        a3["points_history"] = [{"date": "2026-12-07", "points": 4280}, {"date": "2027-01-04", "points": 4800}]
+        # 200 pts needed @ 130/wk = 11 days from 2027-01-04 -> 2027-01-15 (day 15 > 14!), even though max 170/wk could reach Jan 14.
+        with patch.dict(os.environ, self._env_all_nine(), clear=True):
+            jan_ok, jan_blk = manager.account_monthly_slot_eligibility(3, {"accounts": {"3": a3}}, date(2027, 1, 4), date(2027, 1, 1), 5000)
+            self.assertFalse(jan_ok)
+            self.assertEqual(jan_blk, "ESTIMATED_READY_AFTER_MONTHLY_WINDOW")
+            # Feb (2027-02-01..2027-02-14): lots expire 2027-02-20 (> 2027-02-14) -> Feb qualifies!
+            feb_ok, _ = manager.account_monthly_slot_eligibility(3, {"accounts": {"3": a3}}, date(2027, 1, 4), date(2027, 2, 1), 5000)
+            self.assertTrue(feb_ok)
+            # March (2027-03): lots expire 2027-02-20 -> expired! Must NOT qualify!
+            mar_ok, _ = manager.account_monthly_slot_eligibility(3, {"accounts": {"3": a3}}, date(2027, 1, 4), date(2027, 3, 1), 5000)
+            self.assertFalse(mar_ok)
+
+        # Direct cycle-DP test: A1 holds 3 distinct verified cycles (Month 1, Month 7, Month 12) -> fills all 3!
+        base_ass = {
+            "eligible_for_monthly_slot": True,
+            "has_verified_target_balance": True,
+            "certified_ready_date": "2027-01-01",
+            "projected_valid_balance": 5000,
+            "expiry_projection": {"points_expired_before_window": 0, "points_expiring_during_window": 0},
+        }
+        month_entries = [
+            {"month": f"2027-{m:02d}", "target_points": 5000, "candidates": (
+                {1: {**base_ass, "cycle_key": "acct:1:cycle:0"}} if m == 1 else
+                {1: {**base_ass, "cycle_key": "acct:1:cycle:1"}} if m == 7 else
+                {1: {**base_ass, "cycle_key": "acct:1:cycle:2"}} if m == 12 else {}
+            )}
+            for m in range(1, 13)
+        ]
+        dp_3cycles = reasoning.choose_best_monthly_fleet_plan(month_entries)
+        self.assertEqual(dp_3cycles["filled_slots"], 3)
+        self.assertEqual(dp_3cycles["chosen_assignments"][0], 1)
+        self.assertEqual(dp_3cycles["chosen_assignments"][6], 1)
+        self.assertEqual(dp_3cycles["chosen_assignments"][11], 1)
+        self.assertEqual(dp_3cycles["reused_account_ids"], [1])
+        # Unallocated months remain None (honestly unallocated), never fabricated or double-counted:
+        self.assertIsNone(dp_3cycles["chosen_assignments"][1])
+
+        # Operational safety: all 9 accounts retain daily check-in eligibility regardless of allocation/5000/redemption state.
+        import claim
+        with patch.dict(os.environ, self._env_all_nine(), clear=True):
+            fleet = {"accounts": {str(i): {"session_health": "healthy", "last_known_points": 5000 if i == 1 else 100} for i in range(1, 10)}}
+            for i in range(1, 10):
+                self.assertTrue(manager.account_is_rotation_eligible(i, fleet))
+                self.assertEqual(
+                    claim.adaptive_account_claim_gate(
+                        controller_enabled=True,
+                        global_release=True,
+                        annual_budget_allowed=True,
+                        observed_balance=fleet["accounts"][str(i)]["last_known_points"],
+                        target_points=5000,
+                    ),
+                    "CLAIM_ACTION_ALLOWED",
+                )
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -148,13 +148,27 @@ def _slot_expiry_loss(assessment: dict[str, Any]) -> int:
     )
 
 
+def _candidate_cycle_token(account_id: int, assessment: dict[str, Any]) -> str:
+    """Return the unique verified balance-cycle token for one candidate assignment."""
+    explicit = assessment.get("cycle_key")
+    if isinstance(explicit, str) and explicit.strip():
+        return explicit.strip()
+    try:
+        cycle_no = int(assessment.get("cycle_number", 0) or 0)
+    except (TypeError, ValueError):
+        cycle_no = 0
+    return f"acct:{int(account_id)}:cycle:{cycle_no}"
+
+
 def choose_best_monthly_fleet_plan(
     month_entries: Sequence[dict[str, Any]],
 ) -> dict[str, Any]:
-    """Exact bitmask DP optimizer for multi-month assignments across all nine accounts.
+    """Exact liveness-pruned cycle DP optimizer across all nine accounts and 12 months.
 
-    Evaluates all feasible bitmask assignments over the 9 primary accounts and 12
-    monthly horizons without beam truncation or fixed account rankings.
+    Allows the same account ID to be allocated repeatedly in different months across
+    verified recurring cycles while strictly preventing double-counting of any
+    single unredeemed balance cycle (each verified cycle token may be used at most
+    once). Enforces at most one account ID per monthly slot.
 
     Exact lexicographic minimization objective order:
     1. Maximize total certified monthly slots filled (-filled).
@@ -167,57 +181,75 @@ def choose_best_monthly_fleet_plan(
         return {
             "algorithm": "exact_bitmask_dp",
             "chosen_assignments": [],
+            "chosen_cycle_keys": [],
             "filled_slots": 0,
             "greedy_baseline_filled_slots": 0,
             "cumulative_expiry_loss_points": 0,
+            "allocation_counts_by_account": {},
+            "reused_account_ids": [],
             "slot_comparisons": [],
             "fleet_plan_rationale": "No monthly slots evaluated.",
             "alternatives_evaluated_count": 0,
         }
 
     num_months = len(month_entries)
-    distinct_ids = sorted({
-        int(aid)
-        for entry in month_entries
-        for aid in (entry.get("candidates") or {}).keys()
-    })
-    bit_by_id = {aid: (1 << idx) for idx, aid in enumerate(distinct_ids)}
-
-    per_month_sorted: list[list[tuple[int, dict[str, Any]]]] = []
-    for entry in month_entries:
+    per_month_sorted: list[list[tuple[int, dict[str, Any], str]]] = []
+    months_per_token: dict[str, set[int]] = {}
+    for m_idx, entry in enumerate(month_entries):
         raw_candidates: dict[int, dict[str, Any]] = {
             int(aid): ass
             for aid, ass in (entry.get("candidates") or {}).items()
             if isinstance(ass, dict) and ass.get("eligible_for_monthly_slot") is not False
         }
-        sorted_cands = sorted(
-            raw_candidates.items(),
-            key=lambda item: (*_slot_quality_key(item[1]), _slot_expiry_loss(item[1]), int(item[0])),
-        )
+        sorted_cands = [
+            (aid, ass, _candidate_cycle_token(aid, ass))
+            for aid, ass in sorted(
+                raw_candidates.items(),
+                key=lambda item: (*_slot_quality_key(item[1]), _slot_expiry_loss(item[1]), int(item[0])),
+            )
+        ]
         per_month_sorted.append(sorted_cands)
+        for _aid, _ass, token in sorted_cands:
+            months_per_token.setdefault(token, set()).add(m_idx)
+
+    # Assign bitmask indices only to cycle tokens appearing in >=2 months;
+    # prune bits once no future month references that token.
+    shared_tokens = sorted(tok for tok, ms in months_per_token.items() if len(ms) >= 2)
+    bit_by_token = {tok: (1 << idx) for idx, tok in enumerate(shared_tokens)}
+    future_live_mask: list[int] = [0] * (num_months + 1)
+    for m_idx in range(num_months - 1, -1, -1):
+        mask = future_live_mask[m_idx + 1]
+        for _aid, _ass, token in per_month_sorted[m_idx]:
+            mask |= bit_by_token.get(token, 0)
+        future_live_mask[m_idx] = mask
 
     empty_quality = (9, "9999-99-99", 0)
-    memo: dict[tuple[int, int, bool], tuple[tuple[Any, ...], tuple[int | None, ...]]] = {}
+    memo: dict[tuple[int, int, bool], tuple[tuple[Any, ...], tuple[int | None, ...], tuple[str | None, ...]]] = {}
 
-    def solve(m_idx: int, used_mask: int, prefix_unbroken: bool) -> tuple[tuple[Any, ...], tuple[int | None, ...]]:
+    def solve(
+        m_idx: int, used_mask: int, prefix_unbroken: bool
+    ) -> tuple[tuple[Any, ...], tuple[int | None, ...], tuple[str | None, ...]]:
         if m_idx == num_months:
-            return (0, 0, 0, (), ()), ()
-        state_key = (m_idx, used_mask, prefix_unbroken)
+            return (0, 0, 0, (), ()), (), ()
+        live_used = used_mask & future_live_mask[m_idx]
+        state_key = (m_idx, live_used, prefix_unbroken)
         cached = memo.get(state_key)
         if cached is not None:
             return cached
 
         sorted_cands = per_month_sorted[m_idx]
         available = [
-            (aid, ass) for aid, ass in sorted_cands
-            if (used_mask & bit_by_id[aid]) == 0
+            (aid, ass, token)
+            for aid, ass, token in sorted_cands
+            if (live_used & bit_by_token.get(token, 0)) == 0
         ]
 
         best_score: tuple[Any, ...] | None = None
         best_path: tuple[int | None, ...] = ()
+        best_tokens: tuple[str | None, ...] = ()
 
         if not available:
-            tail_score, tail_path = solve(m_idx + 1, used_mask, False)
+            tail_score, tail_path, tail_tokens = solve(m_idx + 1, live_used, False)
             _, _, t_loss, t_qual, t_ids = tail_score
             best_score = (
                 tail_score[0],
@@ -227,10 +259,11 @@ def choose_best_monthly_fleet_plan(
                 (999,) + t_ids,
             )
             best_path = (None,) + tail_path
+            best_tokens = (None,) + tail_tokens
         else:
-            for aid, ass in available:
-                next_mask = used_mask | bit_by_id[aid]
-                tail_score, tail_path = solve(m_idx + 1, next_mask, prefix_unbroken)
+            for aid, ass, token in available:
+                next_mask = (live_used | bit_by_token.get(token, 0)) & future_live_mask[m_idx + 1]
+                tail_score, tail_path, tail_tokens = solve(m_idx + 1, next_mask, prefix_unbroken)
                 t_neg_filled, t_neg_contig, t_loss, t_qual, t_ids = tail_score
                 neg_filled = t_neg_filled - 1
                 neg_contig = (t_neg_contig - 1) if prefix_unbroken else 0
@@ -245,24 +278,37 @@ def choose_best_monthly_fleet_plan(
                 if best_score is None or candidate_score < best_score:
                     best_score = candidate_score
                     best_path = (int(aid),) + tail_path
+                    best_tokens = (token,) + tail_tokens
 
-        result = (best_score, best_path)  # type: ignore[assignment]
+        result = (best_score, best_path, best_tokens)  # type: ignore[assignment]
         memo[state_key] = result
         return result
 
-    best_score, best_path_tuple = solve(0, 0, True)
+    best_score, best_path_tuple, best_tokens_tuple = solve(0, 0, True)
     best_path = list(best_path_tuple)
+    best_tokens = list(best_tokens_tuple)
     best_filled = -int(best_score[0])
     best_loss = int(best_score[2])
 
-    # Naive greedy baseline to explain when global DP optimization beats single-month greedy selection.
-    greedy_used: set[int] = set()
+    allocation_counts: dict[int, int] = {}
+    for aid in best_path:
+        if aid is not None:
+            allocation_counts[aid] = allocation_counts.get(aid, 0) + 1
+    reused_account_ids = sorted(aid for aid, count in allocation_counts.items() if count > 1)
+
+    # Naive greedy baseline by distinct verified cycle token.
+    greedy_used_tokens: set[str] = set()
     greedy_path: list[int | None] = []
     for sorted_cands in per_month_sorted:
-        pick = next((cid for cid, _ in sorted_cands if cid not in greedy_used), None)
-        if pick is not None:
-            greedy_used.add(pick)
-        greedy_path.append(pick)
+        picked_row = next(
+            ((cid, tok) for cid, _cass, tok in sorted_cands if tok not in greedy_used_tokens),
+            None,
+        )
+        if picked_row is not None:
+            greedy_used_tokens.add(picked_row[1])
+            greedy_path.append(picked_row[0])
+        else:
+            greedy_path.append(None)
     greedy_filled = sum(1 for cid in greedy_path if cid is not None)
 
     slot_comparisons: list[dict[str, Any]] = []
@@ -271,18 +317,22 @@ def choose_best_monthly_fleet_plan(
         zip(month_entries, per_month_sorted, best_path)
     ):
         month_key = str(entry.get("month", ""))
-        used_before = {aid for aid in best_path[:m_idx] if aid is not None}
-        remaining_cands = [(cid, cass) for cid, cass in sorted_cands if cid not in used_before]
+        used_tokens_before = {tok for tok in best_tokens[:m_idx] if tok is not None}
+        remaining_cands = [
+            (cid, cass) for cid, cass, tok in sorted_cands if tok not in used_tokens_before
+        ]
         if winner_id is None:
             slot_comparisons.append({
                 "month": month_key,
                 "chosen_account_id": None,
+                "chosen_cycle_key": None,
                 "alternatives": [],
-                "reason": "No unused account satisfies all readiness, ledger, session, and expiry rules.",
+                "reason": "No unused verified balance cycle satisfies all readiness, ledger, session, and expiry rules.",
             })
             continue
 
         winner_assessment = dict(entry["candidates"][winner_id])
+        winner_token = best_tokens[m_idx]
         greedy_choice = greedy_path[m_idx]
         rerouted_to_preserve_slots = (
             best_filled > greedy_filled
@@ -294,6 +344,7 @@ def choose_best_monthly_fleet_plan(
             alt_summaries.append({
                 "account_id": alt_id,
                 "label": f"A{alt_id}",
+                "cycle_key": _candidate_cycle_token(alt_id, alt_ass),
                 "certified_ready_date": alt_ass.get("certified_ready_date"),
                 "projected_valid_balance": alt_ass.get("projected_valid_balance"),
                 "points_needed": max(
@@ -349,6 +400,7 @@ def choose_best_monthly_fleet_plan(
         slot_comparisons.append({
             "month": month_key,
             "chosen_account_id": winner_id,
+            "chosen_cycle_key": winner_token,
             "alternatives": alt_summaries,
             "reason": slot_reason,
         })
@@ -357,16 +409,19 @@ def choose_best_monthly_fleet_plan(
         " | ".join(rationale_notes[:2])
         if rationale_notes
         else (
-            f"Exact bitmask DP evaluated {len(memo)} reachable state(s); "
+            f"Exact cycle DP evaluated {len(memo)} reachable state(s); "
             f"filled {best_filled}/{len(month_entries)} slots (expiry loss {best_loss} pts)."
         )
     )
     return {
         "algorithm": "exact_bitmask_dp",
         "chosen_assignments": best_path,
+        "chosen_cycle_keys": best_tokens,
         "filled_slots": best_filled,
         "greedy_baseline_filled_slots": greedy_filled,
         "cumulative_expiry_loss_points": best_loss,
+        "allocation_counts_by_account": allocation_counts,
+        "reused_account_ids": reused_account_ids,
         "slot_comparisons": slot_comparisons,
         "fleet_plan_rationale": fleet_rationale,
         "alternatives_evaluated_count": len(memo),
