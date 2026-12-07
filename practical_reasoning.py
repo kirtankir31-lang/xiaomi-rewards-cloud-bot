@@ -25,6 +25,14 @@ PIPELINE_STAGES = (
     "REPLAN",
 )
 
+PLAN_STATUSES = (
+    "FEASIBLE",
+    "PROVISIONAL",
+    "NOT_CERTIFIABLE",
+    "NOT_FEASIBLE",
+    "FORECAST_UNAVAILABLE",
+)
+
 
 def classify_wallet_delta(
     expected_balance: int | None,
@@ -177,7 +185,11 @@ def choose_best_monthly_fleet_plan(
 
     per_month_sorted: list[list[tuple[int, dict[str, Any]]]] = []
     for entry in month_entries:
-        raw_candidates: dict[int, dict[str, Any]] = entry.get("candidates") or {}
+        raw_candidates: dict[int, dict[str, Any]] = {
+            int(aid): ass
+            for aid, ass in (entry.get("candidates") or {}).items()
+            if isinstance(ass, dict) and ass.get("eligible_for_monthly_slot") is not False
+        }
         sorted_cands = sorted(
             raw_candidates.items(),
             key=lambda item: (*_slot_quality_key(item[1]), _slot_expiry_loss(item[1]), int(item[0])),
@@ -358,6 +370,144 @@ def choose_best_monthly_fleet_plan(
         "slot_comparisons": slot_comparisons,
         "fleet_plan_rationale": fleet_rationale,
         "alternatives_evaluated_count": len(memo),
+    }
+
+
+def rank_first_to_target_forecasts(
+    forecasts: Sequence[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Rank all nine accounts independently by calculated readiness date.
+
+    Identical balances/tier schedules keep identical readiness dates and receive
+    identical tie-group rank metadata without inventing artificial staggers.
+    """
+    status_bucket = {
+        "FEASIBLE": 0,
+        "PROVISIONAL": 0,
+        "NOT_CERTIFIABLE": 1,
+        "NOT_FEASIBLE": 2,
+        "FORECAST_UNAVAILABLE": 3,
+    }
+
+    def sort_key(item: dict[str, Any]) -> tuple[int, str, int, int]:
+        bucket = status_bucket.get(str(item.get("plan_status") or "FORECAST_UNAVAILABLE"), 3)
+        ready = str(item.get("mathematical_ready_date") or "9999-99-99")
+        pts = int(item.get("effective_points") or 0)
+        return (bucket, ready, -pts, int(item.get("account_id") or 999))
+
+    ordered = [dict(item) for item in sorted(forecasts, key=sort_key)]
+    tie_groups: dict[tuple[int, str, int], list[int]] = {}
+    for item in ordered:
+        key = (
+            status_bucket.get(str(item.get("plan_status") or "FORECAST_UNAVAILABLE"), 3),
+            str(item.get("mathematical_ready_date") or "9999-99-99"),
+            int(item.get("effective_points") or 0),
+        )
+        tie_groups.setdefault(key, []).append(int(item["account_id"]))
+
+    last_key: tuple[int, str, int] | None = None
+    current_rank = 0
+    for idx, item in enumerate(ordered, start=1):
+        key = (
+            status_bucket.get(str(item.get("plan_status") or "FORECAST_UNAVAILABLE"), 3),
+            str(item.get("mathematical_ready_date") or "9999-99-99"),
+            int(item.get("effective_points") or 0),
+        )
+        if key != last_key:
+            current_rank = idx
+            last_key = key
+        peers = [aid for aid in tie_groups[key] if aid != int(item["account_id"])]
+        item["forecast_rank"] = current_rank
+        item["is_tied"] = len(peers) > 0
+        item["tied_with_account_ids"] = peers
+    return ordered
+
+
+def compute_practical_staggered_preview(
+    forecasts: Sequence[dict[str, Any]],
+    month_starts: Sequence[date],
+    *,
+    target_points: int = 5000,
+    window_days: int = 14,
+) -> dict[str, Any]:
+    """Compute a non-binding 12-month staggered preview from independent forecasts.
+
+    Tied accounts retain identical forecast dates, while at most one account is
+    previewed per monthly window and carried forward cleanly if later windows
+    remain mathematically feasible. Never enters certified ``account_schedule``.
+    """
+    from datetime import timedelta
+
+    month_specs: list[dict[str, Any]] = []
+    forecasts_by_id = {
+        int(item["account_id"]): item
+        for item in forecasts
+        if item.get("account_id") is not None
+    }
+    for m_start in month_starts:
+        w_end = m_start + timedelta(days=window_days - 1)
+        m_key = m_start.strftime("%Y-%m")
+        candidates: dict[int, dict[str, Any]] = {}
+        for aid, fc in forecasts_by_id.items():
+            if fc.get("plan_status") not in {"FEASIBLE", "PROVISIONAL"}:
+                continue
+            ready_raw = fc.get("mathematical_ready_date")
+            if not ready_raw:
+                continue
+            ready_dt = date.fromisoformat(str(ready_raw)[:10])
+            if ready_dt <= w_end:
+                candidates[aid] = {
+                    "eligible_for_monthly_slot": True,
+                    "has_verified_target_balance": int(fc.get("effective_points") or 0) >= target_points,
+                    "certified_ready_date": ready_raw,
+                    "projected_valid_balance": int(fc.get("effective_points") or 0),
+                    "expiry_projection": {
+                        "points_expired_before_window": int(fc.get("points_expiring_before_target") or 0),
+                        "points_expiring_during_window": 0,
+                    },
+                }
+        month_specs.append({
+            "month": m_key,
+            "target_points": target_points,
+            "candidates": candidates,
+        })
+
+    dp_result = choose_best_monthly_fleet_plan(month_specs)
+    chosen = dp_result.get("chosen_assignments", [])
+    slots: list[dict[str, Any]] = []
+    for m_start, winner_id in zip(month_starts, chosen):
+        m_key = m_start.strftime("%Y-%m")
+        if winner_id is None:
+            any_operational = any(
+                fc.get("plan_status") in {"FEASIBLE", "PROVISIONAL", "NOT_CERTIFIABLE"}
+                for fc in forecasts_by_id.values()
+            )
+            slots.append({
+                "month": m_key,
+                "account_id": None,
+                "label": None,
+                "plan_status": "NOT_FEASIBLE" if any_operational else "FORECAST_UNAVAILABLE",
+                "certified": False,
+                "is_provisional_preview": True,
+            })
+        else:
+            fc = forecasts_by_id[winner_id]
+            slots.append({
+                "month": m_key,
+                "account_id": winner_id,
+                "label": fc.get("label"),
+                "mathematical_ready_date": fc.get("mathematical_ready_date"),
+                "plan_status": fc.get("plan_status"),
+                "certified": fc.get("plan_status") == "FEASIBLE",
+                "is_provisional_preview": fc.get("plan_status") != "FEASIBLE",
+                "maintains_daily_checkins": True,
+            })
+    return {
+        "is_provisional_preview": True,
+        "maintains_all_nine_daily_checkins": True,
+        "filled_preview_slots": sum(1 for s in slots if s.get("account_id") is not None),
+        "slots": slots,
+        "rationale": dp_result.get("fleet_plan_rationale"),
     }
 
 
@@ -818,5 +968,22 @@ def format_reasoning_report(cycle: dict[str, Any]) -> str:
             lines.append(
                 f"- Verify & Replan: result={ver.get('result')}, before={ver.get('before_points')}, "
                 f"after={ver.get('after_points')}, replan={ver.get('replan_scheduled')}"
+            )
+
+    forecast_bundle = cycle.get("first_to_5000_forecast") or {}
+    ranked_accounts = forecast_bundle.get("accounts_ranked") or []
+    if ranked_accounts:
+        lines.extend(["", "## Independent First-to-5,000 Forecast (All 9 Accounts)"])
+        for fc in ranked_accounts:
+            tie_note = (
+                f" [TIED with A{', A'.join(str(x) for x in fc.get('tied_with_account_ids') or [])}]"
+                if fc.get("is_tied")
+                else ""
+            )
+            lines.append(
+                f"- Rank #{fc.get('forecast_rank')}{tie_note}: {fc.get('label')} (A{fc.get('account_id')}) | "
+                f"status={fc.get('plan_status')} | math={fc.get('mathematical_ready_date')} | "
+                f"expiry_safe={fc.get('expiry_safe_ready_date')} | certified={fc.get('certified_ready_date')} | "
+                f"tiers={fc.get('tier_sequence', [])[:4]}"
             )
     return "\n".join(lines) + "\n"

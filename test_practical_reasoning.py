@@ -735,6 +735,158 @@ class PracticalReasoningTests(unittest.TestCase):
         self.assertTrue(outlook["calendar_context"]["year_boundary_crossed"])
         self.assertEqual(outlook["calendar_context"]["current_month_days"], 31)
 
+    def test_real_saved_state_nine_accounts_provisional_forecast_ties_and_status(self):
+        state_path = Path(__file__).resolve().with_name("data") / "multi_account_state.json"
+        state = json.loads(state_path.read_text(encoding="utf-8"))
+        today = date(2026, 12, 7)
+
+        env = {
+            "MI_STORAGE_STATE_ACCOUNT1_B64": "S1",
+            "ENABLE_DAILY_CLAIM_ACCOUNT1": "true",
+            **{f"MI_STORAGE_STATE_ACCOUNT{i}_B64": f"S{i}" for i in range(2, 10)},
+            **{f"ENABLE_DAILY_CLAIM_ACCOUNT{i}": "true" for i in range(2, 10)},
+        }
+        with patch.dict(os.environ, env, clear=True):
+            manager.update_dynamic_monthly_calendar(state, today, 5000, 170)
+            bundle = state["first_to_5000_forecast"]
+            ranked = bundle["accounts_ranked"]
+            self.assertEqual(len(ranked), 9)
+            self.assertEqual({item["account_id"] for item in ranked}, set(range(1, 10)))
+
+            by_id = {item["account_id"]: item for item in ranked}
+            # Every real saved account has unreconciled ledger/lots -> strictly PROVISIONAL, never certified.
+            for aid, item in by_id.items():
+                self.assertEqual(item["plan_status"], "PROVISIONAL", msg=f"A{aid} status")
+                self.assertFalse(item["certifiable"])
+                self.assertFalse(item["is_guaranteed"])
+                self.assertIsNotNone(item["mathematical_ready_date"])
+                self.assertIsNone(item["expiry_safe_ready_date"])
+                self.assertIsNone(item["certified_ready_date"])
+                # Real saved accounts preserve daily check-in operational eligibility.
+                self.assertTrue(manager.account_is_rotation_eligible(aid, state))
+
+            # Identical balances & tier schedules (A7/A8/A9 at 140 pts, [20, 60, 170...]) produce an honest tie.
+            self.assertEqual(by_id[8]["mathematical_ready_date"], by_id[9]["mathematical_ready_date"])
+            self.assertEqual(by_id[7]["mathematical_ready_date"], by_id[8]["mathematical_ready_date"])
+            self.assertTrue(by_id[8]["is_tied"])
+            self.assertIn(9, by_id[8]["tied_with_account_ids"])
+            self.assertEqual(by_id[8]["forecast_rank"], by_id[9]["forecast_rank"])
+
+            # Certified monthly allocation remains strictly empty (0/12), distinguishing NOT_FEASIBLE vs NOT_CERTIFIABLE.
+            self.assertEqual(state["account_schedule"], {})
+            cal = state["annual_calendar"]
+            self.assertEqual(len(cal), 12)
+            self.assertTrue(all(slot["account_id"] is None for slot in cal))
+            self.assertEqual(cal[0]["plan_status"], "NOT_FEASIBLE")  # 2026-12 impossible from <=710 pts
+            self.assertEqual(cal[6]["plan_status"], "NOT_CERTIFIABLE")  # 2027-06 reachable, ledger unreconciled
+
+            # Provisional staggered preview carries tied/eligible accounts forward without repeating any ID.
+            preview_ids = [
+                slot["account_id"]
+                for slot in bundle["staggered_preview"]["slots"]
+                if slot.get("account_id") is not None
+            ]
+            self.assertEqual(len(preview_ids), len(set(preview_ids)))
+            self.assertGreaterEqual(len(preview_ids), 6)
+
+    def test_different_tier_sequences_produce_different_forecasts_and_replan_triggers(self):
+        today = date(2026, 12, 7)
+        base_env = {
+            **{f"MI_STORAGE_STATE_ACCOUNT{i}_B64": f"S{i}" for i in range(1, 10)},
+            **{f"ENABLE_DAILY_CLAIM_ACCOUNT{i}": "true" for i in range(1, 10)},
+        }
+
+        def make_acc(bal, tiers):
+            start = today
+            segs = []
+            cursor = start
+            for t in tiers:
+                end = cursor + timedelta(days=6)
+                cal = planner.build_weekly_calendar(
+                    start_date=cursor, deadline=end, balance=0, target=t
+                )
+                segs.append({
+                    "start_date": cursor.isoformat(),
+                    "end_date": end.isoformat(),
+                    "period_days": 7,
+                    "tier": t,
+                    "planned_claim_dates": cal["claim_dates"],
+                    "status": "PLANNED",
+                })
+                cursor = end + timedelta(days=1)
+            return {
+                "last_known_points": bal,
+                "points_updated_utc": f"{today.isoformat()}T04:00:00Z",
+                "session_health": "healthy",
+                "last_session_verified_at": f"{today.isoformat()}T04:00:00+05:30",
+                "xiaomi_has_signed_today": False,
+                "xiaomi_streak_days": 0,
+                "xiaomi_streak_observed_at": f"{today.isoformat()}T09:30:00+05:30",
+                "adaptive_pacing": {
+                    "planner_version": planner.PLANNER_VERSION,
+                    "slot_day": "2027-07-07",
+                    "window_end": "2027-07-14",
+                    "calendar_deadline": "2027-07-07",
+                    "starting_balance": bal,
+                    "last_replanned_on": today.isoformat(),
+                    "calendar": {"segments": segs},
+                },
+            }
+
+        state = {
+            "accounts": {
+                "1": make_acc(4500, [10, 10, 10]),  # Slow start: +30 over 3 weeks
+                "2": make_acc(4500, [170, 170, 170]),  # Fast start: +510 over 3 weeks
+                "3": make_acc(4500, [170, 170, 170]),  # Identical to A2
+                "4": {"session_health": "login_required", "last_known_points": None},  # Missing wallet/login
+            }
+        }
+        for aid in range(5, 10):
+            state["accounts"][str(aid)] = make_acc(1000, [10, 40, 170])
+
+        with patch.dict(os.environ, base_env, clear=True):
+            bundle = manager.refresh_first_to_5000_forecast(state, today, 5000, 170)
+            by_id = {item["account_id"]: item for item in bundle["accounts_ranked"]}
+            # Fast tier [170, 170] reaches 5,000 strictly earlier than slow tier [10, 10, 10].
+            self.assertLess(by_id[2]["mathematical_ready_date"], by_id[1]["mathematical_ready_date"])
+            # Identical A2 and A3 keep identical dates & equal rank.
+            self.assertEqual(by_id[2]["mathematical_ready_date"], by_id[3]["mathematical_ready_date"])
+            self.assertEqual(by_id[2]["forecast_rank"], by_id[3]["forecast_rank"])
+            # Logged-out/missing balance A4 gets FORECAST_UNAVAILABLE without inventing a date.
+            self.assertEqual(by_id[4]["plan_status"], "FORECAST_UNAVAILABLE")
+            self.assertIsNone(by_id[4]["mathematical_ready_date"])
+
+            # Defensive guard: even if provisional entries are passed to DP optimizer, DP rejects them.
+            dp_guarded = reasoning.choose_best_monthly_fleet_plan([
+                {
+                    "month": "2027-01",
+                    "target_points": 5000,
+                    "candidates": {
+                        2: {
+                            "eligible_for_monthly_slot": False,
+                            "has_verified_target_balance": False,
+                            "certified_ready_date": by_id[2]["mathematical_ready_date"],
+                            "projected_valid_balance": 4500,
+                            "expiry_projection": {"points_expired_before_window": 0, "points_expiring_during_window": 0},
+                        }
+                    },
+                }
+            ])
+            self.assertEqual(dp_guarded["chosen_assignments"], [None])
+            self.assertEqual(dp_guarded["filled_slots"], 0)
+
+            # Replanning trigger check: balance jump + recorded redemption triggers replan cleanly.
+            manager.mi_points_ledger.ensure_account_ledger(state["accounts"]["1"], today)
+            state["accounts"]["1"]["last_known_points"] = 4830
+            state["accounts"]["1"]["adaptive_pacing"]["calendar"]["segments"] = []
+            plan_after = manager.ensure_account_adaptive_plan(state, 1, today, 5000)
+            self.assertNotEqual(plan_after["calendar"]["segments"], [])
+            # Verify balance drop below baseline forces immediate replan even inside active segment.
+            state["accounts"]["1"]["last_known_points"] = 100
+            state["accounts"]["1"]["adaptive_pacing"]["starting_balance"] = 4830
+            plan_rebound = manager.ensure_account_adaptive_plan(state, 1, today, 5000)
+            self.assertEqual(plan_rebound["starting_balance"], 100)
+
 
 if __name__ == "__main__":
     unittest.main()

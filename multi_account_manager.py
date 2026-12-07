@@ -625,6 +625,27 @@ def ensure_account_adaptive_plan(
 
     replan_after = _state_date(account.get("adaptive_replan_after"))
     replan_due = replan_after is not None and today >= replan_after
+    last_replanned_on = _state_date(existing.get("last_replanned_on"))
+    redemption = mi_points_ledger.latest_redemption_summary(account, today=today)
+    redeemed_on = _state_date(redemption.get("redeemed_on")) if isinstance(redemption, dict) else None
+    redemption_after_plan = bool(
+        redeemed_on is not None
+        and (last_replanned_on is None or redeemed_on > last_replanned_on)
+    )
+    existing_slot_assigned = existing.get("slot_assigned")
+    slot_assignment_changed = (
+        existing_slot_assigned is not None
+        and bool(existing_slot_assigned) != slot_assigned
+    )
+    expiry_reduced_valid_balance = False
+    ledger = account.get(mi_points_ledger.LEDGER_KEY)
+    if isinstance(ledger, dict) and ledger.get("point_lots_reconciled") is True:
+        proj_window_end = mi_points_ledger.projected_valid_point_balance(
+            account, as_of=window_end
+        )
+        if proj_window_end.get("verified") and int(proj_window_end.get("projected_valid_points") or 0) < baseline_balance:
+            expiry_reduced_valid_balance = True
+
     existing_deadline = _state_date(existing.get("calendar_deadline"))
     plan_valid = (
         existing.get("planner_version") == adaptive_planner.PLANNER_VERSION
@@ -633,6 +654,9 @@ def ensure_account_adaptive_plan(
         and segment is not None
         and balance >= baseline_balance
         and not replan_due
+        and not redemption_after_plan
+        and not slot_assignment_changed
+        and not expiry_reduced_valid_balance
         and planning_start <= existing_deadline
     )
     if plan_valid:
@@ -1694,6 +1718,55 @@ def assess_account_readiness(
                 pass
 
     eligible_for_monthly_slot = len(blockers) == 0
+    infeasible_blockers = {
+        "MAXIMUM_REWARD_CALENDAR_INFEASIBLE",
+        "ESTIMATED_READY_AFTER_MONTHLY_WINDOW",
+        "MONTHLY_READINESS_WINDOW_EXPIRED",
+        "ANNUAL_CAP_HEADROOM_INSUFFICIENT",
+        "ANNUAL_CAP_ALREADY_EXCEEDED",
+        "POINTS_EXPIRING_BEFORE_WINDOW",
+    }
+    unavailable_blockers = {
+        "ACCOUNT_SESSION_OR_CLAIM_CONFIGURATION_INELIGIBLE",
+        "LOGIN_REQUIRED",
+        "SESSION_DEGRADED",
+        "MISSING_SESSION_SECRET",
+        "CLAIMS_DISABLED",
+    }
+    window_math_impossible = False
+    if not eligible_for_monthly_slot and current_balance is not None and not any(
+        code in unavailable_blockers for code in blockers
+    ):
+        signed_today_probe = (
+            points_balance_observed_on(account) == today
+            and account.get("xiaomi_has_signed_today") is True
+            and _state_date(account.get("xiaomi_streak_observed_at")) == today
+        )
+        probe_start = today + timedelta(days=1) if signed_today_probe else today
+        if window_end < today:
+            window_math_impossible = True
+        elif points_needed > 0:
+            if probe_start > window_end:
+                window_math_impossible = True
+            else:
+                probe_max_cal = adaptive_planner.build_weekly_calendar(
+                    start_date=probe_start,
+                    deadline=window_end,
+                    balance=projected_valid_balance,
+                    target=target_points,
+                )
+                if not probe_max_cal.get("feasible"):
+                    window_math_impossible = True
+
+    if eligible_for_monthly_slot:
+        slot_plan_status = "FEASIBLE"
+    elif current_balance is None or any(code in unavailable_blockers for code in blockers):
+        slot_plan_status = "FORECAST_UNAVAILABLE"
+    elif window_math_impossible or any(code in infeasible_blockers for code in blockers):
+        slot_plan_status = "NOT_FEASIBLE"
+    else:
+        slot_plan_status = "NOT_CERTIFIABLE"
+
     if not eligible_for_monthly_slot:
         readiness_status = "NOT_CERTIFIABLE"
         certified_date_iso = (
@@ -1728,6 +1801,7 @@ def assess_account_readiness(
         "eligible_for_monthly_slot": eligible_for_monthly_slot,
         "certified_ready": eligible_for_monthly_slot,
         "readiness_status": readiness_status,
+        "plan_status": slot_plan_status,
         "primary_blocker": blockers[0] if blockers else None,
         "certification_blockers": blockers,
         "certified_ready_date": certified_date_iso,
@@ -3023,6 +3097,338 @@ def first_monthly_window_month(ready_date: date) -> date:
     return month
 
 
+def forecast_account_first_to_target(
+    account_id: int,
+    state: dict[str, Any],
+    today: date,
+    *,
+    target_points: int = 5000,
+    ideal_points_per_week: int = 170,
+) -> dict[str, Any]:
+    """Compute one account's independent first-to-target forecast across all checks.
+
+    Separates:
+    - Mathematical projected readiness (using this account's own weekly-tier calendar,
+      live streak, observed balance, and observed rate when verified),
+    - Verified expiry-safe readiness (requires reconciled point lots),
+    - Annual-ledger-certified readiness (requires full certification).
+    """
+    accounts = state.get("accounts", {}) if isinstance(state, dict) else {}
+    account = accounts.get(str(account_id), {}) if isinstance(accounts, dict) else {}
+    if not isinstance(account, dict):
+        account = {}
+
+    storage, enabled = account_configuration(account_id)
+    needs_reauth = account_requires_manual_reauth(state, account_id)
+    is_degraded = account.get("session_health") == "degraded"
+    session_verified, session_status = account_session_verification_status(account_id, state)
+
+    raw_points = account.get("last_known_points")
+    observed_balance = raw_points if type(raw_points) is int and raw_points >= 0 else None
+    observed_on = points_balance_observed_on(account)
+    balance_fresh = observed_on == today and observed_balance is not None
+
+    ledger = account.get(mi_points_ledger.LEDGER_KEY)
+    ledger_reconciled = isinstance(ledger, dict) and ledger.get("point_lots_reconciled") is True
+    expiring_lots: list[tuple[date, int]] | None = None
+    effective_points = observed_balance if observed_balance is not None else 0
+    if ledger_reconciled and observed_balance is not None:
+        raw_lots = ledger.get("verified_point_lots")
+        today_valid = mi_points_ledger.projected_valid_point_balance(account, as_of=today)
+        if today_valid.get("verified") and isinstance(raw_lots, list):
+            try:
+                parsed_lots = [
+                    (date.fromisoformat(str(lot.get("estimated_expires_on"))[:10]), int(lot.get("remaining_points")))
+                    for lot in raw_lots
+                    if isinstance(lot, dict)
+                ]
+                if sum(amt for _, amt in parsed_lots) == observed_balance:
+                    expiring_lots = parsed_lots
+                    effective_points = int(today_valid.get("projected_valid_points") or 0)
+            except (TypeError, ValueError):
+                expiring_lots = None
+
+    # Check if account cannot operate at all (missing secret, claims disabled, reauth, degraded, missing wallet)
+    unavailable_reasons: list[str] = []
+    if not storage:
+        unavailable_reasons.append("MISSING_SESSION_SECRET")
+    if not enabled:
+        unavailable_reasons.append("CLAIMS_DISABLED")
+    if needs_reauth:
+        unavailable_reasons.append("LOGIN_REQUIRED")
+    if is_degraded:
+        unavailable_reasons.append("SESSION_DEGRADED")
+    if observed_balance is None:
+        unavailable_reasons.append("BALANCE_UNAVAILABLE")
+
+    if unavailable_reasons:
+        return {
+            "account_id": account_id,
+            "label": account_display_name(account_id),
+            "plan_status": "FORECAST_UNAVAILABLE",
+            "observed_balance": observed_balance,
+            "effective_points": observed_balance,
+            "balance_observed_on": observed_on.isoformat() if observed_on else None,
+            "balance_fresh": balance_fresh,
+            "observed_weekly_rate_points": estimate_account_weekly_rate(account, today),
+            "tier_sequence": [],
+            "mathematical_ready_date": None,
+            "max_pace_ready_date": None,
+            "expiry_safe_ready_date": None,
+            "certified_ready_date": None,
+            "earliest_viable_window_month": None,
+            "points_expiring_before_target": None,
+            "ledger_reconciled": ledger_reconciled,
+            "is_guaranteed": False,
+            "certifiable": False,
+            "blockers": unavailable_reasons,
+            "mathematical_explanation": (
+                f"Forecast unavailable for {account_display_name(account_id)} (A{account_id}): "
+                + ", ".join(unavailable_reasons)
+                + "."
+            ),
+        }
+
+    assert observed_balance is not None
+    streak_obs_date = _state_date(
+        account.get("xiaomi_streak_observed_at") or account.get("xiaomi_streak_observed_date")
+    )
+    signed_today = account_signed_today_from_state(account, today)
+    earning_start = today + timedelta(days=1) if signed_today else today
+
+    raw_streak = account.get("xiaomi_streak_days")
+    if streak_obs_date == today and type(raw_streak) is int and 0 <= raw_streak <= 7:
+        initial_streak = raw_streak
+    elif streak_obs_date == today - timedelta(days=1) and account.get("xiaomi_has_signed_today") is True and type(raw_streak) is int and 0 <= raw_streak <= 7:
+        initial_streak = raw_streak
+    else:
+        resolved = streak_memory.resolve_effective_streak_state(account, today)
+        r_days = resolved.get("streak_days") if resolved.get("status") == "KNOWN" else None
+        initial_streak = r_days if type(r_days) is int and 0 <= r_days <= 7 else 0
+
+    adaptive = account.get("adaptive_pacing")
+    segments: list[dict[str, Any]] | None = None
+    if isinstance(adaptive, dict):
+        cal = adaptive.get("calendar")
+        if isinstance(cal, dict) and isinstance(cal.get("segments"), list) and cal["segments"]:
+            tail_end = str(cal["segments"][-1].get("end_date", ""))[:10]
+            if tail_end >= earning_start.isoformat():
+                segments = cal["segments"]
+    if segments is None:
+        _, _, deadline_dt = account_adaptive_deadline(
+            account_id,
+            state.get("account_schedule", {}) if isinstance(state, dict) else {},
+            today,
+            account_state=account,
+            target_points=target_points,
+            ideal_points_per_week=ideal_points_per_week,
+        )
+        fallback_cal = adaptive_planner.build_weekly_calendar(
+            start_date=earning_start,
+            deadline=max(earning_start, deadline_dt),
+            balance=observed_balance,
+            target=target_points,
+        )
+        segments = fallback_cal.get("segments") if isinstance(fallback_cal.get("segments"), list) else []
+
+    annual_headroom: dict[int, int] | None = None
+    verified_years: dict[int, int] = {}
+    for year in range(today.year, today.year + 3):
+        probe = today if year == today.year else date(year, 1, 1)
+        budget = account_annual_credit_budget(account, probe, required_credit_points=1)
+        b_status = str(budget.get("status") or "")
+        if b_status in {
+            "CAP_HEADROOM_AVAILABLE",
+            "ANNUAL_CAP_HEADROOM_INSUFFICIENT",
+            "ANNUAL_CAP_ALREADY_EXCEEDED",
+        }:
+            verified_years[year] = max(0, int(budget.get("remaining_annual_headroom") or 0))
+    if verified_years:
+        annual_headroom = verified_years
+
+    scheduled_sim = adaptive_planner.simulate_discrete_first_to_target(
+        start_date=earning_start,
+        balance=observed_balance,
+        target=target_points,
+        initial_streak=initial_streak,
+        segments=segments,
+        expiring_lots=expiring_lots,
+        annual_headroom_by_year=annual_headroom,
+        wallet_cap=max(5000, target_points),
+    )
+    max_pace_sim = adaptive_planner.simulate_discrete_first_to_target(
+        start_date=earning_start,
+        balance=observed_balance,
+        target=target_points,
+        initial_streak=initial_streak,
+        segments=None,
+        expiring_lots=expiring_lots,
+        annual_headroom_by_year=annual_headroom,
+        wallet_cap=max(5000, target_points),
+    )
+
+    measured_rate = estimate_account_weekly_rate(account, today)
+    sched_ready_raw = scheduled_sim.get("ready_date")
+    math_ready_date = date.fromisoformat(str(sched_ready_raw)) if sched_ready_raw else None
+    if math_ready_date is not None and measured_rate is not None and 0 < measured_rate < float(adaptive_planner.MAX_WEEKLY_POINTS):
+        net_gap = max(0, target_points - effective_points)
+        if net_gap > 0:
+            rate_days = math.ceil(net_gap * 7 / measured_rate)
+            rate_ready_date = earning_start + timedelta(days=rate_days)
+            if rate_ready_date > math_ready_date:
+                math_ready_date = rate_ready_date
+
+    # Check if observed_balance already satisfies target at today (accounting for verified expiry if reconciled).
+    if effective_points >= target_points and (not expiring_lots or all(exp > today for exp, _ in expiring_lots)):
+        if observed_balance >= target_points and effective_points >= target_points:
+            math_ready_date = today
+
+    max_ready_raw = max_pace_sim.get("ready_date")
+    expiry_safe_ready_iso = (
+        math_ready_date.isoformat()
+        if math_ready_date is not None and expiring_lots is not None
+        else None
+    )
+
+    certified_ready_iso: str | None = None
+    target_assessment: dict[str, Any] | None = None
+    if math_ready_date is not None:
+        viable_month = first_monthly_window_month(math_ready_date)
+        target_assessment = assess_account_readiness(
+            account_id,
+            state,
+            today,
+            target_points=target_points,
+            target_month=viable_month,
+            ideal_points_per_week=ideal_points_per_week,
+        )
+        if target_assessment.get("eligible_for_monthly_slot") and target_assessment.get("certified_ready_date"):
+            certified_ready_iso = str(target_assessment["certified_ready_date"])
+    else:
+        target_assessment = assess_account_readiness(
+            account_id,
+            state,
+            today,
+            target_points=target_points,
+            ideal_points_per_week=ideal_points_per_week,
+        )
+
+    blockers = list(target_assessment.get("certification_blockers") or [])
+    if scheduled_sim.get("blocked_reason") and scheduled_sim["blocked_reason"] not in blockers:
+        blockers.append(str(scheduled_sim["blocked_reason"]))
+
+    infeasible_reasons = {
+        "ANNUAL_CAP_HEADROOM_INSUFFICIENT",
+        "ANNUAL_CAP_ALREADY_EXCEEDED",
+        "EXPIRY_LOSS_MAKES_TARGET_INFEASIBLE",
+        "HORIZON_EXCEEDED",
+        "MAXIMUM_REWARD_CALENDAR_INFEASIBLE",
+    }
+    if certified_ready_iso is not None and not blockers:
+        plan_status = "FEASIBLE"
+    elif math_ready_date is None or any(
+        code in infeasible_reasons
+        for code in ([scheduled_sim.get("blocked_reason")] if scheduled_sim.get("blocked_reason") else [])
+    ):
+        plan_status = "NOT_FEASIBLE"
+    else:
+        plan_status = "PROVISIONAL"
+
+    math_ready_iso = math_ready_date.isoformat() if math_ready_date is not None else None
+    viable_month_iso = (
+        first_monthly_window_month(math_ready_date).strftime("%Y-%m")
+        if math_ready_date is not None
+        else None
+    )
+    tier_seq = list(scheduled_sim.get("tier_sequence") or [])
+    exp_loss = (
+        int(scheduled_sim.get("points_expired_before_target") or 0)
+        if expiring_lots is not None
+        else None
+    )
+
+    if plan_status == "FEASIBLE":
+        explanation = (
+            f"Certified FEASIBLE: reaches {target_points:,} on {certified_ready_iso} "
+            f"(viable slot {viable_month_iso}; valid={effective_points:,}, rate={measured_rate}/wk, "
+            f"tiers={tier_seq[:4]})."
+        )
+    elif plan_status == "NOT_FEASIBLE":
+        explanation = (
+            f"NOT_FEASIBLE: discrete/cap simulation blocked by {scheduled_sim.get('blocked_reason') or ', '.join(blockers)} "
+            f"(wallet={observed_balance:,}, tiers={tier_seq[:4]})."
+        )
+    else:
+        rate_note = f"observed {measured_rate}/wk" if measured_rate is not None else "tier schedule (rate <28d unverified)"
+        explanation = (
+            f"PROVISIONAL (not guaranteed): mathematical projection {math_ready_iso} "
+            f"(max-pace lower bound {max_ready_raw}; wallet={observed_balance:,}, streak={initial_streak}, "
+            f"tiers={tier_seq[:4]}, {rate_note}; uncertified due to: {', '.join(blockers) or session_status})."
+        )
+
+    return {
+        "account_id": account_id,
+        "label": account_display_name(account_id),
+        "plan_status": plan_status,
+        "observed_balance": observed_balance,
+        "effective_points": effective_points,
+        "balance_observed_on": observed_on.isoformat() if observed_on else None,
+        "balance_fresh": balance_fresh,
+        "observed_weekly_rate_points": measured_rate,
+        "initial_streak_days": initial_streak,
+        "signed_today": signed_today,
+        "tier_sequence": tier_seq,
+        "mathematical_ready_date": math_ready_iso,
+        "max_pace_ready_date": max_ready_raw,
+        "expiry_safe_ready_date": expiry_safe_ready_iso,
+        "certified_ready_date": certified_ready_iso,
+        "earliest_viable_window_month": viable_month_iso,
+        "points_expiring_before_target": exp_loss,
+        "ledger_reconciled": ledger_reconciled,
+        "is_guaranteed": plan_status == "FEASIBLE",
+        "certifiable": plan_status == "FEASIBLE",
+        "blockers": blockers,
+        "mathematical_explanation": explanation,
+    }
+
+
+def refresh_first_to_5000_forecast(
+    state: dict[str, Any],
+    today: date,
+    target_points: int = 5000,
+    fallback_points_per_week: int = 170,
+) -> dict[str, Any]:
+    """Compute and persist independent nine-account first-to-target forecasts."""
+    forecasts = [
+        forecast_account_first_to_target(
+            account_id,
+            state,
+            today,
+            target_points=target_points,
+            ideal_points_per_week=fallback_points_per_week,
+        )
+        for account_id in ROTATION_ACCOUNT_IDS
+    ]
+    ranked = practical_reasoning.rank_first_to_target_forecasts(forecasts)
+    first_slot_month = current_open_slot_month(today)
+    month_starts = [add_months(first_slot_month, offset) for offset in range(12)]
+    staggered_preview = practical_reasoning.compute_practical_staggered_preview(
+        ranked,
+        month_starts,
+        target_points=target_points,
+        window_days=TARGET_WINDOW_DAYS,
+    )
+    bundle = {
+        "as_of_date": today.isoformat(),
+        "target_points": target_points,
+        "accounts_ranked": ranked,
+        "staggered_preview": staggered_preview,
+    }
+    state["first_to_5000_forecast"] = bundle
+    state["provisional_staggered_plan"] = staggered_preview
+    return bundle
+
+
 def update_dynamic_monthly_calendar(
     state: dict[str, Any],
     today: date,
@@ -3164,6 +3570,7 @@ def update_dynamic_monthly_calendar(
                 "required_weekly_rate_points": slot_required_rate,
                 "steady_state_required_weekly_rate_points": steady_required_rate,
                 "slot_status": "ON_TRACK",
+                "plan_status": "FEASIBLE",
                 "readiness_status": winner["readiness_status"],
                 "certifiable": True,
                 "operational_for_daily_claims": winner["operational_for_daily_claims"],
@@ -3191,6 +3598,22 @@ def update_dynamic_monthly_calendar(
                 sorted(month_blocker_counts.items(), key=lambda item: (-item[1], item[0]))[0][0]
                 if month_blocker_counts else "NO_ELIGIBLE_ACCOUNT"
             )
+            unused_assessments = [
+                assessments_for_month[aid]
+                for aid in ROTATION_ACCOUNT_IDS
+                if aid not in used_account_ids
+            ]
+            if unused_assessments and all(
+                ass.get("plan_status") == "FORECAST_UNAVAILABLE" for ass in unused_assessments
+            ):
+                slot_plan_status = "FORECAST_UNAVAILABLE"
+            elif unused_assessments and all(
+                ass.get("plan_status") in {"NOT_FEASIBLE", "FORECAST_UNAVAILABLE"}
+                for ass in unused_assessments
+            ):
+                slot_plan_status = "NOT_FEASIBLE"
+            else:
+                slot_plan_status = "NOT_CERTIFIABLE"
             theoretical_ideal = None
             if theoretical_candidates:
                 theoretical_candidates.sort(key=lambda item: (item[0], item[1]))
@@ -3222,6 +3645,7 @@ def update_dynamic_monthly_calendar(
                 "required_weekly_rate_points": None,
                 "steady_state_required_weekly_rate_points": steady_required_rate,
                 "slot_status": "NOT_CERTIFIABLE",
+                "plan_status": slot_plan_status,
                 "readiness_status": "NOT_CERTIFIABLE",
                 "certifiable": False,
                 "operational_for_daily_claims": False,
@@ -3385,6 +3809,22 @@ def update_dynamic_monthly_calendar(
         "cumulative_expiry_loss_points": fleet_plan.get("cumulative_expiry_loss_points"),
         "slot_comparisons": slot_comparisons,
     }
+    forecast_bundle = refresh_first_to_5000_forecast(
+        state, today, target_points, fallback_points_per_week
+    )
+    next_plan["first_to_5000_summary"] = [
+        {
+            "rank": item.get("forecast_rank"),
+            "account_id": item.get("account_id"),
+            "label": item.get("label"),
+            "plan_status": item.get("plan_status"),
+            "mathematical_ready_date": item.get("mathematical_ready_date"),
+            "expiry_safe_ready_date": item.get("expiry_safe_ready_date"),
+            "certified_ready_date": item.get("certified_ready_date"),
+            "is_tied": item.get("is_tied"),
+        }
+        for item in forecast_bundle.get("accounts_ranked", [])
+    ]
     state["calendar_last_recalculated_on"] = today.isoformat()
     return next_plan
 
@@ -4242,6 +4682,9 @@ def main() -> int:
         state, schedule, today, target_points, fallback_points_per_week
     )
     adaptive_plans = prepare_all_adaptive_plans(state, today, target_points)
+    refresh_first_to_5000_forecast(
+        state, today, target_points, fallback_points_per_week
+    )
 
     print(
         f"Xiaomi nine-account manager | {now_ist.isoformat()} | mode={mode} "
@@ -4770,6 +5213,9 @@ def main() -> int:
         state, schedule, today, target_points, fallback_points_per_week
     )
     adaptive_plans = prepare_all_adaptive_plans(state, today, target_points)
+    refresh_first_to_5000_forecast(
+        state, today, target_points, fallback_points_per_week
+    )
 
     post_impossible_deadlines: list[dict[str, Any]] = []
     for account_id in ACCOUNT_IDS:
@@ -4821,6 +5267,8 @@ def main() -> int:
         "pipeline_stages": list(practical_reasoning.PIPELINE_STAGES),
         "fleet_plan_rationale": fleet_comp_after.get("rationale"),
         "slot_comparisons": (fleet_comp_after.get("slot_comparisons") or [])[:4],
+        "first_to_5000_forecast": state.get("first_to_5000_forecast"),
+        "provisional_staggered_plan": state.get("provisional_staggered_plan"),
         "pre_action_impossible_deadlines": impossible_deadlines,
         "impossible_deadlines": post_impossible_deadlines,
         "accounts": [account_reasoning_map[aid] for aid in ACCOUNT_IDS if aid in account_reasoning_map],

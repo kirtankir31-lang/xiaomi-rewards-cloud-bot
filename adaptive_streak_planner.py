@@ -758,6 +758,190 @@ def calculate_best_achievable_alternative(
     }
 
 
+def simulate_discrete_first_to_target(
+    *,
+    start_date: date,
+    balance: int,
+    target: int = 5000,
+    initial_streak: int = 0,
+    segments: Sequence[dict[str, object]] | None = None,
+    expiring_lots: Sequence[tuple[date, int]] | None = None,
+    annual_headroom_by_year: dict[int, int] | None = None,
+    observed_weekly_rate: float | None = None,
+    wallet_cap: int = 5000,
+    max_horizon_days: int = 730,
+) -> dict[str, object]:
+    """Simulate day-by-day discrete tier & streak progression to reach ``target``.
+
+    Honors segment claim calendars (10/20/30/40/50/60/170), Day-6 seventh-day
+    protection, slow-tier Day-5 breaks, optional verified point-lot expiries,
+    and optional verified annual cap limits per calendar year.
+    """
+    safe_balance = max(0, int(balance))
+    safe_target = max(0, int(target))
+    safe_cap = max(safe_target, int(wallet_cap))
+    streak = max(0, min(7, int(initial_streak)))
+    horizon = max(1, int(max_horizon_days))
+
+    # Build ordered lot queue: unverified accounts pass expiring_lots=None.
+    lots: list[tuple[date, int]] = []
+    if expiring_lots is not None:
+        lots = sorted((exp_d, max(0, int(amt))) for exp_d, amt in expiring_lots if int(amt) > 0)
+        lot_sum = sum(amt for _, amt in lots)
+        if lot_sum != safe_balance:
+            raise ValueError("expiring_lots must sum exactly to balance")
+
+    headroom: dict[int, int] = (
+        {int(y): max(0, int(v)) for y, v in annual_headroom_by_year.items()}
+        if annual_headroom_by_year is not None
+        else {}
+    )
+    track_headroom = annual_headroom_by_year is not None
+
+    seg_list: list[tuple[str, str, int, set[str]]] = []
+    tier_sequence: list[int] = []
+    if segments:
+        for seg in segments:
+            if not isinstance(seg, dict):
+                continue
+            s_start = str(seg.get("start_date", ""))[:10]
+            s_end = str(seg.get("end_date", ""))[:10]
+            try:
+                s_tier = int(seg.get("tier", MAX_WEEKLY_POINTS))
+            except (TypeError, ValueError):
+                s_tier = MAX_WEEKLY_POINTS
+            raw_dates = seg.get("planned_claim_dates") or []
+            p_dates = {str(d)[:10] for d in raw_dates} if isinstance(raw_dates, Iterable) else set()
+            if s_start and s_end:
+                seg_list.append((s_start, s_end, s_tier, p_dates))
+                tier_sequence.append(s_tier)
+
+    seg_idx = 0
+    current_wallet = safe_balance
+    points_expired_before_target = 0
+    annual_cap_blocked_days = 0
+    scheduled_claim_days = 0
+    has_ever_met_target = False
+
+    def _expire_on(day: date) -> None:
+        nonlocal current_wallet, points_expired_before_target, lots
+        if expiring_lots is None:
+            return
+        kept: list[tuple[date, int]] = []
+        for exp_d, amt in lots:
+            if exp_d <= day:
+                current_wallet = max(0, current_wallet - amt)
+                points_expired_before_target += amt
+            else:
+                kept.append((exp_d, amt))
+        lots = kept
+
+    def _add_points(day: date, amt: int) -> None:
+        nonlocal current_wallet
+        if amt <= 0:
+            return
+        current_wallet += amt
+        if expiring_lots is not None:
+            # Conservative one-year estimate for future simulated credits beyond current reconciled lots.
+            est_exp = date(day.year + 1, 12, 31) if (day.month == 2 and day.day == 29) else date(day.year + 1, day.month, day.day)
+            lots.append((est_exp, amt))
+
+    for offset in range(horizon + 1):
+        day = start_date + timedelta(days=offset)
+        _expire_on(day)
+
+        if current_wallet >= safe_target:
+            has_ever_met_target = True
+            return {
+                "achievable": True,
+                "ready_date": day.isoformat(),
+                "ready_window_month": _first_window_month_for_ready_date(day).strftime("%Y-%m"),
+                "days_from_start": offset,
+                "projected_balance_at_ready": current_wallet,
+                "points_expired_before_target": points_expired_before_target,
+                "annual_cap_blocked_days": annual_cap_blocked_days,
+                "scheduled_claim_days": scheduled_claim_days,
+                "tier_sequence": tier_sequence[:8],
+                "blocked_reason": None,
+            }
+
+        day_iso = day.isoformat()
+        while seg_idx < len(seg_list) and seg_list[seg_idx][1] < day_iso:
+            seg_idx += 1
+
+        if seg_idx < len(seg_list) and seg_list[seg_idx][0] <= day_iso <= seg_list[seg_idx][1]:
+            _, _, seg_tier, planned = seg_list[seg_idx]
+            if streak == 6:
+                claim_today = True
+            elif streak == 5 and seg_tier < MAX_WEEKLY_POINTS and day_iso in planned:
+                claim_today = False
+            else:
+                claim_today = day_iso in planned
+        else:
+            claim_today = True
+
+        if not claim_today:
+            streak = 0
+            continue
+
+        scheduled_claim_days += 1
+        if streak == 6:
+            award = DAILY_POINTS + SEVENTH_DAY_BONUS
+            next_streak = 7
+        else:
+            award = DAILY_POINTS
+            next_streak = 1 if streak == 7 else streak + 1
+
+        credit = award
+        if track_headroom and day.year in headroom:
+            avail = headroom[day.year]
+            if avail <= 0:
+                credit = 0
+                annual_cap_blocked_days += 1
+            else:
+                credit = min(award, avail)
+                headroom[day.year] = avail - credit
+
+        room = max(0, safe_cap - current_wallet)
+        credit = min(credit, room)
+        _add_points(day, credit)
+        streak = next_streak
+
+        if current_wallet >= safe_target:
+            has_ever_met_target = True
+            return {
+                "achievable": True,
+                "ready_date": day.isoformat(),
+                "ready_window_month": _first_window_month_for_ready_date(day).strftime("%Y-%m"),
+                "days_from_start": offset,
+                "projected_balance_at_ready": current_wallet,
+                "points_expired_before_target": points_expired_before_target,
+                "annual_cap_blocked_days": annual_cap_blocked_days,
+                "scheduled_claim_days": scheduled_claim_days,
+                "tier_sequence": tier_sequence[:8],
+                "blocked_reason": None,
+            }
+
+    blocked = "HORIZON_EXCEEDED"
+    if not has_ever_met_target:
+        if track_headroom and annual_cap_blocked_days > 0:
+            blocked = "ANNUAL_CAP_HEADROOM_INSUFFICIENT"
+        elif points_expired_before_target > 0:
+            blocked = "EXPIRY_LOSS_MAKES_TARGET_INFEASIBLE"
+    return {
+        "achievable": False,
+        "ready_date": None,
+        "ready_window_month": None,
+        "days_from_start": None,
+        "projected_balance_at_ready": current_wallet,
+        "points_expired_before_target": points_expired_before_target,
+        "annual_cap_blocked_days": annual_cap_blocked_days,
+        "scheduled_claim_days": scheduled_claim_days,
+        "tier_sequence": tier_sequence[:8],
+        "blocked_reason": blocked,
+    }
+
+
 def compare_weekly_pacing_alternatives(
     *,
     start_date: date,

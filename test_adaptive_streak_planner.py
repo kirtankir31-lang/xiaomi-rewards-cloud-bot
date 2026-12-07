@@ -388,6 +388,60 @@ class StreakPlannerTests(unittest.TestCase):
         )
         self.assertTrue(result["sustainable"])
 
+    def test_discrete_first_to_target_distinguishes_tiers_expiry_and_annual_cap(self):
+        start = date(2026, 12, 7)
+        cal_fast = planner.build_weekly_calendar(
+            start_date=start, deadline=date(2026, 12, 20), balance=4750, target=5000
+        )
+        # Fast 170-pace schedule closes 250 pts inside 2 weeks.
+        fast_sim = planner.simulate_discrete_first_to_target(
+            start_date=start, balance=4750, target=5000, segments=cal_fast["segments"]
+        )
+        self.assertTrue(fast_sim["achievable"])
+
+        # Explicit slow first week (tier 10 -> only +10 in week 1) reaches target strictly later than all-170.
+        slow_segments = [
+            {
+                "start_date": "2026-12-07",
+                "end_date": "2026-12-13",
+                "tier": 10,
+                "planned_claim_dates": ["2026-12-13"],
+            }
+        ]
+        slow_sim = planner.simulate_discrete_first_to_target(
+            start_date=start, balance=4750, target=5000, segments=slow_segments
+        )
+        max_sim = planner.simulate_discrete_first_to_target(
+            start_date=start, balance=4750, target=5000, segments=None
+        )
+        self.assertGreater(slow_sim["ready_date"], max_sim["ready_date"])
+
+        # Reconciled lot expiring mid-run delays readiness and tracks expired points.
+        exp_sim = planner.simulate_discrete_first_to_target(
+            start_date=start,
+            balance=4800,
+            target=5000,
+            expiring_lots=[(date(2026, 12, 10), 200), (date(2027, 12, 31), 4600)],
+        )
+        self.assertTrue(exp_sim["achievable"])
+        self.assertEqual(exp_sim["points_expired_before_target"], 200)
+        self.assertGreater(
+            exp_sim["ready_date"],
+            planner.simulate_discrete_first_to_target(
+                start_date=start, balance=4800, target=5000
+            )["ready_date"],
+        )
+
+        # Exhausted verified annual cap across horizon returns NOT achievable.
+        cap_blocked = planner.simulate_discrete_first_to_target(
+            start_date=date(2026, 12, 1),
+            balance=4800,
+            target=5000,
+            annual_headroom_by_year={2026: 0, 2027: 0, 2028: 0},
+        )
+        self.assertFalse(cap_blocked["achievable"])
+        self.assertEqual(cap_blocked["blocked_reason"], "ANNUAL_CAP_HEADROOM_INSUFFICIENT")
+
 
 if __name__ == "__main__":
     unittest.main()
