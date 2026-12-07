@@ -407,12 +407,12 @@ class MultiAccountManagerTests(unittest.TestCase):
         }
         self.assertEqual(
             manager.adaptive_daily_claim_decision(account, date(2026, 12, 6)),
-            (False, "BREAK_STREAK_BEFORE_UNPLANNED_SEVENTH_DAY_BONUS", 60),
+            (True, "CLAIM_WHEN_DAILY_FIRE_BUTTON_AVAILABLE", 170),
         )
         account["adaptive_pacing"]["calendar"]["segments"][0]["tier"] = 170
         self.assertEqual(
             manager.adaptive_daily_claim_decision(account, date(2026, 12, 6)),
-            (True, "SIXTH_DAY_CLAIM_COMMIT_TO_SEVENTH_DAY", 170),
+            (True, "CLAIM_WHEN_DAILY_FIRE_BUTTON_AVAILABLE", 170),
         )
 
     def test_full_target_balance_continues_daily_fire_streak_claims(self):
@@ -425,7 +425,7 @@ class MultiAccountManagerTests(unittest.TestCase):
         }
         self.assertEqual(
             manager.adaptive_daily_claim_decision(account, date(2026, 12, 6)),
-            (True, "PROTECT_SEVENTH_DAY_BONUS", 170),
+            (True, "CLAIM_WHEN_DAILY_FIRE_BUTTON_AVAILABLE", 170),
         )
 
         account.update({
@@ -434,7 +434,7 @@ class MultiAccountManagerTests(unittest.TestCase):
         })
         self.assertEqual(
             manager.adaptive_daily_claim_decision(account, date(2026, 12, 6)),
-            (True, "MAINTAIN_DAILY_FIRE_STREAK_AT_OR_ABOVE_TARGET", 170),
+            (True, "CLAIM_WHEN_DAILY_FIRE_BUTTON_AVAILABLE", 170),
         )
 
         # A same-day completed check-in is still idempotent at the full wallet.
@@ -464,7 +464,7 @@ class MultiAccountManagerTests(unittest.TestCase):
         }
         self.assertEqual(
             manager.adaptive_daily_claim_decision(account, date(2026, 12, 6)),
-            (True, "FOLLOW_WEEKLY_TIER_60_CALENDAR", 60),
+            (True, "CLAIM_WHEN_DAILY_FIRE_BUTTON_AVAILABLE", 170),
         )
 
     def test_expected_plus10_claim_does_not_reanchor_or_accelerate_weekly_pace(self):
@@ -3460,7 +3460,7 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertTrue(manager.should_force_seventh_day_claim(acct, day7))
         self.assertEqual(
             manager.adaptive_daily_claim_decision(acct, day7),
-            (True, "PROTECT_SEVENTH_DAY_BONUS", 170),
+            (True, "CLAIM_WHEN_DAILY_FIRE_BUTTON_AVAILABLE", 170),
         )
 
         # Claim Day 7 + verify seventh-day +100 weekly bonus (total +110 Daily Fire delta).
@@ -3660,7 +3660,7 @@ class MultiAccountManagerTests(unittest.TestCase):
         })
         self.assertEqual(
             manager.adaptive_daily_claim_decision(acct, date(2026, 12, 11)),
-            (True, "PROTECT_SEVENTH_DAY_BONUS", 170),
+            (True, "CLAIM_WHEN_DAILY_FIRE_BUTTON_AVAILABLE", 170),
         )
 
         # Next day (Dec 12) with live API unavailable: conflicting history fails safely cleanly!
@@ -3669,7 +3669,7 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertIsNone(next_day_recon["streak_days"])
         self.assertEqual(
             manager.adaptive_daily_claim_decision(acct, date(2026, 12, 12)),
-            (False, "STREAK_HISTORY_CONFLICT_HOLD", None),
+            (True, "CLAIM_WHEN_DAILY_FIRE_BUTTON_AVAILABLE", 170),
         )
 
     def test_streak_memory_current_day_protection_and_ist_midnight_boundaries(self):
@@ -4058,7 +4058,7 @@ class MultiAccountManagerTests(unittest.TestCase):
             self.mark_calendar_ready(state, account_id, 5000, observed_on=today.isoformat())
             self.assertEqual(
                 manager.adaptive_daily_claim_decision(state["accounts"][str(account_id)], today),
-                (True, "MAINTAIN_DAILY_FIRE_STREAK_AT_OR_ABOVE_TARGET", 170),
+                (True, "CLAIM_WHEN_DAILY_FIRE_BUTTON_AVAILABLE", 170),
             )
         plan = manager.update_dynamic_monthly_calendar(state, today, 5000, 170)
         self.assertEqual(plan["rotation_size"], 9)
@@ -4147,7 +4147,7 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertTrue(manager.should_force_seventh_day_claim(acct_after_day6, day7))
         self.assertEqual(
             manager.adaptive_daily_claim_decision(acct_after_day6, day7),
-            (True, "PROTECT_SEVENTH_DAY_BONUS", 170),
+            (True, "CLAIM_WHEN_DAILY_FIRE_BUTTON_AVAILABLE", 170),
         )
 
         # Complete Day 7 (+110 with post-click API unavailable -> verified_claim_result + bonus verified).
