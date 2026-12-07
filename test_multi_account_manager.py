@@ -933,8 +933,12 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertIn("runs-on: ubuntu-24.04", tests_workflow)
         self.assertNotIn("runs-on: ubuntu-22.04", tests_workflow)
 
-        for cron in ('"45 18 * * *"', '"45 19 * * *"', '"45 20 * * *"'):
+        for cron in ('"37 18 * * *"', '"47 20 * * *"', '"43 21 * * *"'):
             self.assertIn(cron, workflow)
+        for old_cron in ('"45 18 * * *"', '"45 19 * * *"', '"45 20 * * *"'):
+            self.assertNotIn(old_cron, workflow)
+        self.assertIn("github.event.schedule == '43 21 * * *'", workflow)
+        self.assertNotIn("schedule:", tests_workflow)
         self.assertIn("default: diagnostic", workflow)
         self.assertIn("XIAOMI_AUTOMATION_ENABLED: \"true\"", workflow)
         self.assertIn("XIAOMI_AUTOMATION_TERMS_CONFIRMED: \"true\"", workflow)
@@ -4021,9 +4025,23 @@ class MultiAccountManagerTests(unittest.TestCase):
         # Concurrency group serializes runs without cancelling active executions.
         self.assertIn("group: xiaomi-daily-fire-checkin", prod_wf)
         self.assertIn("cancel-in-progress: false", prod_wf)
-        # Verify 00:15, 01:15, 02:15 IST crons, diagnostic manual default, and persistence script.
-        for cron in ('"45 18 * * *"', '"45 19 * * *"', '"45 20 * * *"'):
-            self.assertIn(cron, prod_wf)
+        # Verify 00:07, 02:17, 03:13 IST crons (18:37, 20:47, 21:43 UTC), diagnostic manual default, and persistence script.
+        import re
+        from datetime import datetime, timezone
+        crons = re.findall(r'cron:\s*"([^"]+)"', prod_wf)
+        self.assertEqual(crons, ["37 18 * * *", "47 20 * * *", "43 21 * * *"])
+        expected_ist = [(0, 7), (2, 17), (3, 13)]
+        for expr, exp_hm in zip(crons, expected_ist):
+            minute, hour, *_ = expr.split()
+            utc_dt = datetime(2026, 12, 7, int(hour), int(minute), tzinfo=timezone.utc)
+            ist_dt = utc_dt.astimezone(manager.IST)
+            self.assertEqual((ist_dt.hour, ist_dt.minute), exp_hm)
+        self.assertIn("queue: max", prod_wf)
+        self.assertIn("ref: main", prod_wf)
+        self.assertIn(
+            "MANAGER_NOTIFY_SUMMARY: ${{ github.event_name != 'schedule' || github.event.schedule == '43 21 * * *' }}",
+            prod_wf,
+        )
         self.assertIn("default: diagnostic", prod_wf)
         self.assertIn("bash scripts/persist_manager_state.sh", prod_wf)
         self.assertTrue((repo_root / "scripts" / "persist_manager_state.sh").is_file())

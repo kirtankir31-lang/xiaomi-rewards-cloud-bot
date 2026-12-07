@@ -1,6 +1,6 @@
 # Xiaomi India Daily Fire Check-in Bot
 
-**Operational scope (6 December 2026):** The owner reports Xiaomi has cleared the intended nine-account arrangement and the Daily Fire check-in automation method. This is an owner-provided attestation; this repository does not independently verify or store Xiaomi's correspondence. The production workflow in `.github/workflows/multi-account-manager.yml` runs the sequential nine-account manager at **00:15, 01:15, and 02:15 IST**. Manual dispatch defaults to diagnostic mode. The scheduled workflow explicitly opens the three runtime switches for this reported scope.
+**Operational scope (6 December 2026):** The owner reports Xiaomi has cleared the intended nine-account arrangement and the Daily Fire check-in automation method. This is an owner-provided attestation; this repository does not independently verify or store Xiaomi's correspondence. The production workflow in `.github/workflows/multi-account-manager.yml` runs the sequential nine-account manager at **00:07, 02:17, and 03:13 IST**. Manual dispatch defaults to diagnostic mode. The scheduled workflow explicitly opens the three runtime switches for this reported scope.
 
 The bot targets only the Daily Fire check-in control on:
 
@@ -15,7 +15,7 @@ The bot targets only the Daily Fire check-in control on:
 
 ## Daily schedule and account order
 
-The scheduled workflow starts at 00:15 IST and retries at 01:15 and 02:15 IST. One concurrency group serializes the runs, and the state persistence step fetches/rebases before pushing manager state to `main`.
+The scheduled workflow starts at 00:07 IST (primary) and retries at 02:17 IST (fast-skip retry) and 03:13 IST (final retry and daily summary). One concurrency group serializes the runs, and the state persistence step fetches/rebases before pushing manager state to `main`.
 
 The sequential daily runner processes all nine primary accounts in the operational order below (this is only the daily script execution order, **not** a monthly slot priority or fixed rotation):
 

@@ -2,12 +2,12 @@ name: Xiaomi Nine-Account Active Manager
 
 on:
   schedule:
-    # Primary: 00:15 IST (18:45 UTC on the previous day).
-    - cron: "45 18 * * *"
-    # Retry 1: 01:15 IST.
-    - cron: "45 19 * * *"
-    # Final retry: 02:15 IST.
-    - cron: "45 20 * * *"
+    # Slot 1 — Primary run: 00:07 IST (18:37 UTC on the previous day).
+    - cron: "37 18 * * *"
+    # Slot 2 — Fast-skip retry: 02:17 IST (20:47 UTC on the previous day).
+    - cron: "47 20 * * *"
+    # Slot 3 — Final retry and consolidated daily operations report: 03:13 IST (21:43 UTC on the previous day).
+    - cron: "43 21 * * *"
   workflow_dispatch:
     inputs:
       mode:
@@ -22,7 +22,8 @@ on:
 permissions:
   contents: write
 
-# Serialize every run; never cancel a run that may already be processing accounts.
+# Serialize every run under one shared group; cancel-in-progress: false preserves an
+# active primary run while queue: max buffers up to 100 pending runs (finite queue limit).
 concurrency:
   group: xiaomi-daily-fire-checkin
   queue: max
@@ -58,7 +59,7 @@ jobs:
           XIAOMI_AUTOMATION_TERMS_CONFIRMED: "true"
           XIAOMI_ADAPTIVE_CLAIMS_RELEASED: "true"
           MANAGER_MODE: ${{ inputs.mode || 'claim' }}
-          MANAGER_NOTIFY_SUMMARY: ${{ github.event_name != 'schedule' || github.event.schedule == '45 20 * * *' }}
+          MANAGER_NOTIFY_SUMMARY: ${{ github.event_name != 'schedule' || github.event.schedule == '43 21 * * *' }}
           TELEGRAM_NOTIFY_FAILURES: "true"
           TELEGRAM_NOTIFY_ALREADY_CLAIMED: "false"
           MANAGER_GAP_MINUTES: "5,10,15"
