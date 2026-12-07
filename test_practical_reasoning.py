@@ -2281,6 +2281,132 @@ class RecurringMonthlyAllocationTests(unittest.TestCase):
             self.assertIn("READY_NOW", summary)
             self.assertIn(">5,000 limit", summary)
 
+    def test_automatic_year_rollover_provisional_forecast_claims_enabled_and_lot_isolation_end_to_end(self):
+        import tempfile
+        from pathlib import Path
+        import claim
+
+        with tempfile.TemporaryDirectory() as tmp:
+            state_path = Path(tmp) / "state.json"
+            with patch.object(manager, "STATE_FILE", state_path), patch.dict(os.environ, self._env_all_nine(), clear=True):
+                # A1: Tracked before Jan 1 (2026-12-30), unknown 2026 history & unknown legacy lots ->
+                # clean Jan 1 2027 rollover + Jan 1 Daily Fire (+10) + Jan 1 promo bonus (+190).
+                a1: dict[str, Any] = {
+                    "last_known_points": 3200,
+                    "session_health": "healthy",
+                    "last_session_verified_at": "2026-12-30T03:00:00+05:30",
+                }
+                manager.observe_balance_change(a1, 3200, 5000, "2026-12-30T03:00:00+05:30")
+                a1["points_updated_utc"] = "2026-12-30T03:00:00Z"
+
+                # A2: Tracked before Jan 1, already claimed on 2027-01-01 with unattributed +10 delta.
+                a2: dict[str, Any] = {
+                    "last_known_points": 3200,
+                    "session_health": "healthy",
+                    "last_session_verified_at": "2026-12-31T03:00:00+05:30",
+                }
+                manager.observe_balance_change(a2, 3200, 5000, "2026-12-31T03:00:00+05:30")
+                a2["points_updated_utc"] = "2026-12-31T03:00:00Z"
+
+                # A3: First observed AFTER Jan 1 (2027-01-06) with missing history.
+                a3: dict[str, Any] = {
+                    "last_known_points": 3200,
+                    "session_health": "healthy",
+                    "last_session_verified_at": "2027-01-06T03:00:00+05:30",
+                }
+
+                state: dict[str, Any] = {"version": 1, "accounts": {"1": a1, "2": a2, "3": a3}}
+                for aid in range(4, 10):
+                    state["accounts"][str(aid)] = {
+                        "last_known_points": 1000,
+                        "session_health": "healthy",
+                        "last_session_verified_at": "2027-01-01T03:00:00+05:30",
+                    }
+
+                # Roll A1 cleanly to 2027-01-01 with Daily Fire +10 and bonus +190:
+                manager.mi_points_ledger.record_verified_daily_fire_credit(
+                    state["accounts"]["1"],
+                    credited_on="2027-01-01",
+                    before_points=3200,
+                    after_points=3210,
+                    result_name="DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+                    expected_credit_points=10,
+                )
+                manager.mi_points_ledger.record_verified_credit_adjustment(
+                    state["accounts"]["1"],
+                    observed_on="2027-01-01",
+                    delta_points=190,
+                    attribution="promotional_credit",
+                    source="Jan 1 promo bonus",
+                    reference_id="JAN1-BONUS-190",
+                )
+                manager.observe_balance_change(state["accounts"]["1"], 3400, 5000, "2027-01-01T03:00:00+05:30")
+                state["accounts"]["1"]["points_updated_utc"] = "2027-01-01T03:00:00Z"
+                state["accounts"]["1"]["last_session_verified_at"] = "2027-01-01T03:00:00+05:30"
+
+                # Already-claimed A2 gets unattributed +10 on 2027-01-01:
+                manager.mi_points_ledger.record_unattributed_balance_change(
+                    state["accounts"]["2"],
+                    observed_on="2027-01-01",
+                    delta_points=10,
+                    reason="ALREADY_CLAIMED_NO_ACTION with +10 unattributed delta",
+                )
+                manager.observe_balance_change(state["accounts"]["2"], 3210, 5000, "2027-01-01T03:00:00+05:30")
+                state["accounts"]["2"]["points_updated_utc"] = "2027-01-01T03:00:00Z"
+                state["accounts"]["2"]["last_session_verified_at"] = "2027-01-01T03:00:00+05:30"
+
+                # A3 first observed on 2027-01-06:
+                manager.observe_balance_change(state["accounts"]["3"], 3200, 5000, "2027-01-06T03:00:00+05:30")
+                state["accounts"]["3"]["points_updated_utc"] = "2027-01-06T03:00:00Z"
+
+                manager.save_state(state)
+                reloaded = manager.load_state()
+                bundle_jan1 = manager.refresh_first_to_5000_forecast(reloaded, date(2027, 1, 1), 5000, 170)
+                fc_by_id = {fc["account_id"]: fc for fc in bundle_jan1["accounts_ranked"]}
+
+                # A1: Clean 2027 annual headroom known (1,600 remaining below 5,000 wallet),
+                # legacy point lots still UNKNOWN, future_window_expiry_safe False, provisional forecast works,
+                # and daily claims remain enabled!
+                fc1 = fc_by_id[1]
+                self.assertEqual(fc1["legacy_annual_credits_status"], "VERIFIED")
+                self.assertEqual(fc1["legacy_point_lots_status"], "UNKNOWN")
+                self.assertFalse(fc1["future_window_expiry_safe"])
+                self.assertEqual(fc1["remaining_annual_headroom"], 1600)
+                self.assertEqual(fc1["plan_status"], "PROVISIONAL")
+                self.assertIsNotNone(fc1["mathematical_ready_date"])
+                self.assertIsNone(fc1["certified_ready_date"])
+                self.assertEqual(
+                    claim.adaptive_account_claim_gate(
+                        controller_enabled=True, global_release=True, annual_budget_allowed=False,
+                        observed_balance=3400, target_points=5000,
+                    ),
+                    "CLAIM_ACTION_ALLOWED",
+                )
+                ass1 = manager.assess_account_readiness(1, reloaded, date(2027, 1, 1), 5000)
+                self.assertEqual(ass1["primary_blocker"], "POINT_LOTS_UNRECONCILED")
+                self.assertFalse(ass1["eligible_for_monthly_slot"])
+                self.assertEqual(ass1["remaining_annual_headroom"], 1600)
+
+                # A2: Unattributed movement keeps 2027 annual headroom None, claims enabled, provisional forecast active:
+                fc2 = fc_by_id[2]
+                self.assertEqual(fc2["legacy_annual_credits_status"], "UNKNOWN")
+                self.assertIsNone(fc2["remaining_annual_headroom"])
+                self.assertEqual(fc2["plan_status"], "PROVISIONAL")
+
+                # A3 on 2027-01-06: late observation keeps 2027 annual headroom None, provisional forecast active:
+                fc3 = manager.forecast_account_first_to_target(3, reloaded, date(2027, 1, 6), target_points=5000)
+                self.assertEqual(fc3["legacy_annual_credits_status"], "UNKNOWN")
+                self.assertIsNone(fc3["remaining_annual_headroom"])
+                self.assertEqual(fc3["plan_status"], "PROVISIONAL")
+
+                # Leap year 2028 rollover idempotency after save/reload:
+                reloaded["accounts"]["1"]["points_updated_utc"] = "2028-01-01T03:00:00Z"
+                reloaded["accounts"]["1"]["last_session_verified_at"] = "2028-01-01T03:00:00+05:30"
+                fc1_2028 = manager.forecast_account_first_to_target(1, reloaded, date(2028, 1, 1), target_points=5000)
+                self.assertEqual(fc1_2028["legacy_annual_credits_status"], "VERIFIED")
+                self.assertEqual(fc1_2028["legacy_point_lots_status"], "UNKNOWN")
+                self.assertEqual(fc1_2028["remaining_annual_headroom"], 1600)
+
 
 if __name__ == "__main__":
     unittest.main()

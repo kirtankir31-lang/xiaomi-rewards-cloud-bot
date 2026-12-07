@@ -3737,5 +3737,153 @@ class MiPointsLedgerTests(unittest.TestCase):
         # Legacy record is preserved verbatim, not deleted or fabricated.
         self.assertEqual(acct["mi_points_ledger"]["expirations"], [legacy_entry])
 
+    def test_automatic_calendar_year_rollover_jan1_credits_bonus_unattributed_and_leap_year(self):
+        import json
+
+        # 1. Tracking active before Jan 1 (with unknown 2026 history, unknown legacy lots,
+        #    and even an unknown 2026 adjustment) rolls cleanly into 2027 without contaminating 2027:
+        acct = {"last_known_points": 3200, "points_updated_utc": "2026-12-30T10:00:00Z"}
+        ledger.ensure_account_ledger(acct, "2026-12-30")
+        ledger.record_unattributed_balance_change(
+            acct,
+            observed_on="2026-12-31",
+            delta_points=25,
+            reason="Unknown Dec 31 credit in 2026",
+        )
+        acct["last_known_points"] = 3225
+        self.assertEqual(acct["mi_points_ledger"]["legacy_annual_credits_status"], "UNKNOWN")
+        self.assertEqual(acct["mi_points_ledger"]["legacy_point_lots_status"], "UNKNOWN")
+
+        # Clean Jan 1 rollover:
+        roll_2027 = ledger.ensure_account_ledger(acct, "2027-01-01")
+        y2027 = roll_2027["calendar_years"]["2027"]
+        self.assertTrue(y2027["baseline_verified"])
+        self.assertEqual(y2027["baseline_credited_points"], 0)
+        self.assertEqual(y2027["reconciled_through_date"], "2027-01-01")
+        self.assertFalse(y2027["reconciliation_required"])
+        # Previous-year unknown lots and 2026 baseline MUST remain unknown/unreconciled!
+        self.assertFalse(roll_2027["point_lots_reconciled"])
+        self.assertEqual(roll_2027["legacy_point_lots_status"], "UNKNOWN")
+        self.assertFalse(roll_2027["calendar_years"]["2026"]["baseline_verified"])
+        self.assertEqual(roll_2027["legacy_annual_credits_status"], "VERIFIED")
+
+        # Verified Jan 1 Daily Fire (+10) + Jan 1 purchase/promotion bonus (+200): neither omitted nor double-counted!
+        df_jan1 = ledger.record_verified_daily_fire_credit(
+            acct,
+            credited_on="2027-01-01",
+            before_points=3225,
+            after_points=3235,
+            result_name="DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            expected_credit_points=10,
+        )
+        self.assertTrue(df_jan1["recorded"])
+        adj_jan1 = ledger.record_verified_credit_adjustment(
+            acct,
+            observed_on="2027-01-01",
+            delta_points=200,
+            attribution="purchase_credit",
+            source="New Year order bonus",
+            reference_id="NY-2027-200",
+        )
+        self.assertTrue(adj_jan1["recorded"])
+        acct["last_known_points"] = 3435
+
+        # Repeated ensure_account_ledger + JSON round-trip + repeated annual_claim_budget remain idempotent:
+        for _ in range(3):
+            acct = json.loads(json.dumps(acct))
+            ledger.ensure_account_ledger(acct, "2027-01-01")
+            b_jan1 = ledger.annual_claim_budget(acct, today="2027-01-01", required_credit_points=10)
+            self.assertEqual(b_jan1["status"], "POINT_LOTS_UNRECONCILED")
+            self.assertFalse(b_jan1["allowed"])
+            self.assertTrue(b_jan1["daily_checkin_allowed"])
+            self.assertEqual(b_jan1["legacy_annual_credits_status"], "VERIFIED")
+            self.assertEqual(b_jan1["legacy_point_lots_status"], "UNKNOWN")
+            self.assertEqual(b_jan1["baseline_credited_points"], 0)
+            self.assertEqual(b_jan1["tracked_credited_points"], 210)
+            self.assertEqual(b_jan1["gross_calendar_year_credits"], 210)
+            self.assertEqual(b_jan1["allowance_headroom"], 4790)
+            # Wallet remaining below 5,000 limit is 5,000 - 3,435 = 1,565 (< 4,790):
+            self.assertEqual(b_jan1["remaining_annual_headroom"], 1565)
+
+        # 2. Order invariance: if Jan 1 credits are recorded BEFORE explicit rollover check on 2027-01-01,
+        #    same-day events are still counted ONCE cleanly (not omitted and not doubled):
+        acct_pre_ev = {"last_known_points": 1000, "points_updated_utc": "2026-12-31T08:00:00Z"}
+        ledger.ensure_account_ledger(acct_pre_ev, "2026-12-31")
+        ledger.record_verified_daily_fire_credit(
+            acct_pre_ev,
+            credited_on="2027-01-01",
+            before_points=1000,
+            after_points=1110,
+            result_name="DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            expected_credit_points=110,
+        )
+        ledger.record_verified_credit_adjustment(
+            acct_pre_ev,
+            observed_on="2027-01-01",
+            delta_points=90,
+            attribution="promotional_credit",
+            source="Jan 1 promo",
+            reference_id="PROMO-JAN1-90",
+        )
+        acct_pre_ev["last_known_points"] = 1200
+        b_pre = ledger.annual_claim_budget(acct_pre_ev, today="2027-01-02", required_credit_points=10)
+        self.assertEqual(b_pre["gross_calendar_year_credits"], 200)
+        self.assertEqual(b_pre["tracked_credited_points"], 200)
+        self.assertEqual(b_pre["baseline_credited_points"], 0)
+        self.assertEqual(b_pre["allowance_headroom"], 4800)
+
+        # 3. Already-claimed account with unattributed positive movement keeps annual headroom UNKNOWN:
+        acct_unattr = {"last_known_points": 2000, "points_updated_utc": "2026-12-31T10:00:00Z"}
+        ledger.ensure_account_ledger(acct_unattr, "2026-12-31")
+        ledger.record_unattributed_balance_change(
+            acct_unattr,
+            observed_on="2027-01-01",
+            delta_points=10,
+            reason="ALREADY_CLAIMED outside bot window on Jan 1",
+        )
+        acct_unattr["last_known_points"] = 2010
+        ledger.ensure_account_ledger(acct_unattr, "2027-01-02")
+        b_unattr = ledger.annual_claim_budget(acct_unattr, today="2027-01-02")
+        self.assertFalse(b_unattr["allowed"])
+        self.assertEqual(b_unattr["status"], "ANNUAL_CREDIT_RECONCILIATION_REQUIRED")
+        self.assertIsNone(b_unattr["remaining_annual_headroom"])
+        self.assertTrue(b_unattr["daily_checkin_allowed"])
+
+        # 4. First observation AFTER Jan 1 with missing history keeps annual headroom UNKNOWN:
+        acct_late = {"last_known_points": 2500, "points_updated_utc": "2027-01-05T04:00:00Z"}
+        ledger.ensure_account_ledger(acct_late, "2027-01-05")
+        b_late = ledger.annual_claim_budget(acct_late, today="2027-01-05")
+        self.assertFalse(b_late["allowed"])
+        self.assertEqual(b_late["status"], "ANNUAL_BASELINE_UNVERIFIED")
+        self.assertIsNone(b_late["remaining_annual_headroom"])
+        self.assertFalse(acct_late["mi_points_ledger"]["calendar_years"]["2027"]["baseline_verified"])
+
+        # 5. Leap-year (2028) and Dec 31 -> Jan 1 year-boundary rollover + Feb 29 lot handling:
+        ledger.ensure_account_ledger(acct, "2027-12-31")
+        ledger.ensure_account_ledger(acct, "2028-01-01")
+        self.assertTrue(acct["mi_points_ledger"]["calendar_years"]["2028"]["baseline_verified"])
+        self.assertEqual(acct["mi_points_ledger"]["calendar_years"]["2028"]["baseline_credited_points"], 0)
+        df_leap = ledger.record_verified_daily_fire_credit(
+            acct,
+            credited_on="2028-02-29",
+            before_points=3435,
+            after_points=3545,
+            result_name="DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            expected_credit_points=110,
+        )
+        self.assertTrue(df_leap["recorded"])
+        self.assertEqual(df_leap["event"]["estimated_expires_on"], "2029-02-28")
+        acct["last_known_points"] = 3545
+        b_2028 = ledger.annual_claim_budget(acct, today="2028-03-01")
+        self.assertEqual(b_2028["tracked_credited_points"], 110)
+        self.assertEqual(b_2028["allowance_headroom"], 4890)
+        self.assertEqual(b_2028["legacy_point_lots_status"], "UNKNOWN")
+        # Roll forward again to 2029-01-01 cleanly:
+        ledger.ensure_account_ledger(acct, "2029-01-01")
+        b_2029 = ledger.annual_claim_budget(acct, today="2029-01-01")
+        self.assertTrue(acct["mi_points_ledger"]["calendar_years"]["2029"]["baseline_verified"])
+        self.assertEqual(b_2029["tracked_credited_points"], 0)
+        self.assertEqual(b_2029["allowance_headroom"], 5000)
+
 if __name__ == "__main__":
     unittest.main()

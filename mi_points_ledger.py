@@ -416,6 +416,233 @@ def _annual_event_points(
     return total
 
 
+def _adjustment_canonical_id(item: dict[str, Any], index: int) -> str:
+    """Return a stable canonical identifier for a balance_adjustments row."""
+    ref = item.get("reference_id")
+    if isinstance(ref, str) and ref.strip():
+        return f"ref:{ref.strip()}"
+    return (
+        f"idx:{index}:{item.get('observed_on')}:{item.get('attribution')}:{item.get('delta_points')}"
+    )
+
+
+def _annual_credit_adjustment_points(
+    ledger: dict[str, Any],
+    *,
+    year: int,
+    after_date: date,
+    through_date: date,
+    baseline_included_adjustment_ids: set[str] | None = None,
+    ignore_after_through: bool = False,
+    fail_on_unattributed: bool = True,
+) -> tuple[int | None, str | None]:
+    """Validate year adjustments and total verified positive non-Daily-Fire credits.
+
+    Unattributed or unverified positive adjustments in ``year`` after the baseline
+    cutoff fail closed with ``ANNUAL_CREDIT_RECONCILIATION_REQUIRED``.
+    Previous-year adjustments never contaminate ``year``.
+    """
+    adjustments = ledger.get("balance_adjustments", [])
+    if adjustments is None:
+        return 0, None
+    if not isinstance(adjustments, list):
+        return None, "ANNUAL_EVENT_LEDGER_INVALID"
+
+    included_ids = baseline_included_adjustment_ids or set()
+    total = 0
+    for idx, item in enumerate(adjustments):
+        if type(item) is not dict:
+            return None, "ANNUAL_EVENT_LEDGER_INVALID"
+        try:
+            obs_on = _parse_date(item.get("observed_on"))
+        except (TypeError, ValueError):
+            return None, "ANNUAL_EVENT_LEDGER_INVALID"
+        delta = item.get("delta_points")
+        if type(delta) is not int:
+            return None, "ANNUAL_EVENT_LEDGER_INVALID"
+        if obs_on.year != year:
+            continue
+        if obs_on > through_date:
+            if ignore_after_through:
+                continue
+            return None, "ANNUAL_EVENT_LEDGER_INVALID"
+        if delta <= 0:
+            continue
+        attr = str(item.get("attribution") or "unknown").strip().lower()
+        if attr == "cancellation_restoration":
+            continue
+        adj_id = _adjustment_canonical_id(item, idx)
+        if obs_on < after_date or (obs_on == after_date and adj_id in included_ids):
+            continue
+        src = item.get("source")
+        if (
+            attr in VERIFIED_CREDIT_ATTRIBUTIONS
+            and item.get("verified") is True
+            and isinstance(src, str)
+            and src.strip()
+        ):
+            total += delta
+        elif fail_on_unattributed:
+            return None, "ANNUAL_CREDIT_RECONCILIATION_REQUIRED"
+    return total, None
+
+
+def _has_pre_year_observed_balance(
+    account_state: dict[str, Any],
+    ledger: dict[str, Any],
+    *,
+    year: int,
+) -> bool:
+    """Return True when a valid observed wallet balance existed before ``year``-01-01."""
+    jan_1 = date(year, 1, 1)
+    snap = ledger.get("opening_snapshot")
+    if (
+        isinstance(snap, dict)
+        and type(snap.get("opening_balance_points")) is int
+        and int(snap["opening_balance_points"]) >= 0
+        and isinstance(snap.get("opening_balance_observed_at"), str)
+        and len(snap["opening_balance_observed_at"].strip()) >= 10
+    ):
+        try:
+            if _parse_date(snap["opening_balance_observed_at"].strip()[:10]) < jan_1:
+                return True
+        except ValueError:
+            pass
+
+    for list_key, date_key, bal_key in (
+        ("events", "credited_on", "after_points"),
+        ("redemptions", "redeemed_on", "balance_after"),
+        ("cancellations", "cancelled_on", "balance_after"),
+        ("expirations", "expired_on", "balance_after"),
+    ):
+        rows = ledger.get(list_key)
+        if not isinstance(rows, list):
+            continue
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            try:
+                dt = _parse_date(row.get(date_key))
+            except (TypeError, ValueError):
+                continue
+            if dt < jan_1 and type(row.get(bal_key)) is int and int(row[bal_key]) >= 0:
+                return True
+
+    years_map = ledger.get("calendar_years")
+    if isinstance(years_map, dict):
+        for yr_key, ys in years_map.items():
+            try:
+                yr_num = int(yr_key)
+            except (TypeError, ValueError):
+                continue
+            if yr_num < year and isinstance(ys, dict) and ys.get("baseline_verified") is True:
+                return True
+
+    if isinstance(account_state, dict):
+        for hist_key in ("balance_history", "points_history"):
+            hist = account_state.get(hist_key)
+            if not isinstance(hist, list):
+                continue
+            for item in hist:
+                if not isinstance(item, dict):
+                    continue
+                try:
+                    dt = _parse_date(item.get("date"))
+                except (TypeError, ValueError):
+                    continue
+                if dt < jan_1 and type(item.get("points")) is int and int(item["points"]) >= 0:
+                    return True
+    return False
+
+
+def _can_auto_initialize_jan1_rollover(
+    account_state: dict[str, Any],
+    ledger: dict[str, Any],
+    *,
+    year: int,
+    observed_on: date,
+    prior_ledger_existed: bool,
+    malformed_ledger: bool,
+) -> bool:
+    """Authorize a zero January 1 baseline only when tracking covered the year start cleanly.
+
+    Requires tracking active strictly before ``date(year, 1, 1)`` with an observed
+    pre-Jan-1 balance anchor and zero unattributed/conflicting movements in ``year``.
+    Previous-year unknown baselines or unknown point lots do not block a clean new year.
+    """
+    if not prior_ledger_existed or malformed_ledger:
+        return False
+    jan_1 = date(year, 1, 1)
+    if observed_on < jan_1:
+        return False
+
+    raw_start = (
+        ledger.get("tracking_started_on")
+        or (ledger.get("opening_snapshot") or {}).get("tracking_started_at")
+    )
+    if not isinstance(raw_start, str) or len(raw_start.strip()) < 10:
+        return False
+    try:
+        tracking_started = _parse_date(raw_start.strip()[:10])
+    except ValueError:
+        return False
+    if tracking_started >= jan_1:
+        return False
+
+    if not _has_pre_year_observed_balance(account_state, ledger, year=year):
+        return False
+
+    years_map = ledger.get("calendar_years")
+    existing_ys = years_map.get(str(year)) if isinstance(years_map, dict) else None
+    if isinstance(existing_ys, dict):
+        if existing_ys.get("baseline_verified") is True:
+            return False
+        if existing_ys.get("baseline_source") is not None or existing_ys.get("reconciled_through_date") is not None:
+            return False
+        reasons = existing_ys.get("reconciliation_reasons") or []
+        if not isinstance(reasons, list) or not set(str(r) for r in reasons) <= {
+            "historical_calendar_year_baseline_missing"
+        }:
+            return False
+
+    ev_pts = _annual_event_points(
+        ledger,
+        year=year,
+        after_date=jan_1,
+        through_date=observed_on,
+        baseline_included_event_ids=set(),
+    )
+    if ev_pts is None:
+        return False
+
+    events = ledger.get("events", [])
+    if any(
+        isinstance(ev, dict)
+        and _parse_date(ev.get("credited_on")).year == year
+        and _parse_date(ev.get("credited_on")) > observed_on
+        for ev in events
+    ):
+        return False
+
+    adj_pts, adj_err = _annual_credit_adjustment_points(
+        ledger,
+        year=year,
+        after_date=jan_1,
+        through_date=observed_on,
+        baseline_included_adjustment_ids=set(),
+    )
+    if adj_err or adj_pts is None:
+        return False
+
+    cycle_movements, movement_err = _verified_year_cycle_movements(
+        ledger, year=year, through_date=observed_on
+    )
+    if movement_err or cycle_movements is None:
+        return False
+
+    return True
+
+
 
 def _resolve_freshest_balance_observation(
     account_state: dict[str, Any],
@@ -546,6 +773,233 @@ def _forward_tracked_year_credits(
     return total
 
 
+def _adjustment_canonical_id(item: dict[str, Any], index: int) -> str:
+    """Return a stable canonical identifier for a balance_adjustments row."""
+    ref = item.get("reference_id")
+    if isinstance(ref, str) and ref.strip():
+        return f"ref:{ref.strip()}"
+    return (
+        f"idx:{index}:{item.get('observed_on')}:{item.get('attribution')}:{item.get('delta_points')}"
+    )
+
+
+def _annual_credit_adjustment_points(
+    ledger: dict[str, Any],
+    *,
+    year: int,
+    after_date: date,
+    through_date: date,
+    baseline_included_adjustment_ids: set[str] | None = None,
+    ignore_after_through: bool = False,
+    fail_on_unattributed: bool = True,
+) -> tuple[int | None, str | None]:
+    """Validate year adjustments and total verified positive non-Daily-Fire credits.
+
+    Unattributed or unverified positive adjustments in ``year`` after the baseline
+    cutoff fail closed with ``ANNUAL_CREDIT_RECONCILIATION_REQUIRED``.
+    Previous-year adjustments never contaminate ``year``.
+    """
+    adjustments = ledger.get("balance_adjustments", [])
+    if adjustments is None:
+        return 0, None
+    if not isinstance(adjustments, list):
+        return None, "ANNUAL_EVENT_LEDGER_INVALID"
+
+    included_ids = baseline_included_adjustment_ids or set()
+    total = 0
+    for idx, item in enumerate(adjustments):
+        if type(item) is not dict:
+            return None, "ANNUAL_EVENT_LEDGER_INVALID"
+        try:
+            obs_on = _parse_date(item.get("observed_on"))
+        except (TypeError, ValueError):
+            return None, "ANNUAL_EVENT_LEDGER_INVALID"
+        delta = item.get("delta_points")
+        if type(delta) is not int:
+            return None, "ANNUAL_EVENT_LEDGER_INVALID"
+        if obs_on.year != year:
+            continue
+        if obs_on > through_date:
+            if ignore_after_through:
+                continue
+            return None, "ANNUAL_EVENT_LEDGER_INVALID"
+        if delta <= 0:
+            continue
+        attr = str(item.get("attribution") or "unknown").strip().lower()
+        if attr == "cancellation_restoration":
+            continue
+        adj_id = _adjustment_canonical_id(item, idx)
+        if obs_on < after_date or (obs_on == after_date and adj_id in included_ids):
+            continue
+        src = item.get("source")
+        if (
+            attr in VERIFIED_CREDIT_ATTRIBUTIONS
+            and item.get("verified") is True
+            and isinstance(src, str)
+            and src.strip()
+        ):
+            total += delta
+        elif fail_on_unattributed:
+            return None, "ANNUAL_CREDIT_RECONCILIATION_REQUIRED"
+    return total, None
+
+
+def _has_pre_year_observed_balance(
+    account_state: dict[str, Any],
+    ledger: dict[str, Any],
+    *,
+    year: int,
+) -> bool:
+    """Return True when a valid observed wallet balance existed before ``year``-01-01."""
+    jan_1 = date(year, 1, 1)
+    snap = ledger.get("opening_snapshot")
+    if (
+        isinstance(snap, dict)
+        and type(snap.get("opening_balance_points")) is int
+        and int(snap["opening_balance_points"]) >= 0
+        and isinstance(snap.get("opening_balance_observed_at"), str)
+        and len(snap["opening_balance_observed_at"].strip()) >= 10
+    ):
+        try:
+            if _parse_date(snap["opening_balance_observed_at"].strip()[:10]) < jan_1:
+                return True
+        except ValueError:
+            pass
+
+    for list_key, date_key, bal_key in (
+        ("events", "credited_on", "after_points"),
+        ("redemptions", "redeemed_on", "balance_after"),
+        ("cancellations", "cancelled_on", "balance_after"),
+        ("expirations", "expired_on", "balance_after"),
+    ):
+        rows = ledger.get(list_key)
+        if not isinstance(rows, list):
+            continue
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            try:
+                dt = _parse_date(row.get(date_key))
+            except (TypeError, ValueError):
+                continue
+            if dt < jan_1 and type(row.get(bal_key)) is int and int(row[bal_key]) >= 0:
+                return True
+
+    years_map = ledger.get("calendar_years")
+    if isinstance(years_map, dict):
+        for yr_key, ys in years_map.items():
+            try:
+                yr_num = int(yr_key)
+            except (TypeError, ValueError):
+                continue
+            if yr_num < year and isinstance(ys, dict) and ys.get("baseline_verified") is True:
+                return True
+
+    if isinstance(account_state, dict):
+        for hist_key in ("balance_history", "points_history"):
+            hist = account_state.get(hist_key)
+            if not isinstance(hist, list):
+                continue
+            for item in hist:
+                if not isinstance(item, dict):
+                    continue
+                try:
+                    dt = _parse_date(item.get("date"))
+                except (TypeError, ValueError):
+                    continue
+                if dt < jan_1 and type(item.get("points")) is int and int(item["points"]) >= 0:
+                    return True
+    return False
+
+
+def _can_auto_initialize_jan1_rollover(
+    account_state: dict[str, Any],
+    ledger: dict[str, Any],
+    *,
+    year: int,
+    observed_on: date,
+    prior_ledger_existed: bool,
+    malformed_ledger: bool,
+) -> bool:
+    """Authorize a zero January 1 baseline only when tracking covered the year start cleanly.
+
+    Requires tracking active strictly before ``date(year, 1, 1)`` with an observed
+    pre-Jan-1 balance anchor and zero unattributed/conflicting movements in ``year``.
+    Previous-year unknown baselines or unknown point lots do not block a clean new year.
+    """
+    if not prior_ledger_existed or malformed_ledger:
+        return False
+    jan_1 = date(year, 1, 1)
+    if observed_on < jan_1:
+        return False
+
+    raw_start = (
+        ledger.get("tracking_started_on")
+        or (ledger.get("opening_snapshot") or {}).get("tracking_started_at")
+    )
+    if not isinstance(raw_start, str) or len(raw_start.strip()) < 10:
+        return False
+    try:
+        tracking_started = _parse_date(raw_start.strip()[:10])
+    except ValueError:
+        return False
+    if tracking_started >= jan_1:
+        return False
+
+    if not _has_pre_year_observed_balance(account_state, ledger, year=year):
+        return False
+
+    years_map = ledger.get("calendar_years")
+    existing_ys = years_map.get(str(year)) if isinstance(years_map, dict) else None
+    if isinstance(existing_ys, dict):
+        if existing_ys.get("baseline_verified") is True:
+            return False
+        if existing_ys.get("baseline_source") is not None or existing_ys.get("reconciled_through_date") is not None:
+            return False
+        reasons = existing_ys.get("reconciliation_reasons") or []
+        if not isinstance(reasons, list) or not set(str(r) for r in reasons) <= {
+            "historical_calendar_year_baseline_missing"
+        }:
+            return False
+
+    ev_pts = _annual_event_points(
+        ledger,
+        year=year,
+        after_date=jan_1,
+        through_date=observed_on,
+        baseline_included_event_ids=set(),
+    )
+    if ev_pts is None:
+        return False
+
+    events = ledger.get("events", [])
+    if any(
+        isinstance(ev, dict)
+        and _parse_date(ev.get("credited_on")).year == year
+        and _parse_date(ev.get("credited_on")) > observed_on
+        for ev in events
+    ):
+        return False
+
+    adj_pts, adj_err = _annual_credit_adjustment_points(
+        ledger,
+        year=year,
+        after_date=jan_1,
+        through_date=observed_on,
+        baseline_included_adjustment_ids=set(),
+    )
+    if adj_err or adj_pts is None:
+        return False
+
+    cycle_movements, movement_err = _verified_year_cycle_movements(
+        ledger, year=year, through_date=observed_on
+    )
+    if movement_err or cycle_movements is None:
+        return False
+
+    return True
+
+
 def bootstrap_opening_snapshot(
     account_state: dict[str, Any],
     today: str | date,
@@ -573,11 +1027,16 @@ def ensure_account_ledger(
     opening_balance: int | None = None,
     observed_at: str | datetime | None = None,
     source: str | None = None,
+    allow_year_rollover: bool = True,
 ) -> dict[str, Any]:
     """Create or safely migrate the ledger using automatic opening snapshot + forward tracking."""
     observed_on = _parse_date(today)
-    ledger = account_state.get(LEDGER_KEY)
-    if not isinstance(ledger, dict) or ledger.get("schema_version") != LEDGER_SCHEMA_VERSION:
+    prior_ledger = account_state.get(LEDGER_KEY)
+    prior_ledger_existed = (
+        isinstance(prior_ledger, dict) and prior_ledger.get("schema_version") == LEDGER_SCHEMA_VERSION
+    )
+    ledger = prior_ledger
+    if not prior_ledger_existed:
         ledger = {
             "schema_version": LEDGER_SCHEMA_VERSION,
             "tracking_started_on": observed_on.isoformat(),
@@ -726,11 +1185,46 @@ def ensure_account_ledger(
         ledger.setdefault("opening_balance_source", existing_snap.get("opening_balance_source"))
         ledger.setdefault("tracking_started_at", existing_snap.get("tracking_started_at") or ledger.get("tracking_started_on"))
 
+    malformed_ledger = (
+        events_invalid
+        or adjustments_invalid
+        or years_invalid
+        or redemptions_invalid
+        or cancellations_invalid
+        or expirations_invalid
+    )
+    if (
+        allow_year_rollover
+        and not year_state.get("baseline_verified")
+        and _can_auto_initialize_jan1_rollover(
+            account_state,
+            ledger,
+            year=observed_on.year,
+            observed_on=observed_on,
+            prior_ledger_existed=prior_ledger_existed,
+            malformed_ledger=malformed_ledger,
+        )
+    ):
+        jan_1_iso = date(observed_on.year, 1, 1).isoformat()
+        year_state.update({
+            "baseline_credited_points": 0,
+            "baseline_included_event_ids": [],
+            "baseline_included_adjustment_ids": [],
+            "baseline_verified": True,
+            "baseline_verified_on": jan_1_iso,
+            "baseline_source": f"automatic_calendar_year_rollover:{jan_1_iso}",
+            "reconciled_through_date": jan_1_iso,
+            "reconciliation_required": False,
+            "reconciliation_reasons": [],
+        })
+
     ledger["legacy_point_lots_status"] = (
         LEGACY_STATUS_RECONCILED if ledger.get("point_lots_reconciled") is True else LEGACY_STATUS_UNKNOWN
     )
     ledger["legacy_annual_credits_status"] = (
-        LEGACY_STATUS_VERIFIED if year_state.get("baseline_verified") is True else LEGACY_STATUS_UNKNOWN
+        LEGACY_STATUS_VERIFIED
+        if year_state.get("baseline_verified") is True and year_state.get("reconciliation_required") is not True
+        else LEGACY_STATUS_UNKNOWN
     )
     if ledger.get("legacy_redemption_history_status") != LEGACY_STATUS_VERIFIED:
         ledger["legacy_redemption_history_status"] = LEGACY_STATUS_UNKNOWN
@@ -947,6 +1441,7 @@ def mark_year_reconciliation_required(
     reason_text = str(reason)[:200]
     if reason_text not in reasons:
         reasons.append(reason_text)
+    ledger["legacy_annual_credits_status"] = LEGACY_STATUS_UNKNOWN
 
 
 def record_unattributed_balance_change(
@@ -969,6 +1464,7 @@ def record_unattributed_balance_change(
         "attribution": "unknown",
     })
     ledger["point_lots_reconciled"] = False
+    ledger["legacy_point_lots_status"] = LEGACY_STATUS_UNKNOWN
     ledger["point_lot_reconciliation_reason"] = (
         "Unattributed balance movement changed the remaining point-lot inventory."
     )
@@ -979,6 +1475,7 @@ def record_unattributed_balance_change(
         year_state.setdefault("reconciliation_reasons", []).append(
             "unattributed_positive_balance_movement"
         )
+        ledger["legacy_annual_credits_status"] = LEGACY_STATUS_UNKNOWN
     else:
         ledger["point_lots_reconciled"] = False
         ledger["point_lot_reconciliation_reason"] = (
@@ -1493,6 +1990,15 @@ def reconcile_calendar_year(
             # verified event on the old cutoff date again rather than risk
             # silently omitting a claim made later that same day.
             prior_included_ids = set()
+        prior_adj_ids = year_state.get("baseline_included_adjustment_ids")
+        if (
+            isinstance(prior_adj_ids, list)
+            and all(type(item) is str for item in prior_adj_ids)
+            and len(prior_adj_ids) == len(set(prior_adj_ids))
+        ):
+            prior_included_adj_ids = set(prior_adj_ids)
+        else:
+            prior_included_adj_ids = set()
         newly_observed = _annual_event_points(
             ledger,
             year=year,
@@ -1500,24 +2006,43 @@ def reconcile_calendar_year(
             through_date=day,
             baseline_included_event_ids=prior_included_ids,
         )
-        if newly_observed is None:
+        newly_observed_adj, newly_adj_err = _annual_credit_adjustment_points(
+            ledger,
+            year=year,
+            after_date=previous_through,
+            through_date=day,
+            baseline_included_adjustment_ids=prior_included_adj_ids,
+            ignore_after_through=True,
+            fail_on_unattributed=False,
+        )
+        if newly_observed is None or newly_adj_err or newly_observed_adj is None:
             raise ValueError(
-                "Daily Fire event history is invalid; reconcile the source history before setting the annual baseline."
+                "Daily Fire or verified credit history is invalid; reconcile the source history before setting the annual baseline."
             )
-        minimum_baseline = previous_baseline + newly_observed
+        minimum_baseline = previous_baseline + newly_observed + newly_observed_adj
     else:
+        year_floor = date(year, 1, 1) - timedelta(days=1)
         observed_events_total = _annual_event_points(
             ledger,
             year=year,
-            after_date=date(year, 1, 1) - timedelta(days=1),
+            after_date=year_floor,
             through_date=day,
             baseline_included_event_ids=set(),
         )
-        if observed_events_total is None:
+        observed_adj_total, observed_adj_err = _annual_credit_adjustment_points(
+            ledger,
+            year=year,
+            after_date=year_floor,
+            through_date=day,
+            baseline_included_adjustment_ids=set(),
+            ignore_after_through=True,
+            fail_on_unattributed=False,
+        )
+        if observed_events_total is None or observed_adj_err or observed_adj_total is None:
             raise ValueError(
-                "Daily Fire event history is invalid; reconcile the source history before setting the annual baseline."
+                "Daily Fire or verified credit history is invalid; reconcile the source history before setting the annual baseline."
             )
-        minimum_baseline = observed_events_total
+        minimum_baseline = observed_events_total + observed_adj_total
 
     if value < minimum_baseline:
         raise ValueError(
@@ -1611,11 +2136,18 @@ def reconcile_calendar_year(
                 through_date=lots_as_of,
                 baseline_included_event_ids=set(),
             )
-            if event_points is None:
+            adj_points, adj_err = _annual_credit_adjustment_points(
+                ledger,
+                year=event_year,
+                after_date=day,
+                through_date=lots_as_of,
+                baseline_included_adjustment_ids=set(),
+            )
+            if event_points is None or adj_err or adj_points is None:
                 raise ValueError(
                     "Daily Fire event history after the annual cutoff is invalid; reconcile the source history first."
                 )
-            tracked_after_cutoff += event_points
+            tracked_after_cutoff += event_points + adj_points
 
         remaining_lots_after_cutoff = sum(
             item["remaining_points"]
@@ -1635,9 +2167,20 @@ def reconcile_calendar_year(
         if _parse_date(item["credited_on"]).year == year
         and _parse_date(item["credited_on"]) <= day
     )
+    included_adjustment_ids = sorted(
+        _adjustment_canonical_id(item, idx)
+        for idx, item in enumerate(ledger.get("balance_adjustments", []))
+        if isinstance(item, dict)
+        and str(item.get("attribution") or "unknown").strip().lower() != "cancellation_restoration"
+        and type(item.get("delta_points")) is int
+        and item["delta_points"] > 0
+        and _parse_date(item["observed_on"]).year == year
+        and _parse_date(item["observed_on"]) <= day
+    )
     ledger["calendar_years"][str(year)].update({
         "baseline_credited_points": value,
         "baseline_included_event_ids": included_event_ids,
+        "baseline_included_adjustment_ids": included_adjustment_ids,
         "baseline_verified": True,
         "baseline_verified_on": day.isoformat(),
         "baseline_source": source_text[:240],
@@ -1731,6 +2274,7 @@ def annual_claim_budget(
     *,
     today: str | date,
     required_credit_points: int = MAX_DAILY_FIRE_CREDIT,
+    allow_year_rollover: bool = True,
 ) -> dict[str, Any]:
     """Allow a claim only with a verified yearly baseline and enough cap headroom."""
     day = _parse_date(today)
@@ -1739,6 +2283,8 @@ def annual_claim_budget(
     ledger = account_state.get(LEDGER_KEY)
     if not isinstance(ledger, dict):
         return {"allowed": False, "status": "LEDGER_NOT_INITIALIZED", "provisional": True, "daily_checkin_allowed": True}
+    if allow_year_rollover:
+        ledger = ensure_account_ledger(account_state, day, allow_year_rollover=True)
 
     raw_balance = account_state.get("last_known_points")
     forward_year_credits = _forward_tracked_year_credits(ledger, year=day.year, through_date=day)
@@ -1785,6 +2331,8 @@ def annual_claim_budget(
             "status": "ANNUAL_CREDIT_RECONCILIATION_REQUIRED",
             "provisional": True,
             "daily_checkin_allowed": True,
+            "legacy_annual_credits_status": LEGACY_STATUS_UNKNOWN,
+            "legacy_point_lots_status": ledger.get("legacy_point_lots_status") or LEGACY_STATUS_UNKNOWN,
             "annual_headroom_confidence": "PROVISIONAL_RECONCILIATION_REQUIRED",
             "forward_tracked_year_credits": forward_year_credits,
             "remaining_annual_headroom": None,
@@ -1792,19 +2340,126 @@ def annual_claim_budget(
             "remaining_wallet_capacity": wallet_cap_remaining,
         }
 
-    if ledger.get("point_lots_reconciled") is not True:
+    cycle_movements, movement_err = _verified_year_cycle_movements(
+        ledger, year=day.year, through_date=day
+    )
+    if movement_err or cycle_movements is None:
+        return {"allowed": False, "status": movement_err or "REDEMPTION_LEDGER_INVALID"}
+
+    net_redeemed_year = int(cycle_movements["net_redeemed_points"])
+    effective_year_allowance = ANNUAL_ACCUMULATION_CAP + net_redeemed_year
+
+    baseline = year_state.get("baseline_credited_points")
+    if type(baseline) is not int or not 0 <= baseline <= effective_year_allowance:
+        return {"allowed": False, "status": "ANNUAL_BASELINE_INVALID"}
+
+    try:
+        through = _parse_date(year_state.get("reconciled_through_date"))
+    except (TypeError, ValueError):
+        return {"allowed": False, "status": "ANNUAL_BASELINE_INVALID"}
+    if through.year != day.year or through > day:
+        return {"allowed": False, "status": "ANNUAL_BASELINE_INVALID"}
+
+    included_ids_raw = year_state.get("baseline_included_event_ids")
+    if (
+        not isinstance(included_ids_raw, list)
+        or any(type(item) is not str for item in included_ids_raw)
+        or len(included_ids_raw) != len(set(included_ids_raw))
+    ):
+        return {"allowed": False, "status": "ANNUAL_BASELINE_EVENT_SNAPSHOT_MISSING"}
+
+    included_adj_raw = year_state.get("baseline_included_adjustment_ids")
+    if included_adj_raw is None:
+        included_adj_ids: set[str] = set()
+    elif (
+        isinstance(included_adj_raw, list)
+        and all(type(item) is str for item in included_adj_raw)
+        and len(included_adj_raw) == len(set(included_adj_raw))
+    ):
+        included_adj_ids = set(included_adj_raw)
+    else:
+        return {"allowed": False, "status": "ANNUAL_BASELINE_EVENT_SNAPSHOT_MISSING"}
+
+    tracked_events = _annual_event_points(
+        ledger,
+        year=day.year,
+        after_date=through,
+        through_date=day,
+        baseline_included_event_ids=set(included_ids_raw),
+    )
+    if tracked_events is None:
+        return {"allowed": False, "status": "ANNUAL_EVENT_LEDGER_INVALID"}
+
+    tracked_adjustments, adj_err = _annual_credit_adjustment_points(
+        ledger,
+        year=day.year,
+        after_date=through,
+        through_date=day,
+        baseline_included_adjustment_ids=included_adj_ids,
+    )
+    if adj_err or tracked_adjustments is None:
         return {
             "allowed": False,
-            "status": "POINT_LOTS_UNRECONCILED",
+            "status": adj_err or "ANNUAL_CREDIT_RECONCILIATION_REQUIRED",
             "provisional": True,
             "daily_checkin_allowed": True,
-            "legacy_annual_credits_status": LEGACY_STATUS_VERIFIED,
-            "legacy_point_lots_status": LEGACY_STATUS_UNKNOWN,
-            "annual_headroom_confidence": "PROVISIONAL_UNKNOWN_LEGACY_LOTS",
+            "legacy_annual_credits_status": LEGACY_STATUS_UNKNOWN,
+            "legacy_point_lots_status": ledger.get("legacy_point_lots_status") or LEGACY_STATUS_UNKNOWN,
+            "annual_headroom_confidence": "PROVISIONAL_RECONCILIATION_REQUIRED",
             "forward_tracked_year_credits": forward_year_credits,
             "remaining_annual_headroom": None,
             "current_balance_points": raw_balance if type(raw_balance) is int and raw_balance >= 0 else None,
             "remaining_wallet_capacity": wallet_cap_remaining,
+        }
+
+    # A future-dated event in the current calendar year is an integrity error,
+    # not a credit that can safely be ignored for today's budget.
+    for event in ledger.get("events", []):
+        if _parse_date(event.get("credited_on")).year == day.year:
+            if _parse_date(event.get("credited_on")) > day:
+                return {"allowed": False, "status": "ANNUAL_EVENT_LEDGER_INVALID"}
+
+    tracked = tracked_events + tracked_adjustments
+    used = baseline + tracked
+    allowance_headroom = effective_year_allowance - used
+    redemption = latest_redemption_summary(account_state, today=day)
+    credits_after_redemption = (
+        0
+        if redemption is None
+        else redemption.get("verified_credits_after_redemption")
+    )
+
+    if ledger.get("point_lots_reconciled") is not True:
+        remaining_known = (
+            allowance_headroom
+            if allowance_headroom < 0 or wallet_cap_remaining is None
+            else min(allowance_headroom, wallet_cap_remaining)
+        )
+        return {
+            "allowed": False,
+            "status": "ANNUAL_CAP_ALREADY_EXCEEDED" if allowance_headroom < 0 else "POINT_LOTS_UNRECONCILED",
+            "provisional": True,
+            "daily_checkin_allowed": True,
+            "legacy_annual_credits_status": LEGACY_STATUS_VERIFIED,
+            "legacy_point_lots_status": LEGACY_STATUS_UNKNOWN,
+            "annual_headroom_confidence": "VERIFIED",
+            "calendar_year": day.year,
+            "baseline_credited_points": baseline,
+            "tracked_credited_points": tracked,
+            "total_accounted_for": used,
+            "gross_calendar_year_credits": used,
+            "verified_redeemed_points": cycle_movements["gross_redeemed_points"],
+            "verified_cancelled_points": cycle_movements["cancelled_points"],
+            "verified_net_redeemed_points": net_redeemed_year,
+            "effective_year_allowance": effective_year_allowance,
+            "allowance_headroom": allowance_headroom,
+            "current_balance_points": raw_balance if type(raw_balance) is int and raw_balance >= 0 else None,
+            "remaining_wallet_capacity": wallet_cap_remaining,
+            "verified_credits_after_redemption": credits_after_redemption,
+            "verified_expired_points": cycle_movements["expired_points"],
+            "remaining_annual_headroom": remaining_known,
+            "redemption_cycle_reopened": net_redeemed_year > 0,
+            "forward_tracked_year_credits": forward_year_credits,
         }
 
     lots = ledger.get("verified_point_lots")
@@ -1856,63 +2511,10 @@ def annual_claim_budget(
             "expired_lot_points": sum(int(item["remaining_points"]) for item in expired_lots),
         }
 
-    cycle_movements, movement_err = _verified_year_cycle_movements(
-        ledger, year=day.year, through_date=day
-    )
-    if movement_err or cycle_movements is None:
-        return {"allowed": False, "status": movement_err or "REDEMPTION_LEDGER_INVALID"}
-
-    net_redeemed_year = int(cycle_movements["net_redeemed_points"])
-    effective_year_allowance = ANNUAL_ACCUMULATION_CAP + net_redeemed_year
-
-    baseline = year_state.get("baseline_credited_points")
-    if type(baseline) is not int or not 0 <= baseline <= effective_year_allowance:
-        return {"allowed": False, "status": "ANNUAL_BASELINE_INVALID"}
-
-    try:
-        through = _parse_date(year_state.get("reconciled_through_date"))
-    except (TypeError, ValueError):
-        return {"allowed": False, "status": "ANNUAL_BASELINE_INVALID"}
-    if through.year != day.year or through > day:
-        return {"allowed": False, "status": "ANNUAL_BASELINE_INVALID"}
-
-    included_ids_raw = year_state.get("baseline_included_event_ids")
-    if (
-        not isinstance(included_ids_raw, list)
-        or any(type(item) is not str for item in included_ids_raw)
-        or len(included_ids_raw) != len(set(included_ids_raw))
-    ):
-        return {"allowed": False, "status": "ANNUAL_BASELINE_EVENT_SNAPSHOT_MISSING"}
-
-    tracked = _annual_event_points(
-        ledger,
-        year=day.year,
-        after_date=through,
-        through_date=day,
-        baseline_included_event_ids=set(included_ids_raw),
-    )
-    if tracked is None:
-        return {"allowed": False, "status": "ANNUAL_EVENT_LEDGER_INVALID"}
-
-    # A future-dated event in the current calendar year is an integrity error,
-    # not a credit that can safely be ignored for today's budget.
-    for event in ledger.get("events", []):
-        if _parse_date(event.get("credited_on")).year == day.year:
-            if _parse_date(event.get("credited_on")) > day:
-                return {"allowed": False, "status": "ANNUAL_EVENT_LEDGER_INVALID"}
-
     # Historical gross verified calendar-year credits stay immutable for audit;
     # owner-verified redemptions reopen same-year earning allowance up to the
     # remaining wallet space below 5,000 points.
-    used = baseline + tracked
-    allowance_headroom = effective_year_allowance - used
     remaining_wallet_capacity = max(0, ANNUAL_ACCUMULATION_CAP - current_balance)
-    redemption = latest_redemption_summary(account_state, today=day)
-    credits_after_redemption = (
-        0
-        if redemption is None
-        else redemption.get("verified_credits_after_redemption")
-    )
 
     if allowance_headroom < 0:
         return {

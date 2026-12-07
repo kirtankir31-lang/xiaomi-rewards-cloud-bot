@@ -75,6 +75,8 @@ def account_annual_credit_budget(
     account_state: dict[str, Any],
     today: date,
     required_credit_points: int = mi_points_ledger.MAX_DAILY_FIRE_CREDIT,
+    *,
+    allow_year_rollover: bool = True,
 ) -> dict[str, Any]:
     """Return the annual-cap budget for the exact required points."""
     if required_credit_points > mi_points_ledger.ANNUAL_ACCUMULATION_CAP:
@@ -83,11 +85,14 @@ def account_annual_credit_budget(
             "status": "CROSS_YEAR_STREAK_COMMITMENT_UNVERIFIED",
             "required_credit_points": required_credit_points,
         }
-    mi_points_ledger.ensure_account_ledger(account_state, today)
+    mi_points_ledger.ensure_account_ledger(
+        account_state, today, allow_year_rollover=allow_year_rollover
+    )
     return mi_points_ledger.annual_claim_budget(
         account_state,
         today=today,
         required_credit_points=required_credit_points,
+        allow_year_rollover=allow_year_rollover,
     )
 
 
@@ -1530,7 +1535,7 @@ def _multi_year_annual_budget_check(
     for year in range(today.year + 1, target_month.year + 1):
         year_probe = date(year, 1, 1)
         year_budget = account_annual_credit_budget(
-            account_state, year_probe, required_credit_points=1
+            account_state, year_probe, required_credit_points=1, allow_year_rollover=False
         )
         year_status = str(year_budget.get("status") or "")
         if year_status not in current_known_statuses:
@@ -1634,7 +1639,13 @@ def _account_tracking_and_readiness_disclosure(
         budget.get("annual_headroom_confidence")
         or ("VERIFIED" if str(budget.get("status") or "") in known_headroom_statuses else "UNKNOWN")
     )
-    if str(budget.get("status") or "") in known_headroom_statuses and budget.get("remaining_annual_headroom") is not None:
+    if (
+        (
+            str(budget.get("status") or "") in known_headroom_statuses
+            or budget.get("legacy_annual_credits_status") == mi_points_ledger.LEGACY_STATUS_VERIFIED
+        )
+        and budget.get("remaining_annual_headroom") is not None
+    ):
         remaining_annual_headroom: int | None = max(0, int(budget["remaining_annual_headroom"]))
     else:
         remaining_annual_headroom = None
@@ -3776,13 +3787,22 @@ def forecast_account_first_to_target(
     verified_years: dict[int, int] = {}
     for year in range(today.year, today.year + 3):
         probe = today if year == today.year else date(year, 1, 1)
-        budget = account_annual_credit_budget(account, probe, required_credit_points=1)
+        budget = account_annual_credit_budget(
+            account,
+            probe,
+            required_credit_points=1,
+            allow_year_rollover=(year == today.year),
+        )
         b_status = str(budget.get("status") or "")
-        if b_status in {
-            "CAP_HEADROOM_AVAILABLE",
-            "ANNUAL_CAP_HEADROOM_INSUFFICIENT",
-            "ANNUAL_CAP_ALREADY_EXCEEDED",
-        }:
+        if (
+            b_status
+            in {
+                "CAP_HEADROOM_AVAILABLE",
+                "ANNUAL_CAP_HEADROOM_INSUFFICIENT",
+                "ANNUAL_CAP_ALREADY_EXCEEDED",
+            }
+            or budget.get("legacy_annual_credits_status") == mi_points_ledger.LEGACY_STATUS_VERIFIED
+        ) and budget.get("remaining_annual_headroom") is not None:
             verified_years[year] = max(0, int(budget.get("remaining_annual_headroom") or 0))
     if verified_years:
         annual_headroom = verified_years
