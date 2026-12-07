@@ -22,7 +22,8 @@ on:
 permissions:
   contents: write
 
-# Serialize every run; never cancel a run that may already be processing accounts.
+# Serialize every run under one shared group; cancel-in-progress: false preserves an
+# active primary run while queue: max buffers up to 100 pending runs (finite queue limit).
 concurrency:
   group: xiaomi-daily-fire-checkin
   queue: max

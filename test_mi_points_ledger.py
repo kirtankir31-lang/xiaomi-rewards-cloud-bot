@@ -556,20 +556,250 @@ class MiPointsLedgerTests(unittest.TestCase):
         self.assertEqual(account["mi_points_ledger"]["events"], [])
 
 
-    def test_wallet_reconciliation_rejects_balance_above_xiaomi_cap(self):
-        account = {"last_known_points": 5100}
-        with self.assertRaisesRegex(ValueError, "5,000-point cap"):
+    def test_wallet_reconciliation_fails_closed_above_5000_and_rejects_unauthenticated_exceptions(self):
+        exc_sha = hashlib.sha256(b"xiaomi-support-ticket-5200-carryover-proof").hexdigest()
+
+        # 1. Without independently authenticated Xiaomi evidence, balances > 5,000 fail closed for reconciliation,
+        #    lot projection, annual budget, redemptions, and Daily Fire credits, while raw observation is preserved.
+        for bal in (5001, 5100, 5200):
+            with self.subTest(discrepancy_balance=bal):
+                account = {"last_known_points": bal}
+                uncredited = ledger.record_uncredited_daily_fire_observation(
+                    account,
+                    credited_on="2027-01-01",
+                    before_points=bal,
+                    after_points=bal,
+                    expected_credit_points=10,
+                )
+                self.assertTrue(uncredited["recorded"])
+                self.assertEqual(account["last_known_points"], bal)
+
+                with self.assertRaisesRegex(ValueError, "BALANCE_ABOVE_PUBLISHED_WALLET_LIMIT"):
+                    ledger.reconcile_calendar_year(
+                        account,
+                        year=2027,
+                        credited_points_before_tracking=1000,
+                        reconciled_through="2027-01-01",
+                        source="Missing exception should fail closed",
+                        current_balance_points=bal,
+                        verified_point_lots=[
+                            {"credited_on": "2026-06-01", "expires_on": "2028-06-30", "remaining_points": bal}
+                        ],
+                    )
+                self.assertFalse(account["mi_points_ledger"]["point_lots_reconciled"])
+                self.assertEqual(account["last_known_points"], bal)
+
+                # Even hand-edited reconciled JSON WITH self-attested exception & syntactically valid SHA-256 fails closed:
+                hand_edited = {
+                    "last_known_points": bal,
+                    "mi_points_ledger": {
+                        "schema_version": 1,
+                        "tracking_started_on": "2027-01-01",
+                        "events": [],
+                        "uncredited_checkins": [],
+                        "balance_adjustments": [],
+                        "redemptions": [],
+                        "cancellations": [],
+                        "expirations": [],
+                        "point_lots_reconciled": True,
+                        "verified_point_lots": [
+                            {"credited_on": "2026-06-01", "estimated_expires_on": "2028-06-30", "remaining_points": bal}
+                        ],
+                        "wallet_limit_exception": {
+                            "allowed_max_balance": bal,
+                            "verified_on": "2027-01-01",
+                            "reason": "Self-attested carryover exception",
+                            "source": "Xiaomi India Support ticket #5200",
+                            "evidence_reference": "Offline support receipt #XIAOMI-EXC",
+                            "evidence_sha256": exc_sha,
+                            "reference_id": f"XIAOMI-EXC-{bal}",
+                            "verified": True,
+                            "authenticity_verified": True,
+                            "human_review_verified": True,
+                        },
+                        "calendar_years": {
+                            "2027": {
+                                "baseline_credited_points": 1000,
+                                "baseline_included_event_ids": [],
+                                "baseline_verified": True,
+                                "reconciled_through_date": "2027-01-01",
+                                "reconciliation_required": False,
+                                "reconciliation_reasons": [],
+                            }
+                        },
+                    },
+                }
+                exc_eval = ledger.validate_wallet_limit_exception(hand_edited, as_of="2027-01-02")
+                self.assertFalse(exc_eval["valid"])
+                self.assertFalse(exc_eval["authenticity_verified"])
+                self.assertEqual(exc_eval["effective_wallet_limit"], 5000)
+                self.assertEqual(exc_eval["status"], "WALLET_LIMIT_EXCEPTION_UNAUTHENTICATED")
+
+                policy = ledger.evaluate_wallet_limit_policy(hand_edited, observed_balance=bal, as_of="2027-01-02")
+                self.assertFalse(policy["policy_valid"])
+                self.assertEqual(policy["status"], "BALANCE_ABOVE_PUBLISHED_WALLET_LIMIT")
+                self.assertIsNone(policy["spendable_verified_balance"])
+                self.assertEqual(policy["observed_balance"], bal)
+                self.assertEqual(policy["excess_above_published_limit"], bal - 5000)
+
+                lot_proj = ledger.projected_valid_point_balance(hand_edited, as_of="2027-01-02")
+                self.assertFalse(lot_proj["verified"])
+                self.assertEqual(lot_proj["status"], "BALANCE_ABOVE_PUBLISHED_WALLET_LIMIT")
+                budget = ledger.annual_claim_budget(hand_edited, today="2027-01-02", required_credit_points=10)
+                self.assertFalse(budget["allowed"])
+                self.assertEqual(budget["status"], "BALANCE_ABOVE_PUBLISHED_WALLET_LIMIT")
+                self.assertEqual(budget["remaining_wallet_capacity"], 0)
+                self.assertEqual(budget["current_balance_points"], bal)
+
+        # Unbacked >5,000 Daily Fire credit event fails closed; above-5,000 redemption raises ValueError.
+        over_df = {"last_known_points": 5000}
+        res_df = ledger.record_verified_daily_fire_credit(
+            over_df,
+            credited_on="2027-01-02",
+            before_points=5000,
+            after_points=5010,
+            result_name="DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            expected_credit_points=10,
+        )
+        self.assertFalse(res_df["recorded"])
+        self.assertEqual(res_df["reason"], "balance_above_published_wallet_limit")
+        with self.assertRaisesRegex(ValueError, "5,000"):
+            ledger.record_redemption_transaction(
+                {"last_known_points": 5200},
+                redeemed_on="2027-01-03",
+                redeemed_points=200,
+                balance_before=5200,
+                balance_after=5000,
+                source="Unbacked over-limit redemption",
+                **sample_checkout_evidence("XMIN-NO-EXC"),
+            )
+
+        # 2. Recording a local exception via record_verified_wallet_limit_exception MUST fail closed
+        #    even with valid SHA-256 & human strings because local SHA-256 does not authenticate Xiaomi origin.
+        with self.assertRaisesRegex(ValueError, "WALLET_LIMIT_EXCEPTION_AUTHENTICATION_UNAVAILABLE"):
+            ledger.record_verified_wallet_limit_exception(
+                {"last_known_points": 5200},
+                allowed_max_balance=5200,
+                verified_on="2027-01-01",
+                reason="Xiaomi support credit adjustment",
+                source="Xiaomi India support ticket #5200",
+                evidence_reference="Offline Xiaomi support PDF #5200",
+                evidence_sha256=exc_sha,
+                reference_id="XIAOMI-EXC-5200",
+            )
+
+        # Negative balance and unbacked annual accrual > 5,000 remain strictly rejected.
+        with self.assertRaisesRegex(ValueError, "non-negative"):
             ledger.reconcile_calendar_year(
-                account,
+                {"last_known_points": -1},
                 year=2027,
-                credited_points_before_tracking=1000,
+                credited_points_before_tracking=0,
                 reconciled_through="2027-01-01",
-                source="Owner verified Xiaomi history",
-                current_balance_points=5100,
+                source="Invalid negative balance",
+                current_balance_points=-1,
+                verified_point_lots=[],
+            )
+        with self.assertRaisesRegex(ValueError, "5,000 plus verified net redeemed"):
+            ledger.reconcile_calendar_year(
+                {"last_known_points": 5000},
+                year=2027,
+                credited_points_before_tracking=5001,
+                reconciled_through="2027-01-01",
+                source="Excess unbacked 2027 accrual",
+                current_balance_points=5000,
                 verified_point_lots=[
-                    {"credited_on": "2026-06-01", "remaining_points": 5100}
+                    {"credited_on": "2027-01-01", "expires_on": "2028-01-31", "remaining_points": 5000}
                 ],
             )
+
+    def test_opening_snapshot_bootstrap_migration_and_forward_tracking_without_fabrication(self):
+        # 1. Existing legacy account without manual reconciliation bootstraps idempotently with UNKNOWN legacy fields:
+        account = {
+            "last_known_points": 3250,
+            "points_updated_utc": "2026-04-05T03:30:00Z",
+        }
+        acct_ledger = ledger.ensure_account_ledger(account, "2026-04-05")
+        snap = acct_ledger["opening_snapshot"]
+        self.assertEqual(snap["opening_balance_points"], 3250)
+        self.assertEqual(snap["opening_balance_observed_at"], "2026-04-05T03:30:00Z")
+        self.assertEqual(acct_ledger["legacy_point_lots_status"], "UNKNOWN")
+        self.assertEqual(acct_ledger["legacy_annual_credits_status"], "UNKNOWN")
+        self.assertEqual(acct_ledger["legacy_redemption_history_status"], "UNKNOWN")
+        self.assertEqual(acct_ledger["forward_tracking_status"], "ACTIVE")
+        self.assertFalse(acct_ledger["point_lots_reconciled"])
+        self.assertEqual(acct_ledger["forward_point_lots"], [])
+
+        budget = ledger.annual_claim_budget(account, today="2026-04-05", required_credit_points=10)
+        self.assertFalse(budget["allowed"])
+        self.assertTrue(budget["provisional"])
+        self.assertTrue(budget["daily_checkin_allowed"])
+        self.assertEqual(budget["annual_headroom_confidence"], "PROVISIONAL_UNKNOWN_LEGACY_ANNUAL_CREDITS")
+        self.assertIsNone(budget["remaining_annual_headroom"])
+        self.assertEqual(budget["remaining_wallet_capacity"], 1750)
+        self.assertEqual(budget["forward_tracked_year_credits"], 0)
+
+        # 2. Forward-track Daily Fire & purchase bonus lots WITHOUT mutating opening snapshot or fabricating legacy lots:
+        df_res = ledger.record_verified_daily_fire_credit(
+            account,
+            credited_on="2026-04-06",
+            before_points=3250,
+            after_points=3260,
+            result_name="DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            expected_credit_points=10,
+        )
+        self.assertTrue(df_res["recorded"])
+        account["last_known_points"] = 3260
+
+        adj_res = ledger.record_verified_credit_adjustment(
+            account,
+            observed_on="2026-04-07",
+            delta_points=120,
+            attribution="purchase_credit",
+            source="Xiaomi order #ORD-120",
+            reference_id="ORD-120",
+            expires_on="2026-10-31",
+        )
+        self.assertTrue(adj_res["recorded"])
+        account["last_known_points"] = 3380
+
+        # Idempotent re-bootstrap after new balance must preserve the original opening snapshot:
+        ledger.ensure_account_ledger(account, "2026-04-07", opening_balance=3380)
+        self.assertEqual(acct_ledger["opening_snapshot"]["opening_balance_points"], 3250)
+        self.assertEqual(acct_ledger["legacy_point_lots_status"], "UNKNOWN")
+        self.assertEqual(acct_ledger["legacy_annual_credits_status"], "UNKNOWN")
+
+        f_lots = acct_ledger["forward_point_lots"]
+        self.assertEqual(len(f_lots), 2)
+        self.assertEqual(f_lots[0]["origin"], "forward_tracked")
+        self.assertEqual(f_lots[0]["remaining_points"], 10)
+        self.assertTrue(f_lots[0]["expiry_date_is_estimate"])
+        self.assertEqual(f_lots[1]["origin"], "forward_tracked")
+        self.assertIn("Xiaomi order #ORD-120", f_lots[1]["source"])
+        self.assertEqual(f_lots[1]["remaining_points"], 120)
+        self.assertEqual(f_lots[1]["estimated_expires_on"], "2026-10-31")
+        self.assertFalse(f_lots[1]["expiry_date_is_estimate"])
+
+        budget_after = ledger.annual_claim_budget(account, today="2026-04-07", required_credit_points=10)
+        self.assertEqual(budget_after["forward_tracked_year_credits"], 130)
+        self.assertIsNone(budget_after["remaining_annual_headroom"])
+        self.assertTrue(budget_after["daily_checkin_allowed"])
+
+        # 3. Expiry event reduces forward lots without requiring historical lot reconciliation:
+        ledger.record_point_expiry_event(
+            account,
+            expired_on="2026-10-31",
+            expired_points=50,
+            balance_before=3380,
+            balance_after=3330,
+            source="Forward lot partial expiry",
+            expiry_id="EXP-FWD-50",
+            expiry_evidence_basis="exact_xiaomi_record",
+        )
+        account["last_known_points"] = 3330
+        self.assertEqual(
+            sum(lot["remaining_points"] for lot in account["mi_points_ledger"]["forward_point_lots"]),
+            80,
+        )
 
     def test_reconciliation_rejects_a_remaining_lot_already_expired(self):
         account = {"last_known_points": 100}
@@ -3506,6 +3736,287 @@ class MiPointsLedgerTests(unittest.TestCase):
         self.assertTrue(ledger.has_unattributed_decrease_without_redemption(acct, today="2027-03-02"))
         # Legacy record is preserved verbatim, not deleted or fabricated.
         self.assertEqual(acct["mi_points_ledger"]["expirations"], [legacy_entry])
+
+    def test_automatic_calendar_year_rollover_jan1_credits_bonus_unattributed_and_leap_year(self):
+        import json
+
+        # 1. Tracking active before Jan 1 (with unknown 2026 history, unknown legacy lots,
+        #    and even an unknown 2026 adjustment) rolls cleanly into 2027 without contaminating 2027:
+        acct = {"last_known_points": 3200, "points_updated_utc": "2026-12-30T10:00:00Z"}
+        ledger.ensure_account_ledger(acct, "2026-12-30")
+        ledger.record_unattributed_balance_change(
+            acct,
+            observed_on="2026-12-31",
+            delta_points=25,
+            reason="Unknown Dec 31 credit in 2026",
+        )
+        acct["last_known_points"] = 3225
+        self.assertEqual(acct["mi_points_ledger"]["legacy_annual_credits_status"], "UNKNOWN")
+        self.assertEqual(acct["mi_points_ledger"]["legacy_point_lots_status"], "UNKNOWN")
+
+        # Clean Jan 1 rollover:
+        roll_2027 = ledger.ensure_account_ledger(acct, "2027-01-01")
+        y2027 = roll_2027["calendar_years"]["2027"]
+        self.assertTrue(y2027["baseline_verified"])
+        self.assertEqual(y2027["baseline_credited_points"], 0)
+        self.assertEqual(y2027["reconciled_through_date"], "2027-01-01")
+        self.assertFalse(y2027["reconciliation_required"])
+        # Previous-year unknown lots and 2026 baseline MUST remain unknown/unreconciled!
+        self.assertFalse(roll_2027["point_lots_reconciled"])
+        self.assertEqual(roll_2027["legacy_point_lots_status"], "UNKNOWN")
+        self.assertFalse(roll_2027["calendar_years"]["2026"]["baseline_verified"])
+        self.assertEqual(roll_2027["legacy_annual_credits_status"], "VERIFIED")
+
+        # Verified Jan 1 Daily Fire (+10) + Jan 1 purchase/promotion bonus (+200): neither omitted nor double-counted!
+        df_jan1 = ledger.record_verified_daily_fire_credit(
+            acct,
+            credited_on="2027-01-01",
+            before_points=3225,
+            after_points=3235,
+            result_name="DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            expected_credit_points=10,
+        )
+        self.assertTrue(df_jan1["recorded"])
+        adj_jan1 = ledger.record_verified_credit_adjustment(
+            acct,
+            observed_on="2027-01-01",
+            delta_points=200,
+            attribution="purchase_credit",
+            source="New Year order bonus",
+            reference_id="NY-2027-200",
+        )
+        self.assertTrue(adj_jan1["recorded"])
+        acct["last_known_points"] = 3435
+
+        # Repeated ensure_account_ledger + JSON round-trip + repeated annual_claim_budget remain idempotent:
+        for _ in range(3):
+            acct = json.loads(json.dumps(acct))
+            ledger.ensure_account_ledger(acct, "2027-01-01")
+            b_jan1 = ledger.annual_claim_budget(acct, today="2027-01-01", required_credit_points=10)
+            self.assertEqual(b_jan1["status"], "POINT_LOTS_UNRECONCILED")
+            self.assertFalse(b_jan1["allowed"])
+            self.assertTrue(b_jan1["daily_checkin_allowed"])
+            self.assertEqual(b_jan1["legacy_annual_credits_status"], "VERIFIED")
+            self.assertEqual(b_jan1["legacy_point_lots_status"], "UNKNOWN")
+            self.assertEqual(b_jan1["baseline_credited_points"], 0)
+            self.assertEqual(b_jan1["tracked_credited_points"], 210)
+            self.assertEqual(b_jan1["gross_calendar_year_credits"], 210)
+            self.assertEqual(b_jan1["allowance_headroom"], 4790)
+            # Wallet remaining below 5,000 limit is 5,000 - 3,435 = 1,565 (< 4,790):
+            self.assertEqual(b_jan1["remaining_annual_headroom"], 1565)
+
+        # 2. Order invariance: if Jan 1 credits are recorded BEFORE explicit rollover check on 2027-01-01,
+        #    same-day events are still counted ONCE cleanly (not omitted and not doubled):
+        acct_pre_ev = {"last_known_points": 1000, "points_updated_utc": "2026-12-31T08:00:00Z"}
+        ledger.ensure_account_ledger(acct_pre_ev, "2026-12-31")
+        ledger.record_verified_daily_fire_credit(
+            acct_pre_ev,
+            credited_on="2027-01-01",
+            before_points=1000,
+            after_points=1110,
+            result_name="DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            expected_credit_points=110,
+        )
+        ledger.record_verified_credit_adjustment(
+            acct_pre_ev,
+            observed_on="2027-01-01",
+            delta_points=90,
+            attribution="promotional_credit",
+            source="Jan 1 promo",
+            reference_id="PROMO-JAN1-90",
+        )
+        acct_pre_ev["last_known_points"] = 1200
+        b_pre = ledger.annual_claim_budget(acct_pre_ev, today="2027-01-02", required_credit_points=10)
+        self.assertEqual(b_pre["gross_calendar_year_credits"], 200)
+        self.assertEqual(b_pre["tracked_credited_points"], 200)
+        self.assertEqual(b_pre["baseline_credited_points"], 0)
+        self.assertEqual(b_pre["allowance_headroom"], 4800)
+
+        # 3. Already-claimed account with unattributed positive movement keeps annual headroom UNKNOWN:
+        acct_unattr = {"last_known_points": 2000, "points_updated_utc": "2026-12-31T10:00:00Z"}
+        ledger.ensure_account_ledger(acct_unattr, "2026-12-31")
+        ledger.record_unattributed_balance_change(
+            acct_unattr,
+            observed_on="2027-01-01",
+            delta_points=10,
+            reason="ALREADY_CLAIMED outside bot window on Jan 1",
+        )
+        acct_unattr["last_known_points"] = 2010
+        ledger.ensure_account_ledger(acct_unattr, "2027-01-02")
+        b_unattr = ledger.annual_claim_budget(acct_unattr, today="2027-01-02")
+        self.assertFalse(b_unattr["allowed"])
+        self.assertEqual(b_unattr["status"], "ANNUAL_CREDIT_RECONCILIATION_REQUIRED")
+        self.assertIsNone(b_unattr["remaining_annual_headroom"])
+        self.assertTrue(b_unattr["daily_checkin_allowed"])
+
+        # 4. First observation AFTER Jan 1 with missing history keeps annual headroom UNKNOWN:
+        acct_late = {"last_known_points": 2500, "points_updated_utc": "2027-01-05T04:00:00Z"}
+        ledger.ensure_account_ledger(acct_late, "2027-01-05")
+        b_late = ledger.annual_claim_budget(acct_late, today="2027-01-05")
+        self.assertFalse(b_late["allowed"])
+        self.assertEqual(b_late["status"], "ANNUAL_BASELINE_UNVERIFIED")
+        self.assertIsNone(b_late["remaining_annual_headroom"])
+        self.assertFalse(acct_late["mi_points_ledger"]["calendar_years"]["2027"]["baseline_verified"])
+
+        # 5. Leap-year (2028) and Dec 31 -> Jan 1 year-boundary rollover + Feb 29 lot handling:
+        ledger.ensure_account_ledger(acct, "2027-12-31")
+        ledger.ensure_account_ledger(acct, "2028-01-01")
+        self.assertTrue(acct["mi_points_ledger"]["calendar_years"]["2028"]["baseline_verified"])
+        self.assertEqual(acct["mi_points_ledger"]["calendar_years"]["2028"]["baseline_credited_points"], 0)
+        df_leap = ledger.record_verified_daily_fire_credit(
+            acct,
+            credited_on="2028-02-29",
+            before_points=3435,
+            after_points=3545,
+            result_name="DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            expected_credit_points=110,
+        )
+        self.assertTrue(df_leap["recorded"])
+        self.assertEqual(df_leap["event"]["estimated_expires_on"], "2029-02-28")
+        acct["last_known_points"] = 3545
+        b_2028 = ledger.annual_claim_budget(acct, today="2028-03-01")
+        self.assertEqual(b_2028["tracked_credited_points"], 110)
+        self.assertEqual(b_2028["allowance_headroom"], 4890)
+        self.assertEqual(b_2028["legacy_point_lots_status"], "UNKNOWN")
+        # Roll forward again to 2029-01-01 cleanly:
+        ledger.ensure_account_ledger(acct, "2029-01-01")
+        b_2029 = ledger.annual_claim_budget(acct, today="2029-01-01")
+        self.assertTrue(acct["mi_points_ledger"]["calendar_years"]["2029"]["baseline_verified"])
+        self.assertEqual(b_2029["tracked_credited_points"], 0)
+        self.assertEqual(b_2029["allowance_headroom"], 5000)
+
+    def test_rollover_isolation_for_previous_year_invalid_records_vs_cross_year_integrity(self):
+        import copy
+
+        # 1. Valid previous-year records (2026) roll cleanly into 2027, preserving cross-year cancel math:
+        acct_valid = {"last_known_points": 5000, "points_updated_utc": "2026-12-28T04:00:00Z"}
+        ledger.ensure_account_ledger(acct_valid, "2026-12-20")
+        ledger.record_redemption_transaction(
+            acct_valid,
+            redeemed_on="2026-12-28",
+            redeemed_points=1000,
+            balance_before=5000,
+            balance_after=4000,
+            source="Verified 2026 redemption",
+            transaction_id="rdm-2026-valid",
+            **sample_checkout_evidence("XMIN-2026-V", 1000),
+        )
+        acct_valid["last_known_points"] = 4000
+        # Roll cleanly into 2027 and cancel 300 of that 2026 redemption on 2027-01-03:
+        ledger.ensure_account_ledger(acct_valid, "2027-01-01")
+        self.assertTrue(acct_valid["mi_points_ledger"]["calendar_years"]["2027"]["baseline_verified"])
+        ledger.record_redemption_cancellation(
+            acct_valid,
+            cancelled_on="2027-01-03",
+            original_transaction_id="rdm-2026-valid",
+            restored_points=300,
+            balance_before=4000,
+            balance_after=4300,
+            cancellation_id="cnl-2027-300",
+            source="Cross-year partial cancel",
+        )
+        b_cross = ledger.annual_claim_budget(acct_valid, today="2027-01-03")
+        self.assertEqual(b_cross["status"], "POINT_LOTS_UNRECONCILED")
+        self.assertEqual(b_cross["legacy_annual_credits_status"], "VERIFIED")
+        self.assertEqual(b_cross["gross_calendar_year_credits"], 0)
+        # 2026 redemption does NOT expand 2027 annual cap (2027 gross_redeemed=0, effective_allowance=5000):
+        self.assertEqual(b_cross["verified_redeemed_points"], 0)
+        self.assertEqual(b_cross["remaining_annual_headroom"], 700)
+
+        # 2. Isolated invalid/legacy previous-year (2026) redemption, 2026-only cancellation, and 2026
+        #    unverified expiration must NOT unnecessarily block clean Jan 1, 2027 rollover:
+        acct_isolated = {"last_known_points": 3000, "points_updated_utc": "2026-12-30T04:00:00Z"}
+        ledger.ensure_account_ledger(acct_isolated, "2026-12-30")
+        acct_isolated["mi_points_ledger"]["redemptions"].append({
+            "transaction_id": "rdm-2026-legacy-incomplete",
+            "redeemed_on": "2026-09-10",
+            "redeemed_points": 500,
+            "balance_before": 3500,
+            "balance_after": 3000,
+            "source": "Legacy pre-checkout record",
+            # Missing checkout_evidence_sha256 / invalid fields
+        })
+        acct_isolated["mi_points_ledger"]["cancellations"].append({
+            "cancellation_id": "cnl-2026-orphaned",
+            "original_transaction_id": "rdm-2026-legacy-incomplete",
+            "cancelled_on": "2026-09-12",
+            "restored_points": -50,  # invalid 2026-only row
+            "balance_before": 3000,
+            "balance_after": 2950,
+            "source": "Corrupt 2026-only cancel",
+        })
+        acct_isolated["mi_points_ledger"]["expirations"].append({
+            "expiry_id": "exp-2026-legacy-no-basis",
+            "expired_on": "2026-10-01",
+            "expired_points": 200,
+            "balance_before": 3200,
+            "balance_after": 3000,
+            "source": "Legacy 2026 expiry without exact_xiaomi_record",
+        })
+        ledger_2027 = ledger.ensure_account_ledger(acct_isolated, "2027-01-01")
+        self.assertTrue(ledger_2027["calendar_years"]["2027"]["baseline_verified"])
+        self.assertEqual(ledger_2027["calendar_years"]["2027"]["baseline_credited_points"], 0)
+        self.assertFalse(ledger_2027["point_lots_reconciled"])
+        self.assertEqual(ledger_2027["legacy_point_lots_status"], "UNKNOWN")
+        b_iso = ledger.annual_claim_budget(acct_isolated, today="2027-01-01")
+        self.assertEqual(b_iso["legacy_annual_credits_status"], "VERIFIED")
+        self.assertEqual(b_iso["remaining_annual_headroom"], 2000)
+
+        # 3. Cross-year integrity MUST FAIL CLOSED whenever a previous-year record affects 2027:
+        # (a) Bad 2026 redemption referenced by a 2027 cancellation -> REDEMPTION_LEDGER_INVALID:
+        acct_bad_cross = copy.deepcopy(acct_isolated)
+        acct_bad_cross["mi_points_ledger"]["cancellations"] = [{
+            "cancellation_id": "cnl-2027-bad-target",
+            "original_transaction_id": "rdm-2026-legacy-incomplete",
+            "cancelled_on": "2027-01-02",
+            "restored_points": 100,
+            "balance_before": 3000,
+            "balance_after": 3100,
+            "source": "2027 cancel on invalid 2026 redemption",
+        }]
+        acct_bad_cross["mi_points_ledger"].pop("calendar_years")
+        acct_bad_cross["mi_points_ledger"]["calendar_years"] = {}
+        ledger.ensure_account_ledger(acct_bad_cross, "2027-01-02")
+        self.assertFalse(acct_bad_cross["mi_points_ledger"]["calendar_years"]["2027"]["baseline_verified"])
+        b_bad_cross = ledger.annual_claim_budget(acct_bad_cross, today="2027-01-02")
+        self.assertFalse(b_bad_cross["allowed"])
+        self.assertEqual(b_bad_cross["status"], "ANNUAL_BASELINE_UNVERIFIED")
+        self.assertIsNone(b_bad_cross["remaining_annual_headroom"])
+
+        # (b) Valid 2026 redemption (1,000) + valid 2026 partial cancel (600) + 2027 excess cancel (500):
+        #     total cancelled 1,100 > 1,000 MUST fail closed as CANCELLATION_LEDGER_INVALID!
+        acct_excess_cross = copy.deepcopy(acct_valid)
+        acct_excess_cross["mi_points_ledger"]["cancellations"][0]["restored_points"] = 600
+        acct_excess_cross["mi_points_ledger"]["cancellations"][0]["cancelled_on"] = "2026-12-29"
+        acct_excess_cross["mi_points_ledger"]["cancellations"][0]["balance_after"] = 4600
+        acct_excess_cross["mi_points_ledger"]["cancellations"].append({
+            "cancellation_id": "cnl-2027-excess-500",
+            "original_transaction_id": "rdm-2026-valid",
+            "cancelled_on": "2027-01-04",
+            "restored_points": 500,
+            "balance_before": 4600,
+            "balance_after": 5100,  # exceeds limit + cumulative 1,100 > 1,000
+            "source": "Excess cross-year cancel",
+        })
+        b_excess = ledger.annual_claim_budget(acct_excess_cross, today="2027-01-04")
+        self.assertFalse(b_excess["allowed"])
+        self.assertEqual(b_excess["status"], "CANCELLATION_LEDGER_INVALID")
+
+        # (c) Unverified expiration in 2027 itself (same year) MUST STILL fail closed:
+        acct_2027_exp = {"last_known_points": 3000, "points_updated_utc": "2026-12-30T04:00:00Z"}
+        ledger.ensure_account_ledger(acct_2027_exp, "2026-12-30")
+        ledger.ensure_account_ledger(acct_2027_exp, "2027-01-01")
+        acct_2027_exp["mi_points_ledger"]["expirations"].append({
+            "expiry_id": "exp-2027-no-basis",
+            "expired_on": "2027-01-02",
+            "expired_points": 100,
+            "balance_before": 3000,
+            "balance_after": 2900,
+            "source": "2027 unverified expiry row",
+        })
+        b_exp_2027 = ledger.annual_claim_budget(acct_2027_exp, today="2027-01-03")
+        self.assertFalse(b_exp_2027["allowed"])
+        self.assertEqual(b_exp_2027["status"], "EXPIRATION_EVIDENCE_RECONCILIATION_REQUIRED")
 
 if __name__ == "__main__":
     unittest.main()

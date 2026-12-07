@@ -388,6 +388,127 @@ class StreakPlannerTests(unittest.TestCase):
         )
         self.assertTrue(result["sustainable"])
 
+    def test_discrete_first_to_target_distinguishes_tiers_expiry_and_annual_cap(self):
+        start = date(2026, 12, 7)
+        cal_fast = planner.build_weekly_calendar(
+            start_date=start, deadline=date(2026, 12, 20), balance=4750, target=5000
+        )
+        # Fast 170-pace schedule closes 250 pts inside 2 weeks.
+        fast_sim = planner.simulate_discrete_first_to_target(
+            start_date=start, balance=4750, target=5000, segments=cal_fast["segments"]
+        )
+        self.assertTrue(fast_sim["achievable"])
+
+        # Explicit slow first week (tier 10 -> only +10 in week 1) reaches target strictly later than all-170.
+        slow_segments = [
+            {
+                "start_date": "2026-12-07",
+                "end_date": "2026-12-13",
+                "tier": 10,
+                "planned_claim_dates": ["2026-12-13"],
+            }
+        ]
+        slow_sim = planner.simulate_discrete_first_to_target(
+            start_date=start, balance=4750, target=5000, segments=slow_segments
+        )
+        max_sim = planner.simulate_discrete_first_to_target(
+            start_date=start, balance=4750, target=5000, segments=None
+        )
+        self.assertGreater(slow_sim["ready_date"], max_sim["ready_date"])
+
+        # Reconciled lot expiring mid-run delays readiness and tracks expired points.
+        exp_sim = planner.simulate_discrete_first_to_target(
+            start_date=start,
+            balance=4800,
+            target=5000,
+            expiring_lots=[(date(2026, 12, 10), 200), (date(2027, 12, 31), 4600)],
+        )
+        self.assertTrue(exp_sim["achievable"])
+        self.assertEqual(exp_sim["points_expired_before_target"], 200)
+        self.assertGreater(
+            exp_sim["ready_date"],
+            planner.simulate_discrete_first_to_target(
+                start_date=start, balance=4800, target=5000
+            )["ready_date"],
+        )
+
+        # Exhausted verified annual cap across horizon returns NOT achievable.
+        cap_blocked = planner.simulate_discrete_first_to_target(
+            start_date=date(2026, 12, 1),
+            balance=4800,
+            target=5000,
+            annual_headroom_by_year={2026: 0, 2027: 0, 2028: 0},
+        )
+        self.assertFalse(cap_blocked["achievable"])
+        self.assertEqual(cap_blocked["blocked_reason"], "ANNUAL_CAP_HEADROOM_INSUFFICIENT")
+
+    def test_recurring_accumulation_requirement_boundary_above_target(self):
+        expected = [
+            (0, True, False, 5000),
+            (3000, True, False, 2000),
+            (4990, True, False, 10),
+            (4999, True, False, 1),
+            (5000, True, False, 0),
+            (5001, False, True, 0),
+            (5200, False, True, 0),
+        ]
+        for balance, within_threshold, above_target, required in expected:
+            with self.subTest(balance=balance):
+                result = planner.recurring_accumulation_requirement(balance, 5000)
+                self.assertEqual(result["within_recurring_threshold"], within_threshold)
+                self.assertEqual(result["above_target"], above_target)
+                self.assertEqual(result["required_additional_points"], required)
+
+    def test_shared_expiry_matches_ledger_across_month_ends_and_leap_boundaries(self):
+        import mi_points_ledger as ledger
+
+        expected_dates = [
+            (date(2025, 3, 5), date(2026, 3, 31)),    # 5 March FAQ anniversary -> 31 March
+            (date(2026, 1, 31), date(2027, 1, 31)),   # 31 January
+            (date(2026, 2, 28), date(2027, 2, 28)),   # 28 February non-leap -> non-leap
+            (date(2024, 2, 29), date(2025, 2, 28)),   # 29 February leap -> non-leap
+            (date(2027, 2, 28), date(2028, 2, 29)),   # 28 February non-leap -> leap
+            (date(2026, 4, 30), date(2027, 4, 30)),   # 30 April
+            (date(2026, 12, 31), date(2027, 12, 31)), # 31 December
+        ]
+        for earned_on, exp_on in expected_dates:
+            with self.subTest(earned_on=earned_on.isoformat()):
+                self.assertEqual(planner.estimate_xiaomi_points_expiry(earned_on), exp_on)
+                self.assertEqual(ledger._one_year_anniversary(earned_on), exp_on)
+
+        # Verify simulator _add_points and ledger event recording share the exact same boundary behavior:
+        # Credit earned on 2025-03-05 expires on 2026-03-31 (not 2026-03-05!).
+        acct: dict[str, object] = {}
+        ledger.record_verified_daily_fire_credit(
+            acct,
+            credited_on="2025-03-05",
+            before_points=0,
+            after_points=10,
+            result_name="DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            expected_credit_points=10,
+        )
+        self.assertEqual(acct["mi_points_ledger"]["events"][0]["estimated_expires_on"], "2026-03-31")
+
+        # Simulator adds credit on 2025-03-05 -> valid on 2026-03-06 and 2026-03-30, expires ON 2026-03-31.
+        acct["mi_points_ledger"]["point_lots_reconciled"] = True
+        acct["mi_points_ledger"]["verified_point_lots"] = [
+            {"credited_on": "2025-03-05", "estimated_expires_on": "2026-03-31", "remaining_points": 10}
+        ]
+        before_exp = ledger.projected_valid_point_balance(acct, as_of="2026-03-30")
+        on_exp = ledger.projected_valid_point_balance(acct, as_of="2026-03-31")
+        self.assertEqual(before_exp["projected_valid_points"], 10)
+        self.assertEqual(on_exp["projected_valid_points"], 0)
+
+        # Multi-expiry simulation spanning 2026-03-31 and 2026-04-30:
+        multi_sim = planner.simulate_discrete_first_to_target(
+            start_date=date(2026, 3, 25),
+            balance=4800,
+            target=5000,
+            expiring_lots=[(date(2026, 3, 31), 500), (date(2026, 4, 30), 4300)],
+        )
+        self.assertTrue(multi_sim["achievable"])
+        self.assertGreaterEqual(multi_sim["points_expired_before_target"], 500)
+
 
 if __name__ == "__main__":
     unittest.main()

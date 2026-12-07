@@ -25,6 +25,14 @@ PIPELINE_STAGES = (
     "REPLAN",
 )
 
+PLAN_STATUSES = (
+    "FEASIBLE",
+    "PROVISIONAL",
+    "NOT_CERTIFIABLE",
+    "NOT_FEASIBLE",
+    "FORECAST_UNAVAILABLE",
+)
+
 
 def classify_wallet_delta(
     expected_balance: int | None,
@@ -124,11 +132,16 @@ def _runner_up_reason(
     return f"Tied on verified readiness metrics; deterministic tie-break selected A{winner_id} over A{alt_id}."
 
 
-def _slot_quality_key(assessment: dict[str, Any]) -> tuple[int, str, int]:
-    """Meaningful per-slot readiness metrics (verified target, ready date, valid points)."""
+def _slot_quality_key(assessment: dict[str, Any]) -> tuple[int, int, str, int]:
+    """Meaningful per-slot readiness metrics (certified first, verified target, ready date, valid points)."""
     return (
+        0 if assessment.get("eligible_for_monthly_slot") else 1,
         0 if assessment.get("has_verified_target_balance") else 1,
-        str(assessment.get("certified_ready_date") or "9999-99-99"),
+        str(
+            assessment.get("certified_ready_date")
+            or assessment.get("immediate_ready_date")
+            or "9999-99-99"
+        ),
         -(int(assessment.get("projected_valid_balance") or 0)),
     )
 
@@ -140,13 +153,60 @@ def _slot_expiry_loss(assessment: dict[str, Any]) -> int:
     )
 
 
+def _is_hard_eligible_candidate(
+    ass: dict[str, Any],
+    *,
+    allow_immediate_unreconciled: bool = False,
+) -> bool:
+    """Enforce hard certification/eligibility constraints independently of DP scores."""
+    if not isinstance(ass, dict):
+        return False
+    if (
+        allow_immediate_unreconciled
+        and ass.get("immediate_current_month_allocation_eligible") is True
+        and ass.get("immediate_readiness_state") == "READY_NOW"
+        and ass.get("has_verified_target_balance") is True
+    ):
+        return True
+    if ass.get("eligible_for_monthly_slot") is False:
+        return False
+    if ass.get("provisional") is True or ass.get("certified") is False:
+        return False
+    if str(ass.get("readiness_status") or "") == "NOT_CERTIFIABLE":
+        return False
+    if str(ass.get("plan_status") or "") in {
+        "PROVISIONAL",
+        "NOT_FEASIBLE",
+        "NOT_CERTIFIABLE",
+        "FORECAST_UNAVAILABLE",
+    }:
+        return False
+    if not ass.get("certified_ready_date"):
+        return False
+    return True
+
+
+def _candidate_cycle_token(account_id: int, assessment: dict[str, Any]) -> str:
+    """Return the unique verified balance-cycle token for one candidate assignment."""
+    explicit = assessment.get("cycle_key")
+    if isinstance(explicit, str) and explicit.strip():
+        return explicit.strip()
+    try:
+        cycle_no = int(assessment.get("cycle_number", 0) or 0)
+    except (TypeError, ValueError):
+        cycle_no = 0
+    return f"acct:{int(account_id)}:cycle:{cycle_no}"
+
+
 def choose_best_monthly_fleet_plan(
     month_entries: Sequence[dict[str, Any]],
 ) -> dict[str, Any]:
-    """Exact bitmask DP optimizer for multi-month assignments across all nine accounts.
+    """Exact liveness-pruned cycle DP optimizer across all nine accounts and 12 months.
 
-    Evaluates all feasible bitmask assignments over the 9 primary accounts and 12
-    monthly horizons without beam truncation or fixed account rankings.
+    Allows the same account ID to be allocated repeatedly in different months across
+    verified recurring cycles while strictly preventing double-counting of any
+    single unredeemed balance cycle (each verified cycle token may be used at most
+    once). Enforces at most one account ID per monthly slot.
 
     Exact lexicographic minimization objective order:
     1. Maximize total certified monthly slots filled (-filled).
@@ -159,53 +219,81 @@ def choose_best_monthly_fleet_plan(
         return {
             "algorithm": "exact_bitmask_dp",
             "chosen_assignments": [],
+            "chosen_cycle_keys": [],
             "filled_slots": 0,
             "greedy_baseline_filled_slots": 0,
             "cumulative_expiry_loss_points": 0,
+            "allocation_counts_by_account": {},
+            "reused_account_ids": [],
             "slot_comparisons": [],
             "fleet_plan_rationale": "No monthly slots evaluated.",
             "alternatives_evaluated_count": 0,
         }
 
     num_months = len(month_entries)
-    distinct_ids = sorted({
-        int(aid)
-        for entry in month_entries
-        for aid in (entry.get("candidates") or {}).keys()
-    })
-    bit_by_id = {aid: (1 << idx) for idx, aid in enumerate(distinct_ids)}
-
-    per_month_sorted: list[list[tuple[int, dict[str, Any]]]] = []
-    for entry in month_entries:
-        raw_candidates: dict[int, dict[str, Any]] = entry.get("candidates") or {}
-        sorted_cands = sorted(
-            raw_candidates.items(),
-            key=lambda item: (*_slot_quality_key(item[1]), _slot_expiry_loss(item[1]), int(item[0])),
+    per_month_sorted: list[list[tuple[int, dict[str, Any], str]]] = []
+    months_per_token: dict[str, set[int]] = {}
+    for m_idx, entry in enumerate(month_entries):
+        allow_immediate_unreconciled = (
+            m_idx == 0 and int(entry.get("month_offset", m_idx)) == 0
         )
+        raw_candidates: dict[int, dict[str, Any]] = {
+            int(aid): ass
+            for aid, ass in (entry.get("candidates") or {}).items()
+            if _is_hard_eligible_candidate(
+                ass,
+                allow_immediate_unreconciled=allow_immediate_unreconciled,
+            )
+        }
+        sorted_cands = [
+            (aid, ass, _candidate_cycle_token(aid, ass))
+            for aid, ass in sorted(
+                raw_candidates.items(),
+                key=lambda item: (*_slot_quality_key(item[1]), _slot_expiry_loss(item[1]), int(item[0])),
+            )
+        ]
         per_month_sorted.append(sorted_cands)
+        for _aid, _ass, token in sorted_cands:
+            months_per_token.setdefault(token, set()).add(m_idx)
 
-    empty_quality = (9, "9999-99-99", 0)
-    memo: dict[tuple[int, int, bool], tuple[tuple[Any, ...], tuple[int | None, ...]]] = {}
+    # Assign bitmask indices only to cycle tokens appearing in >=2 months;
+    # prune bits once no future month references that token.
+    shared_tokens = sorted(tok for tok, ms in months_per_token.items() if len(ms) >= 2)
+    bit_by_token = {tok: (1 << idx) for idx, tok in enumerate(shared_tokens)}
+    future_live_mask: list[int] = [0] * (num_months + 1)
+    for m_idx in range(num_months - 1, -1, -1):
+        mask = future_live_mask[m_idx + 1]
+        for _aid, _ass, token in per_month_sorted[m_idx]:
+            mask |= bit_by_token.get(token, 0)
+        future_live_mask[m_idx] = mask
 
-    def solve(m_idx: int, used_mask: int, prefix_unbroken: bool) -> tuple[tuple[Any, ...], tuple[int | None, ...]]:
+    empty_quality = (9, 9, "9999-99-99", 0)
+    memo: dict[tuple[int, int, bool], tuple[tuple[Any, ...], tuple[int | None, ...], tuple[str | None, ...]]] = {}
+
+    def solve(
+        m_idx: int, used_mask: int, prefix_unbroken: bool
+    ) -> tuple[tuple[Any, ...], tuple[int | None, ...], tuple[str | None, ...]]:
         if m_idx == num_months:
-            return (0, 0, 0, (), ()), ()
-        state_key = (m_idx, used_mask, prefix_unbroken)
+            return (0, 0, 0, (), ()), (), ()
+        live_used = used_mask & future_live_mask[m_idx]
+        state_key = (m_idx, live_used, prefix_unbroken)
         cached = memo.get(state_key)
         if cached is not None:
             return cached
 
         sorted_cands = per_month_sorted[m_idx]
         available = [
-            (aid, ass) for aid, ass in sorted_cands
-            if (used_mask & bit_by_id[aid]) == 0
+            (aid, ass, token)
+            for aid, ass, token in sorted_cands
+            if (live_used & bit_by_token.get(token, 0)) == 0
         ]
 
         best_score: tuple[Any, ...] | None = None
         best_path: tuple[int | None, ...] = ()
+        best_tokens: tuple[str | None, ...] = ()
 
         if not available:
-            tail_score, tail_path = solve(m_idx + 1, used_mask, False)
+            tail_score, tail_path, tail_tokens = solve(m_idx + 1, live_used, False)
             _, _, t_loss, t_qual, t_ids = tail_score
             best_score = (
                 tail_score[0],
@@ -215,10 +303,11 @@ def choose_best_monthly_fleet_plan(
                 (999,) + t_ids,
             )
             best_path = (None,) + tail_path
+            best_tokens = (None,) + tail_tokens
         else:
-            for aid, ass in available:
-                next_mask = used_mask | bit_by_id[aid]
-                tail_score, tail_path = solve(m_idx + 1, next_mask, prefix_unbroken)
+            for aid, ass, token in available:
+                next_mask = (live_used | bit_by_token.get(token, 0)) & future_live_mask[m_idx + 1]
+                tail_score, tail_path, tail_tokens = solve(m_idx + 1, next_mask, prefix_unbroken)
                 t_neg_filled, t_neg_contig, t_loss, t_qual, t_ids = tail_score
                 neg_filled = t_neg_filled - 1
                 neg_contig = (t_neg_contig - 1) if prefix_unbroken else 0
@@ -233,24 +322,37 @@ def choose_best_monthly_fleet_plan(
                 if best_score is None or candidate_score < best_score:
                     best_score = candidate_score
                     best_path = (int(aid),) + tail_path
+                    best_tokens = (token,) + tail_tokens
 
-        result = (best_score, best_path)  # type: ignore[assignment]
+        result = (best_score, best_path, best_tokens)  # type: ignore[assignment]
         memo[state_key] = result
         return result
 
-    best_score, best_path_tuple = solve(0, 0, True)
+    best_score, best_path_tuple, best_tokens_tuple = solve(0, 0, True)
     best_path = list(best_path_tuple)
+    best_tokens = list(best_tokens_tuple)
     best_filled = -int(best_score[0])
     best_loss = int(best_score[2])
 
-    # Naive greedy baseline to explain when global DP optimization beats single-month greedy selection.
-    greedy_used: set[int] = set()
+    allocation_counts: dict[int, int] = {}
+    for aid in best_path:
+        if aid is not None:
+            allocation_counts[aid] = allocation_counts.get(aid, 0) + 1
+    reused_account_ids = sorted(aid for aid, count in allocation_counts.items() if count > 1)
+
+    # Naive greedy baseline by distinct verified cycle token.
+    greedy_used_tokens: set[str] = set()
     greedy_path: list[int | None] = []
     for sorted_cands in per_month_sorted:
-        pick = next((cid for cid, _ in sorted_cands if cid not in greedy_used), None)
-        if pick is not None:
-            greedy_used.add(pick)
-        greedy_path.append(pick)
+        picked_row = next(
+            ((cid, tok) for cid, _cass, tok in sorted_cands if tok not in greedy_used_tokens),
+            None,
+        )
+        if picked_row is not None:
+            greedy_used_tokens.add(picked_row[1])
+            greedy_path.append(picked_row[0])
+        else:
+            greedy_path.append(None)
     greedy_filled = sum(1 for cid in greedy_path if cid is not None)
 
     slot_comparisons: list[dict[str, Any]] = []
@@ -259,18 +361,22 @@ def choose_best_monthly_fleet_plan(
         zip(month_entries, per_month_sorted, best_path)
     ):
         month_key = str(entry.get("month", ""))
-        used_before = {aid for aid in best_path[:m_idx] if aid is not None}
-        remaining_cands = [(cid, cass) for cid, cass in sorted_cands if cid not in used_before]
+        used_tokens_before = {tok for tok in best_tokens[:m_idx] if tok is not None}
+        remaining_cands = [
+            (cid, cass) for cid, cass, tok in sorted_cands if tok not in used_tokens_before
+        ]
         if winner_id is None:
             slot_comparisons.append({
                 "month": month_key,
                 "chosen_account_id": None,
+                "chosen_cycle_key": None,
                 "alternatives": [],
-                "reason": "No unused account satisfies all readiness, ledger, session, and expiry rules.",
+                "reason": "No unused verified balance cycle satisfies all readiness, ledger, session, and expiry rules.",
             })
             continue
 
         winner_assessment = dict(entry["candidates"][winner_id])
+        winner_token = best_tokens[m_idx]
         greedy_choice = greedy_path[m_idx]
         rerouted_to_preserve_slots = (
             best_filled > greedy_filled
@@ -282,6 +388,7 @@ def choose_best_monthly_fleet_plan(
             alt_summaries.append({
                 "account_id": alt_id,
                 "label": f"A{alt_id}",
+                "cycle_key": _candidate_cycle_token(alt_id, alt_ass),
                 "certified_ready_date": alt_ass.get("certified_ready_date"),
                 "projected_valid_balance": alt_ass.get("projected_valid_balance"),
                 "points_needed": max(
@@ -337,6 +444,7 @@ def choose_best_monthly_fleet_plan(
         slot_comparisons.append({
             "month": month_key,
             "chosen_account_id": winner_id,
+            "chosen_cycle_key": winner_token,
             "alternatives": alt_summaries,
             "reason": slot_reason,
         })
@@ -345,19 +453,160 @@ def choose_best_monthly_fleet_plan(
         " | ".join(rationale_notes[:2])
         if rationale_notes
         else (
-            f"Exact bitmask DP evaluated {len(memo)} reachable state(s); "
+            f"Exact cycle DP evaluated {len(memo)} reachable state(s); "
             f"filled {best_filled}/{len(month_entries)} slots (expiry loss {best_loss} pts)."
         )
     )
     return {
         "algorithm": "exact_bitmask_dp",
         "chosen_assignments": best_path,
+        "chosen_cycle_keys": best_tokens,
         "filled_slots": best_filled,
         "greedy_baseline_filled_slots": greedy_filled,
         "cumulative_expiry_loss_points": best_loss,
+        "allocation_counts_by_account": allocation_counts,
+        "reused_account_ids": reused_account_ids,
         "slot_comparisons": slot_comparisons,
         "fleet_plan_rationale": fleet_rationale,
         "alternatives_evaluated_count": len(memo),
+    }
+
+
+def rank_first_to_target_forecasts(
+    forecasts: Sequence[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Rank all nine accounts independently by calculated readiness date.
+
+    Identical balances/tier schedules keep identical readiness dates and receive
+    identical tie-group rank metadata without inventing artificial staggers.
+    """
+    status_bucket = {
+        "FEASIBLE": 0,
+        "PROVISIONAL": 0,
+        "NOT_CERTIFIABLE": 1,
+        "NOT_FEASIBLE": 2,
+        "FORECAST_UNAVAILABLE": 3,
+    }
+
+    def sort_key(item: dict[str, Any]) -> tuple[int, str, int, int]:
+        bucket = status_bucket.get(str(item.get("plan_status") or "FORECAST_UNAVAILABLE"), 3)
+        ready = str(item.get("mathematical_ready_date") or "9999-99-99")
+        pts = int(item.get("effective_points") or 0)
+        return (bucket, ready, -pts, int(item.get("account_id") or 999))
+
+    ordered = [dict(item) for item in sorted(forecasts, key=sort_key)]
+    tie_groups: dict[tuple[int, str, int], list[int]] = {}
+    for item in ordered:
+        key = (
+            status_bucket.get(str(item.get("plan_status") or "FORECAST_UNAVAILABLE"), 3),
+            str(item.get("mathematical_ready_date") or "9999-99-99"),
+            int(item.get("effective_points") or 0),
+        )
+        tie_groups.setdefault(key, []).append(int(item["account_id"]))
+
+    last_key: tuple[int, str, int] | None = None
+    current_rank = 0
+    for idx, item in enumerate(ordered, start=1):
+        key = (
+            status_bucket.get(str(item.get("plan_status") or "FORECAST_UNAVAILABLE"), 3),
+            str(item.get("mathematical_ready_date") or "9999-99-99"),
+            int(item.get("effective_points") or 0),
+        )
+        if key != last_key:
+            current_rank = idx
+            last_key = key
+        peers = [aid for aid in tie_groups[key] if aid != int(item["account_id"])]
+        item["forecast_rank"] = current_rank
+        item["is_tied"] = len(peers) > 0
+        item["tied_with_account_ids"] = peers
+    return ordered
+
+
+def compute_practical_staggered_preview(
+    forecasts: Sequence[dict[str, Any]],
+    month_starts: Sequence[date],
+    *,
+    target_points: int = 5000,
+    window_days: int = 14,
+) -> dict[str, Any]:
+    """Compute a non-binding 12-month staggered preview from independent forecasts.
+
+    Tied accounts retain identical forecast dates, while at most one account is
+    previewed per monthly window and carried forward cleanly if later windows
+    remain mathematically feasible. Never enters certified ``account_schedule``.
+    """
+    from datetime import timedelta
+
+    month_specs: list[dict[str, Any]] = []
+    forecasts_by_id = {
+        int(item["account_id"]): item
+        for item in forecasts
+        if item.get("account_id") is not None
+    }
+    for m_start in month_starts:
+        w_end = m_start + timedelta(days=window_days - 1)
+        m_key = m_start.strftime("%Y-%m")
+        candidates: dict[int, dict[str, Any]] = {}
+        for aid, fc in forecasts_by_id.items():
+            if fc.get("plan_status") not in {"FEASIBLE", "PROVISIONAL"}:
+                continue
+            ready_raw = fc.get("mathematical_ready_date")
+            if not ready_raw:
+                continue
+            ready_dt = date.fromisoformat(str(ready_raw)[:10])
+            if ready_dt <= w_end:
+                candidates[aid] = {
+                    "eligible_for_monthly_slot": True,
+                    "has_verified_target_balance": int(fc.get("effective_points") or 0) >= target_points,
+                    "certified_ready_date": ready_raw,
+                    "projected_valid_balance": int(fc.get("effective_points") or 0),
+                    "expiry_projection": {
+                        "points_expired_before_window": int(fc.get("points_expiring_before_target") or 0),
+                        "points_expiring_during_window": 0,
+                    },
+                }
+        month_specs.append({
+            "month": m_key,
+            "target_points": target_points,
+            "candidates": candidates,
+        })
+
+    dp_result = choose_best_monthly_fleet_plan(month_specs)
+    chosen = dp_result.get("chosen_assignments", [])
+    slots: list[dict[str, Any]] = []
+    for m_start, winner_id in zip(month_starts, chosen):
+        m_key = m_start.strftime("%Y-%m")
+        if winner_id is None:
+            any_operational = any(
+                fc.get("plan_status") in {"FEASIBLE", "PROVISIONAL", "NOT_CERTIFIABLE"}
+                for fc in forecasts_by_id.values()
+            )
+            slots.append({
+                "month": m_key,
+                "account_id": None,
+                "label": None,
+                "plan_status": "NOT_FEASIBLE" if any_operational else "FORECAST_UNAVAILABLE",
+                "certified": False,
+                "is_provisional_preview": True,
+            })
+        else:
+            fc = forecasts_by_id[winner_id]
+            slots.append({
+                "month": m_key,
+                "account_id": winner_id,
+                "label": fc.get("label"),
+                "mathematical_ready_date": fc.get("mathematical_ready_date"),
+                "plan_status": fc.get("plan_status"),
+                "certified": fc.get("plan_status") == "FEASIBLE",
+                "is_provisional_preview": fc.get("plan_status") != "FEASIBLE",
+                "maintains_daily_checkins": True,
+            })
+    return {
+        "is_provisional_preview": True,
+        "maintains_all_nine_daily_checkins": True,
+        "filled_preview_slots": sum(1 for s in slots if s.get("account_id") is not None),
+        "slots": slots,
+        "rationale": dp_result.get("fleet_plan_rationale"),
     }
 
 
@@ -818,5 +1067,25 @@ def format_reasoning_report(cycle: dict[str, Any]) -> str:
             lines.append(
                 f"- Verify & Replan: result={ver.get('result')}, before={ver.get('before_points')}, "
                 f"after={ver.get('after_points')}, replan={ver.get('replan_scheduled')}"
+            )
+
+    forecast_bundle = cycle.get("first_to_5000_forecast") or {}
+    ranked_accounts = forecast_bundle.get("accounts_ranked") or []
+    if ranked_accounts:
+        lines.extend(["", "## Independent First-to-5,000 Forecast (All 9 Accounts)"])
+        for fc in ranked_accounts:
+            tie_note = (
+                f" [TIED with A{', A'.join(str(x) for x in fc.get('tied_with_account_ids') or [])}]"
+                if fc.get("is_tied")
+                else ""
+            )
+            lines.append(
+                f"- Rank #{fc.get('forecast_rank')}{tie_note}: {fc.get('label')} (A{fc.get('account_id')}) | "
+                f"status={fc.get('plan_status')} | state={fc.get('readiness_state')} | "
+                f"immediate={fc.get('immediate_readiness_state')} | future_safe={fc.get('future_window_expiry_safe')} | "
+                f"math={fc.get('mathematical_ready_date')} | "
+                f"expiry_safe={fc.get('expiry_safe_ready_date')} | certified={fc.get('certified_ready_date')} | "
+                f"legacy_lots={fc.get('legacy_point_lots_status')} | legacy_credits={fc.get('legacy_annual_credits_status')} | "
+                f"tiers={fc.get('tier_sequence', [])[:4]}"
             )
     return "\n".join(lines) + "\n"
