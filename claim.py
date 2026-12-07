@@ -116,7 +116,6 @@ def adaptive_wallet_capacity_claim_gate(
     return "WALLET_CAPACITY_AVAILABLE"
 
 
-
 def adaptive_account_claim_gate(
     *,
     controller_enabled: bool,
@@ -137,19 +136,19 @@ def adaptive_account_claim_gate(
     return target_balance_claim_decision(observed_balance, target_points)
 
 
-
 def adaptive_expected_balance_gate(
     *,
     controller_enabled: bool,
     expected_balance,
     observed_balance,
 ) -> str:
-    """Classify wallet movement for diagnostics; never decide Daily Fire eligibility.
+    """Treat +10 as a manual-claim hint; verify status and pacing separately.
 
-    An exact +10 is a strong heuristic for a manual Daily Claim, but the live
-    Points Center must confirm that the action is already complete. Any other
-    delta may be a purchase or Xiaomi bonus. In every case the live Fire-button
-    state, not this balance comparison, decides whether to click.
+    An exact +10 strongly suggests the user manually claimed. Check the live
+    Xiaomi page/API to confirm whether today's action is already complete.
+    Other deltas are not proof of a manual claim. This classifier is
+    informational only: weekly-tier scheduling and live claim state still
+    determine whether a click is allowed.
     """
     if not controller_enabled:
         return "LEGACY_CONTROLLER_NOT_GATED"
@@ -633,7 +632,6 @@ def paced_claim_safety_decision(
     if status["streak"] == 5 and not allow_sixth_consecutive_claim:
         return "SIXTH_CONSECUTIVE_CLAIM_HELD_FOR_SLOW_PACE"
     return "STREAK_SAFE_FOR_SCHEDULED_CLAIM"
-
 
 
 def install_rewardcenter_api_capture(page):
@@ -1412,8 +1410,8 @@ async def main(exit_on_finish=True):
                     }
                     if balance_snapshot_gate != "BALANCE_SNAPSHOT_MATCH":
                         details.append(
-                            f"Wallet observation: {balance_snapshot_gate}; "
-                            "balance movement is not a claim blocker. The live Daily Fire control decides."
+                            f"Wallet delta: {balance_snapshot_gate}; "
+                            "use live Xiaomi status to verify manual completion. Weekly pacing still applies."
                         )
                     if balance_snapshot_gate not in non_blocking_balance_states:
                         safety_decision = balance_snapshot_gate
@@ -1462,7 +1460,6 @@ async def main(exit_on_finish=True):
                                 if wallet_capacity_gate in {
                                     "WALLET_CAPACITY_AVAILABLE",
                                     "WALLET_CREDIT_MAY_LAPSE",
-                                    "WALLET_CAPACITY_UNKNOWN_CHECK_LIVE_BUTTON",
                                 }:
                                     safety_decision = pace_decision
                                     if wallet_capacity_gate == "WALLET_CREDIT_MAY_LAPSE":
