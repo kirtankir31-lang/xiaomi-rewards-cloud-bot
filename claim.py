@@ -691,24 +691,8 @@ async def fetch_rewardcenter_api_status(page, refresh=False):
 
 
 async def inspect_daily_fire_state(page):
-    """Use Xiaomi's live enabled Daily Claim control as the primary availability signal.
-
-    The wallet number, streak counter, and decorative availability label are not
-    prerequisites for clicking a real button. A valid Xiaomi API observation
-    that today's check-in is already signed still prevents a duplicate click.
-    """
+    """Treat Xiaomi's unique visible enabled Daily Claim button as availability."""
     try:
-        widget_locator = page.locator(SIGNIN_WIDGET_SELECTOR)
-        if await widget_locator.count() != 1:
-            return (
-                "UNKNOWN",
-                None,
-                f"Sign-in widget count is {await widget_locator.count()} (expected exactly 1).",
-            )
-        widget = widget_locator.first
-        if not await widget.is_visible():
-            return ("UNKNOWN", None, "Xiaomi sign-in widget is not visible.")
-
         fire_locator = page.locator(VERIFIED_DAILY_FIRE_SELECTOR)
         fire_count = await fire_locator.count()
         if fire_count > 1:
@@ -718,32 +702,15 @@ async def inspect_daily_fire_state(page):
                 f"Daily Claim button is ambiguous: {fire_count} matching controls.",
             )
 
-        # Fresh Xiaomi status is used to avoid duplicate claims, not to override
-        # a visible button merely because balance/streak data is unavailable.
-        api_status = await fetch_rewardcenter_api_status(page)
-        verified_api = validate_rewardcenter_api_status(api_status) if api_status is not None else None
+        try:
+            api_status = await fetch_rewardcenter_api_status(page)
+        except Exception:
+            api_status = None
+        verified_api = (
+            validate_rewardcenter_api_status(api_status)
+            if api_status is not None else None
+        )
 
-        if fire_count == 1:
-            fire_el = fire_locator.first
-            if not await fire_el.is_visible():
-                return ("UNKNOWN", None, "Daily Claim button exists but is not visible.")
-            if hasattr(fire_el, "is_enabled") and not await fire_el.is_enabled():
-                return ("UNKNOWN", None, "Daily Claim button exists but is disabled.")
-
-            if verified_api is not None and verified_api["has_signed_today"] is True:
-                return (
-                    "CLAIMED",
-                    None,
-                    "Xiaomi reward-center API confirms today's check-in is already complete.",
-                )
-            return (
-                "AVAILABLE",
-                fire_el,
-                "One unique, visible, enabled Xiaomi Daily Claim button is present.",
-            )
-
-        # No actionable button: a valid API signed-today result is enough to
-        # recognize completion; otherwise retain conservative read-only status.
         if verified_api is not None and verified_api["has_signed_today"] is True:
             return (
                 "CLAIMED",
@@ -751,37 +718,22 @@ async def inspect_daily_fire_state(page):
                 "Xiaomi reward-center API confirms today's check-in is already complete.",
             )
 
-        label_locator = page.locator(AVAILABILITY_LABEL_SELECTOR)
-        label_count = await label_locator.count()
-        if label_count > 0:
+        if fire_count == 1:
+            fire_el = fire_locator.first
+            if not await fire_el.is_visible():
+                return ("UNKNOWN", None, "Daily Claim button exists but is not visible.")
+            if hasattr(fire_el, "is_enabled") and not await fire_el.is_enabled():
+                return ("UNKNOWN", None, "Daily Claim button exists but is disabled.")
             return (
-                "UNKNOWN",
-                None,
-                f"Availability label exists but Daily Claim button is absent (label count={label_count}).",
+                "AVAILABLE",
+                fire_el,
+                "One unique, visible, enabled Xiaomi Daily Claim button is present.",
             )
-
-        streak_locator = page.locator(SIGNIN_STREAK_SELECTOR)
-        if await streak_locator.count() == 1:
-            streak_el = streak_locator.first
-            if await streak_el.is_visible():
-                streak_val = re.sub(r"\\s+", "", await streak_el.inner_text()).strip()
-                wallet_current = page.locator(POINTS_CURRENT_SELECTOR)
-                wallet_coin = page.locator(POINTS_BALANCE_SELECTOR)
-                has_wallet = (
-                    (await wallet_current.count() == 1 and await wallet_current.first.is_visible())
-                    or (await wallet_coin.count() == 1 and await wallet_coin.first.is_visible())
-                )
-                if has_wallet and COMPLETED_STREAK_PATTERN.match(streak_val):
-                    return (
-                        "CLAIMED",
-                        None,
-                        f"No Daily Claim button is present and completion streak is '{streak_val}'.",
-                    )
 
         return (
             "UNKNOWN",
             None,
-            "Daily Claim button is absent and today's completion could not be verified.",
+            "Daily Claim button is absent and Xiaomi has not confirmed today's check-in.",
         )
     except Exception as exc:
         return (
@@ -841,7 +793,13 @@ async def dispatch_claim_gate(
     try:
         # A final live API read prevents a duplicate click if Xiaomi has already
         # recorded today's sign-in since the first page inspection.
-        fresh_api_status = await fetch_rewardcenter_api_status(page, refresh=True)
+        try:
+            fresh_api_status = await fetch_rewardcenter_api_status(page, refresh=True)
+        except Exception:
+            fresh_api_status = None
+            gate_details.append(
+                "Fresh Xiaomi API check was unavailable; relying on the live enabled Daily Claim button."
+            )
         if fresh_api_status is not None:
             fresh_api = validate_rewardcenter_api_status(fresh_api_status)
             if fresh_api is not None and fresh_api["has_signed_today"] is True:
@@ -872,7 +830,7 @@ async def dispatch_claim_gate(
                 latest_balance = await get_points_balance(page)
                 expected_number = int(str(expected_live_balance).replace(",", "").strip())
                 latest_number = int(str(latest_balance).replace(",", "").strip())
-            except (TypeError, ValueError):
+            except Exception:
                 gate_details.append("Wallet recheck unavailable; continuing with the live Daily Claim button.")
             else:
                 page._adaptive_last_balance_check = latest_number
