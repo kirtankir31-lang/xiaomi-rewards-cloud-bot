@@ -4072,5 +4072,147 @@ class MultiAccountManagerTests(unittest.TestCase):
             self.assertTrue(row["theoretical_forecast"]["is_theoretical_only"])
             self.assertEqual(row["theoretical_forecast"]["ideal_rate_points_per_week"], 170.0)
 
+    def test_claim_without_post_click_api_uses_verified_claim_source_and_preserves_day6_to_day7(self):
+        sm = manager.streak_memory
+        manager.CLAIM_SCRIPT.write_text("# mocked claim entrypoint\n", encoding="utf-8")
+        mock_diag_path = manager.ROOT / "diag.txt"
+        acct = {
+            "session_health": "healthy",
+            "last_session_verified_at": "2026-12-05T00:15:00+05:30",
+            "last_known_points": 3000,
+        }
+        state = {"accounts": {"2": acct}}
+
+        # Day 6 claim: pre-click API says streak=5, hasSignedToday=False; post-click API refresh unavailable!
+        day6_diag = {
+            "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            "before_points": "3000",
+            "after_points": "3010",
+            "claim_confirmed_at": "2026-12-06T00:15:12+05:30",
+            "expected_daily_fire_credit_points": "10",
+            "xiaomi_streak_source": "rewardcenter_api",
+            "xiaomi_streak_observation_stage": "pre_click_api",
+            "xiaomi_has_signed_today": "false",
+            "xiaomi_streak_days": "5",
+            "xiaomi_streak_observed_at": "2026-12-06T00:15:00+05:30",
+        }
+        with patch.object(manager, "account_configuration", return_value=("b64-secret", True)), \
+             patch.object(manager.subprocess, "run", return_value=SimpleNamespace(returncode=0)), \
+             patch.object(manager, "copy_run_artifacts", return_value=mock_diag_path), \
+             patch.object(manager, "parse_diagnostic", return_value=day6_diag):
+            manager.run_one_account(
+                2,
+                state,
+                "claim",
+                timeout_seconds=60,
+                decision_reason="SIXTH_DAY_CLAIM_COMMIT_TO_SEVENTH_DAY",
+            )
+
+        acct_after_day6 = state["accounts"]["2"]
+        # Provenance must NOT claim fresh post-click rewardcenter_api or retain stale streak=5!
+        self.assertEqual(acct_after_day6["xiaomi_streak_source"], "verified_claim_result")
+        self.assertTrue(acct_after_day6["xiaomi_has_signed_today"])
+        self.assertEqual(acct_after_day6["xiaomi_streak_observed_date"], "2026-12-06")
+        self.assertEqual(acct_after_day6["xiaomi_streak_observed_at"], "2026-12-06T00:15:12+05:30")
+        self.assertEqual(acct_after_day6["last_claim_confirmed_at"], "2026-12-06T00:15:12+05:30")
+        self.assertIsNone(acct_after_day6.get("xiaomi_streak_days"))
+        self.assertEqual(acct_after_day6["xiaomi_pre_click_api_observation"]["streak_days"], 5)
+        self.assertFalse(acct_after_day6["xiaomi_pre_click_api_observation"]["has_signed_today"])
+        self.assertEqual(acct_after_day6["xiaomi_seventh_day_commitment_date"], "2026-12-07")
+
+        # Reconstructed streak on Dec 6 equals Day 6; account must not be clicked again on Dec 6.
+        day6 = date(2026, 12, 6)
+        day6_recon = sm.reconstruct_streak_from_history(acct_after_day6, as_of_date=day6)
+        self.assertEqual(day6_recon["status"], "KNOWN")
+        self.assertEqual(day6_recon["streak_days"], 6)
+        self.assertEqual(
+            manager.adaptive_daily_claim_decision(acct_after_day6, day6),
+            (False, "XIAOMI_ALREADY_SIGNED_TODAY", None),
+        )
+        self.assertTrue(
+            manager.should_skip_repeat_account_run(
+                mode="claim",
+                account_state=acct_after_day6,
+                today=day6,
+                probation_complete=True,
+            )
+        )
+
+        # On Dec 7: seventh-day override and bonus handling stay accurate.
+        day7 = date(2026, 12, 7)
+        day7_pre = sm.reconstruct_streak_from_history(acct_after_day6, as_of_date=day7)
+        self.assertEqual(day7_pre["status"], "KNOWN")
+        self.assertEqual(day7_pre["streak_days"], 6)
+        self.assertEqual(day7_pre["next_claim_streak_day"], 7)
+        self.assertTrue(manager.should_force_seventh_day_claim(acct_after_day6, day7))
+        self.assertEqual(
+            manager.adaptive_daily_claim_decision(acct_after_day6, day7),
+            (True, "PROTECT_SEVENTH_DAY_BONUS", 170),
+        )
+
+        # Complete Day 7 (+110 with post-click API unavailable -> verified_claim_result + bonus verified).
+        day7_diag = {
+            "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            "before_points": "3010",
+            "after_points": "3120",
+            "claim_confirmed_at": "2026-12-07T00:15:10+05:30",
+            "expected_daily_fire_credit_points": "110",
+            "xiaomi_streak_source": "rewardcenter_api",
+            "xiaomi_streak_observation_stage": "pre_click_api",
+            "xiaomi_has_signed_today": "false",
+            "xiaomi_streak_days": "6",
+            "xiaomi_streak_observed_at": "2026-12-07T00:15:00+05:30",
+        }
+        with patch.object(manager, "account_configuration", return_value=("b64-secret", True)), \
+             patch.object(manager.subprocess, "run", return_value=SimpleNamespace(returncode=0)), \
+             patch.object(manager, "copy_run_artifacts", return_value=mock_diag_path), \
+             patch.object(manager, "parse_diagnostic", return_value=day7_diag):
+            manager.run_one_account(
+                2,
+                state,
+                "claim",
+                timeout_seconds=60,
+                decision_reason="PROTECT_SEVENTH_DAY_BONUS",
+            )
+        self.assertEqual(acct_after_day6["xiaomi_streak_source"], "verified_claim_result")
+        self.assertIsNone(acct_after_day6.get("xiaomi_streak_days"))
+        self.assertTrue(acct_after_day6["streak_memory"]["daily_records"]["2026-12-07"]["weekly_bonus_verified"])
+        self.assertEqual(sm.reconstruct_streak_from_history(acct_after_day6, as_of_date=date(2026, 12, 8))["streak_days"], 0)
+
+    def test_claim_with_post_click_api_refresh_preserves_authoritative_api_provenance(self):
+        manager.CLAIM_SCRIPT.write_text("# mocked claim entrypoint\n", encoding="utf-8")
+        mock_diag_path = manager.ROOT / "diag.txt"
+        acct = {
+            "session_health": "healthy",
+            "last_session_verified_at": "2026-12-05T00:15:00+05:30",
+            "last_known_points": 3000,
+        }
+        state = {"accounts": {"2": acct}}
+        post_click_diag = {
+            "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            "before_points": "3000",
+            "after_points": "3010",
+            "claim_confirmed_at": "2026-12-06T00:15:10+05:30",
+            "expected_daily_fire_credit_points": "10",
+            "xiaomi_streak_source": "rewardcenter_api",
+            "xiaomi_streak_observation_stage": "post_click_api",
+            "xiaomi_has_signed_today": "true",
+            "xiaomi_streak_days": "6",
+            "xiaomi_streak_observed_at": "2026-12-06T00:15:15+05:30",
+        }
+        with patch.object(manager, "account_configuration", return_value=("b64-secret", True)), \
+             patch.object(manager.subprocess, "run", return_value=SimpleNamespace(returncode=0)), \
+             patch.object(manager, "copy_run_artifacts", return_value=mock_diag_path), \
+             patch.object(manager, "parse_diagnostic", return_value=post_click_diag):
+            manager.run_one_account(2, state, "claim", timeout_seconds=60)
+
+        saved = state["accounts"]["2"]
+        self.assertEqual(saved["xiaomi_streak_source"], "rewardcenter_api")
+        self.assertTrue(saved["xiaomi_has_signed_today"])
+        self.assertEqual(saved["xiaomi_streak_days"], 6)
+        self.assertEqual(saved["xiaomi_streak_observed_at"], "2026-12-06T00:15:15+05:30")
+        self.assertEqual(saved["last_claim_confirmed_at"], "2026-12-06T00:15:10+05:30")
+        self.assertEqual(saved["xiaomi_post_click_api_observation"]["streak_days"], 6)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

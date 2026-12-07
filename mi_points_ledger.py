@@ -893,6 +893,8 @@ def _verified_year_cycle_movements(
             or not src.strip()
         ):
             return None, "EXPIRATION_LEDGER_INVALID"
+        if item.get("expiry_evidence_basis") != "exact_xiaomi_record":
+            return None, "EXPIRATION_EVIDENCE_RECONCILIATION_REQUIRED"
         seen_exp_ids.add(e_id.strip())
         if e_day.year == year and e_day <= through_date:
             expired_year_points += e_pts
@@ -1802,21 +1804,23 @@ def record_point_expiry_event(
         raise ValueError("An expiry verification source is required.")
     source_text = source.strip()
 
-    normalized_basis: str | None = None
-    if expiry_evidence_basis is not None:
-        if not isinstance(expiry_evidence_basis, str) or not expiry_evidence_basis.strip():
-            raise ValueError("expiry_evidence_basis must be a non-empty string when supplied.")
-        candidate_basis = expiry_evidence_basis.strip()
-        if candidate_basis == "estimated_date_elapsed":
-            raise ValueError(
-                "Cannot infer point expiry merely because an estimated expiry date elapsed; "
-                "verify exact expired points in Xiaomi's Mi Points history first."
-            )
-        if candidate_basis != "exact_xiaomi_record":
-            raise ValueError(
-                "expiry_evidence_basis must be 'exact_xiaomi_record' for confirmed expiry events."
-            )
-        normalized_basis = candidate_basis
+    if expiry_evidence_basis is None:
+        raise ValueError(
+            "Exact Xiaomi expiry evidence is required (expiry_evidence_basis='exact_xiaomi_record')."
+        )
+    if not isinstance(expiry_evidence_basis, str) or not expiry_evidence_basis.strip():
+        raise ValueError("expiry_evidence_basis must be a non-empty string.")
+    candidate_basis = expiry_evidence_basis.strip()
+    if candidate_basis == "estimated_date_elapsed":
+        raise ValueError(
+            "Cannot infer point expiry merely because an estimated expiry date elapsed; "
+            "verify exact expired points in Xiaomi's Mi Points history first."
+        )
+    if candidate_basis != "exact_xiaomi_record":
+        raise ValueError(
+            "expiry_evidence_basis must be 'exact_xiaomi_record' for confirmed expiry events."
+        )
+    normalized_basis = candidate_basis
 
     if expiry_id is not None:
         if not isinstance(expiry_id, str) or not expiry_id.strip():
@@ -1845,9 +1849,8 @@ def record_point_expiry_event(
         "balance_before": balance_before,
         "balance_after": balance_after,
         "source": source_text[:240],
+        "expiry_evidence_basis": normalized_basis,
     }
-    if normalized_basis is not None:
-        entry["expiry_evidence_basis"] = normalized_basis
 
     staged = copy.deepcopy(account_state)
     ledger = ensure_account_ledger(staged, day)
@@ -2206,6 +2209,7 @@ def has_unattributed_decrease_without_redemption(
                     or type(b_after) is not int
                     or b_before - b_after != exp_pts
                     or b_after < 0
+                    or item.get("expiry_evidence_basis") != "exact_xiaomi_record"
                 ):
                     return True
                 if cutoff is not None and exp_date > cutoff:

@@ -2420,6 +2420,9 @@ def run_one_account(
             diagnostic.get("xiaomi_streak_days")
         )
         record["xiaomi_streak_source"] = diagnostic.get("xiaomi_streak_source")
+        record["xiaomi_streak_observation_stage"] = diagnostic.get(
+            "xiaomi_streak_observation_stage"
+        )
         record["xiaomi_streak_observed_at"] = diagnostic.get(
             "xiaomi_streak_observed_at"
         )
@@ -2645,11 +2648,49 @@ def run_one_account(
         }
         signed_set.add(observed_on_ist.isoformat())
         previous["xiaomi_signed_dates"] = sorted(signed_set)[-400:]
-        previous["xiaomi_has_signed_today"] = True
-        previous["xiaomi_streak_observed_date"] = observed_on_ist.isoformat()
-        previous["xiaomi_streak_observed_at"] = datetime.now(IST).isoformat(timespec="seconds")
-        if previous.get("xiaomi_streak_source") != "rewardcenter_api":
+        obs_stage = record.get("xiaomi_streak_observation_stage")
+        has_fresh_post_click_api = (
+            record.get("xiaomi_streak_source") == "rewardcenter_api"
+            and api_observed_date == observed_on_ist
+            and api_has_signed is True
+            and type(api_streak) is int
+            and 1 <= api_streak <= 7
+            and obs_stage in (None, "post_click_api")
+        )
+        if (
+            record.get("xiaomi_streak_source") == "rewardcenter_api"
+            and api_observed_date is not None
+            and type(api_has_signed) is bool
+            and type(api_streak) is int
+            and not has_fresh_post_click_api
+        ):
+            previous["xiaomi_pre_click_api_observation"] = {
+                "has_signed_today": api_has_signed,
+                "streak_days": api_streak,
+                "observed_at": api_observed_at,
+                "observed_date": api_observed_date.isoformat(),
+                "source": "rewardcenter_api",
+            }
+        previous["last_claim_confirmed_at"] = claim_confirmed_ist
+        if has_fresh_post_click_api:
+            previous["xiaomi_has_signed_today"] = True
+            previous["xiaomi_streak_days"] = api_streak
+            previous["xiaomi_streak_observed_date"] = api_observed_date.isoformat()
+            previous["xiaomi_streak_observed_at"] = api_observed_at
+            previous["xiaomi_streak_source"] = "rewardcenter_api"
+            previous["xiaomi_post_click_api_observation"] = {
+                "has_signed_today": True,
+                "streak_days": api_streak,
+                "observed_at": api_observed_at,
+                "observed_date": api_observed_date.isoformat(),
+                "source": "rewardcenter_api",
+            }
+        else:
+            previous["xiaomi_has_signed_today"] = True
+            previous["xiaomi_streak_observed_date"] = observed_on_ist.isoformat()
+            previous["xiaomi_streak_observed_at"] = claim_confirmed_ist
             previous["xiaomi_streak_source"] = "verified_claim_result"
+            previous.pop("xiaomi_streak_days", None)
         streak_memory.record_verified_daily_claim(
             previous,
             claimed_at=claim_confirmed_ist,

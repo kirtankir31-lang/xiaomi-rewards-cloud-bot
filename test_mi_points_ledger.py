@@ -2137,6 +2137,7 @@ class MiPointsLedgerTests(unittest.TestCase):
             expired_points=500,
             balance_before=5000,
             balance_after=4500,
+            expiry_evidence_basis="exact_xiaomi_record",
             source="Monthly lot expiry notice",
             verified_post_expiry_lots=[{
                 "credited_on": "2027-02-01",
@@ -3434,6 +3435,77 @@ class MiPointsLedgerTests(unittest.TestCase):
         # Gross tracked credits remain 5,000 baseline + 200 verified events = 5,200 intact.
         self.assertEqual(sum(ev["points"] for ev in acct["mi_points_ledger"]["events"]), 200)
         self.assertEqual(acct["mi_points_ledger"]["calendar_years"]["2027"]["baseline_credited_points"], 5000)
+
+    def test_ledger_requires_exact_expiry_evidence_and_handles_legacy_entries_conservatively(self):
+        acct = {"last_known_points": 5000}
+        ledger.reconcile_calendar_year(
+            acct,
+            year=2027,
+            credited_points_before_tracking=5000,
+            reconciled_through="2027-02-01",
+            source="Cycle 1 baseline",
+            current_balance_points=5000,
+            verified_point_lots=[{
+                "credited_on": "2027-01-15",
+                "expires_on": "2040-12-31",
+                "remaining_points": 5000,
+            }],
+        )
+        snapshot_before = copy.deepcopy(acct)
+
+        # Missing/None or estimated-only expiry basis must fail before any state mutation.
+        for bad_basis in (None, "", "estimated_date_elapsed", "assumed"):
+            with self.assertRaises(ValueError):
+                ledger.record_point_expiry_event(
+                    acct,
+                    expired_on="2027-03-01",
+                    expired_points=500,
+                    balance_before=5000,
+                    balance_after=4500,
+                    source="Missing or estimated expiry test",
+                    expiry_evidence_basis=bad_basis,
+                )
+            self.assertEqual(acct, snapshot_before)
+
+        # Legacy persisted expiry entries without expiry_evidence_basis='exact_xiaomi_record'
+        # must be preserved intact, never counted as verified movements, and require owner reconciliation.
+        legacy_entry = {
+            "expiry_id": "exp-legacy-no-basis",
+            "expired_on": "2027-03-01",
+            "expired_points": 500,
+            "balance_before": 5000,
+            "balance_after": 4500,
+            "source": "Legacy pre-evidence expiry row",
+        }
+        acct["mi_points_ledger"]["expirations"].append(copy.deepcopy(legacy_entry))
+        acct["last_known_points"] = 4500
+        acct["mi_points_ledger"]["verified_point_lots"] = [{
+            "credited_on": "2027-01-15",
+            "estimated_expires_on": "2040-12-31",
+            "expiry_date_is_estimate": False,
+            "remaining_points": 4500,
+        }]
+        acct["mi_points_ledger"]["point_lots_reconciled"] = True
+        acct["last_balance_decrease"] = {
+            "detected_at": "2027-03-01T10:00:00+05:30",
+            "decrease_points": 500,
+            "from_points": 5000,
+            "to_points": 4500,
+            "attributed_expiry_id": "exp-legacy-no-basis",
+        }
+
+        movements, err = ledger._verified_year_cycle_movements(
+            acct["mi_points_ledger"], year=2027, through_date=date(2027, 3, 2)
+        )
+        self.assertIsNone(movements)
+        self.assertEqual(err, "EXPIRATION_EVIDENCE_RECONCILIATION_REQUIRED")
+
+        budget = ledger.annual_claim_budget(acct, today="2027-03-02", required_credit_points=10)
+        self.assertFalse(budget["allowed"])
+        self.assertEqual(budget["status"], "EXPIRATION_EVIDENCE_RECONCILIATION_REQUIRED")
+        self.assertTrue(ledger.has_unattributed_decrease_without_redemption(acct, today="2027-03-02"))
+        # Legacy record is preserved verbatim, not deleted or fabricated.
+        self.assertEqual(acct["mi_points_ledger"]["expirations"], [legacy_entry])
 
 if __name__ == "__main__":
     unittest.main()
