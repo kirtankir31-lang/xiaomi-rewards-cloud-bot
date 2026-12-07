@@ -186,13 +186,26 @@ def record_redemption_in_state_file(
     )
 
     resolved_evidence_sha256 = checkout_evidence_sha256
+    if apply and checkout_evidence_file is None:
+        raise ValueError(
+            "Persistent --apply requires --checkout-evidence-file pointing to an existing readable "
+            "checkout screenshot or receipt; a manual SHA-256 digest cannot substitute for the file."
+        )
     if checkout_evidence_file is not None:
         evidence_path = Path(checkout_evidence_file)
         if not evidence_path.is_file():
             raise ValueError(
                 f"Checkout evidence file not found: {evidence_path}"
             )
-        computed_evidence_sha256 = hashlib.sha256(evidence_path.read_bytes()).hexdigest()
+        try:
+            evidence_bytes = evidence_path.read_bytes()
+        except OSError as exc:
+            raise ValueError(
+                f"Checkout evidence file is not readable: {evidence_path} ({exc})"
+            ) from exc
+        if not evidence_bytes:
+            raise ValueError(f"Checkout evidence file is empty: {evidence_path}")
+        computed_evidence_sha256 = hashlib.sha256(evidence_bytes).hexdigest()
         if resolved_evidence_sha256 is not None:
             if not isinstance(resolved_evidence_sha256, str) or (
                 resolved_evidence_sha256.strip().lower() != computed_evidence_sha256
@@ -295,12 +308,12 @@ def build_parser() -> argparse.ArgumentParser:
         "--checkout-evidence-file",
         type=Path,
         default=None,
-        help="Optional local path to the private Xiaomi checkout screenshot/receipt file to compute and verify SHA-256 locally.",
+        help="Local path to the private Xiaomi checkout screenshot/receipt file (required with --apply; SHA-256 is computed from the file).",
     )
     parser.add_argument(
         "--checkout-evidence-sha256",
         default=None,
-        help="64-character hex SHA-256 digest of the Xiaomi checkout screenshot/receipt (required unless --checkout-evidence-file is passed).",
+        help="64-character hex SHA-256 digest of the Xiaomi checkout screenshot/receipt (for dry run, or cross-checked against --checkout-evidence-file).",
     )
     parser.add_argument("--transaction-id", default=None, help="Optional unique Xiaomi redemption transaction ID")
     parser.add_argument(
@@ -347,6 +360,11 @@ def main(argv: list[str] | None = None) -> int:
         else:
             raise ValueError(
                 "Missing excluded-items checkout evidence: supply --excluded-items-json or --no-excluded-items."
+            )
+        if args.apply and args.checkout_evidence_file is None:
+            raise ValueError(
+                "Persistent --apply requires --checkout-evidence-file pointing to an existing readable "
+                "checkout screenshot or receipt; a manual SHA-256 digest cannot substitute for the file."
             )
         if args.checkout_evidence_file is None and not args.checkout_evidence_sha256:
             raise ValueError(

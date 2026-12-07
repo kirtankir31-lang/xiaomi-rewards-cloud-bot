@@ -1662,7 +1662,10 @@ class MiPointsLedgerTests(unittest.TestCase):
             self.assertEqual(state_path.read_text(encoding="utf-8"), original_raw)
             self.assertEqual(list(root.glob("*.pre-redemption.*.bak")), [])
 
-            # Explicit apply persists atomically and writes one backup.
+            # Explicit apply persists atomically with verifiable evidence file and writes one backup.
+            evidence_file_apply = root / "receipt_cli_1.png"
+            evidence_file_apply.write_bytes(b"xiaomi-checkout-receipt-cli-rdm-1")
+            expected_apply_sha = hashlib.sha256(evidence_file_apply.read_bytes()).hexdigest()
             applied = record_redemption_in_state_file(
                 state_path,
                 account_id=2,
@@ -1671,7 +1674,12 @@ class MiPointsLedgerTests(unittest.TestCase):
                 balance_before=5000,
                 balance_after=2500,
                 source="Xiaomi voucher checked 2027-08-07",
-                **sample_checkout_evidence("XMIN-CLI-1", max_points=2500),
+                **sample_checkout_evidence(
+                    "XMIN-CLI-1",
+                    max_points=2500,
+                    evidence_sha256=expected_apply_sha,
+                ),
+                checkout_evidence_file=evidence_file_apply,
                 transaction_id="cli-rdm-1",
                 verified_post_redemption_lots=lots_payload,
                 confirm_point_lots_reconciled=True,
@@ -1685,6 +1693,7 @@ class MiPointsLedgerTests(unittest.TestCase):
             acc2_ledger = saved["accounts"]["2"]["mi_points_ledger"]
             self.assertEqual(len(acc2_ledger["redemptions"]), 1)
             self.assertEqual(acc2_ledger["redemptions"][0]["order_reference"], "XMIN-CLI-1")
+            self.assertEqual(acc2_ledger["redemptions"][0]["checkout_evidence_sha256"], expected_apply_sha)
             self.assertTrue(acc2_ledger["point_lots_reconciled"])
             self.assertEqual(acc2_ledger["calendar_years"]["2027"]["baseline_credited_points"], 3000)
 
@@ -1699,7 +1708,12 @@ class MiPointsLedgerTests(unittest.TestCase):
                     balance_before=5000,
                     balance_after=2500,
                     source="stale check",
-                    **sample_checkout_evidence("XMIN-CLI-STALE", max_points=2500),
+                    **sample_checkout_evidence(
+                        "XMIN-CLI-STALE",
+                        max_points=2500,
+                        evidence_sha256=expected_apply_sha,
+                    ),
+                    checkout_evidence_file=evidence_file_apply,
                     as_of_date=date(2027, 8, 8),
                     apply=True,
                 )
@@ -1881,6 +1895,10 @@ class MiPointsLedgerTests(unittest.TestCase):
             def simulate_concurrent_write(target: Path) -> None:
                 target.write_text(concurrent_payload, encoding="utf-8")
 
+            conc_receipt = root / "receipt_conc.png"
+            conc_receipt.write_bytes(b"xiaomi-concurrent-receipt-bytes")
+            conc_sha = hashlib.sha256(conc_receipt.read_bytes()).hexdigest()
+
             with self.assertRaisesRegex(RuntimeError, "changed concurrently"):
                 record_redemption_in_state_file(
                     state_path,
@@ -1890,7 +1908,12 @@ class MiPointsLedgerTests(unittest.TestCase):
                     balance_before=5000,
                     balance_after=2500,
                     source="Concurrent conflict test",
-                    **sample_checkout_evidence("XMIN-CONC-1", max_points=2500),
+                    **sample_checkout_evidence(
+                        "XMIN-CONC-1",
+                        max_points=2500,
+                        evidence_sha256=conc_sha,
+                    ),
+                    checkout_evidence_file=conc_receipt,
                     as_of_date=date(2027, 8, 8),
                     apply=True,
                     _before_replace_hook=simulate_concurrent_write,
@@ -2650,6 +2673,260 @@ class MiPointsLedgerTests(unittest.TestCase):
                 ])
             self.assertNotEqual(sys_err.exception.code, 0)
             self.assertEqual(state_path.read_text(encoding="utf-8"), raw_before)
+
+    def test_persistent_redemption_apply_requires_verifiable_evidence_file(self):
+        from datetime import datetime, timezone
+        from unittest.mock import patch
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            state_path = root / "state.json"
+            eligible_path = root / "eligible.json"
+            excluded_path = root / "excluded.json"
+            lots_path = root / "lots.json"
+            now_ist_day = datetime.now(ledger._IST).date().isoformat()
+
+            eligible_payload = [
+                {"name": "Xiaomi Eligible Product A", "value": 8999},
+                {"name": "Xiaomi Eligible Product B", "value": 3499},
+            ]
+            excluded_payload = [
+                {"name": "Xiaomi Excluded Product C", "value": 5999, "reason": "Excluded category"}
+            ]
+            lots_payload = [{
+                "credited_on": now_ist_day,
+                "expires_on": "2041-12-31",
+                "remaining_points": 2500,
+            }]
+            eligible_path.write_text(json.dumps(eligible_payload), encoding="utf-8")
+            excluded_path.write_text(json.dumps(excluded_payload), encoding="utf-8")
+            lots_path.write_text(json.dumps(lots_payload), encoding="utf-8")
+
+            base_state = {
+                "accounts": {
+                    "2": {
+                        "label": "KIRTAN",
+                        "last_known_points": 5000,
+                        "points_updated_utc": datetime.now(timezone.utc).isoformat(),
+                    }
+                }
+            }
+            ledger.reconcile_calendar_year(
+                base_state["accounts"]["2"],
+                year=int(now_ist_day[:4]),
+                credited_points_before_tracking=5000,
+                reconciled_through=now_ist_day,
+                source="Owner verified pre-redemption gross credits",
+                current_balance_points=5000,
+                verified_point_lots=[{
+                    "credited_on": now_ist_day,
+                    "expires_on": "2041-12-31",
+                    "remaining_points": 5000,
+                }],
+            )
+            # Simulate post-redemption diagnostic snapshot saved at 2,500.
+            base_state["accounts"]["2"]["last_known_points"] = 2500
+            state_path.write_text(json.dumps(base_state, indent=2) + "\n", encoding="utf-8")
+            original_raw = state_path.read_text(encoding="utf-8")
+
+            manual_sha = hashlib.sha256(b"manual-only-unverified-digest").hexdigest()
+
+            # 1. Dry run without an evidence file still works using a manual digest and makes no writes.
+            dry_rc = record_redemption_cli_main([
+                "--state-file", str(state_path),
+                "--account-id", "2",
+                "--redeemed-on", now_ist_day,
+                "--redeemed-points", "2500",
+                "--balance-before", "5000",
+                "--balance-after", "2500",
+                "--order-reference", "XMIN-DRY-MANUAL-SHA",
+                "--eligible-items-json", str(eligible_path),
+                "--excluded-items-json", str(excluded_path),
+                "--displayed-max-redeemable-points", "2500",
+                "--checkout-evidence-reference", "Dry-run offline screenshot",
+                "--checkout-evidence-sha256", manual_sha,
+                "--source", "Dry-run manual digest check",
+            ])
+            self.assertEqual(dry_rc, 0)
+            self.assertEqual(state_path.read_text(encoding="utf-8"), original_raw)
+
+            # 2. Apply without --checkout-evidence-file is rejected (manual digest cannot substitute).
+            with self.assertRaisesRegex(ValueError, "requires --checkout-evidence-file"):
+                record_redemption_in_state_file(
+                    state_path,
+                    account_id=2,
+                    redeemed_on=now_ist_day,
+                    redeemed_points=2500,
+                    balance_before=5000,
+                    balance_after=2500,
+                    source="Apply without file check",
+                    order_reference="XMIN-NO-FILE-APPLY",
+                    eligible_items=eligible_payload,
+                    excluded_items=excluded_payload,
+                    displayed_max_redeemable_points=2500,
+                    checkout_evidence_reference="Offline receipt without file",
+                    checkout_evidence_sha256=manual_sha,
+                    checkout_evidence_file=None,
+                    apply=True,
+                )
+            self.assertEqual(state_path.read_text(encoding="utf-8"), original_raw)
+            self.assertEqual(list(root.glob("*.pre-redemption.*.bak")), [])
+
+            with self.assertRaises(SystemExit) as no_file_cli_err:
+                record_redemption_cli_main([
+                    "--state-file", str(state_path),
+                    "--account-id", "2",
+                    "--redeemed-on", now_ist_day,
+                    "--redeemed-points", "2500",
+                    "--balance-before", "5000",
+                    "--balance-after", "2500",
+                    "--order-reference", "XMIN-NO-FILE-CLI",
+                    "--eligible-items-json", str(eligible_path),
+                    "--excluded-items-json", str(excluded_path),
+                    "--displayed-max-redeemable-points", "2500",
+                    "--checkout-evidence-reference", "Offline receipt without file",
+                    "--checkout-evidence-sha256", manual_sha,
+                    "--source", "Apply without file CLI",
+                    "--apply",
+                ])
+            self.assertNotEqual(no_file_cli_err.exception.code, 0)
+            self.assertEqual(state_path.read_text(encoding="utf-8"), original_raw)
+
+            # 3. Apply with missing or unreadable file is rejected before any write.
+            missing_file = root / "does_not_exist.png"
+            with self.assertRaisesRegex(ValueError, "not found"):
+                record_redemption_in_state_file(
+                    state_path,
+                    account_id=2,
+                    redeemed_on=now_ist_day,
+                    redeemed_points=2500,
+                    balance_before=5000,
+                    balance_after=2500,
+                    source="Missing file check",
+                    order_reference="XMIN-MISSING-FILE",
+                    eligible_items=eligible_payload,
+                    excluded_items=excluded_payload,
+                    displayed_max_redeemable_points=2500,
+                    checkout_evidence_reference="Missing screenshot",
+                    checkout_evidence_file=missing_file,
+                    apply=True,
+                )
+            self.assertEqual(state_path.read_text(encoding="utf-8"), original_raw)
+
+            receipt_file = root / "checkout_evidence.png"
+            receipt_file.write_bytes(b"real-xiaomi-checkout-receipt-8999-3499-excl-5999")
+            orig_read_bytes = Path.read_bytes
+
+            def fail_unreadable(self_path: Path) -> bytes:
+                if self_path == receipt_file:
+                    raise PermissionError("Permission denied")
+                return orig_read_bytes(self_path)
+
+            with patch.object(Path, "read_bytes", autospec=True, side_effect=fail_unreadable):
+                with self.assertRaisesRegex(ValueError, "not readable"):
+                    record_redemption_in_state_file(
+                        state_path,
+                        account_id=2,
+                        redeemed_on=now_ist_day,
+                        redeemed_points=2500,
+                        balance_before=5000,
+                        balance_after=2500,
+                        source="Unreadable file check",
+                        order_reference="XMIN-UNREADABLE",
+                        eligible_items=eligible_payload,
+                        excluded_items=excluded_payload,
+                        displayed_max_redeemable_points=2500,
+                        checkout_evidence_reference="Unreadable screenshot",
+                        checkout_evidence_file=receipt_file,
+                        apply=True,
+                    )
+            self.assertEqual(state_path.read_text(encoding="utf-8"), original_raw)
+
+            # 4. Supplied mismatching digest against valid file is rejected before any write.
+            mismatch_sha = hashlib.sha256(b"completely-different-receipt").hexdigest()
+            with self.assertRaisesRegex(ValueError, "does not match"):
+                record_redemption_in_state_file(
+                    state_path,
+                    account_id=2,
+                    redeemed_on=now_ist_day,
+                    redeemed_points=2500,
+                    balance_before=5000,
+                    balance_after=2500,
+                    source="Mismatched digest check",
+                    order_reference="XMIN-MISMATCH-SHA",
+                    eligible_items=eligible_payload,
+                    excluded_items=excluded_payload,
+                    displayed_max_redeemable_points=2500,
+                    checkout_evidence_reference="Offline receipt mismatch",
+                    checkout_evidence_sha256=mismatch_sha,
+                    checkout_evidence_file=receipt_file,
+                    apply=True,
+                )
+            self.assertEqual(state_path.read_text(encoding="utf-8"), original_raw)
+            self.assertEqual(list(root.glob("*.pre-redemption.*.bak")), [])
+
+            # 5. Apply with a valid file calculates and persists the digest, evidence ref, order ref, backup, and gross credits.
+            real_sha = hashlib.sha256(receipt_file.read_bytes()).hexdigest()
+            apply_rc = record_redemption_cli_main([
+                "--state-file", str(state_path),
+                "--account-id", "2",
+                "--redeemed-on", now_ist_day,
+                "--redeemed-points", "2500",
+                "--balance-before", "5000",
+                "--balance-after", "2500",
+                "--order-reference", "XMIN-REAL-ORDER-2500",
+                "--eligible-items-json", str(eligible_path),
+                "--excluded-items-json", str(excluded_path),
+                "--displayed-max-redeemable-points", "2500",
+                "--checkout-evidence-reference", "Offline receipt checkout_evidence.png (private)",
+                "--checkout-evidence-file", str(receipt_file),
+                "--point-lots-json", str(lots_path),
+                "--confirm-point-lots-reconciled",
+                "--source", "Verified checkout screenshot on Xiaomi India",
+                "--apply",
+            ])
+            self.assertEqual(apply_rc, 0)
+            saved_state = json.loads(state_path.read_text(encoding="utf-8"))
+            acct2 = saved_state["accounts"]["2"]
+            rdm_entry = acct2["mi_points_ledger"]["redemptions"][0]
+            self.assertEqual(rdm_entry["order_reference"], "XMIN-REAL-ORDER-2500")
+            self.assertEqual(
+                rdm_entry["checkout_evidence_reference"],
+                "Offline receipt checkout_evidence.png (private)",
+            )
+            self.assertEqual(rdm_entry["checkout_evidence_sha256"], real_sha)
+            self.assertEqual(
+                acct2["mi_points_ledger"]["calendar_years"][now_ist_day[:4]]["baseline_credited_points"],
+                5000,
+            )
+            backups = list(root.glob("*.pre-redemption.*.bak"))
+            self.assertEqual(len(backups), 1)
+            self.assertEqual(backups[0].read_text(encoding="utf-8"), original_raw)
+            self.assertTrue(ledger.verify_redemption_checkout_evidence_file(rdm_entry, receipt_file))
+
+            # 6. Changing the evidence file afterwards is detected immediately and fails re-validation.
+            receipt_file.write_bytes(b"real-xiaomi-checkout-receipt-8999-3499-excl-5999-MODIFIED")
+            self.assertFalse(ledger.verify_redemption_checkout_evidence_file(rdm_entry, receipt_file))
+            saved_before_changed = state_path.read_text(encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "does not match"):
+                record_redemption_in_state_file(
+                    state_path,
+                    account_id=2,
+                    redeemed_on=now_ist_day,
+                    redeemed_points=2500,
+                    balance_before=5000,
+                    balance_after=2500,
+                    source="Changed file re-check",
+                    order_reference="XMIN-REAL-ORDER-2500",
+                    eligible_items=eligible_payload,
+                    excluded_items=excluded_payload,
+                    displayed_max_redeemable_points=2500,
+                    checkout_evidence_reference="Offline receipt checkout_evidence.png (private)",
+                    checkout_evidence_sha256=real_sha,
+                    checkout_evidence_file=receipt_file,
+                    apply=True,
+                )
+            self.assertEqual(state_path.read_text(encoding="utf-8"), saved_before_changed)
 
 if __name__ == "__main__":
     unittest.main()
