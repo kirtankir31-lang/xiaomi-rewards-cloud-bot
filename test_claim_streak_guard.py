@@ -35,7 +35,7 @@ class PacedClaimSafetyTests(unittest.TestCase):
                 expected_balance="5000",
                 observed_balance="3200",
             ),
-            "BALANCE_SNAPSHOT_MISMATCH_REQUIRES_RECONCILIATION",
+            "BALANCE_SNAPSHOT_MISMATCH_OBSERVED",
         )
         self.assertEqual(
             adaptive_expected_balance_gate(
@@ -43,7 +43,7 @@ class PacedClaimSafetyTests(unittest.TestCase):
                 expected_balance=None,
                 observed_balance="3200",
             ),
-            "BALANCE_EXPECTATION_UNAVAILABLE_HOLD",
+            "BALANCE_EXPECTATION_UNAVAILABLE_OBSERVED",
         )
         self.assertEqual(
             adaptive_expected_balance_gate(
@@ -102,6 +102,15 @@ class PacedClaimSafetyTests(unittest.TestCase):
                 global_release=True,
                 annual_budget_allowed=True,
                 observed_balance=100,
+            ),
+            "CLAIM_ACTION_ALLOWED",
+        )
+        self.assertEqual(
+            adaptive_account_claim_gate(
+                controller_enabled=True,
+                global_release=True,
+                annual_budget_allowed=False,
+                observed_balance=None,
             ),
             "CLAIM_ACTION_ALLOWED",
         )
