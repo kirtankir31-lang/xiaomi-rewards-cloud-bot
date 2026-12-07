@@ -1696,6 +1696,49 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertNotEqual(june["slot_status"], "ON_TRACK")
         self.assertFalse(state["next_month_candidate"]["current_slot_policy_ready"])
 
+    def test_monthly_slot_diagnostic_reports_unreconciled_lots_not_active_claim_verification(self):
+        self.set_empty_account_env()
+        state = {"accounts": {}}
+        today = date(2026, 12, 7)
+        for account_id in manager.ROTATION_ACCOUNT_IDS:
+            os.environ[f"MI_STORAGE_STATE_ACCOUNT{account_id}_B64"] = f"SESSION_{account_id}"
+            os.environ[f"ENABLE_DAILY_CLAIM_ACCOUNT{account_id}"] = "true"
+            self.mark_calendar_ready(
+                state, account_id, 500 + account_id * 10,
+                observed_on=today.isoformat(),
+            )
+            ledger = state["accounts"][str(account_id)]["mi_points_ledger"]
+            ledger["point_lots_reconciled"] = False
+            ledger["point_lot_reconciliation_reason"] = (
+                "Opening balance contains pre-tracking points with unknown credit dates."
+            )
+
+        manager.initialize_account_schedule(state, today, 170)
+        eligible, blocker = manager.account_monthly_slot_eligibility(
+            2, state, today, date(2027, 6, 1), 5000
+        )
+        self.assertFalse(eligible)
+        self.assertEqual(blocker, "POINT_LOTS_UNRECONCILED")
+
+        plan = manager.update_dynamic_monthly_calendar(state, today, 5000, 170)
+        self.assertEqual(plan["current_slot_account_id"], 2)
+        self.assertFalse(plan["current_slot_available"])
+        self.assertEqual(plan["current_slot_blocker_status"], "POINT_LOTS_UNRECONCILED")
+        self.assertEqual(
+            plan["replacement_blocker_counts"],
+            {"POINT_LOTS_UNRECONCILED": len(manager.ROTATION_ACCOUNT_IDS)},
+        )
+        self.assertIn("POINT_LOTS_UNRECONCILED", plan["slot_replacement_reason"])
+        self.assertIn("does not by itself mean the saved login sessions are expired", plan["slot_replacement_reason"])
+        self.assertNotIn("active-claim verification", plan["slot_replacement_reason"])
+        self.assertEqual(
+            sum(
+                manager.account_is_rotation_eligible(account_id, state)
+                for account_id in manager.ROTATION_ACCOUNT_IDS
+            ),
+            len(manager.ROTATION_ACCOUNT_IDS),
+        )
+
     def test_dynamic_calendar_ranks_configured_accounts_before_unconfigured_placeholders(self):
         self.set_empty_account_env()
         for account_id in (1, 2):
@@ -2244,7 +2287,8 @@ class MultiAccountManagerTests(unittest.TestCase):
             first_message = send.call_args.args[0]
             self.assertIn("VIMAL (A7) — Session logged out", first_message)
             self.assertIn("Fresh monthly 5,000-point cycles exceed the published annual cap ceiling", first_message)
-            self.assertIn("No verified account can currently cover the monthly slot", first_message)
+            self.assertIn("Monthly slot is not currently certifiable", first_message)
+            self.assertIn("Primary blocker: UNCLASSIFIED_READINESS_BLOCK", first_message)
             self.assertIn("5,000-point readiness window is mathematically at risk", first_message)
             self.assertFalse(manager.send_manager_issue_alerts(results, state))
             send.assert_called_once()
