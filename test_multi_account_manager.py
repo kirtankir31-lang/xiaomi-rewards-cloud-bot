@@ -3901,22 +3901,65 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertNotIn("POINTS_PER_WEEK", prod_wf)
         self.assertTrue((repo_root / "scripts" / "persist_manager_state.sh").is_file())
 
-        import yaml
+        # Parse top-level job blocks under `jobs:` using stdlib text/indentation parsing (no PyYAML in CI).
+        jobs_marker = "\njobs:\n"
+        self.assertIn(jobs_marker, prod_wf)
+        jobs_section = prod_wf.split(jobs_marker, 1)[1]
+        job_blocks: dict[str, str] = {}
+        current_job: str | None = None
+        current_lines: list[str] = []
+        for raw_line in jobs_section.splitlines():
+            stripped = raw_line.strip()
+            if (
+                raw_line.startswith("  ")
+                and not raw_line.startswith("   ")
+                and stripped.endswith(":")
+                and not stripped.startswith("#")
+            ):
+                if current_job is not None:
+                    job_blocks[current_job] = "\n".join(current_lines)
+                current_job = stripped[:-1]
+                current_lines = [raw_line]
+            elif current_job is not None:
+                if raw_line and not raw_line.startswith((" ", "#")):
+                    break
+                current_lines.append(raw_line)
+        if current_job is not None:
+            job_blocks[current_job] = "\n".join(current_lines)
 
-        wf_data = yaml.safe_load(prod_wf)
-        claim_job = wf_data["jobs"]["manage-nine-active-accounts"]
-        persist_job = wf_data["jobs"]["persist-manager-state"]
-        self.assertEqual(claim_job["permissions"], {"contents": "read"})
-        self.assertEqual(persist_job["permissions"], {"contents": "write"})
-        self.assertEqual(persist_job["needs"], "manage-nine-active-accounts")
-        self.assertEqual(persist_job["runs-on"], "ubuntu-24.04")
-        persist_serialized = yaml.safe_dump(persist_job)
-        self.assertNotIn("MI_STORAGE_STATE", persist_serialized)
-        self.assertNotIn("TELEGRAM_BOT_TOKEN", persist_serialized)
         self.assertEqual(
-            [s.get("with", {}).get("persist-credentials") for s in persist_job["steps"] if "actions/checkout" in str(s.get("uses", ""))],
-            [False],
+            set(job_blocks.keys()),
+            {"manage-nine-active-accounts", "persist-manager-state"},
         )
+        claim_block = job_blocks["manage-nine-active-accounts"]
+        persist_block = job_blocks["persist-manager-state"]
+
+        # Job 1: read-only token, persist-credentials: false checkout, state artifact upload, zero push script.
+        self.assertRegex(claim_block, r"(?m)^\s{4}permissions:\s*\n\s{6}contents:\s*read\b")
+        self.assertNotIn("contents: write", claim_block)
+        self.assertIn("uses: actions/checkout@", claim_block)
+        self.assertIn("persist-credentials: false", claim_block)
+        self.assertIn("actions/upload-artifact@", claim_block)
+        self.assertIn("name: xiaomi-manager-state-${{ github.run_id }}", claim_block)
+        self.assertIn("path: data/multi_account_state.json", claim_block)
+        self.assertNotIn("persist_manager_state.sh", claim_block)
+        self.assertNotIn("MANAGER_GIT_PUSH_TOKEN", claim_block)
+
+        # Job 2: depends on job 1, contents: write, ubuntu-24.04, persist-credentials: false, artifact download + persist script, zero Xiaomi/Telegram secrets.
+        self.assertRegex(persist_block, r"(?m)^\s{4}needs:\s*manage-nine-active-accounts\b")
+        self.assertRegex(persist_block, r"(?m)^\s{4}runs-on:\s*ubuntu-24\.04\b")
+        self.assertRegex(persist_block, r"(?m)^\s{4}permissions:\s*\n\s{6}contents:\s*write\b")
+        self.assertNotIn("contents: read", persist_block)
+        self.assertIn("uses: actions/checkout@", persist_block)
+        self.assertIn("persist-credentials: false", persist_block)
+        self.assertIn("actions/download-artifact@", persist_block)
+        self.assertIn("name: xiaomi-manager-state-${{ github.run_id }}", persist_block)
+        self.assertIn("path: data", persist_block)
+        self.assertIn("MANAGER_GIT_PUSH_TOKEN: ${{ github.token }}", persist_block)
+        self.assertIn("bash scripts/persist_manager_state.sh", persist_block)
+        self.assertNotIn("MI_STORAGE_STATE", persist_block)
+        self.assertNotIn("TELEGRAM_BOT_TOKEN", persist_block)
+        self.assertNotIn("TELEGRAM_CHAT_ID", persist_block)
 
         # Verify all production & CLI modules import cleanly with zero circular dependencies.
         import importlib
