@@ -181,7 +181,8 @@ class PracticalReasoningTests(unittest.TestCase):
                 next_month_plan=state.get("current_monthly_slot", {}),
                 failures=0,
             )
-            self.assertIn("ROTATION & WEEKLY PACE", summary)
+            self.assertIn("3. FIXED MONTHLY ROTATION", summary)
+            self.assertIn("4. INDEPENDENT WEEKLY PACE", summary)
 
     def test_projected_zero_valid_balance_is_not_masked_by_truthiness(self):
         today = date(2027, 4, 1)

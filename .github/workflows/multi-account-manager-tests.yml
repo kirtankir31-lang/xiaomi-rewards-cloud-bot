@@ -57,7 +57,7 @@ jobs:
       - name: Compile source and test files
         run: |
           python -m py_compile claim.py multi_account_manager.py save_session.py streak_memory.py fixed_rotation.py adaptive_streak_planner.py mi_points_ledger.py practical_reasoning.py scripts/_state_file_safety.py scripts/reconcile_mi_points_ledger.py scripts/reconcile_mi_points_ledger_fleet.py scripts/record_mi_points_redemption.py scripts/record_mi_points_adjustment.py
-          python -m py_compile test_daily_fire_mocked.py test_multi_account_manager.py test_state_persistence.py test_fixed_monthly_rotation.py test_adaptive_streak_planner.py test_claim_streak_guard.py test_mi_points_ledger.py test_save_session.py test_playwright_runtime.py test_practical_reasoning.py
+          python -m py_compile test_daily_fire_mocked.py test_multi_account_manager.py test_state_persistence.py test_fixed_monthly_rotation.py test_adaptive_streak_planner.py test_claim_streak_guard.py test_mi_points_ledger.py test_save_session.py test_playwright_runtime.py test_practical_reasoning.py test_telegram_operations_report.py
           bash -n scripts/persist_manager_state.sh
 
       - name: Run Playwright Chromium and storage-state smoke test
@@ -68,6 +68,9 @@ jobs:
 
       - name: Run multi-account manager unit tests
         run: python -m unittest -v test_multi_account_manager
+
+      - name: Run Telegram operations report tests
+        run: python -m unittest -v test_telegram_operations_report
 
       - name: Run deterministic fixed monthly rotation tests
         run: python -m unittest -v test_fixed_monthly_rotation

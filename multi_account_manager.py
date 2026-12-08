@@ -7,6 +7,7 @@ MI_STORAGE_STATE_B64 variable expected by claim.py.
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import math
@@ -19,7 +20,7 @@ import sys
 import time
 import urllib.parse
 import urllib.request
-from datetime import datetime, timedelta, date, timezone
+from datetime import datetime, timedelta, date, timezone, tzinfo
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -366,6 +367,29 @@ def _state_date(value: Any) -> date | None:
         return date.fromisoformat(str(value)[:10]) if value else None
     except (TypeError, ValueError):
         return None
+
+
+def _timestamp_to_ist_date(
+    raw: Any, *, default_tz: tzinfo | None = None
+) -> date | None:
+    """Parse a date-only label or ISO timestamp and return its Asia/Kolkata date."""
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    text = raw.strip()
+    if len(text) == 10 and text[4] == "-" and text[7] == "-":
+        try:
+            return date.fromisoformat(text)
+        except ValueError:
+            return None
+    try:
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        if default_tz is None:
+            return None
+        dt = dt.replace(tzinfo=default_tz)
+    return dt.astimezone(IST).date()
 
 
 def points_balance_observed_on(account_state: dict[str, Any]) -> date | None:
@@ -1310,6 +1334,44 @@ def account_session_verification_status(
     if not isinstance(account_state, dict) or account_requires_initial_diagnostic(account_state):
         return False, "SESSION_NOT_VERIFIED_BY_DIAGNOSTIC"
     return True, "VERIFIED"
+
+
+def _is_valid_iso_timestamp(raw: Any) -> bool:
+    if not isinstance(raw, str):
+        return False
+    text = raw.strip()
+    if not text or ("T" not in text and " " not in text):
+        return False
+    try:
+        datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    return True
+
+
+def account_session_health_display_status(
+    account_id: int, state: dict[str, Any]
+) -> tuple[bool, str, bool]:
+    """Return reporting-only (is_session_healthy, session_label, claims_enabled).
+
+    Evaluates Xiaomi session health independently of account-level claim
+    enablement. Never mutates state or alters claim-safety gates.
+    """
+    storage, enabled = account_configuration(account_id)
+    account_state = state.get("accounts", {}).get(str(account_id), {})
+    if not isinstance(account_state, dict):
+        account_state = {}
+    if account_requires_manual_reauth(state, account_id):
+        return False, "login required", bool(enabled)
+    if account_state.get("session_health") == "degraded":
+        return False, "degraded", bool(enabled)
+    if (
+        not storage
+        or account_requires_initial_diagnostic(account_state)
+        or not _is_valid_iso_timestamp(account_state.get("last_session_verified_at"))
+    ):
+        return False, "not confirmed", bool(enabled)
+    return True, "healthy", bool(enabled)
 
 
 def _multi_year_annual_budget_check(
@@ -3592,15 +3654,124 @@ def format_manager_telegram_summary(
     next_month_plan: dict[str, Any],
     failures: int,
 ) -> str:
-    """Create a useful daily report from the whole day's persisted account state."""
-    configured = [item for item in results if item.get("configured")]
-    checked_count = len(configured)
-    already_results = {
+    """Render a Telegram operations dashboard from verified persisted state only."""
+    accounts = state.get("accounts", {}) if isinstance(state, dict) else {}
+    if not isinstance(accounts, dict):
+        accounts = {}
+    configured_by_id: dict[int, dict[str, Any]] = {}
+    results_by_id: dict[int, list[dict[str, Any]]] = {}
+    for item in results:
+        if not isinstance(item, dict) or item.get("account_id") is None:
+            continue
+        aid = int(item["account_id"])
+        results_by_id.setdefault(aid, []).append(item)
+        if item.get("configured"):
+            configured_by_id[aid] = item
+    result_by_id = {
+        aid: items[-1] for aid, items in results_by_id.items() if items
+    }
+    processed_count = sum(
+        1 for aid in ROTATION_ACCOUNT_IDS if aid in configured_by_id
+    )
+    browser_checked_count = sum(
+        1
+        for aid in ROTATION_ACCOUNT_IDS
+        if any(
+            isinstance(item, dict) and item.get("browser_launched") is True
+            for item in results_by_id.get(aid, [])
+        )
+    )
+    signed_result_codes = {
+        "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+        "DAILY_CLAIM_UI_CONFIRMED",
         "ALREADY_CLAIMED_NO_ACTION",
         "ALREADY_CLAIMED",
         "CLAIM_ALREADY_DONE",
     }
-    final_already = sum(str(item.get("result")) in already_results for item in configured)
+    automated_result_codes = {
+        "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+        "DAILY_CLAIM_UI_CONFIRMED",
+    }
+    already_result_codes = {
+        "ALREADY_CLAIMED_NO_ACTION",
+        "ALREADY_CLAIMED",
+        "CLAIM_ALREADY_DONE",
+    }
+
+    today_key = today.isoformat()
+
+    def _is_state_reused_today(rec: dict[str, Any]) -> bool:
+        if not isinstance(rec, dict) or rec.get("browser_launched") is not False:
+            return False
+        if str(rec.get("decision_reason") or "") != "FRESH_SIGNED_TODAY_STATE_REUSED":
+            return False
+        for key, default_tz in (
+            ("finished_utc", timezone.utc),
+            ("observed_on", None),
+            ("started_utc", timezone.utc),
+        ):
+            raw_ts = rec.get(key)
+            if isinstance(raw_ts, str) and raw_ts.strip():
+                ts_date = _timestamp_to_ist_date(raw_ts, default_tz=default_tz)
+                if ts_date is None or ts_date != today:
+                    return False
+                return True
+        return True
+
+    reused_state_count = sum(
+        1
+        for aid in ROTATION_ACCOUNT_IDS
+        if aid in configured_by_id
+        and _is_state_reused_today(configured_by_id[aid])
+    )
+    live_already_claimed = sum(
+        1
+        for aid in ROTATION_ACCOUNT_IDS
+        if aid in configured_by_id
+        and str(configured_by_id[aid].get("result")) in already_result_codes
+        and configured_by_id[aid].get("browser_launched") is True
+    )
+
+    def _is_account_signed_today(
+        account_state: dict[str, Any], record: dict[str, Any]
+    ) -> bool:
+        signed_dates = account_state.get("xiaomi_signed_dates", [])
+        observed_at = str(account_state.get("xiaomi_streak_observed_at") or "").strip()[:10]
+        live_signed = account_state.get("xiaomi_has_signed_today")
+        has_same_day_streak = observed_at == today_key and isinstance(live_signed, bool)
+        if isinstance(signed_dates, list) and signed_dates:
+            if today_key in signed_dates:
+                return True
+            if has_same_day_streak:
+                return bool(live_signed)
+            return False
+        if has_same_day_streak:
+            return bool(live_signed)
+        return str(record.get("result") or "") in signed_result_codes
+
+    daily_successful = 0
+    daily_automated = 0
+    for account_id in ROTATION_ACCOUNT_IDS:
+        account_state = accounts.get(str(account_id), {})
+        if not isinstance(account_state, dict):
+            account_state = {}
+        record = result_by_id.get(account_id, {})
+        account_results = results_by_id.get(account_id, [])
+        trial = account_state.get("claim_probation", {})
+        automated_days = (
+            trial.get("automated_claim_days", [])
+            if isinstance(trial, dict) else []
+        )
+        if not isinstance(automated_days, list):
+            automated_days = []
+        if _is_account_signed_today(account_state, record):
+            daily_successful += 1
+        if today_key in automated_days or any(
+            str(item.get("result")) in automated_result_codes
+            for item in account_results
+        ):
+            daily_automated += 1
+
     issues = collect_manager_issues(results, state)
     account_issues = [
         item for item in issues
@@ -3610,163 +3781,494 @@ def format_manager_telegram_summary(
         item for item in issues
         if int(item.get("account_id", 0)) not in ROTATION_ACCOUNT_IDS
     ]
-    monitoring = sum(
-        str(item.get("result")) in {
-            "DIAGNOSTIC_ONLY", "SKIPPED_PACING_WAIT", "SKIPPED_CLAIMS_DISABLED",
-            "LIVE_STREAK_STATUS_UNAVAILABLE_HOLD"
-        }
-        for item in configured
+    session_status_by_id = {
+        account_id: account_session_health_display_status(account_id, state)
+        for account_id in ROTATION_ACCOUNT_IDS
+    }
+    healthy_sessions = sum(
+        1
+        for account_id in ROTATION_ACCOUNT_IDS
+        if session_status_by_id[account_id][0]
     )
 
-    accounts = state.get("accounts", {}) if isinstance(state, dict) else {}
-    today_key = today.isoformat()
-    daily_successful = 0
-    daily_automated = 0
-    current_results = {
-        int(item.get("account_id", 0)): item
-        for item in configured
-        if item.get("account_id") is not None
+    reasoning_cycle = state.get("latest_reasoning_cycle", {})
+    if not isinstance(reasoning_cycle, dict):
+        reasoning_cycle = {}
+    reasoning_accounts = {
+        int(item.get("account_id")): item
+        for item in reasoning_cycle.get("accounts", [])
+        if isinstance(item, dict) and item.get("account_id") is not None
     }
-    completed_claim_results = {
-        "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
-        "DAILY_CLAIM_UI_CONFIRMED",
-        "ALREADY_CLAIMED_NO_ACTION",
-        "ALREADY_CLAIMED",
-        "CLAIM_ALREADY_DONE",
-    }
-    automated_claim_results = {
-        "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
-        "DAILY_CLAIM_UI_CONFIRMED",
-    }
-    for account_id in ROTATION_ACCOUNT_IDS:
-        account_state = accounts.get(str(account_id), {})
-        signed_dates = account_state.get("xiaomi_signed_dates", [])
-        trial = account_state.get("claim_probation", {})
-        automated_days = (
-            trial.get("automated_claim_days", [])
-            if isinstance(trial, dict) else []
-        )
-        if not isinstance(signed_dates, list):
-            signed_dates = []
-        if not isinstance(automated_days, list):
-            automated_days = []
-        run_result = str(
-            current_results.get(account_id, {}).get("result", "UNKNOWN")
-        )
-        if signed_dates:
-            # Once an account has a signed-date history, trust it rather than
-            # inferring a claim from a read-only diagnostic or probation record.
-            daily_successful += today_key in signed_dates
-        else:
-            # Legacy accounts without typed streak history use only explicit
-            # check-in result codes from this run as a compatibility fallback.
-            daily_successful += run_result in completed_claim_results
-        daily_automated += (
-            today_key in automated_days
-            or run_result in automated_claim_results
-        )
+    last_run_summary = state.get("last_run_summary", {})
+    if not isinstance(last_run_summary, dict):
+        last_run_summary = {}
+    weekly_summary = (
+        last_run_summary.get("weekly_pace", {})
+        if str(last_run_summary.get("date_ist") or "") == today_key
+        else {}
+    )
+    if not isinstance(weekly_summary, dict):
+        weekly_summary = {}
+    weekly_review = state.get("weekly_pace_review", {})
+    if not isinstance(weekly_review, dict):
+        weekly_review = {}
 
+    def _as_nonnegative_int(value: Any) -> int | None:
+        if type(value) is int and value >= 0:
+            return value
+        return None
 
+    def _friendly_claim_result(record: dict[str, Any], signed_today: bool) -> str:
+        code = str(record.get("result") or "").strip()
+        if code in already_result_codes and record.get("browser_launched") is False:
+            if str(record.get("decision_reason") or "") == "FRESH_SIGNED_TODAY_STATE_REUSED":
+                return "Reused state"
+            return "No browser"
+        labels = {
+            "DAILY_CLAIM_VERIFIED_POINTS_INCREASED": "Bot claim verified",
+            "DAILY_CLAIM_UI_CONFIRMED": "Claim confirmed",
+            "ALREADY_CLAIMED_NO_ACTION": "Already claimed",
+            "ALREADY_CLAIMED": "Already claimed",
+            "CLAIM_ALREADY_DONE": "Already claimed",
+            "DIAGNOSTIC_ONLY": "Monitoring",
+            "SKIPPED_PACING_WAIT": "Pace wait",
+            "SKIPPED_CLAIMS_DISABLED": "Claims held",
+            "SKIPPED_MISSING_SESSION_SECRET": "Secret missing",
+            "SKIPPED_REPEAT_SIGNED_TODAY": "Already signed",
+        }
+        if code in labels:
+            return labels[code]
+        if signed_today and not code:
+            return "Already signed"
+        if not code or code == "UNKNOWN":
+            return "No result"
+        if "ERROR" in code or "FAILED" in code:
+            return "Error"
+        return code.replace("_", " ").title()
+
+    def _record_is_fresh_today(record: dict[str, Any]) -> bool:
+        if not isinstance(record, dict) or not record:
+            return False
+        raw_finished = record.get("finished_utc")
+        if isinstance(raw_finished, str) and raw_finished.strip():
+            return _timestamp_to_ist_date(raw_finished, default_tz=timezone.utc) == today
+        raw_observed = record.get("observed_on")
+        if isinstance(raw_observed, str) and raw_observed.strip():
+            return _timestamp_to_ist_date(raw_observed, default_tz=None) == today
+        if record.get("balance_observation_provenance") == "fresh_child_browser_observation":
+            raw_ist_date = record.get("balance_observed_ist_date")
+            return _timestamp_to_ist_date(raw_ist_date, default_tz=None) == today
+        return False
+
+    target = target_points if type(target_points) is int and target_points > 0 else 5000
     snapshots: dict[int, tuple[int | None, int | None, int | None]] = {}
+    display_balances: dict[int, int | None] = {}
     measured_changes: list[int] = []
     for account_id in ROTATION_ACCOUNT_IDS:
         account_state = accounts.get(str(account_id), {})
+        if not isinstance(account_state, dict):
+            account_state = {}
         snapshot = daily_points_snapshot(account_state, today)
         snapshots[account_id] = snapshot
         if snapshot[2] is not None:
             measured_changes.append(snapshot[2])
 
-    healthy_sessions = sum(
-        accounts.get(str(account_id), {}).get("session_health") == "healthy"
-        for account_id in ROTATION_ACCOUNT_IDS
-    )
-    mode_label = "Final daily report" if mode == "claim" else "Diagnostic report"
+        record = result_by_id.get(account_id, {})
+        entry = reasoning_accounts.get(account_id, {})
+        situation = (
+            entry.get("post_action_situation")
+            or entry.get("pre_action_situation")
+            or entry.get("situation")
+            or {}
+        )
+        if not isinstance(situation, dict):
+            situation = {}
+        balance = snapshot[1]
+        if balance is None and _record_is_fresh_today(record):
+            balance = _as_nonnegative_int(record.get("after_points"))
+            if balance is None and record.get("browser_launched"):
+                balance = _as_nonnegative_int(record.get("before_points"))
+        if balance is None:
+            observed_balance = _as_nonnegative_int(situation.get("observed_balance"))
+            if observed_balance is not None and (
+                situation.get("balance_fresh") is True
+                or (
+                    situation.get("balance_observation_provenance")
+                    == "fresh_child_browser_observation"
+                    and _timestamp_to_ist_date(
+                        situation.get("balance_observed_ist_date"), default_tz=None
+                    )
+                    == today
+                )
+            ):
+                balance = observed_balance
+        if balance is None and points_balance_observed_on(account_state) == today:
+            balance = _as_nonnegative_int(account_state.get("last_known_points"))
+        display_balances[account_id] = balance
+
+    def _box_table(headers: list[str], rows: list[list[str]], alignments: list[str] | None = None) -> list[str]:
+        widths = [len(h) for h in headers]
+        for row in rows:
+            for idx, cell in enumerate(row):
+                widths[idx] = max(widths[idx], len(cell))
+        align = alignments or ["<"] * len(headers)
+
+        def _fmt_row(cells: list[str]) -> str:
+            parts = []
+            for idx, cell in enumerate(cells):
+                spec = f"{align[idx]}{widths[idx]}"
+                parts.append(f" {format(cell, spec)} ")
+            return "│" + "│".join(parts) + "│"
+
+        top = "┌" + "┬".join("─" * (w + 2) for w in widths) + "┐"
+        mid = "├" + "┼".join("─" * (w + 2) for w in widths) + "┤"
+        bot = "└" + "┴".join("─" * (w + 2) for w in widths) + "┘"
+        out = [top, _fmt_row(headers), mid]
+        out.extend(_fmt_row(r) for r in rows)
+        out.append(bot)
+        return out
+
+    def _kv_box(rows: list[tuple[str, str]], key_min: int = 0, val_min: int = 0) -> list[str]:
+        kw = max([key_min, *(len(k) for k, _ in rows)])
+        vw = max([val_min, *(len(v) for _, v in rows)])
+        top = f"┌{'─' * (kw + 2)}┬{'─' * (vw + 2)}┐"
+        bot = f"└{'─' * (kw + 2)}┴{'─' * (vw + 2)}┘"
+        out = [top]
+        for k, v in rows:
+            out.append(f"│ {k:<{kw}} │ {v:<{vw}} │")
+        out.append(bot)
+        return out
+
+    total_accounts = len(ROTATION_ACCOUNT_IDS)
+    report_kind = "Final report" if mode == "claim" else "Diagnostic report"
     lines = [
-        "🔥 XIAOMI DAILY OPERATIONS",
-        f"📅 {today.strftime('%A · %d %b %Y')}  |  {mode_label}",
-        "━━━━━━━━━━━━━━━━━━",
-        f"🔍 Accounts checked this run: {checked_count}/{len(ROTATION_ACCOUNT_IDS)}",
-        f"✅ Check-ins complete: {daily_successful}/{len(ROTATION_ACCOUNT_IDS)}",
-        f"🤖 Bot-confirmed claims today: {daily_automated}",
+        "🔥 XIAOMI REWARDS",
+        "DAILY OPERATIONS REPORT",
+        f"📅 {today.strftime('%A · %d %B %Y')} · {report_kind}",
+        "",
+        "1. FLEET OVERVIEW",
     ]
-    if final_already:
-        lines.append(f"🔁 Final verification: {final_already} already claimed")
     if measured_changes:
         net_change = sum(measured_changes)
         sign = "+" if net_change > 0 else ""
-        lines.append(
-            f"💰 Daily balance movement: {sign}{net_change:,} Mi Points "
-            f"({len(measured_changes)}/{len(ROTATION_ACCOUNT_IDS)} balances compared)"
-        )
-    ledger_ready_count = 0
-    for account_id in ROTATION_ACCOUNT_IDS:
-        account_state = accounts.setdefault(str(account_id), {})
-        ledger_ready_count += bool(
-            account_annual_credit_budget(account_state, today).get("allowed")
-        )
-    global_release_open = adaptive_claims_release_authorized()
-    # The annual credit/expiry ledger controls point-credit forecasting, not
-    # whether an otherwise eligible Daily Fire check-in may be attempted.
-    lines.append(
-        f"🧮 Daily check-in actions: {'RELEASED' if global_release_open else 'HOLD'} "
-        f"(credit-ledger forecasts ready {ledger_ready_count}/{len(ROTATION_ACCOUNT_IDS)}; "
-        f"global switch {'ON' if global_release_open else 'OFF'})"
-    )
-    lines.extend([
-        "",
-        "📊 ACCOUNT-BY-ACCOUNT",
-    ])
+        delta_summary = f"{sign}{net_change:,} ({len(measured_changes)}/{total_accounts})"
+    else:
+        delta_summary = f"— (0/{total_accounts})"
+    lines.extend(_kv_box([
+        ("Accounts checked", f"{processed_count}/{total_accounts}"),
+        ("Browser / reused", f"{browser_checked_count}/{total_accounts} | {reused_state_count} reused"),
+        ("Check-ins / bot", f"{daily_successful}/{total_accounts} | {daily_automated} bot"),
+        ("Already claimed", str(live_already_claimed)),
+        ("Healthy sessions", f"{healthy_sessions}/{total_accounts}"),
+        ("Balance change", delta_summary),
+        ("Run errors", str(max(0, int(failures or 0)))),
+    ]))
+    if measured_changes and len(measured_changes) < total_accounts:
+        lines.append("Matched snapshots only; not a 9-account total.")
+    lines.append("Already-claimed checks & claims can overlap; do not add.")
+    lines.extend(["", "2. ACCOUNT PROGRESS"])
 
-    result_by_id = {
-        int(item.get("account_id", 0)): item
-        for item in results
-        if item.get("account_id") is not None
-    }
+    progress_rows: list[list[str]] = []
+    status_lines: list[str] = []
     for account_id in ROTATION_ACCOUNT_IDS:
         label = account_display_name(account_id)
-        previous, current, change = snapshots[account_id]
-        if current is None:
-            record = result_by_id.get(account_id, {})
-            current = record.get("after_points")
-            if current is None:
-                current = record.get("before_points")
-            if current is None:
-                current = accounts.get(str(account_id), {}).get("last_known_points")
-        if current is None:
-            lines.append(f"• {label} (A{account_id}) — balance not verified")
-        elif change is not None and previous is not None:
-            sign = "+" if change > 0 else ""
-            lines.append(
-                f"• {label} (A{account_id})  {previous:,} → {current:,}  ({sign}{change:,})"
-            )
-        else:
-            lines.append(f"• {label} (A{account_id})  balance: {int(current):,}  (daily change unavailable)")
+        account_state = accounts.get(str(account_id), {})
+        if not isinstance(account_state, dict):
+            account_state = {}
+        record = result_by_id.get(account_id, {})
+        balance = display_balances[account_id]
+        _, _, change = snapshots[account_id]
+        signed_today = _is_account_signed_today(account_state, record)
+        checkin_label = "VERIFIED" if signed_today else "UNCONF"
+        claim_label = _friendly_claim_result(record, signed_today)
+        _, session_health, claims_enabled = session_status_by_id[account_id]
 
+        if balance is None:
+            bal_cell, prog_cell, left_cell = "unverif", "—", "—"
+        else:
+            percent = min(100.0, balance * 100.0 / target)
+            remaining = max(0, target - balance)
+            bal_cell = f"{balance:,}"
+            prog_cell = f"{percent:.1f}%"
+            left_cell = f"{remaining:,}"
+        if change is None:
+            delta_cell = "—"
+        else:
+            delta_sign = "+" if change > 0 else ""
+            delta_cell = f"{delta_sign}{change:,}"
+        progress_rows.append([f"{label} A{account_id}", bal_cell, prog_cell, left_cell, delta_cell])
+        claims_suffix = "" if claims_enabled else " | claims off"
+        status_lines.append(
+            f"A{account_id}: {checkin_label} | {claim_label} | {session_health}{claims_suffix}"
+        )
+
+    lines.extend(_box_table(
+        ["Account", "Bal", "Prog", "Left", "Δ"],
+        progress_rows,
+        ["<", ">", ">", ">", ">"],
+    ))
+    lines.extend(status_lines)
+    lines.append("— = daily Δ unavailable, not 0.")
+
+    lines.extend(["", "3. FIXED MONTHLY ROTATION"])
+    slot = next_month_plan if isinstance(next_month_plan, dict) and next_month_plan else {}
+    if not slot:
+        slot = state.get("current_monthly_slot", {})
+    if not isinstance(slot, dict):
+        slot = {}
+    slot_month = str(slot.get("month") or today.strftime("%Y-%m"))
+    rotation_started = bool(slot.get("rotation_started"))
+    slot_status = str(slot.get("slot_status") or slot.get("status") or "UNKNOWN")
+    if rotation_started:
+        primary_id = slot.get("primary_account_id")
+        backup_id = slot.get("backup_account_id")
+        primary_label = (
+            f"{slot.get('primary_label')} (A{primary_id})"
+            if primary_id is not None else "not available"
+        )
+        backup_label = (
+            f"{slot.get('backup_label')} (A{backup_id})"
+            if backup_id is not None else "not available"
+        )
+        rot_rows = [
+            ("Status", slot_status),
+            ("Current slot", slot_month),
+            ("Primary", primary_label),
+            ("Backup", backup_label),
+        ]
+        if slot.get("active_label"):
+            rot_rows.append((
+                "Active",
+                f"{slot.get('active_label')} ({slot.get('active_role') or 'n/a'})",
+            ))
+    else:
+        first_assignment = slot.get("next_scheduled_assignment") or {}
+        if not isinstance(first_assignment, dict):
+            first_assignment = {}
+        first_month = str(first_assignment.get("month") or "2027-06")
+        first_primary_id = first_assignment.get("primary_account_id", 2)
+        first_backup_id = first_assignment.get("backup_account_id", 1)
+        first_primary = str(first_assignment.get("primary_label") or "KIRTAN")
+        first_backup = str(first_assignment.get("backup_label") or "PANAK")
+        rot_rows = [
+            ("Status", "NOT STARTED"),
+            ("Current month", today.strftime("%B %Y")),
+            ("Rotation begins", first_month),
+            ("First primary", f"{first_primary} (A{first_primary_id})"),
+            ("First backup", f"{first_backup} (A{first_backup_id})"),
+        ]
+    lines.extend(_kv_box(rot_rows))
+    rotation_order = " → ".join(
+        account_display_name(account_id)
+        for account_id in ROTATION_ACCOUNT_IDS
+    )
+    lines.append(f"Order: {rotation_order} → repeat.")
+    lines.append("Assignments stay fixed; balances never change roles.")
+
+    lines.extend(["", "4. INDEPENDENT WEEKLY PACE"])
+    period_start = _state_date(weekly_review.get("period_start_date"))
+    next_review = str(weekly_review.get("next_review_date") or "not available")
+    if period_start is not None:
+        period_end = period_start + timedelta(days=6)
+        lines.append(
+            f"Cycle: {period_start.strftime('%d')}–{period_end.strftime('%d %B %Y')} "
+            f"| Next review: {next_review}"
+        )
+    else:
+        period_end = today
+        lines.append(f"Cycle unavailable | Next review: {next_review}")
+
+    pace_rows: list[list[str]] = []
+    slot_roles: list[str] = []
+    for account_id in ROTATION_ACCOUNT_IDS:
+        account_state = accounts.get(str(account_id), {})
+        if not isinstance(account_state, dict):
+            account_state = {}
+        entry = reasoning_accounts.get(account_id, {})
+        if not isinstance(entry, dict):
+            entry = {}
+        report_meta = entry.get("weekly_pace_report", {})
+        if not isinstance(report_meta, dict):
+            report_meta = {}
+        calculation = (
+            entry.get("post_action_calculation")
+            or entry.get("calculation")
+            or entry.get("pre_action_calculation")
+            or {}
+        )
+        if not isinstance(calculation, dict):
+            calculation = {}
+        calendar_context = calculation.get("calendar_context", {})
+        if not isinstance(calendar_context, dict):
+            calendar_context = {}
+        account_pace = (
+            account_state.get("weekly_pace")
+            or account_state.get("adaptive_weekly_pace")
+            or {}
+        )
+        if not isinstance(account_pace, dict):
+            account_pace = {}
+        pace = weekly_summary.get(str(account_id), {})
+        if not isinstance(pace, dict):
+            pace = {}
+        cadence = (
+            report_meta.get("target_claims_per_week")
+            or calculation.get("target_claims_per_week")
+            or account_pace.get("target_claims_per_week")
+            or pace.get("target_claims_per_week")
+        )
+        status = str(
+            report_meta.get("pace_status")
+            or calculation.get("pace_status")
+            or account_pace.get("status")
+            or pace.get("status")
+            or "UNMEASURED"
+        )
+        if period_start is not None:
+            actual_claims = adaptive_planner.count_verified_claim_days(
+                account_state, period_start, min(today, period_end)
+            )
+            actual_label = str(actual_claims)
+        else:
+            actual_label = "?"
+        cadence_label = str(cadence) if type(cadence) is int else "?"
+        signed_today = _is_account_signed_today(account_state, result_by_id.get(account_id, {}))
+        planned_flag = report_meta.get("planned_claim_today")
+        if planned_flag is None and "scheduled_claim" in calculation:
+            planned_flag = calculation.get("scheduled_claim")
+        if planned_flag is None and "today_claim_scheduled" in pace:
+            planned_flag = pace.get("today_claim_scheduled")
+        next_planned_date = (
+            report_meta.get("next_scheduled_claim_date")
+            or pace.get("next_scheduled_claim_date")
+        )
+        if not next_planned_date and isinstance(account_pace.get("planned_claim_dates"), list):
+            future_dates = [
+                str(d) for d in account_pace["planned_claim_dates"]
+                if isinstance(d, str) and d > today_key
+            ]
+            if future_dates:
+                next_planned_date = future_dates[0]
+        if signed_today:
+            today_plan_label = "Verified"
+        elif isinstance(planned_flag, bool):
+            if planned_flag:
+                today_plan_label = "Planned"
+            elif isinstance(next_planned_date, str) and next_planned_date:
+                today_plan_label = next_planned_date[5:]
+            else:
+                today_plan_label = "No"
+        else:
+            today_plan_label = "Unavail"
+        responsibility_month = (
+            report_meta.get("responsibility_month")
+            or calendar_context.get("responsibility_month")
+            or account_pace.get("responsibility_month")
+            or pace.get("responsibility_month")
+        )
+        responsibility_role = (
+            report_meta.get("responsibility_role")
+            or calendar_context.get("responsibility_role")
+            or account_pace.get("responsibility_role")
+        )
+        if responsibility_month:
+            role_txt = f" {responsibility_role}" if responsibility_role else ""
+            slot_roles.append(f"{account_display_name(account_id)} A{account_id} ({responsibility_month}{role_txt})")
+        pace_rows.append([
+            f"{account_display_name(account_id)} A{account_id}",
+            f"{actual_label}/{cadence_label}",
+            status,
+            today_plan_label,
+        ])
+
+    lines.extend(_box_table(
+        ["Account", "Clm", "Pace Status", "Today"],
+        pace_rows,
+        ["<", ">", "<", "<"],
+    ))
+    if slot_roles:
+        lines.append(f"Slot roles: {', '.join(slot_roles)}")
+    lines.append("Actual vs planned claims separate; TARGET_REACHED never disables daily activity.")
+
+    lines.extend(["", "5. CLAIM RELEASE & CREDIT LEDGER"])
+    ledger_ready_count = 0
+    ledger_status_counts: dict[str, int] = {}
+    for account_id in ROTATION_ACCOUNT_IDS:
+        account_state = accounts.get(str(account_id), {})
+        if not isinstance(account_state, dict):
+            account_state = {}
+        budget = account_annual_credit_budget(copy.deepcopy(account_state), today)
+        ledger_ready_count += bool(budget.get("allowed"))
+        status = str(budget.get("status") or "STATUS UNAVAILABLE")
+        ledger_status_counts[status] = ledger_status_counts.get(status, 0) + 1
+    global_release_open = adaptive_claims_release_authorized()
+    if mode == "claim":
+        release_label = "RELEASED" if global_release_open else "HOLD"
+    else:
+        release_label = "DIAGNOSTIC ONLY"
+    lines.extend(_kv_box([
+        ("Daily check-in release", release_label),
+        ("Global release switch", "ON" if global_release_open else "OFF"),
+        ("Credit-ledger ready", f"{ledger_ready_count}/{total_accounts}"),
+    ]))
+    lines.append(
+        "Daily claim permission and annual credit-ledger forecasting are separate. "
+        "Claims can be released while ledger forecasts remain uncertified."
+    )
+
+    lines.extend(["", "6. ALERTS & SYSTEM HEALTH"])
+    session_health_summary = (
+        f"{healthy_sessions}/{total_accounts} HEALTHY"
+        if healthy_sessions == total_accounts
+        else f"{healthy_sessions}/{total_accounts}"
+    )
+    run_error_count = max(0, int(failures or 0))
+    lines.extend(_kv_box([
+        ("Session health", session_health_summary),
+        ("Account errors", f"{len(account_issues)} alerts | {run_error_count} run"),
+        ("Ledger / policy warnings", str(len(fleet_issues))),
+    ]))
+    lines.append("Only real warnings are listed. Detailed account problems and fleet-level warnings are sent separately.")
+    if account_issues or fleet_issues or failures:
+        lines.append("Review separate alert details before treating run as clear.")
+    elif daily_successful == total_accounts:
+        lines.append("✅ All nine accounts have verified today's check-in.")
+    else:
+        lines.append("ℹ️ Some check-ins remain unconfirmed; review account results.")
     lines.extend([
         "━━━━━━━━━━━━━━━━━━",
-        f"🛡️ Healthy sessions: {healthy_sessions}/{len(ROTATION_ACCOUNT_IDS)}",
+        "Xiaomi Rewards · Nine-account operations · Asia/Kolkata",
     ])
-    if monitoring:
-        lines.append(f"⏸️ Not attempted / monitoring: {monitoring}")
-    if account_issues:
-        lines.append(
-            f"⚠️ Accounts needing attention: {len(account_issues)} — details sent separately"
-        )
-    elif daily_successful == len(ROTATION_ACCOUNT_IDS):
-        lines.append("✅ All active accounts completed today's check-in. No account errors.")
-    else:
-        lines.append("ℹ️ Review required: not all active check-ins are confirmed.")
-    if fleet_issues:
-        lines.append(
-            f"⚠️ Fleet-level policy or calendar warnings: {len(fleet_issues)} — details sent separately"
-        )
-    reasoning_cycle = state.get("latest_reasoning_cycle") if isinstance(state, dict) else None
-    if isinstance(reasoning_cycle, dict):
-        highlights = practical_reasoning.format_concise_reasoning_highlights(reasoning_cycle)
-        if highlights:
-            lines.extend(["", "🗓️ ROTATION & WEEKLY PACE"])
-            lines.extend(f"• {item}" for item in highlights)
     return "\n".join(lines)
+
+
+def split_telegram_message(text: str, max_chars: int = 3900) -> list[str]:
+    """Split an oversized Telegram message cleanly along section or line boundaries."""
+    if not text or len(text) <= max_chars:
+        return [text]
+    chunks: list[str] = []
+    current_lines: list[str] = []
+    current_len = 0
+    for line in text.splitlines():
+        if len(line) > max_chars:
+            if current_lines:
+                chunks.append("\n".join(current_lines))
+                current_lines = []
+                current_len = 0
+            for start in range(0, len(line), max_chars):
+                chunks.append(line[start:start + max_chars])
+            continue
+        added = len(line) + (1 if current_lines else 0)
+        if current_len + added > max_chars and current_lines:
+            chunks.append("\n".join(current_lines))
+            current_lines = [line]
+            current_len = len(line)
+        else:
+            current_lines.append(line)
+            current_len += added
+    if current_lines:
+        chunks.append("\n".join(current_lines))
+    return chunks or [text[:max_chars]]
 
 def automation_runtime_authorized() -> bool:
     """Require explicit operator release and Xiaomi terms clearance before any child run."""
@@ -4418,6 +4920,21 @@ def main() -> int:
         )
         entry["post_action_calculation"] = post_calc
         entry["calculation"] = post_calc
+        pre_calc = entry.get("pre_action_calculation") or {}
+        pre_sched = pre_calc.get("scheduled_claim") if isinstance(pre_calc, dict) else None
+        pre_reason = pre_calc.get("decision_reason") if isinstance(pre_calc, dict) else None
+        entry["weekly_pace_report"] = {
+            "planned_claim_today": pre_sched if isinstance(pre_sched, bool) else post_sched,
+            "planned_claim_reason": pre_reason if isinstance(pre_reason, str) else post_reason,
+            "target_claims_per_week": post_cadence,
+            "pace_status": adaptive_plans[account_id].get("status", "UNMEASURED"),
+            "responsibility_month": adaptive_plans[account_id].get("responsibility_month"),
+            "responsibility_role": (
+                (post_calc.get("calendar_context") or {}).get("responsibility_role")
+                or (acc_state.get("weekly_pace") or {}).get("responsibility_role")
+            ),
+            "next_scheduled_claim_date": adaptive_plans[account_id].get("next_scheduled_claim_date"),
+        }
 
     if next_month_plan.get("rotation_started"):
         rotation_summary = (
@@ -4537,7 +5054,8 @@ def main() -> int:
 
     telegram_sent = False
     if env_bool("MANAGER_NOTIFY_SUMMARY", True):
-        telegram_sent = send_telegram(summary_message[:3900])
+        chunks = split_telegram_message(summary_message, max_chars=3900)
+        telegram_sent = all(send_telegram(chunk) for chunk in chunks)
     else:
         print("Daily summary suppressed on this retry slot; new issue alerts remain enabled.")
     if reminder and telegram_sent:
