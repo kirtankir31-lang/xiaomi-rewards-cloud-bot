@@ -472,6 +472,37 @@ class WeeklyPaceControllerTests(unittest.TestCase):
             self.assertNotIn("adaptive_pacing", new_acc)
             self.assertIn("weekly_pace", new_acc)
 
+    def test_migration_preserves_unfinished_streak_commitment_and_override_history(self):
+        today = date(2026, 12, 8)
+        self.assertEqual(planner.INITIAL_CLAIMS_PER_WEEK, 7)
+        raw_state = {
+            "accounts": {
+                "2": {
+                    "label": "KIRTAN",
+                    "last_known_points": 770,
+                    "points_updated_utc": f"{(today - timedelta(days=1)).isoformat()}T20:00:00Z",
+                    "xiaomi_streak_days": 6,
+                    "xiaomi_has_signed_today": True,
+                    "xiaomi_streak_observed_at": f"{(today - timedelta(days=1)).isoformat()}T00:15:00+05:30",
+                    "xiaomi_seventh_day_commitment_date": today.isoformat(),
+                    "balance_history": [{"date": "2026-12-07", "points": 770}],
+                    "points_history": [{"date": "2026-12-07", "points": 770}],
+                    "adaptive_pacing": {"forced_seventh_day_overrides": 3},
+                }
+            }
+        }
+        migrated = manager.migrate_manager_state(raw_state, today)
+        acc2 = migrated["accounts"]["2"]
+        self.assertEqual(acc2["xiaomi_seventh_day_commitment_date"], today.isoformat())
+        self.assertEqual(acc2["xiaomi_streak_days"], 6)
+        self.assertEqual(acc2["balance_history"], [{"date": "2026-12-07", "points": 770}])
+        self.assertEqual(acc2["weekly_pace"]["forced_seventh_day_overrides"], 3)
+        self.assertEqual(acc2["weekly_pace"]["target_claims_per_week"], 7)
+        self.assertEqual(
+            manager.adaptive_daily_claim_decision(acc2, today),
+            (True, "PROTECT_SEVENTH_DAY_BONUS", 7),
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

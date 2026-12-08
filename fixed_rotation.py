@@ -219,19 +219,51 @@ def _assess_role_member(
     today: date,
     *,
     account_operational_fn: Callable[[int, dict[str, Any]], tuple[bool, list[str]]],
+    account_verification_fn: Callable[[int, dict[str, Any]], tuple[bool, str]] | None = None,
+    account_balance_fact_fn: Callable[[dict[str, Any], date], tuple[int | None, date | None, bool, bool]] | None = None,
     target_points: int,
 ) -> dict[str, Any]:
-    """Assess one member's operational usability and target progress independently."""
+    """Assess one member's operational usability, session verification, and verified actual balance independently."""
     accounts = state.get("accounts", {}) if isinstance(state, dict) else {}
     account_state = accounts.get(str(account_id), {})
     if not isinstance(account_state, dict):
         account_state = {}
 
     usable, blockers = account_operational_fn(account_id, state)
-    raw_points = account_state.get("last_known_points")
-    balance = raw_points if type(raw_points) is int and raw_points >= 0 else None
+    if account_verification_fn is not None:
+        session_verified, session_status = account_verification_fn(account_id, state)
+    else:
+        session_verified = bool(
+            usable and account_state.get("session_health") == "healthy"
+        )
+        session_status = "VERIFIED" if session_verified else (blockers[0] if blockers else "UNVERIFIED")
+
+    if account_balance_fact_fn is not None:
+        balance, observed_on, balance_is_fresh, unattributed_decrease = account_balance_fact_fn(
+            account_state, today
+        )
+    else:
+        raw_points = account_state.get("last_known_points")
+        balance = raw_points if type(raw_points) is int and raw_points >= 0 else None
+        observed_on = None
+        raw_ts = account_state.get("points_updated_utc")
+        if isinstance(raw_ts, str) and len(raw_ts.strip()) >= 10:
+            try:
+                observed_on = date.fromisoformat(raw_ts.strip()[:10])
+            except ValueError:
+                observed_on = None
+        age = (today - observed_on).days if observed_on is not None else None
+        balance_is_fresh = balance is not None and age is not None and -1 <= age <= 7
+        unattributed_decrease = False
+
+    verified_actual_balance = (
+        balance if (balance is not None and balance_is_fresh and not unattributed_decrease) else None
+    )
     remaining = max(0, target_points - balance) if balance is not None else None
-    target_reached = balance is not None and balance >= target_points
+    verified_target_ready = (
+        verified_actual_balance is not None and verified_actual_balance >= target_points
+    )
+    target_reached = verified_target_ready
 
     aim_date = date.fromisoformat(assignment["aim_date"])
     window_end = date.fromisoformat(assignment["window_end"])
@@ -244,8 +276,15 @@ def _assess_role_member(
         "role": role,
         "operationally_usable": bool(usable),
         "operational_blockers": list(blockers),
+        "session_verified": bool(session_verified),
+        "session_verification_status": session_status,
         "observed_balance": balance,
+        "verified_actual_balance": verified_actual_balance,
+        "balance_observed_on": observed_on.isoformat() if observed_on else None,
+        "balance_is_fresh": bool(balance_is_fresh),
+        "unattributed_decrease": bool(unattributed_decrease),
         "remaining_points": remaining,
+        "verified_target_ready": verified_target_ready,
         "target_reached": target_reached,
         "overdue_past_aim": overdue_past_aim,
         "overdue_past_deadline": overdue_past_deadline,
@@ -268,9 +307,11 @@ def evaluate_monthly_slot_execution(
     today: date,
     *,
     account_operational_fn: Callable[[int, dict[str, Any]], tuple[bool, list[str]]],
+    account_verification_fn: Callable[[int, dict[str, Any]], tuple[bool, str]] | None = None,
+    account_balance_fact_fn: Callable[[dict[str, Any], date], tuple[int | None, date | None, bool, bool]] | None = None,
     target_points: int = TARGET_POINTS,
 ) -> dict[str, Any]:
-    """Resolve runtime slot status strictly from fixed assignment + operational health.
+    """Resolve runtime slot status strictly from fixed assignment + operational health + verified balance readiness.
 
     The calendar assignment never swaps due to balance, pace, or forecast.
     Only genuine operational blockers on the primary may activate the
@@ -284,11 +325,14 @@ def evaluate_monthly_slot_execution(
         return {
             **assignment,
             "slot_status": "NOT_STARTED",
+            "slot_execution_readiness": "NOT_STARTED",
             "active_account_id": None,
             "active_label": None,
             "active_role": None,
+            "active_has_verified_target_balance": False,
             "backup_activated": False,
             "backup_activation_reason": None,
+            "backup_has_verified_target_balance": False,
             "blocked_reason": None,
             "primary_assessment": None,
             "backup_assessment": None,
@@ -304,6 +348,8 @@ def evaluate_monthly_slot_execution(
         assignment,
         today,
         account_operational_fn=account_operational_fn,
+        account_verification_fn=account_verification_fn,
+        account_balance_fact_fn=account_balance_fact_fn,
         target_points=target_points,
     )
     backup_assessment = _assess_role_member(
@@ -313,6 +359,8 @@ def evaluate_monthly_slot_execution(
         assignment,
         today,
         account_operational_fn=account_operational_fn,
+        account_verification_fn=account_verification_fn,
+        account_balance_fact_fn=account_balance_fact_fn,
         target_points=target_points,
     )
 
@@ -323,6 +371,14 @@ def evaluate_monthly_slot_execution(
         backup_activated = False
         backup_reason: list[str] | None = None
         blocked_reason: str | None = None
+        active_ready = bool(
+            primary_assessment["session_verified"] and primary_assessment["verified_target_ready"]
+        )
+        exec_readiness = (
+            "PRIMARY_VERIFIED_READY"
+            if active_ready
+            else "PRIMARY_OPERATIONAL_BUILDING_OR_UNVERIFIED"
+        )
     elif backup_assessment["operationally_usable"]:
         slot_status = "BACKUP_ACTIVATED"
         active_id = backup_id
@@ -330,6 +386,14 @@ def evaluate_monthly_slot_execution(
         backup_activated = True
         backup_reason = list(primary_assessment["operational_blockers"])
         blocked_reason = None
+        active_ready = bool(
+            backup_assessment["session_verified"] and backup_assessment["verified_target_ready"]
+        )
+        exec_readiness = (
+            "BACKUP_VERIFIED_TARGET_READY"
+            if active_ready
+            else "BACKUP_OPERATIONAL_BELOW_TARGET"
+        )
     else:
         slot_status = "BLOCKED"
         active_id = None
@@ -337,15 +401,22 @@ def evaluate_monthly_slot_execution(
         backup_activated = False
         backup_reason = None
         blocked_reason = "PRIMARY_AND_BACKUP_OPERATIONALLY_BLOCKED"
+        active_ready = False
+        exec_readiness = "BLOCKED"
 
     return {
         **assignment,
         "slot_status": slot_status,
+        "slot_execution_readiness": exec_readiness,
         "active_account_id": active_id,
         "active_label": account_display_name(active_id) if active_id is not None else None,
         "active_role": active_role,
+        "active_has_verified_target_balance": active_ready,
         "backup_activated": backup_activated,
         "backup_activation_reason": backup_reason,
+        "backup_has_verified_target_balance": bool(
+            backup_assessment["session_verified"] and backup_assessment["verified_target_ready"]
+        ),
         "blocked_reason": blocked_reason,
         "primary_assessment": primary_assessment,
         "backup_assessment": backup_assessment,
@@ -357,6 +428,8 @@ def build_rotation_schedule_summary(
     today: date,
     *,
     account_operational_fn: Callable[[int, dict[str, Any]], tuple[bool, list[str]]],
+    account_verification_fn: Callable[[int, dict[str, Any]], tuple[bool, str]] | None = None,
+    account_balance_fact_fn: Callable[[dict[str, Any], date], tuple[int | None, date | None, bool, bool]] | None = None,
     target_points: int = TARGET_POINTS,
     months_ahead: int = 12,
 ) -> list[dict[str, Any]]:
@@ -375,6 +448,8 @@ def build_rotation_schedule_summary(
                 state,
                 today,
                 account_operational_fn=account_operational_fn,
+                account_verification_fn=account_verification_fn,
+                account_balance_fact_fn=account_balance_fact_fn,
                 target_points=target_points,
             )
         )

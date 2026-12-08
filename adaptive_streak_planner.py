@@ -24,7 +24,8 @@ PLANNER_VERSION = 3
 WEEKLY_CYCLE_DAYS = 7
 MIN_CLAIMS_PER_WEEK = 1
 MAX_CLAIMS_PER_WEEK = 7
-DEFAULT_CLAIMS_PER_WEEK = 7
+INITIAL_CLAIMS_PER_WEEK = 7
+DEFAULT_CLAIMS_PER_WEEK = INITIAL_CLAIMS_PER_WEEK
 MIN_PACE_OBSERVATION_DAYS = 28
 PACE_HISTORY_DAYS = 35
 STALE_BALANCE_MAX_DAYS = 7
@@ -310,15 +311,18 @@ def _account_weekly_cadence_value(account_state: dict[str, Any]) -> int:
     return DEFAULT_CLAIMS_PER_WEEK
 
 
-def _conservative_cadence_step(current: int, status: str) -> tuple[int, int]:
+def _conservative_cadence_step(current: int, status: str) -> tuple[int, int, str]:
     """Adjust weekly claim cadence by at most +/-1 claim/week per completed 7-day period."""
     if status in {"BEHIND", "AT_RISK"}:
         new_val = min(MAX_CLAIMS_PER_WEEK, current + 1)
+        rule = f"{status}: step +1 claim/week up to {MAX_CLAIMS_PER_WEEK}"
     elif status in {"AHEAD", "TARGET_REACHED"}:
         new_val = max(MIN_CLAIMS_PER_WEEK, current - 1)
+        rule = f"{status}: step -1 claim/week down to {MIN_CLAIMS_PER_WEEK}"
     else:
         new_val = current
-    return new_val, new_val - current
+        rule = f"{status}: hold {current} claims/week unchanged"
+    return new_val, new_val - current, rule
 
 
 def _resolve_account_target_window(
@@ -481,7 +485,9 @@ def assess_account_weekly_pace(
             f"Observed pace {observed_rate:.1f}/wk meets Day-7 aim pace {req_aim:.1f}/wk."
         )
 
-    recommended_cadence, cadence_delta = _conservative_cadence_step(current_cadence, status)
+    recommended_cadence, cadence_delta, adjustment_rule = _conservative_cadence_step(
+        current_cadence, status
+    )
 
     return {
         "account_id": account_id,
@@ -516,6 +522,7 @@ def assess_account_weekly_pace(
         "current_claims_per_week": current_cadence,
         "recommended_claims_per_week": recommended_cadence,
         "cadence_adjustment": cadence_delta,
+        "adjustment_rule": adjustment_rule,
     }
 
 
@@ -692,11 +699,15 @@ def run_weekly_pace_controller(
         next_dates = scheduled_claim_dates_for_period(
             new_period_start, new_cadence, period_days=WEEKLY_CYCLE_DAYS
         )
+        existing_wp = acc_state.get("weekly_pace")
+        existing_wp = existing_wp if isinstance(existing_wp, dict) else {}
         acc_state["weekly_pace"] = {
+            **existing_wp,
             "controller_version": PLANNER_VERSION,
             "target_claims_per_week": new_cadence,
             "previous_claims_per_week": old_cadence,
             "last_cadence_adjustment": delta,
+            "last_adjustment_rule": assessment["adjustment_rule"],
             "last_reviewed_on": today.isoformat(),
             "last_completed_period_id": period_id,
             "period_start_date": new_period_start.isoformat(),

@@ -1963,7 +1963,7 @@ def child_environment(
         if (
             key.startswith("MI_STORAGE_STATE_ACCOUNT")
             or key.startswith("ENABLE_DAILY_CLAIM_ACCOUNT")
-            or key in {"GITHUB_TOKEN", "GH_TOKEN"}
+            or key in {"GITHUB_TOKEN", "GH_TOKEN", "MANAGER_GIT_PUSH_TOKEN"}
         ):
             child_env.pop(key, None)
     child_env["MI_STORAGE_STATE_B64"] = storage_state_b64
@@ -2874,12 +2874,36 @@ def add_months(first_day: date, months: int) -> date:
     return date(month_index // 12, month_index % 12 + 1, 1)
 
 
+def account_balance_verification_fact(
+    account_state: dict[str, Any], today: date
+) -> tuple[int | None, date | None, bool, bool]:
+    """Return (raw_balance, observed_on, is_fresh_within_window, unattributed_decrease)."""
+    if not isinstance(account_state, dict):
+        return None, None, False, False
+    raw = account_state.get("last_known_points")
+    bal = raw if type(raw) is int and raw >= 0 else None
+    observed_on = points_balance_observed_on(account_state)
+    age = (today - observed_on).days if observed_on is not None else None
+    fresh = (
+        bal is not None
+        and observed_on is not None
+        and age is not None
+        and -1 <= age <= adaptive_planner.STALE_BALANCE_MAX_DAYS
+    )
+    unattributed = mi_points_ledger.has_unattributed_decrease_without_redemption(
+        account_state, today=today
+    )
+    return bal, observed_on, fresh, unattributed
+
+
 def migrate_manager_state(state: dict[str, Any], today: date) -> dict[str, Any]:
     """Safely migrate legacy state into fixed Layer 1 rotation + Layer 2 weekly pace config.
 
-    Preserves all nine account records, balances, histories, streak memory, and
-    Mi Points ledgers without deleting audit trails or resetting streaks.
+    Preserves all nine account records, unfinished streak commitments
+    (``xiaomi_seventh_day_commitment_date``), streak memory, override counters,
+    balances, histories, and Mi Points ledgers without resetting streaks.
     """
+    preserved_overrides: dict[int, int] = {}
     accounts = state.setdefault("accounts", {})
     for account_id in ACCOUNT_IDS:
         acc_state = accounts.setdefault(str(account_id), {})
@@ -2887,7 +2911,14 @@ def migrate_manager_state(state: dict[str, Any], today: date) -> dict[str, Any]:
             acc_state = {}
             accounts[str(account_id)] = acc_state
         acc_state["label"] = account_display_name(account_id)
-        acc_state.pop("adaptive_pacing", None)
+        old_adaptive = acc_state.pop("adaptive_pacing", None)
+        if isinstance(old_adaptive, dict):
+            try:
+                ov = int(old_adaptive.get("forced_seventh_day_overrides", 0))
+            except (TypeError, ValueError):
+                ov = 0
+            if ov > 0:
+                preserved_overrides[account_id] = ov
 
     state["monthly_rotation_config"] = {
         "version": 1,
@@ -2906,9 +2937,11 @@ def migrate_manager_state(state: dict[str, Any], today: date) -> dict[str, Any]:
     }
     adaptive_planner.ensure_weekly_pace_review(state, today)
     for account_id in ACCOUNT_IDS:
-        ensure_account_adaptive_plan(
+        wp = ensure_account_adaptive_plan(
             state, account_id, today, positive_int_env("TARGET_POINTS", 5000)
         )
+        if account_id in preserved_overrides and "forced_seventh_day_overrides" not in wp:
+            wp["forced_seventh_day_overrides"] = preserved_overrides[account_id]
 
     # Retire obsolete dynamic DP planner keys idempotently.
     state.pop("fleet_plan_comparison", None)
@@ -3024,12 +3057,16 @@ def update_fixed_monthly_rotation(
         state,
         today,
         account_operational_fn=account_operational_health,
+        account_verification_fn=account_session_verification_status,
+        account_balance_fact_fn=account_balance_verification_fact,
         target_points=target_points,
     )
     upcoming_schedule = fixed_rotation.build_rotation_schedule_summary(
         state,
         today,
         account_operational_fn=account_operational_health,
+        account_verification_fn=account_session_verification_status,
+        account_balance_fact_fn=account_balance_verification_fact,
         target_points=target_points,
         months_ahead=12,
     )

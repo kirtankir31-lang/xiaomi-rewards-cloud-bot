@@ -4,6 +4,28 @@ set -Eeuo pipefail
 STATE_FILE="${MANAGER_STATE_FILE:-data/multi_account_state.json}"
 BRANCH="${MANAGER_STATE_BRANCH:-main}"
 
+ASKPASS_SCRIPT=""
+cleanup_askpass() {
+  if [[ -n "$ASKPASS_SCRIPT" && -f "$ASKPASS_SCRIPT" ]]; then
+    rm -f "$ASKPASS_SCRIPT"
+  fi
+}
+trap cleanup_askpass EXIT
+
+if [[ -n "${MANAGER_GIT_PUSH_TOKEN:-}" ]]; then
+  ASKPASS_SCRIPT="$(mktemp)"
+  chmod 700 "$ASKPASS_SCRIPT"
+  cat > "$ASKPASS_SCRIPT" <<'EOF'
+#!/usr/bin/env bash
+case "${1:-}" in
+  *Username*) echo "x-access-token" ;;
+  *) printf '%s\n' "${MANAGER_GIT_PUSH_TOKEN}" ;;
+esac
+EOF
+  export GIT_ASKPASS="$ASKPASS_SCRIPT"
+  export GIT_TERMINAL_PROMPT=0
+fi
+
 git config user.name "github-actions[bot]"
 git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 git add -- "$STATE_FILE"

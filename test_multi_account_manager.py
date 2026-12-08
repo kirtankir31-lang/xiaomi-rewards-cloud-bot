@@ -3889,10 +3889,13 @@ class MultiAccountManagerTests(unittest.TestCase):
         # Concurrency group serializes runs without cancelling active executions.
         self.assertIn("group: xiaomi-daily-fire-checkin", prod_wf)
         self.assertIn("cancel-in-progress: false", prod_wf)
-        # Verify 00:07, 02:17, 06:39 IST crons, 10-15s gap, diagnostic manual default, and persistence script.
+        # Verify 00:07, 02:17, 06:39 IST crons, 10-15s gap, step-scoped persistence auth, diagnostic manual default.
         for cron in ('"37 18 * * *"', '"47 20 * * *"', '"9 1 * * *"'):
             self.assertIn(cron, prod_wf)
+        self.assertIn("github.event.schedule == '9 1 * * *'", prod_wf)
         self.assertIn('MANAGER_GAP_SECONDS: "10,11,12,13,14,15"', prod_wf)
+        self.assertIn("persist-credentials: false", prod_wf)
+        self.assertIn("MANAGER_GIT_PUSH_TOKEN: ${{ github.token }}", prod_wf)
         self.assertIn("default: diagnostic", prod_wf)
         self.assertIn("bash scripts/persist_manager_state.sh", prod_wf)
         self.assertTrue((repo_root / "scripts" / "persist_manager_state.sh").is_file())

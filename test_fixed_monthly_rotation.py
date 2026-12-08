@@ -29,7 +29,13 @@ class FixedMonthlyRotationTests(unittest.TestCase):
         os.environ.clear()
         os.environ.update(self.saved_env)
 
-    def _configure_all_nine_healthy(self, state: dict, balances: dict[int, int] | None = None):
+    def _configure_all_nine_healthy(
+        self,
+        state: dict,
+        balances: dict[int, int] | None = None,
+        *,
+        observed_on: str = "2027-06-20",
+    ):
         accounts = state.setdefault("accounts", {})
         for aid in fixed_rotation.ROTATION_ACCOUNT_IDS:
             os.environ[f"MI_STORAGE_STATE_ACCOUNT{aid}_B64"] = f"SESSION_{aid}"
@@ -37,9 +43,11 @@ class FixedMonthlyRotationTests(unittest.TestCase):
             acc = accounts.setdefault(str(aid), {})
             acc["session_health"] = "healthy"
             acc["manual_reauth_required"] = False
+            acc["last_session_verified_at"] = f"{observed_on}T06:00:00+05:30"
             acc["claims_enabled"] = True
             if balances and aid in balances:
                 acc["last_known_points"] = balances[aid]
+                acc["points_updated_utc"] = f"{observed_on}T01:00:00Z"
 
     def test_exact_rotation_order_and_display_names(self):
         self.assertEqual(fixed_rotation.ROTATION_ACCOUNT_IDS, EXPECTED_ORDER)
@@ -177,6 +185,59 @@ class FixedMonthlyRotationTests(unittest.TestCase):
         self.assertEqual(
             exec_blocked["blocked_reason"], "PRIMARY_AND_BACKUP_OPERATIONALLY_BLOCKED"
         )
+
+    def test_primary_and_backup_activation_reports_verified_actual_balance_and_operational_readiness(self):
+        today = date(2027, 6, 3)
+        state: dict = {"accounts": {}}
+        self._configure_all_nine_healthy(state, {2: 5000, 1: 5000}, observed_on=today.isoformat())
+        # Primary (2) healthy + verified 5000 -> PRIMARY_VERIFIED_READY
+        exec_ready = fixed_rotation.evaluate_monthly_slot_execution(
+            2027,
+            6,
+            state,
+            today,
+            account_operational_fn=manager.account_operational_health,
+            account_verification_fn=manager.account_session_verification_status,
+            account_balance_fact_fn=manager.account_balance_verification_fact,
+        )
+        self.assertEqual(exec_ready["slot_status"], "PRIMARY_ACTIVE")
+        self.assertEqual(exec_ready["slot_execution_readiness"], "PRIMARY_VERIFIED_READY")
+        self.assertTrue(exec_ready["active_has_verified_target_balance"])
+
+        # Make Primary (2) logged out and Backup (1) stale (observed 15 days ago):
+        # Backup activates operationally, while honestly flagging balance NOT freshly verified!
+        state["accounts"]["2"]["manual_reauth_required"] = True
+        state["accounts"]["1"]["points_updated_utc"] = "2027-05-15T01:00:00Z"
+        exec_stale_backup = fixed_rotation.evaluate_monthly_slot_execution(
+            2027,
+            6,
+            state,
+            today,
+            account_operational_fn=manager.account_operational_health,
+            account_verification_fn=manager.account_session_verification_status,
+            account_balance_fact_fn=manager.account_balance_verification_fact,
+        )
+        self.assertEqual(exec_stale_backup["slot_status"], "BACKUP_ACTIVATED")
+        self.assertEqual(exec_stale_backup["active_account_id"], 1)
+        self.assertFalse(exec_stale_backup["backup_has_verified_target_balance"])
+        self.assertEqual(exec_stale_backup["slot_execution_readiness"], "BACKUP_OPERATIONAL_BELOW_TARGET")
+        self.assertIsNone(exec_stale_backup["backup_assessment"]["verified_actual_balance"])
+
+        # Refresh Backup (1) live balance observation to today -> BACKUP_VERIFIED_TARGET_READY
+        state["accounts"]["1"]["points_updated_utc"] = f"{today.isoformat()}T01:00:00Z"
+        exec_verified_backup = fixed_rotation.evaluate_monthly_slot_execution(
+            2027,
+            6,
+            state,
+            today,
+            account_operational_fn=manager.account_operational_health,
+            account_verification_fn=manager.account_session_verification_status,
+            account_balance_fact_fn=manager.account_balance_verification_fact,
+        )
+        self.assertEqual(exec_verified_backup["slot_status"], "BACKUP_ACTIVATED")
+        self.assertTrue(exec_verified_backup["backup_has_verified_target_balance"])
+        self.assertEqual(exec_verified_backup["slot_execution_readiness"], "BACKUP_VERIFIED_TARGET_READY")
+        self.assertEqual(exec_verified_backup["backup_assessment"]["verified_actual_balance"], 5000)
 
     def test_next_responsibility_month_before_during_and_after_window(self):
         # Before rotation starts: earliest upcoming responsibility from 2027-06
