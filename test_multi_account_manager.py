@@ -2357,6 +2357,7 @@ class MultiAccountManagerTests(unittest.TestCase):
                 "label": manager.account_display_name(account_id),
                 "last_known_points": end,
                 "session_health": "healthy",
+                "last_session_verified_at": f"{today.isoformat()}T01:00:00Z",
                 "claim_probation": {
                     "successful_days": [today.isoformat()],
                     "automated_claim_days": [today.isoformat()],
@@ -2373,10 +2374,15 @@ class MultiAccountManagerTests(unittest.TestCase):
                 "result": "ALREADY_CLAIMED_NO_ACTION",
                 "exit_code": 0,
             })
-        message = manager.format_manager_telegram_summary(
-            results, {"accounts": accounts}, {}, today,
-            "claim", 5000, {}, 0,
-        )
+        mock_cfg = {}
+        for account_id in manager.ROTATION_ACCOUNT_IDS:
+            mock_cfg[f"MI_STORAGE_STATE_ACCOUNT{account_id}_B64"] = f"mock-b64-{account_id}"
+            mock_cfg[f"ENABLE_DAILY_CLAIM_ACCOUNT{account_id}"] = "true"
+        with patch.dict(os.environ, mock_cfg, clear=False):
+            message = manager.format_manager_telegram_summary(
+                results, {"accounts": accounts}, {}, today,
+                "claim", 5000, {}, 0,
+            )
         self.assertIn("Check-ins verified: 9/9", message)
         self.assertIn("Bot-confirmed claims today: 9", message)
         self.assertIn("Final verification: 9 already claimed on latest check", message)

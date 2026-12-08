@@ -31,6 +31,7 @@ class TelegramOperationsReportTests(unittest.TestCase):
             account = {
                 "label": manager.account_display_name(account_id),
                 "session_health": "healthy",
+                "last_session_verified_at": f"{TODAY.isoformat()}T01:00:00Z",
                 "xiaomi_signed_dates": [TODAY.isoformat()],
                 "claim_probation": {"automated_claim_days": [TODAY.isoformat()]},
             }
@@ -125,12 +126,16 @@ class TelegramOperationsReportTests(unittest.TestCase):
 
     def test_full_dashboard_shows_rotation_progress_weekly_pace_and_release(self):
         state = self.make_state()
+        env_vars = {
+            "XIAOMI_ADAPTIVE_CLAIMS_RELEASED": "true",
+            "XIAOMI_AUTOMATION_TERMS_CONFIRMED": "true",
+        }
+        for aid in manager.ROTATION_ACCOUNT_IDS:
+            env_vars[f"MI_STORAGE_STATE_ACCOUNT{aid}_B64"] = f"mock-b64-{aid}"
+            env_vars[f"ENABLE_DAILY_CLAIM_ACCOUNT{aid}"] = "true"
         with patch.dict(
             manager.os.environ,
-            {
-                "XIAOMI_ADAPTIVE_CLAIMS_RELEASED": "true",
-                "XIAOMI_AUTOMATION_TERMS_CONFIRMED": "true",
-            },
+            env_vars,
             clear=False,
         ):
             message = self.render(state, self.make_results())
@@ -377,6 +382,112 @@ class TelegramOperationsReportTests(unittest.TestCase):
         for chunk in chunks:
             self.assertLessEqual(len(chunk), 3900)
         self.assertEqual("\n".join(chunks), oversized)
+
+    def test_session_health_matches_account_session_verification_status(self):
+        state = {
+            "accounts": {
+                # A2: healthy + valid verification timestamp + configured + enabled -> VERIFIED ("healthy")
+                "2": {
+                    "label": "KIRTAN",
+                    "session_health": "healthy",
+                    "last_session_verified_at": f"{TODAY.isoformat()}T01:00:00Z",
+                },
+                # A1: healthy status WITHOUT last_session_verified_at -> unverified ("not confirmed")
+                "1": {
+                    "label": "PANAK",
+                    "session_health": "healthy",
+                },
+                # A3: healthy + timestamp, but MISSING session configuration -> "not confirmed"
+                "3": {
+                    "label": "MAYUR",
+                    "session_health": "healthy",
+                    "last_session_verified_at": f"{TODAY.isoformat()}T01:00:00Z",
+                },
+                # A4: healthy + timestamp + config, but DISABLED account -> "claims disabled"
+                "4": {
+                    "label": "DEV",
+                    "session_health": "healthy",
+                    "last_session_verified_at": f"{TODAY.isoformat()}T01:00:00Z",
+                },
+                # A5: degraded session -> "degraded"
+                "5": {
+                    "label": "MAHENDRA",
+                    "session_health": "degraded",
+                    "last_session_verified_at": f"{TODAY.isoformat()}T01:00:00Z",
+                },
+                # A6: manual reauthentication required -> "login required"
+                "6": {
+                    "label": "HIRAL",
+                    "session_health": "healthy",
+                    "manual_reauth_required": True,
+                    "last_session_verified_at": f"{TODAY.isoformat()}T01:00:00Z",
+                },
+                # A7..A9: verified healthy as well, so total Healthy sessions == 4/9 (A2, A7, A8, A9)
+                "7": {
+                    "label": "VIMAL",
+                    "session_health": "healthy",
+                    "last_session_verified_at": f"{TODAY.isoformat()}T01:00:00Z",
+                },
+                "8": {
+                    "label": "VIKAS",
+                    "session_health": "healthy",
+                    "last_session_verified_at": f"{TODAY.isoformat()}T01:00:00Z",
+                },
+                "9": {
+                    "label": "DHAVAL",
+                    "session_health": "healthy",
+                    "last_session_verified_at": f"{TODAY.isoformat()}T01:00:00Z",
+                },
+            }
+        }
+        mock_env = {
+            "MI_STORAGE_STATE_PANAK_B64": "mock-secret-panak",
+            "MI_STORAGE_STATE_B64": "mock-secret-a1",
+            "ENABLE_DAILY_CLAIM_PANAK": "true",
+            "ENABLE_DAILY_CLAIM": "true",
+            "MI_STORAGE_STATE_KIRTAN_B64": "mock-secret-kirtan",
+            "MI_STORAGE_STATE_ACCOUNT2_B64": "mock-secret-a2",
+            "ENABLE_DAILY_CLAIM_KIRTAN": "true",
+            "ENABLE_DAILY_CLAIM_ACCOUNT2": "true",
+            # A3 missing secret intentionally
+            "MI_STORAGE_STATE_ACCOUNT3_B64": "",
+            "ENABLE_DAILY_CLAIM_ACCOUNT3": "true",
+            # A4 disabled intentionally
+            "MI_STORAGE_STATE_ACCOUNT4_B64": "mock-secret-a4",
+            "ENABLE_DAILY_CLAIM_ACCOUNT4": "false",
+            # A5..A9 configured and enabled
+            "MI_STORAGE_STATE_ACCOUNT5_B64": "mock-secret-a5",
+            "ENABLE_DAILY_CLAIM_ACCOUNT5": "true",
+            "MI_STORAGE_STATE_ACCOUNT6_B64": "mock-secret-a6",
+            "ENABLE_DAILY_CLAIM_ACCOUNT6": "true",
+            "MI_STORAGE_STATE_ACCOUNT7_B64": "mock-secret-a7",
+            "ENABLE_DAILY_CLAIM_ACCOUNT7": "true",
+            "MI_STORAGE_STATE_ACCOUNT8_B64": "mock-secret-a8",
+            "ENABLE_DAILY_CLAIM_ACCOUNT8": "true",
+            "MI_STORAGE_STATE_ACCOUNT9_B64": "mock-secret-a9",
+            "ENABLE_DAILY_CLAIM_ACCOUNT9": "true",
+        }
+        results = [
+            {
+                "account_id": aid,
+                "configured": aid != 3,
+                "enabled": aid not in (3, 4),
+                "result": "DIAGNOSTIC_ONLY" if aid not in (3, 4) else "SKIPPED_CLAIMS_DISABLED",
+            }
+            for aid in manager.ROTATION_ACCOUNT_IDS
+        ]
+        with patch.dict(manager.os.environ, mock_env, clear=False):
+            msg = self.render(state, results)
+
+        self.assertIn("Healthy sessions: 4/9", msg)
+        self.assertIn("KIRTAN (A2) — balance unverified\n  Daily Δ: unavailable | Check-in: NOT CONFIRMED | Claim: Monitoring only | Session: healthy", msg)
+        self.assertIn("PANAK (A1) — balance unverified\n  Daily Δ: unavailable | Check-in: NOT CONFIRMED | Claim: Monitoring only | Session: not confirmed", msg)
+        self.assertIn("MAYUR (A3) — balance unverified\n  Daily Δ: unavailable | Check-in: NOT CONFIRMED | Claim: Claims held | Session: not confirmed", msg)
+        self.assertIn("DEV (A4) — balance unverified\n  Daily Δ: unavailable | Check-in: NOT CONFIRMED | Claim: Claims held | Session: claims disabled", msg)
+        self.assertIn("MAHENDRA (A5) — balance unverified\n  Daily Δ: unavailable | Check-in: NOT CONFIRMED | Claim: Monitoring only | Session: degraded", msg)
+        self.assertIn("HIRAL (A6) — balance unverified\n  Daily Δ: unavailable | Check-in: NOT CONFIRMED | Claim: Monitoring only | Session: login required", msg)
+        for leaked in ("mock-secret", "MI_STORAGE_STATE"):
+            self.assertNotIn(leaked, msg)
 
 
 if __name__ == "__main__":

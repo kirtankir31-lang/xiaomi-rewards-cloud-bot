@@ -3686,10 +3686,14 @@ def format_manager_telegram_summary(
         item for item in issues
         if int(item.get("account_id", 0)) not in ROTATION_ACCOUNT_IDS
     ]
-    healthy_sessions = sum(
-        isinstance(accounts.get(str(account_id)), dict)
-        and accounts[str(account_id)].get("session_health") == "healthy"
+    session_status_by_id = {
+        account_id: account_session_verification_status(account_id, state)
         for account_id in ROTATION_ACCOUNT_IDS
+    }
+    healthy_sessions = sum(
+        1
+        for account_id in ROTATION_ACCOUNT_IDS
+        if session_status_by_id[account_id][0]
     )
 
     reasoning_cycle = state.get("latest_reasoning_cycle", {})
@@ -3844,8 +3848,16 @@ def format_manager_telegram_summary(
         signed_today = _is_account_signed_today(account_state, record)
         checkin_label = "VERIFIED" if signed_today else "NOT CONFIRMED"
         claim_label = _friendly_claim_result(record, signed_today)
-        session_health = str(account_state.get("session_health") or "not confirmed")
-        if session_health not in {"healthy", "degraded"}:
+        session_verified, session_code = session_status_by_id[account_id]
+        if session_verified:
+            session_health = "healthy"
+        elif session_code == "SESSION_DEGRADED":
+            session_health = "degraded"
+        elif session_code == "LOGIN_REQUIRED":
+            session_health = "login required"
+        elif session_code == "CLAIMS_DISABLED":
+            session_health = "claims disabled"
+        else:
             session_health = "not confirmed"
 
         if balance is None:
