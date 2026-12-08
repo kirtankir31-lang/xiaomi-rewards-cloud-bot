@@ -72,8 +72,26 @@ class ManagerStatePersistenceTests(unittest.TestCase):
             env["RACE_RUNNER"] = str(self.runner_a)
             env["RACE_TRIGGER"] = str(trigger)
             env["PATH"] = f"{shim_dir}{os.pathsep}{env['PATH']}"
+            # Re-prepend shim_dir inside Bash after shell init (Windows MSYS2
+            # prepends /ucrt64/bin ahead of inherited PATH at Bash startup).
+            cmd = [
+                "bash",
+                "-c",
+                (
+                    'if command -v cygpath >/dev/null 2>&1; then '
+                    '_shim="$(cygpath -u "$1")"; _script="$(cygpath -u "$2")"; '
+                    'else _shim="$1"; _script="$2"; fi; '
+                    'export PATH="${_shim}:${PATH}"; '
+                    'source "$_script"'
+                ),
+                "_",
+                str(shim_dir),
+                str(SCRIPT),
+            ]
+        else:
+            cmd = ["bash", str(SCRIPT)]
         return subprocess.run(
-            ["bash", str(SCRIPT)], cwd=cwd, env=env, text=True,
+            cmd, cwd=cwd, env=env, text=True,
             capture_output=True, timeout=30,
         )
 
