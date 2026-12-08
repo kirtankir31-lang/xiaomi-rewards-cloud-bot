@@ -2325,21 +2325,22 @@ class MultiAccountManagerTests(unittest.TestCase):
     def test_telegram_summary_uses_plain_language_and_groups_missing_accounts(self):
         self.set_empty_account_env()
         results = [
-            {"account_id": 2, "configured": True, "enabled": True, "result": "ALREADY_CLAIMED_NO_ACTION"},
-            {"account_id": 1, "configured": True, "enabled": True, "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED", "before_points": 100, "after_points": 110},
-            {"account_id": 3, "configured": True, "enabled": True, "result": "DIAGNOSTIC_ONLY"},
+            {"account_id": 2, "configured": True, "enabled": True, "browser_launched": True, "result": "ALREADY_CLAIMED_NO_ACTION"},
+            {"account_id": 1, "configured": True, "enabled": True, "browser_launched": True, "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED", "before_points": 100, "after_points": 110},
+            {"account_id": 3, "configured": True, "enabled": True, "browser_launched": True, "result": "DIAGNOSTIC_ONLY"},
         ] + [
-            {"account_id": account_id, "configured": False, "enabled": False, "result": "SKIPPED_MISSING_SESSION_SECRET"}
+            {"account_id": account_id, "configured": False, "enabled": False, "browser_launched": False, "result": "SKIPPED_MISSING_SESSION_SECRET"}
             for account_id in (4, 5, 6, 7, 8, 9)
         ]
         message = manager.format_manager_telegram_summary(
             results, {"accounts": {}}, {}, date(2026, 11, 28),
             "claim", 5000, {}, 6,
         )
-        self.assertIn("Accounts checked: 3/9", message)
+        self.assertIn("Accounts processed: 3/9", message)
+        self.assertIn("Fresh browser checks: 3/9", message)
         self.assertIn("Check-ins verified: 2/9", message)
         self.assertIn("Bot-confirmed claims today: 1", message)
-        self.assertIn("Final verification: 1 already claimed on latest check", message)
+        self.assertIn("Live browser already-claimed results: 1", message)
         self.assertIn("Run errors: 6", message)
         self.assertIn("Account/session alerts: 6", message)
         self.assertNotIn("12-MONTH CALENDAR", message)
@@ -2371,6 +2372,7 @@ class MultiAccountManagerTests(unittest.TestCase):
                 "account_id": account_id,
                 "configured": True,
                 "enabled": True,
+                "browser_launched": True,
                 "result": "ALREADY_CLAIMED_NO_ACTION",
                 "exit_code": 0,
             })
@@ -2385,7 +2387,7 @@ class MultiAccountManagerTests(unittest.TestCase):
             )
         self.assertIn("Check-ins verified: 9/9", message)
         self.assertIn("Bot-confirmed claims today: 9", message)
-        self.assertIn("Final verification: 9 already claimed on latest check", message)
+        self.assertIn("Live browser already-claimed results: 9", message)
         self.assertIn("Daily balance movement: +190 Mi Points (9/9 balances compared)", message)
         self.assertIn("KIRTAN (A2) — 680/5,000 (13.6%) | remaining 4,320", message)
         self.assertIn("Daily Δ: +110 | Check-in: VERIFIED | Claim: Already claimed", message)
@@ -2395,8 +2397,8 @@ class MultiAccountManagerTests(unittest.TestCase):
 
     def test_telegram_manager_summary_is_clean_and_hides_internal_codes(self):
         results = [
-            {"account_id": 2, "configured": True, "enabled": True, "result": "ALREADY_CLAIMED_NO_ACTION"},
-            {"account_id": 1, "configured": True, "enabled": True, "result": "DIAGNOSTIC_ONLY"},
+            {"account_id": 2, "configured": True, "enabled": True, "browser_launched": True, "result": "ALREADY_CLAIMED_NO_ACTION"},
+            {"account_id": 1, "configured": True, "enabled": True, "browser_launched": True, "result": "DIAGNOSTIC_ONLY"},
         ]
         message = manager.format_manager_telegram_summary(
             results, {"accounts": {}}, {}, date(2026, 11, 28),
@@ -2404,7 +2406,7 @@ class MultiAccountManagerTests(unittest.TestCase):
         )
         self.assertIn("🔥 XIAOMI DAILY OPERATIONS REPORT", message)
         self.assertIn("Check-ins verified: 1/9", message)
-        self.assertIn("Final verification: 1 already claimed on latest check", message)
+        self.assertIn("Live browser already-claimed results: 1", message)
         for internal_code in (
             "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
             "ALREADY_CLAIMED_NO_ACTION",
@@ -2499,9 +2501,9 @@ class MultiAccountManagerTests(unittest.TestCase):
 
     def test_telegram_daily_summary_is_compact_and_excludes_planning_dashboard(self):
         results = [
-            {"account_id": 2, "configured": True, "enabled": True, "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED", "before_points": 100, "after_points": 110},
-            {"account_id": 1, "configured": True, "enabled": True, "result": "ALREADY_CLAIMED_NO_ACTION"},
-            {"account_id": 7, "configured": True, "enabled": True, "result": "DIAGNOSTIC_ONLY"},
+            {"account_id": 2, "configured": True, "enabled": True, "browser_launched": True, "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED", "before_points": 100, "after_points": 110},
+            {"account_id": 1, "configured": True, "enabled": True, "browser_launched": True, "result": "ALREADY_CLAIMED_NO_ACTION"},
+            {"account_id": 7, "configured": True, "enabled": True, "browser_launched": True, "result": "DIAGNOSTIC_ONLY"},
         ]
         state = {"accounts": {}}
         message = manager.format_manager_telegram_summary(
@@ -2509,7 +2511,7 @@ class MultiAccountManagerTests(unittest.TestCase):
         )
         self.assertIn("Check-ins verified: 2/9", message)
         self.assertIn("Bot-confirmed claims today: 1", message)
-        self.assertIn("Final verification: 1 already claimed on latest check", message)
+        self.assertIn("Live browser already-claimed results: 1", message)
         self.assertIn("Daily balance movement: unavailable (0/9 balances compared)", message)
         self.assertIn("Claim: Monitoring only", message)
         for unwanted in ("12-MONTH CALENDAR", "NEXT MONTH", "probation", "break-even", "earning rate"):

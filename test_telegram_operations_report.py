@@ -107,6 +107,7 @@ class TelegramOperationsReportTests(unittest.TestCase):
                 "account_id": account_id,
                 "configured": True,
                 "enabled": True,
+                "browser_launched": True,
                 "result": result,
                 "exit_code": 0,
             })
@@ -144,7 +145,7 @@ class TelegramOperationsReportTests(unittest.TestCase):
         self.assertIn("🔥 XIAOMI DAILY OPERATIONS REPORT", message)
         self.assertIn("Check-ins verified: 9/9", message)
         self.assertIn("Bot-confirmed claims today: 9", message)
-        self.assertIn("Final verification: 1 already claimed", message)
+        self.assertIn("Live browser already-claimed results: 1", message)
         self.assertIn("KIRTAN (A2) — 5,000/5,000 (100.0%) | remaining 0", message)
         self.assertIn("PANAK (A1) — 400/5,000 (8.0%) | remaining 4,600", message)
         self.assertIn("Daily Δ: +10", message)
@@ -294,16 +295,17 @@ class TelegramOperationsReportTests(unittest.TestCase):
         # Account 2 had bot-confirmed claim on attempt 1 + ALREADY_CLAIMED on retry 2.
         # Account 1 had ALREADY_CLAIMED on attempt 1 + ERROR on retry 2 -> not counted in final already claimed.
         results = [
-            {"account_id": 2, "configured": True, "enabled": True, "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED"},
-            {"account_id": 2, "configured": True, "enabled": True, "result": "ALREADY_CLAIMED_NO_ACTION"},
-            {"account_id": 1, "configured": True, "enabled": True, "result": "ALREADY_CLAIMED_NO_ACTION"},
-            {"account_id": 1, "configured": True, "enabled": True, "result": "ERROR_TIMEOUT"},
+            {"account_id": 2, "configured": True, "enabled": True, "browser_launched": True, "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED"},
+            {"account_id": 2, "configured": True, "enabled": True, "browser_launched": True, "result": "ALREADY_CLAIMED_NO_ACTION"},
+            {"account_id": 1, "configured": True, "enabled": True, "browser_launched": True, "result": "ALREADY_CLAIMED_NO_ACTION"},
+            {"account_id": 1, "configured": True, "enabled": True, "browser_launched": True, "result": "ERROR_TIMEOUT"},
         ]
         msg = self.render({"accounts": {}}, results)
-        self.assertIn("Accounts checked: 2/9", msg)
+        self.assertIn("Accounts processed: 2/9", msg)
+        self.assertIn("Fresh browser checks: 2/9", msg)
         self.assertIn("Check-ins verified: 1/9", msg)
         self.assertIn("Bot-confirmed claims today: 1", msg)
-        self.assertIn("Final verification: 1 already claimed on latest check", msg)
+        self.assertIn("Live browser already-claimed results: 1", msg)
 
     def test_current_run_weekly_pace_beats_stale_last_run_summary_and_active_rotation(self):
         june_day = date(2027, 6, 3)
@@ -441,13 +443,9 @@ class TelegramOperationsReportTests(unittest.TestCase):
             }
         }
         mock_env = {
-            "MI_STORAGE_STATE_PANAK_B64": "mock-secret-panak",
-            "MI_STORAGE_STATE_B64": "mock-secret-a1",
-            "ENABLE_DAILY_CLAIM_PANAK": "true",
-            "ENABLE_DAILY_CLAIM": "true",
-            "MI_STORAGE_STATE_KIRTAN_B64": "mock-secret-kirtan",
+            "MI_STORAGE_STATE_ACCOUNT1_B64": "mock-secret-a1",
+            "ENABLE_DAILY_CLAIM_ACCOUNT1": "true",
             "MI_STORAGE_STATE_ACCOUNT2_B64": "mock-secret-a2",
-            "ENABLE_DAILY_CLAIM_KIRTAN": "true",
             "ENABLE_DAILY_CLAIM_ACCOUNT2": "true",
             # A3 missing secret intentionally
             "MI_STORAGE_STATE_ACCOUNT3_B64": "",
@@ -476,18 +474,110 @@ class TelegramOperationsReportTests(unittest.TestCase):
             }
             for aid in manager.ROTATION_ACCOUNT_IDS
         ]
-        with patch.dict(manager.os.environ, mock_env, clear=False):
+        with patch.dict(manager.os.environ, {
+            **mock_env,
+            "XIAOMI_ADAPTIVE_CLAIMS_RELEASED": "false",
+            "XIAOMI_AUTOMATION_TERMS_CONFIRMED": "false",
+        }, clear=False):
             msg = self.render(state, results)
+            # Safety gate function MUST stay strict on CLAIMS_DISABLED and MISSING_SESSION_SECRET
+            self.assertEqual(manager.account_session_verification_status(4, state), (False, "CLAIMS_DISABLED"))
+            self.assertEqual(manager.account_session_verification_status(3, state), (False, "MISSING_SESSION_SECRET"))
+            self.assertEqual(manager.account_session_verification_status(2, state), (True, "VERIFIED"))
 
-        self.assertIn("Healthy sessions: 4/9", msg)
-        self.assertIn("KIRTAN (A2) — balance unverified\n  Daily Δ: unavailable | Check-in: NOT CONFIRMED | Claim: Monitoring only | Session: healthy", msg)
-        self.assertIn("PANAK (A1) — balance unverified\n  Daily Δ: unavailable | Check-in: NOT CONFIRMED | Claim: Monitoring only | Session: not confirmed", msg)
-        self.assertIn("MAYUR (A3) — balance unverified\n  Daily Δ: unavailable | Check-in: NOT CONFIRMED | Claim: Claims held | Session: not confirmed", msg)
-        self.assertIn("DEV (A4) — balance unverified\n  Daily Δ: unavailable | Check-in: NOT CONFIRMED | Claim: Claims held | Session: claims disabled", msg)
-        self.assertIn("MAHENDRA (A5) — balance unverified\n  Daily Δ: unavailable | Check-in: NOT CONFIRMED | Claim: Monitoring only | Session: degraded", msg)
-        self.assertIn("HIRAL (A6) — balance unverified\n  Daily Δ: unavailable | Check-in: NOT CONFIRMED | Claim: Monitoring only | Session: login required", msg)
+        # Healthy sessions: A2, A4 (claims disabled yet session healthy!), A7, A8, A9 -> 5/9
+        self.assertIn("Healthy sessions: 5/9", msg)
+        self.assertIn("Daily check-in release: HOLD | global switch OFF", msg)
+        self.assertIn("KIRTAN (A2) — balance unverified\n  Daily Δ: unavailable | Check-in: NOT CONFIRMED | Claim: Monitoring only | Session: healthy | Account claims: enabled", msg)
+        self.assertIn("PANAK (A1) — balance unverified\n  Daily Δ: unavailable | Check-in: NOT CONFIRMED | Claim: Monitoring only | Session: not confirmed | Account claims: enabled", msg)
+        self.assertIn("MAYUR (A3) — balance unverified\n  Daily Δ: unavailable | Check-in: NOT CONFIRMED | Claim: Claims held | Session: not confirmed | Account claims: enabled", msg)
+        self.assertIn("DEV (A4) — balance unverified\n  Daily Δ: unavailable | Check-in: NOT CONFIRMED | Claim: Claims held | Session: healthy | Account claims: disabled", msg)
+        self.assertIn("MAHENDRA (A5) — balance unverified\n  Daily Δ: unavailable | Check-in: NOT CONFIRMED | Claim: Monitoring only | Session: degraded | Account claims: enabled", msg)
+        self.assertIn("HIRAL (A6) — balance unverified\n  Daily Δ: unavailable | Check-in: NOT CONFIRMED | Claim: Monitoring only | Session: login required | Account claims: enabled", msg)
         for leaked in ("mock-secret", "MI_STORAGE_STATE"):
             self.assertNotIn(leaked, msg)
+
+    def test_utc_to_ist_observation_freshness_across_all_schedules_and_midnight(self):
+        # Case A: 00:07 IST run (2026-12-07T18:37:00Z -> 2026-12-08 00:07 IST) -> FRESH on 2026-12-08
+        # Case B: 02:17 IST run (2026-12-07T20:47:00Z -> 2026-12-08 02:17 IST) -> FRESH on 2026-12-08
+        # Case C: 06:39 IST run (2026-12-08T01:09:00Z -> 2026-12-08 06:39 IST) -> FRESH on 2026-12-08
+        # Case D: genuinely previous India day (2026-12-07T18:00:00Z -> 2026-12-07 23:30 IST) -> NOT fresh
+        # Case E: crosses India midnight (started 18:32Z -> 23:02 IST, finished 18:38Z -> 00:08 IST) -> FRESH
+        # Case F: malformed timestamp -> NOT fresh
+        # Case G: missing timestamps with browser_launched=True only -> NOT fresh
+        # Case H: date-only observed_on="2026-12-08" -> FRESH; prior "2026-12-07" -> NOT fresh
+        results = [
+            {"account_id": 2, "configured": True, "enabled": True, "browser_launched": True, "result": "ALREADY_CLAIMED_NO_ACTION", "finished_utc": "2026-12-07T18:37:00Z", "after_points": 770},
+            {"account_id": 1, "configured": True, "enabled": True, "browser_launched": True, "result": "ALREADY_CLAIMED_NO_ACTION", "finished_utc": "2026-12-07T20:47:00Z", "after_points": 410},
+            {"account_id": 3, "configured": True, "enabled": True, "browser_launched": True, "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED", "finished_utc": "2026-12-08T01:09:00Z", "after_points": 290},
+            {"account_id": 4, "configured": True, "enabled": True, "browser_launched": True, "result": "DIAGNOSTIC_ONLY", "finished_utc": "2026-12-07T18:00:00Z", "after_points": 380},
+            {"account_id": 5, "configured": True, "enabled": True, "browser_launched": True, "result": "DIAGNOSTIC_ONLY", "started_utc": "2026-12-07T18:32:00Z", "finished_utc": "2026-12-07T18:38:00Z", "after_points": 280},
+            {"account_id": 6, "configured": True, "enabled": True, "browser_launched": True, "result": "DIAGNOSTIC_ONLY", "finished_utc": "not-a-timestamp", "after_points": 130},
+            {"account_id": 7, "configured": True, "enabled": True, "browser_launched": True, "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED", "after_points": 150},
+            {"account_id": 8, "configured": True, "enabled": True, "browser_launched": True, "result": "DIAGNOSTIC_ONLY", "observed_on": "2026-12-08", "after_points": 160},
+            {"account_id": 9, "configured": True, "enabled": True, "browser_launched": True, "result": "DIAGNOSTIC_ONLY", "observed_on": "2026-12-08T00:05:00+05:30", "after_points": 170},
+        ]
+        msg = self.render({"accounts": {}}, results)
+        self.assertIn("KIRTAN (A2) — 770/5,000", msg)
+        self.assertIn("PANAK (A1) — 410/5,000", msg)
+        self.assertIn("MAYUR (A3) — 290/5,000", msg)
+        self.assertIn("DEV (A4) — balance unverified", msg)
+        self.assertIn("MAHENDRA (A5) — 280/5,000", msg)
+        self.assertIn("HIRAL (A6) — balance unverified", msg)
+        self.assertIn("VIMAL (A7) — balance unverified", msg)
+        self.assertIn("VIKAS (A8) — 160/5,000", msg)
+        self.assertIn("DHAVAL (A9) — 170/5,000", msg)
+
+    def test_distinguishes_fresh_browser_checks_from_reused_state_and_non_browser_skips(self):
+        # Mixed 5 fresh browser checks + 4 saved-state reuses
+        mixed = [
+            {"account_id": aid, "configured": True, "enabled": True, "browser_launched": True, "result": "ALREADY_CLAIMED_NO_ACTION", "finished_utc": "2026-12-08T01:09:00Z"}
+            for aid in (2, 1, 3, 4, 5)
+        ] + [
+            {"account_id": aid, "configured": True, "enabled": True, "browser_launched": False, "result": "ALREADY_CLAIMED_NO_ACTION", "decision_reason": "FRESH_SIGNED_TODAY_STATE_REUSED"}
+            for aid in (6, 7, 8, 9)
+        ]
+        msg_mix = self.render({"accounts": {}}, mixed)
+        self.assertIn("Accounts processed: 9/9", msg_mix)
+        self.assertIn("Fresh browser checks: 5/9", msg_mix)
+        self.assertIn("Same-day signed states reused: 4/9", msg_mix)
+        self.assertIn("Live browser already-claimed results: 5", msg_mix)
+        self.assertIn("KIRTAN (A2) — balance unverified\n  Daily Δ: unavailable | Check-in: VERIFIED | Claim: Already claimed", msg_mix)
+        self.assertIn("HIRAL (A6) — balance unverified\n  Daily Δ: unavailable | Check-in: VERIFIED | Claim: Reused same-day signed state", msg_mix)
+
+        # All 9 reused same-day state -> 0 fresh browser checks, 0 live already-claimed
+        all_reused = [
+            {"account_id": aid, "configured": True, "enabled": True, "browser_launched": False, "result": "ALREADY_CLAIMED_NO_ACTION", "decision_reason": "FRESH_SIGNED_TODAY_STATE_REUSED"}
+            for aid in manager.ROTATION_ACCOUNT_IDS
+        ]
+        msg_reused = self.render({"accounts": {}}, all_reused)
+        self.assertIn("Accounts processed: 9/9", msg_reused)
+        self.assertIn("Fresh browser checks: 0/9", msg_reused)
+        self.assertIn("Same-day signed states reused: 9/9", msg_reused)
+        self.assertIn("Live browser already-claimed results: 0", msg_reused)
+
+        # Disabled, missing-secret, pacing-wait, unknown non-browser, stale reuse, and browser+retry overlap
+        edge_results = [
+            # A2: browser launched attempt 1 + reused attempt 2 -> 1 processed, 1 fresh browser, 1 reused, 0 live already claimed (latest is reuse)
+            {"account_id": 2, "configured": True, "enabled": True, "browser_launched": True, "result": "DIAGNOSTIC_ONLY"},
+            {"account_id": 2, "configured": True, "enabled": True, "browser_launched": False, "result": "ALREADY_CLAIMED_NO_ACTION", "decision_reason": "FRESH_SIGNED_TODAY_STATE_REUSED"},
+            # A1: disabled
+            {"account_id": 1, "configured": True, "enabled": False, "browser_launched": False, "result": "SKIPPED_CLAIMS_DISABLED"},
+            # A3: missing secret
+            {"account_id": 3, "configured": False, "enabled": False, "browser_launched": False, "result": "SKIPPED_MISSING_SESSION_SECRET"},
+            # A4: pacing wait
+            {"account_id": 4, "configured": True, "enabled": True, "browser_launched": False, "result": "SKIPPED_PACING_WAIT"},
+            # A5: unknown non-browser already-claimed without FRESH_SIGNED_TODAY_STATE_REUSED
+            {"account_id": 5, "configured": True, "enabled": True, "browser_launched": False, "result": "ALREADY_CLAIMED_NO_ACTION", "decision_reason": "OTHER"},
+            # A6: stale prior-day reuse record -> must not count as current-day reuse
+            {"account_id": 6, "configured": True, "enabled": True, "browser_launched": False, "result": "ALREADY_CLAIMED_NO_ACTION", "decision_reason": "FRESH_SIGNED_TODAY_STATE_REUSED", "finished_utc": "2026-12-07T18:00:00Z"},
+        ]
+        msg_edge = self.render({"accounts": {}}, edge_results)
+        self.assertIn("Accounts processed: 5/9", msg_edge)
+        self.assertIn("Fresh browser checks: 1/9", msg_edge)
+        self.assertIn("Same-day signed states reused: 1/9", msg_edge)
+        self.assertIn("Live browser already-claimed results: 0", msg_edge)
+        self.assertIn("Claim: No browser check (source unconfirmed)", msg_edge)
 
 
 if __name__ == "__main__":

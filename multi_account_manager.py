@@ -20,7 +20,7 @@ import sys
 import time
 import urllib.parse
 import urllib.request
-from datetime import datetime, timedelta, date, timezone
+from datetime import datetime, timedelta, date, timezone, tzinfo
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -367,6 +367,29 @@ def _state_date(value: Any) -> date | None:
         return date.fromisoformat(str(value)[:10]) if value else None
     except (TypeError, ValueError):
         return None
+
+
+def _timestamp_to_ist_date(
+    raw: Any, *, default_tz: tzinfo | None = None
+) -> date | None:
+    """Parse a date-only label or ISO timestamp and return its Asia/Kolkata date."""
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    text = raw.strip()
+    if len(text) == 10 and text[4] == "-" and text[7] == "-":
+        try:
+            return date.fromisoformat(text)
+        except ValueError:
+            return None
+    try:
+        dt = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        if default_tz is None:
+            return None
+        dt = dt.replace(tzinfo=default_tz)
+    return dt.astimezone(IST).date()
 
 
 def points_balance_observed_on(account_state: dict[str, Any]) -> date | None:
@@ -1311,6 +1334,27 @@ def account_session_verification_status(
     if not isinstance(account_state, dict) or account_requires_initial_diagnostic(account_state):
         return False, "SESSION_NOT_VERIFIED_BY_DIAGNOSTIC"
     return True, "VERIFIED"
+
+
+def account_session_health_display_status(
+    account_id: int, state: dict[str, Any]
+) -> tuple[bool, str, bool]:
+    """Return reporting-only (is_session_healthy, session_label, claims_enabled).
+
+    Evaluates Xiaomi session health independently of account-level claim
+    enablement. Never mutates state or alters claim-safety gates.
+    """
+    storage, enabled = account_configuration(account_id)
+    account_state = state.get("accounts", {}).get(str(account_id), {})
+    if not isinstance(account_state, dict):
+        account_state = {}
+    if account_requires_manual_reauth(state, account_id):
+        return False, "login required", bool(enabled)
+    if account_state.get("session_health") == "degraded":
+        return False, "degraded", bool(enabled)
+    if not storage or account_requires_initial_diagnostic(account_state):
+        return False, "not confirmed", bool(enabled)
+    return True, "healthy", bool(enabled)
 
 
 def _multi_year_annual_budget_check(
@@ -3609,8 +3653,16 @@ def format_manager_telegram_summary(
     result_by_id = {
         aid: items[-1] for aid, items in results_by_id.items() if items
     }
-    checked_count = sum(
+    processed_count = sum(
         1 for aid in ROTATION_ACCOUNT_IDS if aid in configured_by_id
+    )
+    browser_checked_count = sum(
+        1
+        for aid in ROTATION_ACCOUNT_IDS
+        if any(
+            isinstance(item, dict) and item.get("browser_launched") is True
+            for item in results_by_id.get(aid, [])
+        )
     )
     signed_result_codes = {
         "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
@@ -3631,6 +3683,38 @@ def format_manager_telegram_summary(
 
     today_key = today.isoformat()
 
+    def _is_state_reused_today(rec: dict[str, Any]) -> bool:
+        if not isinstance(rec, dict) or rec.get("browser_launched") is not False:
+            return False
+        if str(rec.get("decision_reason") or "") != "FRESH_SIGNED_TODAY_STATE_REUSED":
+            return False
+        for key, default_tz in (
+            ("finished_utc", timezone.utc),
+            ("observed_on", None),
+            ("started_utc", timezone.utc),
+        ):
+            raw_ts = rec.get(key)
+            if isinstance(raw_ts, str) and raw_ts.strip():
+                ts_date = _timestamp_to_ist_date(raw_ts, default_tz=default_tz)
+                if ts_date is None or ts_date != today:
+                    return False
+                return True
+        return True
+
+    reused_state_count = sum(
+        1
+        for aid in ROTATION_ACCOUNT_IDS
+        if aid in configured_by_id
+        and _is_state_reused_today(configured_by_id[aid])
+    )
+    live_already_claimed = sum(
+        1
+        for aid in ROTATION_ACCOUNT_IDS
+        if aid in configured_by_id
+        and str(configured_by_id[aid].get("result")) in already_result_codes
+        and configured_by_id[aid].get("browser_launched") is True
+    )
+
     def _is_account_signed_today(
         account_state: dict[str, Any], record: dict[str, Any]
     ) -> bool:
@@ -3650,12 +3734,6 @@ def format_manager_telegram_summary(
 
     daily_successful = 0
     daily_automated = 0
-    final_already = sum(
-        1
-        for aid in ROTATION_ACCOUNT_IDS
-        if aid in configured_by_id
-        and str(configured_by_id[aid].get("result")) in already_result_codes
-    )
     for account_id in ROTATION_ACCOUNT_IDS:
         account_state = accounts.get(str(account_id), {})
         if not isinstance(account_state, dict):
@@ -3687,7 +3765,7 @@ def format_manager_telegram_summary(
         if int(item.get("account_id", 0)) not in ROTATION_ACCOUNT_IDS
     ]
     session_status_by_id = {
-        account_id: account_session_verification_status(account_id, state)
+        account_id: account_session_health_display_status(account_id, state)
         for account_id in ROTATION_ACCOUNT_IDS
     }
     healthy_sessions = sum(
@@ -3725,6 +3803,10 @@ def format_manager_telegram_summary(
 
     def _friendly_claim_result(record: dict[str, Any], signed_today: bool) -> str:
         code = str(record.get("result") or "").strip()
+        if code in already_result_codes and record.get("browser_launched") is False:
+            if str(record.get("decision_reason") or "") == "FRESH_SIGNED_TODAY_STATE_REUSED":
+                return "Reused same-day signed state"
+            return "No browser check (source unconfirmed)"
         labels = {
             "DAILY_CLAIM_VERIFIED_POINTS_INCREASED": "Bot claim verified",
             "DAILY_CLAIM_UI_CONFIRMED": "Claim confirmed",
@@ -3750,18 +3832,18 @@ def format_manager_telegram_summary(
     def _record_is_fresh_today(record: dict[str, Any]) -> bool:
         if not isinstance(record, dict) or not record:
             return False
-        for ts_key in ("finished_utc", "started_utc", "observed_on"):
-            raw_ts = record.get(ts_key)
-            if isinstance(raw_ts, str) and raw_ts.strip():
-                obs_dt = _state_date(raw_ts)
-                if obs_dt is None or obs_dt != today:
-                    return False
-        res_code = str(record.get("result") or "")
-        return bool(
-            record.get("browser_launched")
-            or res_code in automated_result_codes
-            or res_code in already_result_codes
-            or res_code == "DIAGNOSTIC_ONLY"
+        raw_finished = record.get("finished_utc")
+        if isinstance(raw_finished, str) and raw_finished.strip():
+            return _timestamp_to_ist_date(raw_finished, default_tz=timezone.utc) == today
+        raw_observed = record.get("observed_on")
+        if isinstance(raw_observed, str) and raw_observed.strip():
+            return _timestamp_to_ist_date(raw_observed, default_tz=None) == today
+        raw_started = record.get("started_utc")
+        if isinstance(raw_started, str) and raw_started.strip():
+            return _timestamp_to_ist_date(raw_started, default_tz=timezone.utc) == today
+        return (
+            record.get("balance_observation_provenance") == "fresh_child_browser_observation"
+            or record.get("balance_observed_ist_date") == today_key
         )
 
     target = target_points if type(target_points) is int and target_points > 0 else 5000
@@ -3810,10 +3892,12 @@ def format_manager_telegram_summary(
         f"📅 {today.strftime('%A · %d %b %Y')}  |  {'Final daily report' if mode == 'claim' else 'Diagnostic report'}",
         "━━━━━━━━━━━━━━━━━━",
         "1. FLEET OVERVIEW",
-        f"🔍 Accounts checked: {checked_count}/{len(ROTATION_ACCOUNT_IDS)}",
+        f"🔍 Accounts processed: {processed_count}/{len(ROTATION_ACCOUNT_IDS)}",
+        f"🌐 Fresh browser checks: {browser_checked_count}/{len(ROTATION_ACCOUNT_IDS)}",
+        f"♻️ Same-day signed states reused: {reused_state_count}/{len(ROTATION_ACCOUNT_IDS)}",
         f"✅ Check-ins verified: {daily_successful}/{len(ROTATION_ACCOUNT_IDS)}",
         f"🤖 Bot-confirmed claims today: {daily_automated}",
-        f"🔁 Final verification: {final_already} already claimed on latest check",
+        f"🔁 Live browser already-claimed results: {live_already_claimed}",
     ]
     if measured_changes:
         net_change = sum(measured_changes)
@@ -3848,17 +3932,7 @@ def format_manager_telegram_summary(
         signed_today = _is_account_signed_today(account_state, record)
         checkin_label = "VERIFIED" if signed_today else "NOT CONFIRMED"
         claim_label = _friendly_claim_result(record, signed_today)
-        session_verified, session_code = session_status_by_id[account_id]
-        if session_verified:
-            session_health = "healthy"
-        elif session_code == "SESSION_DEGRADED":
-            session_health = "degraded"
-        elif session_code == "LOGIN_REQUIRED":
-            session_health = "login required"
-        elif session_code == "CLAIMS_DISABLED":
-            session_health = "claims disabled"
-        else:
-            session_health = "not confirmed"
+        _, session_health, claims_enabled = session_status_by_id[account_id]
 
         if balance is None:
             balance_line = "balance unverified"
@@ -3876,7 +3950,8 @@ def format_manager_telegram_summary(
         lines.append(f"• {label} (A{account_id}) — {balance_line}")
         lines.append(
             f"  Daily Δ: {delta_label} | Check-in: {checkin_label} | "
-            f"Claim: {claim_label} | Session: {session_health}"
+            f"Claim: {claim_label} | Session: {session_health} | "
+            f"Account claims: {'enabled' if claims_enabled else 'disabled'}"
         )
 
     lines.extend(["━━━━━━━━━━━━━━━━━━", "3. FIXED MONTHLY ROTATION"])
