@@ -926,7 +926,7 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertIn("runs-on: ubuntu-24.04", tests_workflow)
         self.assertNotIn("runs-on: ubuntu-22.04", tests_workflow)
 
-        for cron in ('"45 18 * * *"', '"45 19 * * *"', '"45 20 * * *"'):
+        for cron in ('"37 18 * * *"', '"47 20 * * *"', '"9 1 * * *"'):
             self.assertIn(cron, workflow)
         self.assertIn("default: diagnostic", workflow)
         self.assertIn("XIAOMI_AUTOMATION_ENABLED: \"true\"", workflow)
@@ -2414,6 +2414,28 @@ class MultiAccountManagerTests(unittest.TestCase):
             "Waiting 10 minutes before starting PANAK (A1)."
         )
 
+    def test_inter_account_gap_seconds_default_and_10_to_15_range(self):
+        with patch.dict(os.environ, {}, clear=True):
+            gaps, unit = manager._resolve_inter_account_gaps()
+            self.assertEqual(gaps, [10, 11, 12, 13, 14, 15])
+            self.assertEqual(unit, 1)
+        with patch.dict(os.environ, {"MANAGER_GAP_SECONDS": "10,11,12,13,14,15"}, clear=True):
+            gaps, unit = manager._resolve_inter_account_gaps()
+            self.assertEqual(gaps, [10, 11, 12, 13, 14, 15])
+            self.assertEqual(unit, 1)
+        with patch.object(manager.random, "choice", return_value=12) as choose_gap:
+            with patch.object(manager.time, "sleep") as sleep:
+                with patch("builtins.print") as print_message:
+                    actual_gap = manager.wait_between_accounts(
+                        [10, 11, 12, 13, 14, 15], "PANAK (A1)", unit_seconds=1
+                    )
+        self.assertEqual(actual_gap, 12)
+        choose_gap.assert_called_once_with([10, 11, 12, 13, 14, 15])
+        sleep.assert_called_once_with(12)
+        print_message.assert_called_once_with(
+            "Waiting 12 seconds before starting PANAK (A1)."
+        )
+
     def test_inter_account_gap_ignores_non_positive_values(self):
         with patch.object(manager.time, "sleep") as sleep:
             actual_gap = manager.wait_between_accounts([0, -5], "PANAK (A1)")
@@ -3867,9 +3889,10 @@ class MultiAccountManagerTests(unittest.TestCase):
         # Concurrency group serializes runs without cancelling active executions.
         self.assertIn("group: xiaomi-daily-fire-checkin", prod_wf)
         self.assertIn("cancel-in-progress: false", prod_wf)
-        # Verify 00:15, 01:15, 02:15 IST crons, diagnostic manual default, and persistence script.
-        for cron in ('"45 18 * * *"', '"45 19 * * *"', '"45 20 * * *"'):
+        # Verify 00:07, 02:17, 06:39 IST crons, 10-15s gap, diagnostic manual default, and persistence script.
+        for cron in ('"37 18 * * *"', '"47 20 * * *"', '"9 1 * * *"'):
             self.assertIn(cron, prod_wf)
+        self.assertIn('MANAGER_GAP_SECONDS: "10,11,12,13,14,15"', prod_wf)
         self.assertIn("default: diagnostic", prod_wf)
         self.assertIn("bash scripts/persist_manager_state.sh", prod_wf)
         self.assertTrue((repo_root / "scripts" / "persist_manager_state.sh").is_file())
