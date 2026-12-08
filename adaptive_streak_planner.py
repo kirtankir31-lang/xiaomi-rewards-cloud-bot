@@ -1,843 +1,818 @@
-"""Deterministic discrete-rate controller for Xiaomi daily check-ins.
+"""Independent weekly earning-pace feedback controller and live claim safety helpers (Layer 2).
 
-This module is pure: it performs no browser, network, filesystem, or GitHub
-operations. The manager supplies live Xiaomi state and executes its decision.
+Replaces discrete point-tier DP allocations and multi-account fleet optimization
+with per-account feedback pacing driven strictly by each account's own verified
+wallet balance, verified earning history, and Layer 1 fixed-rotation schedule.
 
-Planning model:
-- A slow weekly tier is a planned number of ordinary +10 check-ins (10..60).
-- 170 means a complete seven-day consecutive streak (+70 daily +100 bonus).
-- If live Xiaomi state says six consecutive days are already complete and
-  today's claim is still available, the seventh claim is mandatory. That
-  override wins over the slow schedule and the manager replans afterwards.
-- Weekly plans are allocated by dynamic programming, not by inventing rates
-  such as 90 or 157. Lower tiers are placed earlier to delay unnecessary
-  acceleration while preserving the deadline.
+Shared 8th-day fleet review cycle runs in Asia/Kolkata (IST):
+    Days 1..7 -> complete seven-day observation window
+    Day 8     -> review all nine accounts once, apply conservative +/-1 cadence step,
+                 queue one consolidated ``NINE-ACCOUNT WEEKLY PACE REVIEW`` report,
+                 and open Day 8 as Day 1 of the next 7-day observation window.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, timedelta
-from typing import Iterable, Sequence
+from datetime import date, datetime, timedelta
+from typing import Any, Callable
 
-DAILY_POINTS = 10
-SEVENTH_DAY_BONUS = 100
-MAX_WEEKLY_POINTS = DAILY_POINTS * 7 + SEVENTH_DAY_BONUS
+import fixed_rotation
+import mi_points_ledger
+import streak_memory
 
-# The only user-approved planned weekly outcomes.
-WEEKLY_POINT_TIERS = (10, 20, 30, 40, 50, 60, 170)
-SLOW_WEEKLY_POINT_TIERS = (10, 20, 30, 40, 50, 60)
-PLANNER_VERSION = 2
+PLANNER_VERSION = 3
+WEEKLY_CYCLE_DAYS = 7
+MIN_CLAIMS_PER_WEEK = 1
+MAX_CLAIMS_PER_WEEK = 7
+DEFAULT_CLAIMS_PER_WEEK = 7
+MIN_PACE_OBSERVATION_DAYS = 28
+PACE_HISTORY_DAYS = 35
+STALE_BALANCE_MAX_DAYS = 7
+AHEAD_RATE_MULTIPLIER = 1.15
 
-# Full seven-day segment patterns. Every slow tier is distributed to avoid
-# an unnecessarily long uninterrupted run within that segment. A live Xiaomi
-# streak can still cross a segment boundary; the mandatory day-seven override
-# handles that using the current API observation.
-_FULL_WEEK_OFFSETS = {
-    10: (6,),
-    20: (2, 6),
-    30: (1, 3, 6),
-    40: (0, 2, 4, 6),
-    50: (0, 1, 3, 4, 6),
-    60: (0, 1, 2, 4, 5, 6),
-    170: (0, 1, 2, 3, 4, 5, 6),
+PACE_STATUSES = (
+    "TARGET_REACHED",
+    "AHEAD",
+    "ON_TRACK",
+    "BEHIND",
+    "AT_RISK",
+    "UNMEASURED",
+    "STALE_DATA",
+    "BLOCKED",
+)
+
+# Evenly spaced day offsets inside a 7-day cycle (0..6) per weekly claim cadence.
+# Slow cadences (<7) spread rest days so streaks pause naturally without risking
+# an unplanned consecutive Day 6 -> Day 7 commitment; live Xiaomi status checks
+# still inspect real streak state before acting.
+_CADENCE_OFFSETS: dict[int, tuple[int, ...]] = {
+    1: (3,),
+    2: (1, 5),
+    3: (0, 3, 6),
+    4: (0, 2, 4, 6),
+    5: (0, 1, 3, 4, 6),
+    6: (0, 1, 2, 4, 5, 6),
+    7: (0, 1, 2, 3, 4, 5, 6),
 }
 
 
 @dataclass(frozen=True)
-class AccountPlan:
+class AccountDayPlan:
     claim_today: bool
     reason: str
-    target_weekly_points: int
-    required_weekly_points: float
-    projected_points_at_deadline: float
-    feasible_at_max_speed: bool
+    target_claims_per_week: int
+    streak_safe: bool = True
 
 
-@dataclass(frozen=True)
-class WeeklyAllocation:
-    tiers: tuple[int, ...]
-    planned_points: int
-    required_points: int
-    feasible: bool
-    shortfall_points: int
-
-
-def validate_weekly_tier(points: int) -> int:
-    """Reject any planned rate outside the exact seven supported outcomes."""
-    if type(points) is not int or points not in WEEKLY_POINT_TIERS:
-        raise ValueError(
-            f"weekly pace must be one of {WEEKLY_POINT_TIERS}; got {points!r}"
-        )
-    return points
-
-
-def weekly_points_for_consecutive_claims(days: int) -> int:
-    """Reward for 0..7 consecutive daily claims in a fresh streak cycle."""
-    if type(days) is not int or not 0 <= days <= 7:
-        raise ValueError("days must be an integer from 0 through 7")
-    if days == 0:
-        return 0
-    return DAILY_POINTS * days + (SEVENTH_DAY_BONUS if days == 7 else 0)
-
-
-def minimum_weekly_points_required(
-    balance: int, target: int, days_remaining: int
-) -> float:
-    """Continuous mathematical break-even requirement before discrete allocation."""
-    if days_remaining <= 0:
-        return 0.0 if balance >= target else float("inf")
-    return max(0, target - balance) * 7.0 / days_remaining
-
-
-def choose_weekly_tier(required_points: float) -> int:
-    """Select the smallest supported weekly tier meeting a scalar requirement."""
-    if required_points <= 0:
-        return 10
-    for tier in WEEKLY_POINT_TIERS:
-        if tier >= required_points:
-            return tier
-    return MAX_WEEKLY_POINTS
-
-
-def _period_tiers(period_days: int) -> tuple[int, ...]:
-    if type(period_days) is not int or not 1 <= period_days <= 7:
-        raise ValueError("each planning period must contain 1 through 7 days")
-    if period_days == 7:
-        return WEEKLY_POINT_TIERS
-
-    # A partial tail follows a full segment whose final day is a claim
-    # date. The preceding full week may end with up to three consecutive claims.
-    # For a 3-6 day tail, cap claims at period_days-1 so there is always a break
-    # before the deadline and an unplanned seventh-day bonus cannot be forced.
-    # A one- or two-day tail can fit all claims because the combined trailing
-    # streak remains at most five.
-    max_claims = period_days
-    if 3 <= period_days <= 6:
-        max_claims = period_days - 1
-    return tuple(10 * count for count in range(1, max_claims + 1))
-
-
-def allocate_weekly_tiers(
-    points_needed: int, period_lengths: Sequence[int]
-) -> WeeklyAllocation:
-    """Allocate allowed weekly tiers with minimum total overshoot.
-
-    Every period is assigned at least 10 points. The optimizer chooses the
-    smallest total at or above the balance gap. For equal totals it chooses
-    the lexicographically smallest sequence, putting slower periods earlier
-    and faster periods later. This is the just-in-time bias that prevents
-    premature 170-point earning while retaining the deadline.
-
-    A partial final period (1..6 days) cannot be assigned 170. Its allowed
-    slow tiers are additionally capped to prevent a cross-boundary streak:
-    periods of 3..6 days allow at most period_days - 1 claims; 1..2-day tails
-    can use all available days because the preceding run is at most three.
-    """
-    if type(points_needed) is not int or points_needed < 0:
-        raise ValueError("points_needed must be a non-negative integer")
-    lengths = tuple(period_lengths)
-    if not lengths:
-        raise ValueError("at least one planning period is required")
-    options = tuple(_period_tiers(length) for length in lengths)
-
-    # Map (attainable total, previous tier) -> best (slowest-first)
-    # sequence. Adjacent 60-point segments are forbidden: each full-week
-    # 60 pattern ends with three claims and begins the next 60 pattern with
-    # three claims, creating an unintended six-day streak across the boundary.
-    # The live manager would then force a seventh claim and unexpectedly turn
-    # that slow pair into a 170-point earning event.
-    states: dict[tuple[int, int | None], tuple[int, ...]] = {(0, None): ()}
-    for choices in options:
-        next_states: dict[tuple[int, int], tuple[int, ...]] = {}
-        for (total, previous_tier), sequence in states.items():
-            for tier in choices:
-                if previous_tier == 60 and tier == 60:
-                    continue
-                new_total = total + tier
-                new_sequence = sequence + (tier,)
-                key = (new_total, tier)
-                previous = next_states.get(key)
-                if previous is None or new_sequence < previous:
-                    next_states[key] = new_sequence
-        states = next_states
-
-    qualifying = [
-        total for (total, _previous_tier) in states
-        if total >= points_needed
-    ]
-    if qualifying:
-        best_total = min(qualifying)
-        best_sequence = min(
-            sequence for (total, _previous_tier), sequence in states.items()
-            if total == best_total
-        )
-        feasible = True
-    else:
-        best_total = max(total for total, _previous_tier in states)
-        best_sequence = min(
-            sequence for (total, _previous_tier), sequence in states.items()
-            if total == best_total
-        )
-        feasible = False
-
-    return WeeklyAllocation(
-        tiers=best_sequence,
-        planned_points=best_total,
-        required_points=points_needed,
-        feasible=feasible,
-        shortfall_points=max(0, points_needed - best_total),
-    )
-
-
-def claim_offsets_for_tier(tier: int, period_days: int) -> tuple[int, ...]:
-    """Map a tier to explicit daily dates inside a 1..7-day planning period."""
-    validate_weekly_tier(tier)
-    if type(period_days) is not int or not 1 <= period_days <= 7:
-        raise ValueError("period_days must be an integer from 1 through 7")
-    if tier not in _period_tiers(period_days):
-        raise ValueError(
-            f"{tier} points is not a streak-safe outcome for a {period_days}-day period"
-        )
-    if tier == 170:
-        return _FULL_WEEK_OFFSETS[170]
-
-    claim_count = tier // DAILY_POINTS
-    if claim_count > period_days:
-        raise ValueError(
-            f"{tier} points cannot fit in a {period_days}-day period"
-        )
-    if period_days == 7:
-        return _FULL_WEEK_OFFSETS[tier]
-    if period_days == 6 and claim_count == 5:
-        # Keep the leading run to two claims. The previous full period can
-        # end in a three-claim run, so three leading claims would make six.
-        return (0, 1, 3, 4, 5)
-    if claim_count == 1:
-        return (period_days - 1,)
-
-    # Spread partial-period claims across its available days; the exact
-    # integer construction guarantees distinct, ordered offsets.
-    offsets = tuple(
-        round(index * (period_days - 1) / (claim_count - 1))
-        for index in range(claim_count)
-    )
-    if len(set(offsets)) != claim_count:
-        raise AssertionError("claim offsets must be unique")
-    return offsets
-
-
-def build_weekly_calendar(
-    *,
-    start_date: date,
-    deadline: date,
-    balance: int,
-    target: int,
-) -> dict[str, object]:
-    """Build persisted-ready daily claim dates and discrete tier segments."""
-    if deadline < start_date:
-        return {
-            "planner_version": PLANNER_VERSION,
-            "start_date": start_date.isoformat(),
-            "deadline": deadline.isoformat(),
-            "required_points": max(0, target - balance),
-            "planned_points": 0,
-            "feasible": balance >= target,
-            "shortfall_points": max(0, target - balance),
-            "segments": [],
-            "claim_dates": [],
-        }
-
-    gap = max(0, int(target) - max(0, int(balance)))
-    period_lengths: list[int] = []
-    cursor = start_date
-    while cursor <= deadline:
-        length = min(7, (deadline - cursor).days + 1)
-        period_lengths.append(length)
-        cursor += timedelta(days=length)
-
-    allocation = allocate_weekly_tiers(gap, period_lengths)
-    segments: list[dict[str, object]] = []
-    claim_dates: list[str] = []
-    cursor = start_date
-    for length, tier in zip(period_lengths, allocation.tiers):
-        offsets = claim_offsets_for_tier(tier, length)
-        period_claim_dates = [
-            (cursor + timedelta(days=offset)).isoformat() for offset in offsets
-        ]
-        end = cursor + timedelta(days=length - 1)
-        segments.append({
-            "start_date": cursor.isoformat(),
-            "end_date": end.isoformat(),
-            "period_days": length,
-            "tier": tier,
-            "planned_claim_dates": period_claim_dates,
-            "status": "PLANNED",
-        })
-        claim_dates.extend(period_claim_dates)
-        cursor = end + timedelta(days=1)
-
-    return {
-        "planner_version": PLANNER_VERSION,
-        "start_date": start_date.isoformat(),
-        "deadline": deadline.isoformat(),
-        "required_points": gap,
-        "planned_points": allocation.planned_points,
-        "feasible": allocation.feasible,
-        "shortfall_points": allocation.shortfall_points,
-        "segments": segments,
-        "claim_dates": claim_dates,
-        "replanning_policy": (
-            "preserve_segment_anchor_after_expected_ordinary_claims;"
-            "replan_after_seventh_day_bonus_unexpected_credit_redemption_"
-            "target_attainment_streak_guard_hold_or_segment_end"
-        ),
-    }
-
-
-def weekly_segment_for_date(
-    calendar: dict[str, object], when: date
-) -> dict[str, object] | None:
-    """Return the segment containing a date, if it exists."""
-    segments = calendar.get("segments", [])
-    if not isinstance(segments, list):
+def _parse_iso_date(value: Any) -> date | None:
+    if isinstance(value, date) and not isinstance(value, datetime):
+        return value
+    if not isinstance(value, str) or len(value.strip()) < 10:
         return None
-    key = when.isoformat()
-    for segment in segments:
-        if not isinstance(segment, dict):
-            continue
-        if str(segment.get("start_date", "")) <= key <= str(segment.get("end_date", "")):
-            return segment
-    return None
+    try:
+        return date.fromisoformat(value.strip()[:10])
+    except ValueError:
+        return None
 
 
-def is_claim_scheduled(calendar: dict[str, object], when: date) -> bool:
-    """Check whether a generated calendar explicitly plans a claim today."""
-    values = calendar.get("claim_dates", [])
-    return isinstance(values, list) and when.isoformat() in values
+def validate_claims_per_week(claims_per_week: int) -> int:
+    """Validate that weekly claim cadence is an integer from 1 through 7."""
+    if type(claims_per_week) is not int or not (
+        MIN_CLAIMS_PER_WEEK <= claims_per_week <= MAX_CLAIMS_PER_WEEK
+    ):
+        raise ValueError(
+            f"claims_per_week must be an integer in {MIN_CLAIMS_PER_WEEK}..{MAX_CLAIMS_PER_WEEK}, "
+            f"got {claims_per_week!r}"
+        )
+    return claims_per_week
+
+
+def cadence_offsets_for_week(claims_per_week: int) -> tuple[int, ...]:
+    """Return deterministic day offsets inside a 7-day cycle for ``claims_per_week``."""
+    return _CADENCE_OFFSETS[validate_claims_per_week(claims_per_week)]
+
+
+def scheduled_claim_dates_for_period(
+    period_start: date,
+    claims_per_week: int,
+    *,
+    period_days: int = WEEKLY_CYCLE_DAYS,
+) -> list[str]:
+    """Return sorted ISO claim dates inside ``[period_start .. period_start + period_days - 1]``."""
+    if not isinstance(period_start, date):
+        raise ValueError(f"period_start must be a date, got {period_start!r}")
+    if type(period_days) is not int or period_days < 1:
+        raise ValueError(f"period_days must be >= 1, got {period_days!r}")
+    offsets = cadence_offsets_for_week(claims_per_week)
+    return [
+        (period_start + timedelta(days=offset)).isoformat()
+        for offset in offsets
+        if offset < period_days
+    ]
 
 
 def plan_account_day(
     *,
     today: date,
-    balance: int,
-    target: int,
-    deadline: date,
     streak: int,
     has_signed_today: bool,
-    planned_weekly_points: int | None = None,
+    target_claims_per_week: int = DEFAULT_CLAIMS_PER_WEEK,
+    balance: int = 0,
+    target: int = fixed_rotation.TARGET_POINTS,
+    period_start: date | None = None,
     planned_claim_today: bool | None = None,
-    safety_buffer: float = 1.10,
-) -> AccountPlan:
-    """Make a single-day decision using live Xiaomi streak state.
-
-    Streak is Xiaomi's validated value before today's claim. If six consecutive
-    days are already complete and today's claim is available, day seven is
-    mandatory. A planned sixth consecutive claim (streak five) is allowed,
-    but by doing so the plan commits to claiming tomorrow. The manager enforces
-    that commitment from tomorrow's live streak value.
-    """
-    if type(streak) is not int or not 0 <= streak <= 7:
-        raise ValueError("streak must be an integer from 0 through 7")
-    if type(has_signed_today) is not bool:
-        raise ValueError("has_signed_today must be a boolean")
-    if planned_claim_today is not None and type(planned_claim_today) is not bool:
-        raise ValueError("planned_claim_today must be a boolean or None")
-    if safety_buffer < 1.0:
-        raise ValueError("safety_buffer must be at least 1.0")
-
-    days_remaining = (deadline - today).days + 1
-    required = minimum_weekly_points_required(balance, target, days_remaining)
-    tier = choose_weekly_tier(required * safety_buffer)
-    if planned_weekly_points is not None:
-        validate_weekly_tier(planned_weekly_points)
-        tier = max(tier, planned_weekly_points)
-
-    projected = balance + (tier * max(0, days_remaining) / 7.0)
-    feasible = required <= MAX_WEEKLY_POINTS
-
+) -> AccountDayPlan:
+    """Evaluate today's check-in safety and weekly-cadence decision without invented credit assumptions."""
+    cadence = validate_claims_per_week(target_claims_per_week)
     if has_signed_today:
-        claim, reason = False, "XIAOMI_ALREADY_SIGNED_TODAY"
-    elif streak == 6:
-        claim, reason = True, "PROTECT_SEVENTH_DAY_BONUS"
-    elif planned_claim_today is not None:
-        claim = planned_claim_today
-        if claim and streak == 5:
-            reason = "SIXTH_DAY_CLAIM_COMMIT_TO_SEVENTH_DAY"
-        elif claim:
-            reason = "FOLLOW_EXPLICIT_SLOW_PACE_CALENDAR"
+        return AccountDayPlan(False, "XIAOMI_ALREADY_SIGNED_TODAY", cadence)
+    if streak == 6:
+        return AccountDayPlan(True, "PROTECT_SEVENTH_DAY_BONUS", cadence)
+
+    if planned_claim_today is None:
+        if cadence == MAX_CLAIMS_PER_WEEK:
+            planned_claim_today = True
+        elif period_start is not None:
+            day_offset = (today - period_start).days % WEEKLY_CYCLE_DAYS
+            planned_claim_today = day_offset in cadence_offsets_for_week(cadence)
         else:
-            reason = "PLANNED_SLOW_PACE_PAUSE"
-    elif tier == MAX_WEEKLY_POINTS:
-        claim, reason = True, "DEADLINE_REQUIRES_MAXIMUM_STREAK"
-    else:
-        claim, reason = False, "SLOW_PACE_REQUIRES_EXPLICIT_DAILY_CALENDAR"
+            planned_claim_today = False
 
-    return AccountPlan(
-        claim_today=claim,
-        reason=reason,
-        target_weekly_points=tier,
-        required_weekly_points=round(required, 1),
-        projected_points_at_deadline=round(projected, 1),
-        feasible_at_max_speed=feasible,
-    )
-
-
-def validate_fleet_capacity(
-    monthly_target: int,
-    accounts: Iterable[tuple[int, int]],
-    *,
-    days_per_month: float = 365.2425 / 12.0,
-) -> dict[str, float | bool]:
-    """Validate fleet capacity using only supported discrete weekly tiers."""
-    if monthly_target < 0 or days_per_month <= 0:
-        raise ValueError("invalid monthly target or month length")
-    entries = list(accounts)
-    if not entries:
-        raise ValueError("at least one account is required")
-    for _, weekly in entries:
-        validate_weekly_tier(weekly)
-    fleet_weekly = float(sum(weekly for _, weekly in entries))
-    required_weekly = monthly_target * 7.0 / days_per_month
-    return {
-        "fleet_weekly_points": fleet_weekly,
-        "required_weekly_points": round(required_weekly, 1),
-        "monthly_capacity_points": round(fleet_weekly * days_per_month / 7.0, 1),
-        "sustainable": fleet_weekly >= required_weekly,
-    }
-
-
-def proportional_refill_due_date(
-    cycle_anchor_date: date,
-    current_balance: int,
-    target_points: int,
-    full_cycle_days: int,
-) -> date:
-    """Theoretical benchmark helper; scale days linearly across ``full_cycle_days``.
-
-    Not used to schedule live monthly slots (which are strictly event-driven from
-    recorded redemptions and verified account earning history). The caller supplies
-    a synthetic ``full_cycle_days`` baseline for theoretical math comparisons.
-    """
-    if target_points <= 0 or full_cycle_days <= 0:
-        raise ValueError("target_points and full_cycle_days must be positive")
-    balance = max(0, int(current_balance))
-    remaining = max(0, target_points - balance)
-    required_days = (
-        remaining * full_cycle_days + target_points - 1
-    ) // target_points
-    return cycle_anchor_date + timedelta(days=required_days)
-
-
-def validate_fresh_monthly_target_capacity(
-    monthly_target: int = 5000,
-    fresh_targets_per_year: int = 12,
-    account_count: int = 9,
-    annual_cap_per_account: int = 5000,
-    *,
-    wallet_cap_per_account: int = 5000,
-    max_weekly_points_per_account: int = 170,
-    redemption_reopens_capacity: bool = False,
-) -> dict[str, int | bool]:
-    """Calculate annual fleet capacity for fresh target cycles.
-
-    When ``redemption_reopens_capacity`` is False, each independently eligible
-    account is bounded by a single ``annual_cap_per_account`` ceiling. When
-    ``redemption_reopens_capacity`` is True (matching owner-verified Xiaomi Mi
-    Points behavior where redeeming points reopens wallet earning space up to
-    the 5,000-point wallet cap within the same calendar year), annual capacity
-    is bounded by the wallet cap per cycle and each account's sustainable
-    weekly earning pace across verified redemption cycles.
-    """
-    values = (
-        monthly_target,
-        fresh_targets_per_year,
-        account_count,
-        annual_cap_per_account,
-        wallet_cap_per_account,
-        max_weekly_points_per_account,
-    )
-    if any(type(value) is not int for value in values) or type(redemption_reopens_capacity) is not bool:
-        raise ValueError("policy-cap inputs must be integers")
-    if monthly_target <= 0 or fresh_targets_per_year <= 0:
-        raise ValueError("target and annual target count must be positive")
-    if (
-        account_count <= 0
-        or annual_cap_per_account <= 0
-        or wallet_cap_per_account <= 0
-        or max_weekly_points_per_account <= 0
-    ):
-        raise ValueError("account count, caps, and weekly pace must be positive")
-
-    annual_required = monthly_target * fresh_targets_per_year
-    target_within_wallet_cap = monthly_target <= wallet_cap_per_account
-    if redemption_reopens_capacity:
-        per_account_annual_pace = (
-            (365 // 7) * max_weekly_points_per_account
-            + min(10 * (365 % 7), 110)
+    if cadence < MAX_CLAIMS_PER_WEEK and not planned_claim_today:
+        reason = (
+            "PLANNED_SLOW_PACE_PAUSE" if streak == 5 else "WAIT_FOR_WEEKLY_PACE_CADENCE"
         )
-        annual_ceiling = (
-            account_count * per_account_annual_pace
-            if target_within_wallet_cap
-            else 0
+        return AccountDayPlan(False, reason, cadence)
+
+    if streak == 5:
+        if cadence == MAX_CLAIMS_PER_WEEK:
+            return AccountDayPlan(True, "SIXTH_DAY_CLAIM_COMMIT_TO_SEVENTH_DAY", cadence)
+        return AccountDayPlan(
+            False, "BREAK_STREAK_BEFORE_UNPLANNED_SEVENTH_DAY_BONUS", cadence
         )
-    else:
-        annual_ceiling = account_count * annual_cap_per_account
-    max_full_cycles = annual_ceiling // monthly_target if target_within_wallet_cap else 0
-    shortfall = max(0, annual_required - annual_ceiling)
-    feasible = target_within_wallet_cap and annual_required <= annual_ceiling
-    return {
-        "annual_required_points": annual_required,
-        "annual_cap_ceiling_points": annual_ceiling,
-        "maximum_full_target_cycles": max_full_cycles,
-        "required_fresh_cycles": fresh_targets_per_year,
-        "shortfall_points": shortfall,
-        "shortfall_cycles": max(0, fresh_targets_per_year - max_full_cycles),
-        "wallet_cap_per_account": wallet_cap_per_account,
-        "target_within_wallet_cap": target_within_wallet_cap,
-        "redemption_reopens_capacity": redemption_reopens_capacity,
-        "mathematically_feasible": feasible,
-    }
+
+    if balance >= target and cadence == MAX_CLAIMS_PER_WEEK:
+        return AccountDayPlan(True, "MAINTAIN_DAILY_FIRE_STREAK_AT_OR_ABOVE_TARGET", cadence)
+
+    if cadence == MAX_CLAIMS_PER_WEEK:
+        return AccountDayPlan(True, "WEEKLY_PACE_DAILY_CLAIM", cadence)
+    return AccountDayPlan(True, "FOLLOW_WEEKLY_PACE_CADENCE", cadence)
 
 
-def steady_state_rotation_allocation(
-    target_points: int = 5000,
-    cycle_days: int = 274,
-) -> dict[str, object]:
-    """Theoretical mathematical benchmark for a single synthetic cycle length; not live scheduling."""
-    if target_points < 0 or cycle_days <= 0:
-        raise ValueError("invalid target or cycle length")
-    lengths: list[int] = []
-    remaining = cycle_days
-    while remaining:
-        length = min(7, remaining)
-        lengths.append(length)
-        remaining -= length
-    calendar = build_weekly_calendar(
-        start_date=date(2028, 1, 1),
-        deadline=date(2028, 1, 1) + timedelta(days=cycle_days - 1),
-        balance=0,
-        target=target_points,
-    )
-    return {
-        "cycle_days": cycle_days,
-        "period_count": len(lengths),
-        "weekly_tiers": [
-            int(segment["tier"]) for segment in calendar["segments"]
-        ],
-        "planned_points": calendar["planned_points"],
-        "feasible": calendar["feasible"],
-        "shortfall_points": calendar["shortfall_points"],
-    }
+def required_weekly_rate(
+    remaining_points: int | None,
+    start_date: date,
+    horizon_date: date,
+) -> tuple[float | None, int]:
+    """Compute inclusive weekly earning pace needed from ``start_date`` through ``horizon_date``.
+
+    Clamps remaining days at zero and returns ``(None, 0)`` when overdue with
+    positive remaining points, avoiding division by zero or negative rates.
+    """
+    raw_days = (horizon_date - start_date).days + 1
+    days_remaining = max(0, raw_days)
+    if remaining_points is None:
+        return None, days_remaining
+    needed = max(0, int(remaining_points))
+    if needed == 0:
+        return 0.0, days_remaining
+    if days_remaining <= 0:
+        return None, 0
+    return round(needed * 7.0 / days_remaining, 1), days_remaining
 
 
-def _first_window_month_for_ready_date(ready_date: date, window_days: int = 14) -> date:
-    """Return the first monthly 1st..window_days cycle that contains ready_date."""
-    month_start = date(ready_date.year, ready_date.month, 1)
-    if ready_date.day <= window_days:
-        return month_start
-    if month_start.month == 12:
-        return date(month_start.year + 1, 1, 1)
-    return date(month_start.year, month_start.month + 1, 1)
-
-
-def _period_lengths_for_range(start_date: date, end_date: date) -> list[int]:
-    if end_date < start_date:
-        return []
-    lengths: list[int] = []
-    cursor = start_date
-    while cursor <= end_date:
-        length = min(7, (end_date - cursor).days + 1)
-        lengths.append(length)
-        cursor += timedelta(days=length)
-    return lengths
-
-
-def _max_possible_discrete_points(start_date: date, end_date: date) -> int:
-    """Compute the true maximum discrete earnable points in [start_date..end_date]."""
-    lengths = _period_lengths_for_range(start_date, end_date)
-    if not lengths:
+def count_verified_claim_days(
+    account_state: dict[str, Any],
+    start_date: date,
+    end_date: date,
+) -> int:
+    """Count distinct verified claim calendar dates in ``[start_date .. end_date]`` for one account."""
+    if end_date < start_date or not isinstance(account_state, dict):
         return 0
-    unreachable_gap = len(lengths) * MAX_WEEKLY_POINTS + 1
-    return allocate_weekly_tiers(unreachable_gap, lengths).planned_points
+    start_iso = start_date.isoformat()
+    end_iso = end_date.isoformat()
+    claimed: set[str] = set()
+
+    signed_dates = account_state.get("xiaomi_signed_dates")
+    if isinstance(signed_dates, list):
+        for value in signed_dates:
+            day_str = str(value)[:10]
+            if start_iso <= day_str <= end_iso:
+                claimed.add(day_str)
+
+    streak_mem = account_state.get(streak_memory.STREAK_MEMORY_KEY)
+    if isinstance(streak_mem, dict) and not streak_mem.get("conflict_active"):
+        daily_records = streak_mem.get("daily_records")
+        if isinstance(daily_records, dict):
+            for day_iso, rec in daily_records.items():
+                if (
+                    isinstance(day_iso, str)
+                    and start_iso <= day_iso <= end_iso
+                    and isinstance(rec, dict)
+                    and rec.get("status") == "claimed"
+                ):
+                    claimed.add(day_iso)
+
+    return len(claimed)
 
 
-def _calendar_option_metrics(
-    label: str,
-    calendar: dict[str, object],
-    *,
+def verified_earned_points_in_window(
+    account_state: dict[str, Any],
     start_date: date,
-    deadline: date,
-) -> dict[str, object]:
-    """Summarize one concrete DP calendar for side-by-side practical comparison."""
-    segments = calendar.get("segments", [])
-    tiers = [int(seg["tier"]) for seg in segments if isinstance(seg, dict)]
-    planned_points = int(calendar.get("planned_points", 0))
-    required_points = int(calendar.get("required_points", 0))
-    claim_dates = calendar.get("claim_dates", [])
-    max_possible = _max_possible_discrete_points(start_date, deadline)
+    end_date: date,
+) -> int | None:
+    """Return total verified Daily Fire credits earned inside ``[start_date .. end_date]``.
+
+    Reads strictly from ``mi_points_ledger.events`` (Daily Fire check-in credits).
+    Redemptions, expiries, and manual adjustments are separated and never summed
+    into earned Daily Fire credits or treated as negative earning.
+    """
+    if end_date < start_date or not isinstance(account_state, dict):
+        return None
+    ledger = account_state.get(mi_points_ledger.LEDGER_KEY)
+    if not isinstance(ledger, dict):
+        return None
+    events = ledger.get("events")
+    if not isinstance(events, list):
+        return None
+
+    total = 0
+    for item in events:
+        if not isinstance(item, dict):
+            continue
+        event_date = _parse_iso_date(item.get("credited_on"))
+        if event_date is None or not (start_date <= event_date <= end_date):
+            continue
+        pts = item.get("points")
+        if type(pts) is not int or pts not in (10, 110):
+            return None
+        if item.get("result") not in mi_points_ledger.VERIFIED_CLAIM_RESULTS:
+            return None
+        total += pts
+    return total
+
+
+def ensure_weekly_pace_review(state: dict[str, Any], today: date) -> dict[str, Any]:
+    """Initialize or normalize top-level ``weekly_pace_review`` anchored in Asia/Kolkata."""
+    if not isinstance(state, dict):
+        raise ValueError("state must be a dict")
+    review = state.get("weekly_pace_review")
+    if not isinstance(review, dict):
+        review = {}
+        state["weekly_pace_review"] = review
+
+    period_start = _parse_iso_date(review.get("period_start_date"))
+    if period_start is None:
+        period_start = today
+    expected_next = period_start + timedelta(days=WEEKLY_CYCLE_DAYS)
+    next_review = _parse_iso_date(review.get("next_review_date"))
+    if next_review is None or next_review != expected_next:
+        next_review = expected_next
+
+    review["cycle_version"] = 1
+    review["cycle_days"] = WEEKLY_CYCLE_DAYS
+    review["timezone"] = "Asia/Kolkata"
+    review["period_start_date"] = period_start.isoformat()
+    review["next_review_date"] = next_review.isoformat()
+    review.setdefault("last_reviewed_on", None)
+    review.setdefault("last_completed_period_id", None)
+    review.setdefault("last_completed_period_start", None)
+    review.setdefault("last_completed_period_end", None)
+    review.setdefault("last_notification_period_id", None)
+    review.setdefault("last_notification_sent_at", None)
+    review.setdefault("missed_review_catchup", False)
+    if not isinstance(review.get("period_history"), list):
+        review["period_history"] = []
+    if review.get("pending_notification") is not None and not isinstance(
+        review.get("pending_notification"), dict
+    ):
+        review["pending_notification"] = None
+    return review
+
+
+def is_eighth_day_review_due(review_state: dict[str, Any], today: date) -> bool:
+    """Return True iff the active 7-day cycle has reached its 8th+ day and today is unreviewed."""
+    next_review = _parse_iso_date(review_state.get("next_review_date"))
+    if next_review is None:
+        return False
+    last_reviewed = _parse_iso_date(review_state.get("last_reviewed_on"))
+    if last_reviewed == today:
+        return False
+    return today >= next_review
+
+
+def _account_weekly_cadence_value(account_state: dict[str, Any]) -> int:
+    wp = account_state.get("weekly_pace")
+    if isinstance(wp, dict):
+        raw = wp.get("target_claims_per_week")
+        if type(raw) is int and MIN_CLAIMS_PER_WEEK <= raw <= MAX_CLAIMS_PER_WEEK:
+            return raw
+    return DEFAULT_CLAIMS_PER_WEEK
+
+
+def _conservative_cadence_step(current: int, status: str) -> tuple[int, int]:
+    """Adjust weekly claim cadence by at most +/-1 claim/week per completed 7-day period."""
+    if status in {"BEHIND", "AT_RISK"}:
+        new_val = min(MAX_CLAIMS_PER_WEEK, current + 1)
+    elif status in {"AHEAD", "TARGET_REACHED"}:
+        new_val = max(MIN_CLAIMS_PER_WEEK, current - 1)
+    else:
+        new_val = current
+    return new_val, new_val - current
+
+
+def _resolve_account_target_window(
+    account_id: int,
+    today: date,
+    latest_balance: int | None,
+    target_points: int,
+) -> dict[str, Any]:
+    """Identify the active or upcoming Layer 1 responsibility window for one account.
+
+    If this account holds ``PRIMARY`` or ``BACKUP`` in the current calendar
+    month and has not yet reached ``target_points`` even after Day 14, keep the
+    missed slot marked overdue rather than erasing it.
+    """
+    resp = fixed_rotation.next_responsibility_month(
+        account_id, today, target_points=target_points
+    )
+    current_role = resp.get("current_month_role")
+    target_met = latest_balance is not None and latest_balance >= target_points
+    if current_role in {"PRIMARY", "BACKUP"} and not target_met:
+        current_assignment = fixed_rotation.get_monthly_assignment(
+            today.year, today.month, target_points=target_points
+        )
+        aim_date = date.fromisoformat(current_assignment["aim_date"])
+        window_end = date.fromisoformat(current_assignment["window_end"])
+        return {
+            "responsibility_month": current_assignment["month"],
+            "responsibility_role": current_role,
+            "aim_date": aim_date,
+            "window_end": window_end,
+            "overdue_past_aim": today > aim_date,
+            "overdue_past_deadline": today > window_end,
+            "next_primary_month": resp["next_primary_month"],
+            "next_backup_month": resp["next_backup_month"],
+        }
+
+    aim_date = date.fromisoformat(resp["aim_date"])
+    window_end = date.fromisoformat(resp["window_end"])
     return {
-        "option": label,
-        "deadline": str(calendar.get("deadline", "")),
-        "feasible": bool(calendar.get("feasible")),
-        "required_points": required_points,
-        "minimum_planned_points": planned_points,
-        "planned_points": planned_points,
-        "max_possible_points": max_possible,
-        "shortfall_points": int(calendar.get("shortfall_points", 0)),
-        "overshoot_points": max(0, planned_points - required_points) if calendar.get("feasible") else 0,
-        "weekly_tiers": tiers,
-        "full_streak_170_weeks": sum(1 for tier in tiers if tier == MAX_WEEKLY_POINTS),
-        "claim_days_count": len(claim_dates) if isinstance(claim_dates, list) else 0,
+        "responsibility_month": resp["responsibility_month"],
+        "responsibility_role": resp["responsibility_role"],
+        "aim_date": aim_date,
+        "window_end": window_end,
+        "overdue_past_aim": today > aim_date and not target_met,
+        "overdue_past_deadline": today > window_end and not target_met,
+        "next_primary_month": resp["next_primary_month"],
+        "next_backup_month": resp["next_backup_month"],
     }
 
 
-def _find_earliest_feasible_date(
+def assess_account_weekly_pace(
     *,
-    start_date: date,
-    low_offset: int,
-    high_offset: int,
-    balance: int,
-    target: int,
-) -> date:
-    """Binary-search the earliest integer day offset in [low_offset..high_offset] where DP closes the gap."""
-    best_offset = high_offset
-    lo, hi = low_offset, high_offset
-    while lo <= hi:
-        mid = (lo + hi) // 2
-        probe = build_weekly_calendar(
-            start_date=start_date,
-            deadline=start_date + timedelta(days=mid),
-            balance=balance,
-            target=target,
+    account_id: int,
+    account_state: dict[str, Any],
+    state: dict[str, Any],
+    today: date,
+    period_start: date,
+    obs_end: date,
+    target_points: int,
+    account_operational_fn: Callable[[int, dict[str, Any]], tuple[bool, list[str]]],
+    account_balance_date_fn: Callable[[dict[str, Any]], date | None],
+    account_rate_fn: Callable[[dict[str, Any], date], float | None],
+    unattributed_drop_fn: Callable[[dict[str, Any], date], bool],
+) -> dict[str, Any]:
+    """Calculate one account's weekly earning pace completely independently of all others."""
+    label = fixed_rotation.account_display_name(account_id)
+    operational_ok, operational_blockers = account_operational_fn(account_id, state)
+
+    raw_balance = account_state.get("last_known_points")
+    latest_balance = (
+        raw_balance if type(raw_balance) is int and raw_balance >= 0 else None
+    )
+    observed_on = account_balance_date_fn(account_state)
+    age_days = (today - observed_on).days if observed_on is not None else None
+    stale_snapshot = (
+        latest_balance is not None
+        and (observed_on is None or age_days is None or age_days > STALE_BALANCE_MAX_DAYS or age_days < -1)
+    )
+    unattributed_drop = unattributed_drop_fn(account_state, today)
+
+    window_info = _resolve_account_target_window(
+        account_id, today, latest_balance, target_points
+    )
+    aim_date: date = window_info["aim_date"]
+    window_end: date = window_info["window_end"]
+    remaining_points = (
+        max(0, target_points - latest_balance) if latest_balance is not None else None
+    )
+    req_aim, days_to_aim = required_weekly_rate(remaining_points, today, aim_date)
+    req_deadline, days_to_deadline = required_weekly_rate(
+        remaining_points, today, window_end
+    )
+
+    observed_rate = account_rate_fn(account_state, today)
+    period_claim_days = count_verified_claim_days(account_state, period_start, obs_end)
+    period_earned_points = verified_earned_points_in_window(
+        account_state, period_start, obs_end
+    )
+
+    current_cadence = _account_weekly_cadence_value(account_state)
+
+    if not operational_ok:
+        status = "BLOCKED"
+        status_reason = (
+            f"Operational blocker(s): {', '.join(operational_blockers)}."
         )
-        if probe.get("feasible"):
-            best_offset = mid
-            hi = mid - 1
+    elif stale_snapshot or unattributed_drop:
+        status = "STALE_DATA"
+        if unattributed_drop:
+            status_reason = "Unreconciled balance decrease requires reconciliation."
         else:
-            lo = mid + 1
-    return start_date + timedelta(days=best_offset)
-
-
-def calculate_best_achievable_alternative(
-    *,
-    start_date: date,
-    window_end: date,
-    balance: int,
-    target: int,
-    max_horizon_days: int = 400,
-    window_days: int = 14,
-) -> dict[str, object]:
-    """Compute true earliest achievable date, planned vs max credits, and fallback."""
-    safe_balance = max(0, int(balance))
-    safe_target = max(0, int(target))
-    effective_window_end = max(start_date, window_end)
-    required_gap = max(0, safe_target - safe_balance)
-    window_calendar = build_weekly_calendar(
-        start_date=start_date,
-        deadline=effective_window_end,
-        balance=safe_balance,
-        target=safe_target,
-    )
-    min_planned_points = int(window_calendar.get("planned_points", 0))
-    max_possible_points = _max_possible_discrete_points(start_date, effective_window_end)
-    shortfall = int(window_calendar.get("shortfall_points", 0))
-    planned_projected = safe_balance + min_planned_points
-    max_projected = safe_balance + max_possible_points
-
-    if required_gap == 0:
-        viable_month = _first_window_month_for_ready_date(start_date, window_days=window_days)
-        return {
-            "window_achievable": True,
-            "target_already_met": True,
-            "window_end": effective_window_end.isoformat(),
-            "required_points": 0,
-            "minimum_planned_points_for_window": min_planned_points,
-            "max_earnable_points_by_window": max_possible_points,
-            "planned_projected_points_at_window_end": planned_projected,
-            "max_projected_points_at_window_end": max_projected,
-            "projected_points_at_window_end": safe_balance,
-            "shortfall_points": 0,
-            "earliest_achievable_date": start_date.isoformat(),
-            "earliest_viable_window_month": viable_month.strftime("%Y-%m"),
-            "honest_reason": (
-                f"Target {safe_target:,} is already met at {start_date.isoformat()} "
-                f"({safe_balance:,} pts; minimum maintenance plan adds {min_planned_points} pts, "
-                f"maximum possible by {effective_window_end.isoformat()} is {max_possible_points} pts)."
-            ),
-        }
-
-    if window_calendar.get("feasible"):
-        window_span = (effective_window_end - start_date).days
-        earliest_in_window = _find_earliest_feasible_date(
-            start_date=start_date,
-            low_offset=0,
-            high_offset=window_span,
-            balance=safe_balance,
-            target=safe_target,
-        )
-        viable_month = _first_window_month_for_ready_date(
-            earliest_in_window, window_days=window_days
-        )
-        return {
-            "window_achievable": True,
-            "target_already_met": False,
-            "window_end": effective_window_end.isoformat(),
-            "required_points": required_gap,
-            "minimum_planned_points_for_window": min_planned_points,
-            "max_earnable_points_by_window": max_possible_points,
-            "planned_projected_points_at_window_end": planned_projected,
-            "max_projected_points_at_window_end": max_projected,
-            "projected_points_at_window_end": planned_projected,
-            "shortfall_points": 0,
-            "earliest_achievable_date": earliest_in_window.isoformat(),
-            "earliest_viable_window_month": viable_month.strftime("%Y-%m"),
-            "honest_reason": (
-                f"Target is achievable by {earliest_in_window.isoformat()} inside the current window "
-                f"(gap {required_gap} pts; minimum planned by window end={min_planned_points} pts -> "
-                f"{planned_projected:,}, max possible={max_possible_points} pts -> {max_projected:,})."
-            ),
-        }
-
-    # Find the earliest post-window calendar date where discrete DP closes the gap.
-    low = max(1, (effective_window_end - start_date).days + 1)
-    high = max(low, int(max_horizon_days))
-    max_cal = build_weekly_calendar(
-        start_date=start_date,
-        deadline=start_date + timedelta(days=high),
-        balance=safe_balance,
-        target=safe_target,
-    )
-    if not max_cal.get("feasible"):
-        return {
-            "window_achievable": False,
-            "target_already_met": False,
-            "window_end": effective_window_end.isoformat(),
-            "required_points": required_gap,
-            "minimum_planned_points_for_window": min_planned_points,
-            "max_earnable_points_by_window": max_possible_points,
-            "planned_projected_points_at_window_end": planned_projected,
-            "max_projected_points_at_window_end": max_projected,
-            "projected_points_at_window_end": max_projected,
-            "shortfall_points": shortfall,
-            "earliest_achievable_date": None,
-            "earliest_viable_window_month": None,
-            "honest_reason": (
-                f"Target cannot be met by {effective_window_end.isoformat()} "
-                f"(shortfall {shortfall} pts; max projected {max_projected:,}/{safe_target:,}) "
-                f"or within the {high}-day horizon."
-            ),
-        }
-
-    earliest_date = _find_earliest_feasible_date(
-        start_date=start_date,
-        low_offset=low,
-        high_offset=high,
-        balance=safe_balance,
-        target=safe_target,
-    )
-    viable_month = _first_window_month_for_ready_date(earliest_date, window_days=window_days)
-    return {
-        "window_achievable": False,
-        "target_already_met": False,
-        "window_end": effective_window_end.isoformat(),
-        "required_points": required_gap,
-        "minimum_planned_points_for_window": min_planned_points,
-        "max_earnable_points_by_window": max_possible_points,
-        "planned_projected_points_at_window_end": planned_projected,
-        "max_projected_points_at_window_end": max_projected,
-        "projected_points_at_window_end": max_projected,
-        "shortfall_points": shortfall,
-        "earliest_achievable_date": earliest_date.isoformat(),
-        "earliest_viable_window_month": viable_month.strftime("%Y-%m"),
-        "honest_reason": (
-            f"Current window ending {effective_window_end.isoformat()} is unachievable even at max discrete pace "
-            f"(shortfall {shortfall} pts; max projected {max_projected:,}/{safe_target:,}). "
-            f"Best achievable target date is {earliest_date.isoformat()} "
-            f"(first viable monthly window {viable_month.strftime('%Y-%m')})."
-        ),
-    }
-
-
-def compare_weekly_pacing_alternatives(
-    *,
-    start_date: date,
-    preferred_deadline: date,
-    window_end: date,
-    balance: int,
-    target: int,
-) -> dict[str, object]:
-    """Compare practical discrete-tier schedules and explain why one wins."""
-    safe_pref = max(start_date, preferred_deadline)
-    safe_window = max(start_date, window_end)
-    aim_cal = build_weekly_calendar(
-        start_date=start_date,
-        deadline=safe_pref,
-        balance=balance,
-        target=target,
-    )
-    options: list[dict[str, object]] = [
-        _calendar_option_metrics(
-            "preferred_aim_day", aim_cal, start_date=start_date, deadline=safe_pref
-        )
-    ]
-    chosen_option = "preferred_aim_day"
-
-    recovery_cal: dict[str, object] | None = None
-    if safe_window > safe_pref:
-        recovery_cal = build_weekly_calendar(
-            start_date=start_date,
-            deadline=safe_window,
-            balance=balance,
-            target=target,
-        )
-        options.append(
-            _calendar_option_metrics(
-                "full_window_recovery", recovery_cal, start_date=start_date, deadline=safe_window
+            status_reason = (
+                "Wallet balance snapshot has no recent verified observation date."
             )
-        )
-        if not aim_cal.get("feasible") and recovery_cal.get("feasible"):
-            chosen_option = "full_window_recovery"
-
-    best_alternative = calculate_best_achievable_alternative(
-        start_date=start_date,
-        window_end=safe_window,
-        balance=balance,
-        target=target,
-    )
-    if chosen_option == "preferred_aim_day" and aim_cal.get("feasible"):
-        aim_summary = options[0]
-        if recovery_cal is not None:
-            rec_summary = options[1]
-            rationale = (
-                f"Selected preferred aim-day schedule ({safe_pref.isoformat()}) over extending to window end "
-                f"({safe_window.isoformat()}) because aim-day closes the {aim_summary['required_points']}-pt gap "
-                f"with {aim_summary['minimum_planned_points']} planned pts "
-                f"(max possible {aim_summary['max_possible_points']} pts), "
-                f"{aim_summary['full_streak_170_weeks']} 170-pt weeks and {aim_summary['overshoot_points']} overshoot pts "
-                f"(vs window-end {rec_summary['full_streak_170_weeks']} 170-pt weeks)."
+    elif remaining_points is not None and remaining_points == 0:
+        status = "TARGET_REACHED"
+        status_reason = f"Verified wallet {latest_balance:,} meets {target_points:,} target."
+    elif latest_balance is None or observed_rate is None:
+        status = "UNMEASURED"
+        if latest_balance is None:
+            status_reason = "No verified wallet balance recorded yet."
+        else:
+            status_reason = (
+                f"Requires {MIN_PACE_OBSERVATION_DAYS} elapsed days of verified "
+                "non-redemption earning history before classifying pace."
+            )
+    elif window_info["overdue_past_deadline"] or req_deadline is None or observed_rate < req_deadline:
+        status = "AT_RISK"
+        if window_info["overdue_past_deadline"]:
+            status_reason = (
+                f"Missed Day-14 window ({window_end.isoformat()}) with "
+                f"{remaining_points:,} pts remaining; in recovery."
             )
         else:
-            rationale = (
-                f"Selected aim-day schedule ({safe_pref.isoformat()}) closing {aim_summary['required_points']} pts "
-                f"with planned {aim_summary['minimum_planned_points']} pts ({aim_summary['weekly_tiers']}, "
-                f"max possible {aim_summary['max_possible_points']} pts)."
+            status_reason = (
+                f"Observed pace {observed_rate:.1f}/wk is below Day-14 deadline pace "
+                f"{req_deadline:.1f}/wk."
             )
-    elif chosen_option == "full_window_recovery" and recovery_cal is not None:
-        aim_summary = options[0]
-        rec_summary = options[1]
-        rationale = (
-            f"Preferred aim-day ({safe_pref.isoformat()}) falls short by {aim_summary['shortfall_points']} pts; "
-            f"selected full-window recovery ({safe_window.isoformat()}) with {rec_summary['minimum_planned_points']} "
-            f"planned pts (max possible {rec_summary['max_possible_points']} pts), "
-            f"{rec_summary['full_streak_170_weeks']} 170-pt weeks and {rec_summary['overshoot_points']} overshoot pts."
+    elif window_info["overdue_past_aim"] or req_aim is None or observed_rate < req_aim:
+        status = "BEHIND"
+        if window_info["overdue_past_aim"]:
+            status_reason = (
+                f"Past Day-7 aim ({aim_date.isoformat()}) while still within Day-14 "
+                f"window ({remaining_points:,} pts left; deadline pace {req_deadline:.1f}/wk)."
+            )
+        else:
+            status_reason = (
+                f"Observed pace {observed_rate:.1f}/wk trails Day-7 aim pace "
+                f"{req_aim:.1f}/wk (still covers Day-14 pace {req_deadline:.1f}/wk)."
+            )
+    elif observed_rate >= round(req_aim * AHEAD_RATE_MULTIPLIER, 1):
+        status = "AHEAD"
+        status_reason = (
+            f"Observed pace {observed_rate:.1f}/wk comfortably exceeds Day-7 aim pace "
+            f"{req_aim:.1f}/wk."
         )
     else:
-        chosen_option = "best_achievable_alternative"
-        rationale = str(best_alternative["honest_reason"])
+        status = "ON_TRACK"
+        status_reason = (
+            f"Observed pace {observed_rate:.1f}/wk meets Day-7 aim pace {req_aim:.1f}/wk."
+        )
+
+    recommended_cadence, cadence_delta = _conservative_cadence_step(current_cadence, status)
 
     return {
-        "chosen_option": chosen_option,
-        "options_evaluated": options,
-        "best_achievable_alternative": best_alternative,
-        "rationale": rationale,
+        "account_id": account_id,
+        "label": label,
+        "status": status,
+        "status_reason": status_reason,
+        "operational_usable": operational_ok,
+        "operational_blockers": operational_blockers,
+        "latest_balance": latest_balance,
+        "balance_observed_on": observed_on.isoformat() if observed_on else None,
+        "stale_snapshot": stale_snapshot,
+        "unattributed_decrease": unattributed_drop,
+        "target_points": target_points,
+        "remaining_points": remaining_points,
+        "responsibility_month": window_info["responsibility_month"],
+        "responsibility_role": window_info["responsibility_role"],
+        "aim_date": aim_date.isoformat(),
+        "window_end": window_end.isoformat(),
+        "overdue_past_aim": window_info["overdue_past_aim"],
+        "overdue_past_deadline": window_info["overdue_past_deadline"],
+        "next_primary_month": window_info["next_primary_month"],
+        "next_backup_month": window_info["next_backup_month"],
+        "days_to_aim": days_to_aim,
+        "days_to_window_end": days_to_deadline,
+        "required_weekly_rate_to_aim": req_aim,
+        "required_weekly_rate_to_deadline": req_deadline,
+        "observed_weekly_rate_points": observed_rate,
+        "period_start_date": period_start.isoformat(),
+        "period_end_date": obs_end.isoformat(),
+        "period_claim_days": period_claim_days,
+        "period_verified_earned_points": period_earned_points,
+        "current_claims_per_week": current_cadence,
+        "recommended_claims_per_week": recommended_cadence,
+        "cadence_adjustment": cadence_delta,
     }
+
+
+def _fmt_rate(value: float | None) -> str:
+    return f"{value:.1f}/wk" if value is not None else "n/a"
+
+
+def format_weekly_pace_review_report(
+    review_record: dict[str, Any],
+    *,
+    current_slot_execution: dict[str, Any] | None = None,
+) -> str:
+    """Format the consolidated eighth-day nine-account Telegram review message."""
+    lines = [
+        "NINE-ACCOUNT WEEKLY PACE REVIEW",
+        (
+            f"Period: {review_record['period_start']} to {review_record['period_end']} "
+            f"({review_record['days_elapsed']}d observed, Asia/Kolkata)"
+        ),
+        f"Next review: {review_record['next_review_date']}",
+    ]
+    if review_record.get("missed_review_catchup"):
+        lines.append(
+            f"Note: Catch-up review completed on {review_record['reviewed_on']} "
+            f"(scheduled {review_record['scheduled_review_date']}); no lost periods fabricated."
+        )
+
+    if isinstance(current_slot_execution, dict):
+        if current_slot_execution.get("rotation_started"):
+            active_role = current_slot_execution.get("active_role") or "NONE"
+            slot_line = (
+                f"Fixed rotation {current_slot_execution['month']}: "
+                f"Primary={current_slot_execution['primary_label']} "
+                f"Backup={current_slot_execution['backup_label']} "
+                f"[{current_slot_execution['slot_status']} / active={active_role}]"
+            )
+        else:
+            nxt = current_slot_execution.get("next_scheduled_assignment") or {}
+            slot_line = (
+                f"Fixed rotation {current_slot_execution.get('month')}: NOT_STARTED "
+                f"(begins {nxt.get('month', '2027-06')}: "
+                f"Primary={nxt.get('primary_label', 'KIRTAN')}, "
+                f"Backup={nxt.get('backup_label', 'PANAK')})"
+            )
+        lines.append(slot_line)
+
+    lines.append("━━━━━━━━━━━━━━━━━━")
+    for item in review_record.get("accounts", []):
+        bal_text = f"{item['latest_balance']:,}" if item.get("latest_balance") is not None else "?"
+        rem_text = (
+            f"{item['remaining_points']:,}"
+            if item.get("remaining_points") is not None
+            else "?"
+        )
+        old_c = item.get("previous_claims_per_week", item.get("current_claims_per_week"))
+        new_c = item.get("applied_claims_per_week", item.get("recommended_claims_per_week"))
+        cadence_str = f"{old_c}->{new_c}d/wk" if old_c != new_c else f"{new_c}d/wk"
+        earned_val = item.get("period_verified_earned_points")
+        earned_str = f"+{earned_val}" if earned_val is not None else "n/a"
+        lines.append(
+            f"• {item['label']} (A{item['account_id']}) [{item['status']}] "
+            f"bal={bal_text} rem={rem_text} | "
+            f"obs={_fmt_rate(item.get('observed_weekly_rate_points'))} "
+            f"aim={_fmt_rate(item.get('required_weekly_rate_to_aim'))} | "
+            f"claims={item.get('period_claim_days', 0)}d earned={earned_str} | "
+            f"cadence={cadence_str} | "
+            f"slot={item.get('responsibility_month')}({item.get('responsibility_role')})"
+        )
+    return "\n".join(lines)
+
+
+def run_weekly_pace_controller(
+    state: dict[str, Any],
+    today: date,
+    *,
+    target_points: int,
+    account_operational_fn: Callable[[int, dict[str, Any]], tuple[bool, list[str]]],
+    account_balance_date_fn: Callable[[dict[str, Any]], date | None],
+    account_rate_fn: Callable[[dict[str, Any], date], float | None],
+    unattributed_drop_fn: Callable[[dict[str, Any], date], bool],
+    current_slot_execution: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Update per-account pace metrics daily and execute the shared 8th-day review once per cycle."""
+    review_state = ensure_weekly_pace_review(state, today)
+    period_start = _parse_iso_date(review_state["period_start_date"]) or today
+    scheduled_review = _parse_iso_date(review_state["next_review_date"]) or (
+        period_start + timedelta(days=WEEKLY_CYCLE_DAYS)
+    )
+    due = is_eighth_day_review_due(review_state, today)
+
+    obs_end = (today - timedelta(days=1)) if due else min(today, scheduled_review - timedelta(days=1))
+    accounts_root = state.setdefault("accounts", {})
+    assessments: list[dict[str, Any]] = []
+
+    for account_id in fixed_rotation.ROTATION_ACCOUNT_IDS:
+        acc_state = accounts_root.setdefault(
+            str(account_id), {"label": fixed_rotation.account_display_name(account_id)}
+        )
+        if not isinstance(acc_state, dict):
+            acc_state = {"label": fixed_rotation.account_display_name(account_id)}
+            accounts_root[str(account_id)] = acc_state
+
+        assessment = assess_account_weekly_pace(
+            account_id=account_id,
+            account_state=acc_state,
+            state=state,
+            today=today,
+            period_start=period_start,
+            obs_end=obs_end,
+            target_points=target_points,
+            account_operational_fn=account_operational_fn,
+            account_balance_date_fn=account_balance_date_fn,
+            account_rate_fn=account_rate_fn,
+            unattributed_drop_fn=unattributed_drop_fn,
+        )
+        assessments.append(assessment)
+
+    if not due:
+        # Non-review day: update live telemetry without mutating active target_claims_per_week.
+        for assessment in assessments:
+            account_id = assessment["account_id"]
+            acc_state = accounts_root[str(account_id)]
+            existing_wp = acc_state.get("weekly_pace")
+            existing_wp = existing_wp if isinstance(existing_wp, dict) else {}
+            active_cadence = assessment["current_claims_per_week"]
+            scheduled_dates = scheduled_claim_dates_for_period(
+                period_start, active_cadence, period_days=WEEKLY_CYCLE_DAYS
+            )
+            acc_state["weekly_pace"] = {
+                **existing_wp,
+                "controller_version": PLANNER_VERSION,
+                "target_claims_per_week": active_cadence,
+                "period_start_date": period_start.isoformat(),
+                "next_review_date": scheduled_review.isoformat(),
+                "planned_claim_dates": scheduled_dates,
+                "status": assessment["status"],
+                "status_reason": assessment["status_reason"],
+                "latest_balance": assessment["latest_balance"],
+                "remaining_points": assessment["remaining_points"],
+                "observed_weekly_rate_points": assessment["observed_weekly_rate_points"],
+                "required_weekly_rate_to_aim": assessment["required_weekly_rate_to_aim"],
+                "required_weekly_rate_to_deadline": assessment["required_weekly_rate_to_deadline"],
+                "responsibility_month": assessment["responsibility_month"],
+                "responsibility_role": assessment["responsibility_role"],
+                "aim_date": assessment["aim_date"],
+                "window_end": assessment["window_end"],
+                "overdue_past_aim": assessment["overdue_past_aim"],
+                "overdue_past_deadline": assessment["overdue_past_deadline"],
+                "period_claim_days": assessment["period_claim_days"],
+                "period_verified_earned_points": assessment["period_verified_earned_points"],
+                "updated_on": today.isoformat(),
+            }
+        return {
+            "review_executed": False,
+            "period_start_date": review_state["period_start_date"],
+            "next_review_date": review_state["next_review_date"],
+            "assessments": assessments,
+        }
+
+    # Day 8 (or first recovery run after missed Day 8): finalize period, adjust +/-1, advance clock.
+    days_elapsed = max(1, (today - period_start).days)
+    catchup = days_elapsed > WEEKLY_CYCLE_DAYS
+    period_id = f"{period_start.isoformat()}..{obs_end.isoformat()}"
+    new_period_start = today
+    new_next_review = today + timedelta(days=WEEKLY_CYCLE_DAYS)
+
+    review_accounts_payload: list[dict[str, Any]] = []
+    for assessment in assessments:
+        account_id = assessment["account_id"]
+        acc_state = accounts_root[str(account_id)]
+        old_cadence = assessment["current_claims_per_week"]
+        new_cadence = assessment["recommended_claims_per_week"]
+        delta = assessment["cadence_adjustment"]
+        next_dates = scheduled_claim_dates_for_period(
+            new_period_start, new_cadence, period_days=WEEKLY_CYCLE_DAYS
+        )
+        acc_state["weekly_pace"] = {
+            "controller_version": PLANNER_VERSION,
+            "target_claims_per_week": new_cadence,
+            "previous_claims_per_week": old_cadence,
+            "last_cadence_adjustment": delta,
+            "last_reviewed_on": today.isoformat(),
+            "last_completed_period_id": period_id,
+            "period_start_date": new_period_start.isoformat(),
+            "next_review_date": new_next_review.isoformat(),
+            "planned_claim_dates": next_dates,
+            "status": assessment["status"],
+            "status_reason": assessment["status_reason"],
+            "latest_balance": assessment["latest_balance"],
+            "remaining_points": assessment["remaining_points"],
+            "observed_weekly_rate_points": assessment["observed_weekly_rate_points"],
+            "required_weekly_rate_to_aim": assessment["required_weekly_rate_to_aim"],
+            "required_weekly_rate_to_deadline": assessment["required_weekly_rate_to_deadline"],
+            "responsibility_month": assessment["responsibility_month"],
+            "responsibility_role": assessment["responsibility_role"],
+            "aim_date": assessment["aim_date"],
+            "window_end": assessment["window_end"],
+            "overdue_past_aim": assessment["overdue_past_aim"],
+            "overdue_past_deadline": assessment["overdue_past_deadline"],
+            "period_claim_days": assessment["period_claim_days"],
+            "period_verified_earned_points": assessment["period_verified_earned_points"],
+            "updated_on": today.isoformat(),
+        }
+        review_accounts_payload.append({
+            **assessment,
+            "previous_claims_per_week": old_cadence,
+            "applied_claims_per_week": new_cadence,
+        })
+
+    review_record = {
+        "period_id": period_id,
+        "period_start": period_start.isoformat(),
+        "period_end": obs_end.isoformat(),
+        "scheduled_review_date": scheduled_review.isoformat(),
+        "reviewed_on": today.isoformat(),
+        "days_elapsed": days_elapsed,
+        "missed_review_catchup": catchup,
+        "next_review_date": new_next_review.isoformat(),
+        "accounts": review_accounts_payload,
+    }
+    report_text = format_weekly_pace_review_report(
+        review_record, current_slot_execution=current_slot_execution
+    )
+
+    review_state["period_start_date"] = new_period_start.isoformat()
+    review_state["next_review_date"] = new_next_review.isoformat()
+    review_state["last_reviewed_on"] = today.isoformat()
+    review_state["last_completed_period_id"] = period_id
+    review_state["last_completed_period_start"] = period_start.isoformat()
+    review_state["last_completed_period_end"] = obs_end.isoformat()
+    review_state["missed_review_catchup"] = catchup
+
+    history = [
+        item
+        for item in review_state.get("period_history", [])
+        if isinstance(item, dict) and item.get("period_id") != period_id
+    ]
+    history.append({
+        "period_id": period_id,
+        "reviewed_on": today.isoformat(),
+        "days_elapsed": days_elapsed,
+        "missed_review_catchup": catchup,
+        "statuses": {
+            str(item["account_id"]): item["status"]
+            for item in review_accounts_payload
+        },
+        "cadences": {
+            str(item["account_id"]): item["applied_claims_per_week"]
+            for item in review_accounts_payload
+        },
+    })
+    review_state["period_history"] = history[-52:]
+
+    if review_state.get("last_notification_period_id") != period_id:
+        review_state["pending_notification"] = {
+            "period_id": period_id,
+            "created_on": today.isoformat(),
+            "message": report_text,
+        }
+
+    return {
+        "review_executed": True,
+        "period_id": period_id,
+        "period_start_date": review_state["period_start_date"],
+        "next_review_date": review_state["next_review_date"],
+        "missed_review_catchup": catchup,
+        "review_record": review_record,
+        "report_text": report_text,
+        "assessments": review_accounts_payload,
+    }
+
+
+def deliver_weekly_pace_review_notification(
+    state: dict[str, Any],
+    send_telegram_fn: Callable[[str], bool],
+    sent_at_iso: str,
+) -> bool:
+    """Deliver at most one consolidated eighth-day review Telegram notification per period."""
+    review_state = state.get("weekly_pace_review")
+    if not isinstance(review_state, dict):
+        return False
+    pending = review_state.get("pending_notification")
+    if not isinstance(pending, dict):
+        return False
+    period_id = str(pending.get("period_id") or "").strip()
+    message = str(pending.get("message") or "").strip()
+    if not period_id or not message:
+        review_state["pending_notification"] = None
+        return False
+    if review_state.get("last_notification_period_id") == period_id:
+        review_state["pending_notification"] = None
+        return False
+
+    if not send_telegram_fn(message[:3900]):
+        return False
+
+    review_state["pending_notification"] = None
+    review_state["last_notification_period_id"] = period_id
+    review_state["last_notification_sent_at"] = sent_at_iso
+    return True

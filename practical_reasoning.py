@@ -1,23 +1,22 @@
-"""Human-style practical reasoning layer for Xiaomi nine-account operations.
+"""Practical operational reasoning layer for Xiaomi nine-account check-ins.
 
-Implements an explicit ten-stage operational decision cycle without altering
-existing discrete weekly-tier math, annual ledger accounting, or fail-closed gates:
+Combines the deterministic Layer 1 monthly rotation schedule and Layer 2
+per-account weekly pace controller with explicit fail-closed safety checks:
 
-    OBSERVE -> UNDERSTAND -> VALIDATE -> CALCULATE -> COMPARE ->
-    DECIDE -> CHECK_SAFETY -> ACT -> VERIFY -> REPLAN
+    OBSERVE -> UNDERSTAND -> VALIDATE -> CALCULATE -> DECIDE ->
+    CHECK_SAFETY -> ACT -> VERIFY -> REPLAN
 """
 from __future__ import annotations
 
 import calendar as std_calendar
 from datetime import date
-from typing import Any, Sequence
+from typing import Any
 
 PIPELINE_STAGES = (
     "OBSERVE",
     "UNDERSTAND",
     "VALIDATE",
     "CALCULATE",
-    "COMPARE",
     "DECIDE",
     "CHECK_SAFETY",
     "ACT",
@@ -95,269 +94,6 @@ def classify_wallet_delta(
             f"Wallet decreased by {delta} ({expected_balance} -> {observed_balance}); "
             "hold any unclaimed click until reconciled."
         ),
-    }
-
-
-def _runner_up_reason(
-    winner_id: int,
-    winner: dict[str, Any],
-    alt_id: int,
-    alt: dict[str, Any],
-    *,
-    preserved_for_future_slot: bool,
-) -> str:
-    if preserved_for_future_slot:
-        return (
-            f"Saved A{alt_id} for a subsequent monthly slot while A{winner_id} filled this slot, "
-            "maximizing total verified monthly slots covered without expiry loss."
-        )
-    if winner.get("has_verified_target_balance") and not alt.get("has_verified_target_balance"):
-        return f"A{winner_id} already holds verified >=5,000 points whereas A{alt_id} still needs credits."
-    w_ready = str(winner.get("certified_ready_date") or "")
-    a_ready = str(alt.get("certified_ready_date") or "")
-    if w_ready and a_ready and w_ready != a_ready:
-        return f"A{winner_id} reaches certified readiness earlier ({w_ready} vs {a_ready})."
-    w_proj = int(winner.get("projected_valid_balance") or 0)
-    a_proj = int(alt.get("projected_valid_balance") or 0)
-    if w_proj != a_proj:
-        return f"A{winner_id} projects higher valid points at window ({w_proj:,} vs {a_proj:,})."
-    return f"Tied on verified readiness metrics; deterministic tie-break selected A{winner_id} over A{alt_id}."
-
-
-def _slot_quality_key(assessment: dict[str, Any]) -> tuple[int, str, int]:
-    """Meaningful per-slot readiness metrics (verified target, ready date, valid points)."""
-    return (
-        0 if assessment.get("has_verified_target_balance") else 1,
-        str(assessment.get("certified_ready_date") or "9999-99-99"),
-        -(int(assessment.get("projected_valid_balance") or 0)),
-    )
-
-
-def _slot_expiry_loss(assessment: dict[str, Any]) -> int:
-    exp_proj = assessment.get("expiry_projection") or {}
-    return int(exp_proj.get("points_expired_before_window") or 0) + int(
-        exp_proj.get("points_expiring_during_window") or 0
-    )
-
-
-def choose_best_monthly_fleet_plan(
-    month_entries: Sequence[dict[str, Any]],
-) -> dict[str, Any]:
-    """Exact bitmask DP optimizer for multi-month assignments across all nine accounts.
-
-    Evaluates all feasible bitmask assignments over the 9 primary accounts and 12
-    monthly horizons without beam truncation or fixed account rankings.
-
-    Exact lexicographic minimization objective order:
-    1. Maximize total certified monthly slots filled (-filled).
-    2. Maximize contiguous early monthly readiness (-contiguous_from_month_0).
-    3. Minimize cumulative expiry-related point loss (expiry_loss_sum).
-    4. Prefer verified readiness and earlier achievable dates across slots.
-    5. Deterministic account-ID tie-break only when all meaningful criteria match.
-    """
-    if not month_entries:
-        return {
-            "algorithm": "exact_bitmask_dp",
-            "chosen_assignments": [],
-            "filled_slots": 0,
-            "greedy_baseline_filled_slots": 0,
-            "cumulative_expiry_loss_points": 0,
-            "slot_comparisons": [],
-            "fleet_plan_rationale": "No monthly slots evaluated.",
-            "alternatives_evaluated_count": 0,
-        }
-
-    num_months = len(month_entries)
-    distinct_ids = sorted({
-        int(aid)
-        for entry in month_entries
-        for aid in (entry.get("candidates") or {}).keys()
-    })
-    bit_by_id = {aid: (1 << idx) for idx, aid in enumerate(distinct_ids)}
-
-    per_month_sorted: list[list[tuple[int, dict[str, Any]]]] = []
-    for entry in month_entries:
-        raw_candidates: dict[int, dict[str, Any]] = entry.get("candidates") or {}
-        sorted_cands = sorted(
-            raw_candidates.items(),
-            key=lambda item: (*_slot_quality_key(item[1]), _slot_expiry_loss(item[1]), int(item[0])),
-        )
-        per_month_sorted.append(sorted_cands)
-
-    empty_quality = (9, "9999-99-99", 0)
-    memo: dict[tuple[int, int, bool], tuple[tuple[Any, ...], tuple[int | None, ...]]] = {}
-
-    def solve(m_idx: int, used_mask: int, prefix_unbroken: bool) -> tuple[tuple[Any, ...], tuple[int | None, ...]]:
-        if m_idx == num_months:
-            return (0, 0, 0, (), ()), ()
-        state_key = (m_idx, used_mask, prefix_unbroken)
-        cached = memo.get(state_key)
-        if cached is not None:
-            return cached
-
-        sorted_cands = per_month_sorted[m_idx]
-        available = [
-            (aid, ass) for aid, ass in sorted_cands
-            if (used_mask & bit_by_id[aid]) == 0
-        ]
-
-        best_score: tuple[Any, ...] | None = None
-        best_path: tuple[int | None, ...] = ()
-
-        if not available:
-            tail_score, tail_path = solve(m_idx + 1, used_mask, False)
-            _, _, t_loss, t_qual, t_ids = tail_score
-            best_score = (
-                tail_score[0],
-                0,
-                t_loss,
-                (empty_quality,) + t_qual,
-                (999,) + t_ids,
-            )
-            best_path = (None,) + tail_path
-        else:
-            for aid, ass in available:
-                next_mask = used_mask | bit_by_id[aid]
-                tail_score, tail_path = solve(m_idx + 1, next_mask, prefix_unbroken)
-                t_neg_filled, t_neg_contig, t_loss, t_qual, t_ids = tail_score
-                neg_filled = t_neg_filled - 1
-                neg_contig = (t_neg_contig - 1) if prefix_unbroken else 0
-                loss = t_loss + _slot_expiry_loss(ass)
-                candidate_score = (
-                    neg_filled,
-                    neg_contig,
-                    loss,
-                    (_slot_quality_key(ass),) + t_qual,
-                    (int(aid),) + t_ids,
-                )
-                if best_score is None or candidate_score < best_score:
-                    best_score = candidate_score
-                    best_path = (int(aid),) + tail_path
-
-        result = (best_score, best_path)  # type: ignore[assignment]
-        memo[state_key] = result
-        return result
-
-    best_score, best_path_tuple = solve(0, 0, True)
-    best_path = list(best_path_tuple)
-    best_filled = -int(best_score[0])
-    best_loss = int(best_score[2])
-
-    # Naive greedy baseline to explain when global DP optimization beats single-month greedy selection.
-    greedy_used: set[int] = set()
-    greedy_path: list[int | None] = []
-    for sorted_cands in per_month_sorted:
-        pick = next((cid for cid, _ in sorted_cands if cid not in greedy_used), None)
-        if pick is not None:
-            greedy_used.add(pick)
-        greedy_path.append(pick)
-    greedy_filled = sum(1 for cid in greedy_path if cid is not None)
-
-    slot_comparisons: list[dict[str, Any]] = []
-    rationale_notes: list[str] = []
-    for m_idx, (entry, sorted_cands, winner_id) in enumerate(
-        zip(month_entries, per_month_sorted, best_path)
-    ):
-        month_key = str(entry.get("month", ""))
-        used_before = {aid for aid in best_path[:m_idx] if aid is not None}
-        remaining_cands = [(cid, cass) for cid, cass in sorted_cands if cid not in used_before]
-        if winner_id is None:
-            slot_comparisons.append({
-                "month": month_key,
-                "chosen_account_id": None,
-                "alternatives": [],
-                "reason": "No unused account satisfies all readiness, ledger, session, and expiry rules.",
-            })
-            continue
-
-        winner_assessment = dict(entry["candidates"][winner_id])
-        greedy_choice = greedy_path[m_idx]
-        rerouted_to_preserve_slots = (
-            best_filled > greedy_filled
-            and greedy_choice is not None
-            and greedy_choice != winner_id
-        )
-        alt_summaries: list[dict[str, Any]] = []
-        for alt_id, alt_ass in remaining_cands[:3]:
-            alt_summaries.append({
-                "account_id": alt_id,
-                "label": f"A{alt_id}",
-                "certified_ready_date": alt_ass.get("certified_ready_date"),
-                "projected_valid_balance": alt_ass.get("projected_valid_balance"),
-                "points_needed": max(
-                    0,
-                    int(entry.get("target_points", 5000))
-                    - int(alt_ass.get("projected_valid_balance") or 0),
-                ),
-                "has_verified_target_balance": bool(alt_ass.get("has_verified_target_balance")),
-                "selected": alt_id == winner_id,
-                "comparison_note": (
-                    "Selected winner"
-                    if alt_id == winner_id
-                    else _runner_up_reason(
-                        winner_id,
-                        winner_assessment,
-                        alt_id,
-                        alt_ass,
-                        preserved_for_future_slot=rerouted_to_preserve_slots,
-                    )
-                ),
-            })
-
-        if rerouted_to_preserve_slots and greedy_choice is not None:
-            slot_reason = (
-                f"Exact bitmask DP selected A{winner_id} for {month_key} instead of greedy choice A{greedy_choice} "
-                f"so {best_filled} slots fill across the horizon (vs {greedy_filled} greedy)."
-            )
-            rationale_notes.append(slot_reason)
-        elif len(remaining_cands) > 1:
-            runner_up_id, runner_up = remaining_cands[1]
-            if runner_up_id == winner_id:
-                runner_up_id, runner_up = remaining_cands[0]
-            slot_reason = (
-                f"For {month_key}, chose A{winner_id} over runner-up A{runner_up_id}: "
-                + _runner_up_reason(
-                    winner_id,
-                    winner_assessment,
-                    runner_up_id,
-                    runner_up,
-                    preserved_for_future_slot=False,
-                )
-            )
-            if m_idx < 2:
-                rationale_notes.append(slot_reason)
-        else:
-            slot_reason = (
-                f"For {month_key}, A{winner_id} is the only currently eligible certified candidate "
-                f"(ready {winner_assessment.get('certified_ready_date')})."
-            )
-            if m_idx < 2:
-                rationale_notes.append(slot_reason)
-
-        slot_comparisons.append({
-            "month": month_key,
-            "chosen_account_id": winner_id,
-            "alternatives": alt_summaries,
-            "reason": slot_reason,
-        })
-
-    fleet_rationale = (
-        " | ".join(rationale_notes[:2])
-        if rationale_notes
-        else (
-            f"Exact bitmask DP evaluated {len(memo)} reachable state(s); "
-            f"filled {best_filled}/{len(month_entries)} slots (expiry loss {best_loss} pts)."
-        )
-    )
-    return {
-        "algorithm": "exact_bitmask_dp",
-        "chosen_assignments": best_path,
-        "filled_slots": best_filled,
-        "greedy_baseline_filled_slots": greedy_filled,
-        "cumulative_expiry_loss_points": best_loss,
-        "slot_comparisons": slot_comparisons,
-        "fleet_plan_rationale": fleet_rationale,
-        "alternatives_evaluated_count": len(memo),
     }
 
 
@@ -520,14 +256,14 @@ def calculate_account_outlook(
     today: date,
     target_points: int,
     account_state: dict[str, Any],
-    adaptive_plan: dict[str, Any],
+    weekly_pace: dict[str, Any],
     readiness: dict[str, Any],
-    weekly_tier: int | None,
+    target_claims_per_week: int | None,
     scheduled_claim: bool,
     decision_reason: str,
     required_credit_points: int | None,
 ) -> dict[str, Any]:
-    """Stage 4: CALCULATE needs, capacity, commitments, expiry, and calendar horizon."""
+    """Stage 4: CALCULATE needs, pace targets, expiry, and fixed-rotation horizon."""
     raw_balance = account_state.get("last_known_points")
     has_now = raw_balance if type(raw_balance) is int and raw_balance >= 0 else 0
     exp_proj = readiness.get("expiry_projection") or {}
@@ -541,17 +277,22 @@ def calculate_account_outlook(
         projected_valid = has_now
     needs_points = max(0, int(target_points) - projected_valid)
 
-    calendar = adaptive_plan.get("calendar") if isinstance(adaptive_plan.get("calendar"), dict) else {}
-    segments = calendar.get("segments") if isinstance(calendar.get("segments"), list) else []
-    active_segment = None
     today_key = today.isoformat()
-    for seg in segments:
-        if isinstance(seg, dict) and str(seg.get("start_date", "")) <= today_key <= str(seg.get("end_date", "")):
-            active_segment = seg
-            break
-    remaining_claim_dates = [
-        str(d) for d in (active_segment.get("planned_claim_dates") or []) if str(d) >= today_key
-    ] if active_segment else []
+    planned_dates = weekly_pace.get("planned_claim_dates") if isinstance(weekly_pace, dict) else []
+    remaining_claim_dates = (
+        [str(d) for d in planned_dates if str(d) >= today_key]
+        if isinstance(planned_dates, list)
+        else []
+    )
+    cadence = (
+        target_claims_per_week
+        if type(target_claims_per_week) is int
+        else (
+            weekly_pace.get("target_claims_per_week")
+            if isinstance(weekly_pace, dict)
+            else None
+        )
+    )
 
     observed_streak = account_state.get("xiaomi_streak_days")
     seventh_day_at_risk = bool(
@@ -560,7 +301,7 @@ def calculate_account_outlook(
             type(observed_streak) is int
             and observed_streak == 5
             and scheduled_claim
-            and (weekly_tier is None or weekly_tier < 170)
+            and (cadence is None or cadence < 7)
         )
     )
 
@@ -570,7 +311,7 @@ def calculate_account_outlook(
     planned_award = int(required_credit_points) if required_credit_points is not None else 10
     credit_may_lapse = has_now + planned_award > 5000
 
-    window_end_raw = str(adaptive_plan.get("window_end") or "")
+    window_end_raw = str((weekly_pace or {}).get("window_end") or "")
     year_boundary_crossed = False
     if len(window_end_raw) >= 4:
         try:
@@ -579,18 +320,16 @@ def calculate_account_outlook(
             year_boundary_crossed = False
     _, month_length = std_calendar.monthrange(today.year, today.month)
 
-    window_feasible = bool(adaptive_plan.get("window_feasible", False))
-    shortfall = int(adaptive_plan.get("window_shortfall_points", 0))
-    best_alt = adaptive_plan.get("best_achievable_alternative")
-    pacing_comparison = adaptive_plan.get("pacing_comparison")
-
+    pace_status = str((weekly_pace or {}).get("status") or "UNMEASURED")
     return {
         "has_now_points": has_now,
         "projected_valid_points": projected_valid,
         "needs_points": needs_points,
-        "can_realistically_earn_in_plan": int(adaptive_plan.get("planned_points", 0)),
-        "measured_weekly_rate": readiness.get("observed_weekly_rate_points"),
-        "active_segment_tier": active_segment.get("tier") if active_segment else weekly_tier,
+        "measured_weekly_rate": (weekly_pace or {}).get("observed_weekly_rate_points"),
+        "required_weekly_rate_to_aim": (weekly_pace or {}).get("required_weekly_rate_to_aim"),
+        "required_weekly_rate_to_deadline": (weekly_pace or {}).get("required_weekly_rate_to_deadline"),
+        "pace_status": pace_status,
+        "target_claims_per_week": cadence,
         "remaining_weekly_claim_dates": remaining_claim_dates,
         "seventh_day_bonus_at_risk": seventh_day_at_risk,
         "expiry_risk_points": expiring_before + expiring_during,
@@ -600,14 +339,10 @@ def calculate_account_outlook(
             "today": today_key,
             "current_month_days": month_length,
             "window_end": window_end_raw or None,
+            "responsibility_month": (weekly_pace or {}).get("responsibility_month"),
+            "responsibility_role": (weekly_pace or {}).get("responsibility_role"),
             "year_boundary_crossed": year_boundary_crossed,
         },
-        "aim_day_feasible": bool(adaptive_plan.get("aim_day_feasible", False)),
-        "window_feasible": window_feasible,
-        "deadline_impossible": not window_feasible,
-        "window_shortfall_points": shortfall,
-        "best_achievable_alternative": best_alt,
-        "pacing_comparison": pacing_comparison,
         "decision_reason": decision_reason,
     }
 
@@ -624,7 +359,8 @@ def evaluate_pre_action_safety(
     probation_complete: bool,
     scheduled_claim: bool,
     decision_reason: str,
-    weekly_tier: int | None,
+    target_claims_per_week: int | None = None,
+    weekly_tier: int | None = None,
     streak_days: int | None,
     has_signed_today: bool | None,
     live_status_required: bool,
@@ -646,6 +382,11 @@ def evaluate_pre_action_safety(
         )
     )
     seventh_day_override = decision_reason == "PROTECT_SEVENTH_DAY_BONUS"
+    full_daily_cadence = (
+        target_claims_per_week == 7
+        if target_claims_per_week is not None
+        else weekly_tier == 170
+    )
     checks = {
         "1_authorized_and_healthy_session": (
             manager_mode == "claim"
@@ -665,13 +406,13 @@ def evaluate_pre_action_safety(
             decision_reason == "BREAK_STREAK_BEFORE_UNPLANNED_SEVENTH_DAY_BONUS"
             or (
                 streak_days == 5
-                and (weekly_tier is None or weekly_tier < 170)
+                and not full_daily_cadence
                 and decision_reason != "SIXTH_DAY_CLAIM_COMMIT_TO_SEVENTH_DAY"
             )
             or (
                 streak_days == 6
                 and not seventh_day_override
-                and weekly_tier != 170
+                and not full_daily_cadence
             )
         ),
         "5_monthly_and_annual_constraints_evaluated": isinstance(annual_budget_allowed, bool),
@@ -731,53 +472,29 @@ def verify_post_action_outcome(
 
 
 def format_concise_reasoning_highlights(cycle: dict[str, Any]) -> list[str]:
-    """Return brief human-readable rationale and impossibility alerts for reporting."""
+    """Return brief human-readable rotation & pace summary lines for reporting."""
     lines: list[str] = []
-    fleet_rationale = str(cycle.get("fleet_plan_rationale") or "").strip()
-    if fleet_rationale:
-        lines.append(f"Plan choice: {fleet_rationale}")
-    impossible = cycle.get("impossible_deadlines") or []
-    for item in impossible[:3]:
-        if not isinstance(item, dict):
-            continue
-        label = item.get("label") or f"A{item.get('account_id')}"
-        alt = item.get("best_achievable_alternative") or {}
-        shortfall = alt.get("shortfall_points", item.get("shortfall_points"))
-        earliest = alt.get("earliest_achievable_date")
-        viable_month = alt.get("earliest_viable_window_month")
-        if earliest:
-            lines.append(
-                f"Impossible deadline ({label}): short {shortfall} pts before {alt.get('window_end')}; "
-                f"best alternative ready {earliest} (slot {viable_month})."
-            )
-        else:
-            lines.append(
-                f"Impossible deadline ({label}): short {shortfall} pts before {alt.get('window_end')}."
-            )
+    rotation_summary = str(cycle.get("fixed_rotation_summary") or "").strip()
+    if rotation_summary:
+        lines.append(f"Fixed rotation: {rotation_summary}")
+    review_summary = str(cycle.get("weekly_pace_summary") or "").strip()
+    if review_summary:
+        lines.append(f"Weekly pace cycle: {review_summary}")
     return lines
 
 
 def format_reasoning_report(cycle: dict[str, Any]) -> str:
-    """Render full structured ten-stage audit report for logs and artifacts."""
+    """Render full structured audit report for logs and artifacts."""
     lines = [
         f"# Xiaomi Nine-Account Practical Reasoning Report ({cycle.get('date')})",
         "",
         f"Pipeline: {' -> '.join(PIPELINE_STAGES)}",
         f"Mode: {cycle.get('mode')} | Release Authorized: {cycle.get('release_gate_open')}",
         "",
-        "## Fleet Slot Comparison & Rationale",
-        f"- Rationale: {cycle.get('fleet_plan_rationale')}",
+        "## Fixed Monthly Rotation & Weekly Pace Cycle",
+        f"- Fixed Rotation: {cycle.get('fixed_rotation_summary')}",
+        f"- Weekly Pace Cycle: {cycle.get('weekly_pace_summary')}",
     ]
-    for slot in cycle.get("slot_comparisons") or []:
-        month = slot.get("month")
-        winner = slot.get("chosen_account_id")
-        lines.append(f"- {month}: winner={'A' + str(winner) if winner else 'NOT_CERTIFIABLE'} — {slot.get('reason')}")
-        for alt in slot.get("alternatives") or []:
-            if not alt.get("selected"):
-                lines.append(
-                    f"  - Alternative {alt.get('label')}: ready={alt.get('certified_ready_date')}, "
-                    f"valid={alt.get('projected_valid_balance')} ({alt.get('comparison_note')})"
-                )
 
     lines.extend(["", "## Per-Account Situation, Calculation, Safety & Verification"])
     for acct in cycle.get("accounts") or []:
@@ -796,7 +513,7 @@ def format_reasoning_report(cycle: dict[str, Any]) -> str:
         )
         lines.append(
             f"- Pre-Action Calculate: has={pre_calc.get('has_now_points')}, needs={pre_calc.get('needs_points')}, "
-            f"tier={pre_calc.get('active_segment_tier')}, day14_feasible={pre_calc.get('window_feasible')}, "
+            f"pace_status={pre_calc.get('pace_status')}, cadence={pre_calc.get('target_claims_per_week')}d/wk, "
             f"expiry_risk={pre_calc.get('expiry_risk_points')}"
         )
         lines.append(
@@ -809,11 +526,8 @@ def format_reasoning_report(cycle: dict[str, Any]) -> str:
         )
         lines.append(
             f"- Post-Action Recalculated Outlook: has={post_calc.get('has_now_points')}, needs={post_calc.get('needs_points')}, "
-            f"tier={post_calc.get('active_segment_tier')}, day14_feasible={post_calc.get('window_feasible')}"
+            f"pace_status={post_calc.get('pace_status')}, cadence={post_calc.get('target_claims_per_week')}d/wk"
         )
-        pacing_comp = post_calc.get("pacing_comparison") or {}
-        if pacing_comp.get("rationale"):
-            lines.append(f"- Pacing Comparison: {pacing_comp.get('rationale')}")
         if ver:
             lines.append(
                 f"- Verify & Replan: result={ver.get('result')}, before={ver.get('before_points')}, "

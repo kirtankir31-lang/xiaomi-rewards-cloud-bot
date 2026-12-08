@@ -20,7 +20,7 @@ on:
         default: diagnostic
 
 permissions:
-  contents: write
+  contents: read
 
 # Serialize every run; never cancel a run that may already be processing accounts.
 concurrency:
@@ -32,6 +32,8 @@ jobs:
   manage-nine-active-accounts:
     runs-on: ubuntu-24.04
     timeout-minutes: 300
+    permissions:
+      contents: write
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
