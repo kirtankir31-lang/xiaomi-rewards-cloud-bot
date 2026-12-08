@@ -1,6 +1,7 @@
 """Regression tests for the Telegram nine-account operations dashboard."""
 from __future__ import annotations
 
+import copy
 import unittest
 from datetime import date, timedelta
 from unittest.mock import patch
@@ -213,6 +214,169 @@ class TelegramOperationsReportTests(unittest.TestCase):
         self.assertIn("Daily check-in release: HOLD | global switch OFF", message)
         self.assertNotIn("KIRTAN (A2) — 900/5,000", message)
         self.assertNotIn("0/7 verified", message)
+
+    def test_formatter_is_strictly_read_only_and_leaves_input_state_unchanged(self):
+        state = {
+            "accounts": {
+                "2": {
+                    "label": "KIRTAN",
+                    "last_known_points": 4500,
+                    "points_updated_utc": f"{TODAY.isoformat()}T01:00:00Z",
+                }
+            }
+        }
+        snapshot_before = copy.deepcopy(state)
+        message = manager.format_manager_telegram_summary(
+            [{"account_id": 2, "configured": True, "enabled": True, "result": "DIAGNOSTIC_ONLY"}],
+            state,
+            {},
+            TODAY,
+            "diagnostic",
+            5000,
+            {},
+            0,
+        )
+        self.assertEqual(state, snapshot_before)
+        self.assertNotIn("1", state["accounts"])
+        self.assertNotIn("mi_points_ledger", state["accounts"]["2"])
+        self.assertIn("Daily check-in release: DIAGNOSTIC ONLY", message)
+
+    def test_signed_today_precedence_consistent_across_fleet_and_account_rows(self):
+        # Test all 7 cases: signed_dates today, signed_dates non-empty missing today,
+        # signed_dates missing, same-day streak True, stale streak True, diagnostic, legacy result fallback.
+        yesterday = (TODAY - timedelta(days=1)).isoformat()
+        state = {
+            "accounts": {
+                # A2: signed_dates includes today
+                "2": {"xiaomi_signed_dates": [TODAY.isoformat()]},
+                # A1: signed_dates exists (yesterday) & omits today -> NOT VERIFIED even if result says ALREADY_CLAIMED
+                "1": {"xiaomi_signed_dates": [yesterday]},
+                # A3: signed_dates missing + same-day streak True -> VERIFIED
+                "3": {
+                    "xiaomi_streak_observed_at": f"{TODAY.isoformat()}T01:00:00+05:30",
+                    "xiaomi_has_signed_today": True,
+                },
+                # A4: signed_dates missing + stale streak True -> NOT VERIFIED under DIAGNOSTIC_ONLY
+                "4": {
+                    "xiaomi_streak_observed_at": f"{yesterday}T01:00:00+05:30",
+                    "xiaomi_has_signed_today": True,
+                },
+                # A5: signed_dates missing + DIAGNOSTIC_ONLY -> NOT VERIFIED
+                "5": {},
+                # A6: signed_dates missing + explicit claim result -> VERIFIED fallback
+                "6": {},
+            }
+        }
+        results = [
+            {"account_id": 2, "configured": True, "enabled": True, "result": "DIAGNOSTIC_ONLY"},
+            {"account_id": 1, "configured": True, "enabled": True, "result": "ALREADY_CLAIMED_NO_ACTION"},
+            {"account_id": 3, "configured": True, "enabled": True, "result": "DIAGNOSTIC_ONLY"},
+            {"account_id": 4, "configured": True, "enabled": True, "result": "DIAGNOSTIC_ONLY"},
+            {"account_id": 5, "configured": True, "enabled": True, "result": "DIAGNOSTIC_ONLY"},
+            {"account_id": 6, "configured": True, "enabled": True, "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED"},
+        ]
+        msg = self.render(state, results)
+        # Exactly 3 verified accounts: A2, A3, A6 (never A1 or stale A4 or A5)
+        self.assertIn("Check-ins verified: 3/9", msg)
+        self.assertIn("KIRTAN (A2) — balance unverified\n  Daily Δ: unavailable | Check-in: VERIFIED", msg)
+        self.assertIn("PANAK (A1) — balance unverified\n  Daily Δ: unavailable | Check-in: NOT CONFIRMED", msg)
+        self.assertIn("MAYUR (A3) — balance unverified\n  Daily Δ: unavailable | Check-in: VERIFIED", msg)
+        self.assertIn("DEV (A4) — balance unverified\n  Daily Δ: unavailable | Check-in: NOT CONFIRMED", msg)
+        self.assertIn("MAHENDRA (A5) — balance unverified\n  Daily Δ: unavailable | Check-in: NOT CONFIRMED", msg)
+        self.assertIn("HIRAL (A6) — balance unverified\n  Daily Δ: unavailable | Check-in: VERIFIED", msg)
+
+    def test_duplicate_retry_results_deduplicate_counts_and_preserve_latest_outcome(self):
+        # Account 2 had bot-confirmed claim on attempt 1 + ALREADY_CLAIMED on retry 2.
+        # Account 1 had ALREADY_CLAIMED on attempt 1 + ERROR on retry 2 -> not counted in final already claimed.
+        results = [
+            {"account_id": 2, "configured": True, "enabled": True, "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED"},
+            {"account_id": 2, "configured": True, "enabled": True, "result": "ALREADY_CLAIMED_NO_ACTION"},
+            {"account_id": 1, "configured": True, "enabled": True, "result": "ALREADY_CLAIMED_NO_ACTION"},
+            {"account_id": 1, "configured": True, "enabled": True, "result": "ERROR_TIMEOUT"},
+        ]
+        msg = self.render({"accounts": {}}, results)
+        self.assertIn("Accounts checked: 2/9", msg)
+        self.assertIn("Check-ins verified: 1/9", msg)
+        self.assertIn("Bot-confirmed claims today: 1", msg)
+        self.assertIn("Final verification: 1 already claimed on latest check", msg)
+
+    def test_current_run_weekly_pace_beats_stale_last_run_summary_and_active_rotation(self):
+        june_day = date(2027, 6, 3)
+        state = self.make_state()
+        # Stale previous-day last_run_summary with old cadence/status must be ignored
+        state["last_run_summary"] = {
+            "date_ist": "2027-06-02",
+            "weekly_pace": {
+                "2": {"target_claims_per_week": 3, "status": "BEHIND", "today_claim_scheduled": False},
+            },
+        }
+        state["accounts"]["2"]["xiaomi_signed_dates"] = []
+        state["accounts"]["2"]["weekly_pace"] = {
+            "target_claims_per_week": 7,
+            "status": "TARGET_REACHED",
+            "planned_claim_dates": ["2027-06-03", "2027-06-04"],
+            "responsibility_month": "2027-06",
+            "responsibility_role": "PRIMARY",
+        }
+        state["latest_reasoning_cycle"]["accounts"][0]["weekly_pace_report"] = {
+            "planned_claim_today": True,
+            "planned_claim_reason": "WEEKLY_PACE_DAILY_CLAIM",
+            "target_claims_per_week": 7,
+            "pace_status": "TARGET_REACHED",
+            "responsibility_month": "2027-06",
+            "responsibility_role": "PRIMARY",
+        }
+        active_slot = manager.get_monthly_assignment(2027, 6)
+        active_slot.update(
+            slot_status="BACKUP_ACTIVATED",
+            active_account_id=1,
+            active_label="PANAK",
+            active_role="BACKUP",
+        )
+        msg = manager.format_manager_telegram_summary(
+            results=[{"account_id": 2, "configured": True, "enabled": True, "result": "DIAGNOSTIC_ONLY"}],
+            state=state,
+            schedule={},
+            today=june_day,
+            mode="claim",
+            target_points=5000,
+            next_month_plan=active_slot,
+            failures=0,
+        )
+        self.assertIn("Current slot: 2027-06 | BACKUP_ACTIVATED", msg)
+        self.assertIn("Active account: PANAK | role: BACKUP", msg)
+        self.assertIn("KIRTAN (A2): 0/7 verified | TARGET_REACHED | planned today | slot 2027-06 PRIMARY | daily activity continues", msg)
+        self.assertNotIn("0/3 verified", msg)
+
+    def test_worst_case_nine_account_report_fits_limit_and_splitter_prevents_truncation(self):
+        state = self.make_state()
+        for aid in manager.ROTATION_ACCOUNT_IDS:
+            acc = state["accounts"][str(aid)]
+            acc["session_health"] = "degraded"
+            acc["last_known_points"] = -5  # malformed negative
+            acc.pop("points_history", None)
+        results = [
+            {
+                "account_id": aid,
+                "configured": True,
+                "enabled": True,
+                "result": "ERROR_TIMEOUT",
+            }
+            for aid in manager.ROTATION_ACCOUNT_IDS
+        ]
+        worst = self.render(state, results)
+        self.assertLessEqual(len(worst), 3900)
+        self.assertIn("Run errors: 0", worst)
+        self.assertIn("1. FLEET OVERVIEW", worst)
+        self.assertIn("6. ALERTS & SYSTEM HEALTH", worst)
+
+        oversized = worst + "\n\n" + "\n".join(f"• Extra notice line {i} — unicode ✓ 🔥" for i in range(80))
+        self.assertGreater(len(oversized), 3900)
+        chunks = manager.split_telegram_message(oversized, max_chars=3900)
+        self.assertGreaterEqual(len(chunks), 2)
+        for chunk in chunks:
+            self.assertLessEqual(len(chunk), 3900)
+        self.assertEqual("\n".join(chunks), oversized)
 
 
 if __name__ == "__main__":

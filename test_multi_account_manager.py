@@ -687,8 +687,9 @@ class MultiAccountManagerTests(unittest.TestCase):
             results, {"accounts": accounts}, {}, today,
             "claim", 5000, {}, 0,
         )
-        self.assertIn("Check-ins complete: 0/9", message)
+        self.assertIn("Check-ins verified: 0/9", message)
         self.assertIn("Bot-confirmed claims today: 0", message)
+        self.assertNotIn("DIAGNOSTIC_ONLY", message)
 
     def test_named_accounts_and_other_ids_keep_stable_labels(self):
         self.assertEqual(manager.account_display_name(2), "KIRTAN")
@@ -2335,10 +2336,12 @@ class MultiAccountManagerTests(unittest.TestCase):
             results, {"accounts": {}}, {}, date(2026, 11, 28),
             "claim", 5000, {}, 6,
         )
-        self.assertIn("Check-ins complete: 2/9", message)
+        self.assertIn("Accounts checked: 3/9", message)
+        self.assertIn("Check-ins verified: 2/9", message)
         self.assertIn("Bot-confirmed claims today: 1", message)
-        self.assertIn("Final verification: 1 already claimed", message)
-        self.assertIn("Accounts needing attention: 6", message)
+        self.assertIn("Final verification: 1 already claimed on latest check", message)
+        self.assertIn("Run errors: 6", message)
+        self.assertIn("Account/session alerts: 6", message)
         self.assertNotIn("12-MONTH CALENDAR", message)
         self.assertNotIn("NEXT MONTH", message)
     def test_daily_telegram_summary_aggregates_claims_across_retries(self):
@@ -2374,13 +2377,14 @@ class MultiAccountManagerTests(unittest.TestCase):
             results, {"accounts": accounts}, {}, today,
             "claim", 5000, {}, 0,
         )
-        self.assertIn("Check-ins complete: 9/9", message)
+        self.assertIn("Check-ins verified: 9/9", message)
         self.assertIn("Bot-confirmed claims today: 9", message)
-        self.assertIn("Final verification: 9 already claimed", message)
+        self.assertIn("Final verification: 9 already claimed on latest check", message)
         self.assertIn("Daily balance movement: +190 Mi Points (9/9 balances compared)", message)
-        self.assertIn("KIRTAN (A2)  570 → 680  (+110)", message)
+        self.assertIn("KIRTAN (A2) — 680/5,000 (13.6%) | remaining 4,320", message)
+        self.assertIn("Daily Δ: +110 | Check-in: VERIFIED | Claim: Already claimed", message)
         self.assertIn("Healthy sessions: 9/9", message)
-        self.assertIn("All active accounts completed today's check-in", message)
+        self.assertIn("All nine accounts have verified today's check-in.", message)
         self.assertNotIn("Claims completed: 0", message)
 
     def test_telegram_manager_summary_is_clean_and_hides_internal_codes(self):
@@ -2392,10 +2396,19 @@ class MultiAccountManagerTests(unittest.TestCase):
             results, {"accounts": {}}, {}, date(2026, 11, 28),
             "diagnostic", 5000, {}, 0,
         )
-        self.assertIn("🔥 XIAOMI DAILY", message)
-        self.assertIn("Check-ins complete: 1/9", message)
-        self.assertIn("Final verification: 1 already claimed", message)
-        for internal_code in ("ALREADY_CLAIMED_NO_ACTION", "DIAGNOSTIC_ONLY", "UNVERIFIED", "127.8", "INCOMPLETE_"):
+        self.assertIn("🔥 XIAOMI DAILY OPERATIONS REPORT", message)
+        self.assertIn("Check-ins verified: 1/9", message)
+        self.assertIn("Final verification: 1 already claimed on latest check", message)
+        for internal_code in (
+            "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            "ALREADY_CLAIMED_NO_ACTION",
+            "DIAGNOSTIC_ONLY",
+            "SKIPPED_PACING_WAIT",
+            "SKIPPED_CLAIMS_DISABLED",
+            "SKIPPED_MISSING_SESSION_SECRET",
+            "127.8",
+            "INCOMPLETE_",
+        ):
             self.assertNotIn(internal_code, message)
         for dashboard_section in ("12-MONTH CALENDAR", "NEXT MONTH", "break-even"):
             self.assertNotIn(dashboard_section, message)
@@ -2463,9 +2476,8 @@ class MultiAccountManagerTests(unittest.TestCase):
                 [], {"accounts": {}}, {}, date(2026, 12, 6),
                 "claim", 5000, {}, 0,
             )
-        self.assertIn("Daily check-in actions: HOLD", held_message)
-        self.assertIn("credit-ledger forecasts ready 0/9", held_message)
-        self.assertIn("global switch OFF", held_message)
+        self.assertIn("Daily check-in release: HOLD | global switch OFF", held_message)
+        self.assertIn("Credit-ledger forecast readiness: 0/9", held_message)
 
         with patch.dict(os.environ, {
             "XIAOMI_ADAPTIVE_CLAIMS_RELEASED": "true",
@@ -2476,9 +2488,8 @@ class MultiAccountManagerTests(unittest.TestCase):
                 "claim", 5000, {}, 0,
             )
         # A missing annual ledger must not be reported as a check-in hold.
-        self.assertIn("Daily check-in actions: RELEASED", released_message)
-        self.assertIn("credit-ledger forecasts ready 0/9", released_message)
-        self.assertIn("global switch ON", released_message)
+        self.assertIn("Daily check-in release: RELEASED | global switch ON", released_message)
+        self.assertIn("Credit-ledger forecast readiness: 0/9", released_message)
 
     def test_telegram_daily_summary_is_compact_and_excludes_planning_dashboard(self):
         results = [
@@ -2490,11 +2501,11 @@ class MultiAccountManagerTests(unittest.TestCase):
         message = manager.format_manager_telegram_summary(
             results, state, {}, date(2026, 12, 3), "claim", 5000, {}, 0
         )
-        self.assertIn("Check-ins complete: 2/9", message)
+        self.assertIn("Check-ins verified: 2/9", message)
         self.assertIn("Bot-confirmed claims today: 1", message)
-        self.assertIn("Final verification: 1 already claimed", message)
-        self.assertNotIn("Daily balance movement:", message)
-        self.assertIn("Not attempted / monitoring: 1", message)
+        self.assertIn("Final verification: 1 already claimed on latest check", message)
+        self.assertIn("Daily balance movement: unavailable (0/9 balances compared)", message)
+        self.assertIn("Claim: Monitoring only", message)
         for unwanted in ("12-MONTH CALENDAR", "NEXT MONTH", "probation", "break-even", "earning rate"):
             self.assertNotIn(unwanted, message)
 

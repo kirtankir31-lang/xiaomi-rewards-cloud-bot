@@ -7,6 +7,7 @@ MI_STORAGE_STATE_B64 variable expected by claim.py.
 """
 from __future__ import annotations
 
+import copy
 import hashlib
 import json
 import math
@@ -3596,13 +3597,21 @@ def format_manager_telegram_summary(
     accounts = state.get("accounts", {}) if isinstance(state, dict) else {}
     if not isinstance(accounts, dict):
         accounts = {}
-    configured = [item for item in results if item.get("configured")]
-    checked_count = len(configured)
+    configured_by_id: dict[int, dict[str, Any]] = {}
+    results_by_id: dict[int, list[dict[str, Any]]] = {}
+    for item in results:
+        if not isinstance(item, dict) or item.get("account_id") is None:
+            continue
+        aid = int(item["account_id"])
+        results_by_id.setdefault(aid, []).append(item)
+        if item.get("configured"):
+            configured_by_id[aid] = item
     result_by_id = {
-        int(item.get("account_id", 0)): item
-        for item in results
-        if item.get("account_id") is not None
+        aid: items[-1] for aid, items in results_by_id.items() if items
     }
+    checked_count = sum(
+        1 for aid in ROTATION_ACCOUNT_IDS if aid in configured_by_id
+    )
     signed_result_codes = {
         "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
         "DAILY_CLAIM_UI_CONFIRMED",
@@ -3621,20 +3630,38 @@ def format_manager_telegram_summary(
     }
 
     today_key = today.isoformat()
+
+    def _is_account_signed_today(
+        account_state: dict[str, Any], record: dict[str, Any]
+    ) -> bool:
+        signed_dates = account_state.get("xiaomi_signed_dates", [])
+        observed_at = str(account_state.get("xiaomi_streak_observed_at") or "").strip()[:10]
+        live_signed = account_state.get("xiaomi_has_signed_today")
+        has_same_day_streak = observed_at == today_key and isinstance(live_signed, bool)
+        if isinstance(signed_dates, list) and signed_dates:
+            if today_key in signed_dates:
+                return True
+            if has_same_day_streak:
+                return bool(live_signed)
+            return False
+        if has_same_day_streak:
+            return bool(live_signed)
+        return str(record.get("result") or "") in signed_result_codes
+
     daily_successful = 0
     daily_automated = 0
     final_already = sum(
-        str(item.get("result")) in already_result_codes for item in configured
+        1
+        for aid in ROTATION_ACCOUNT_IDS
+        if aid in configured_by_id
+        and str(configured_by_id[aid].get("result")) in already_result_codes
     )
     for account_id in ROTATION_ACCOUNT_IDS:
         account_state = accounts.get(str(account_id), {})
         if not isinstance(account_state, dict):
             account_state = {}
         record = result_by_id.get(account_id, {})
-        run_result = str(record.get("result", "UNKNOWN"))
-        signed_dates = account_state.get("xiaomi_signed_dates", [])
-        if not isinstance(signed_dates, list):
-            signed_dates = []
+        account_results = results_by_id.get(account_id, [])
         trial = account_state.get("claim_probation", {})
         automated_days = (
             trial.get("automated_claim_days", [])
@@ -3642,13 +3669,13 @@ def format_manager_telegram_summary(
         )
         if not isinstance(automated_days, list):
             automated_days = []
-        if signed_dates:
-            daily_successful += today_key in signed_dates
-        else:
-            daily_successful += run_result in signed_result_codes
-        daily_automated += (
-            today_key in automated_days or run_result in automated_result_codes
-        )
+        if _is_account_signed_today(account_state, record):
+            daily_successful += 1
+        if today_key in automated_days or any(
+            str(item.get("result")) in automated_result_codes
+            for item in account_results
+        ):
+            daily_automated += 1
 
     issues = collect_manager_issues(results, state)
     account_issues = [
@@ -3676,7 +3703,11 @@ def format_manager_telegram_summary(
     last_run_summary = state.get("last_run_summary", {})
     if not isinstance(last_run_summary, dict):
         last_run_summary = {}
-    weekly_summary = last_run_summary.get("weekly_pace", {})
+    weekly_summary = (
+        last_run_summary.get("weekly_pace", {})
+        if str(last_run_summary.get("date_ist") or "") == today_key
+        else {}
+    )
     if not isinstance(weekly_summary, dict):
         weekly_summary = {}
     weekly_review = state.get("weekly_pace_review", {})
@@ -3712,17 +3743,22 @@ def format_manager_telegram_summary(
             return "Error — details in alert"
         return code.replace("_", " ").title()
 
-    def _signed_today(account_state: dict[str, Any], record: dict[str, Any]) -> bool:
-        signed_dates = account_state.get("xiaomi_signed_dates", [])
-        if isinstance(signed_dates, list) and today_key in signed_dates:
-            return True
-        observed_at = str(account_state.get("xiaomi_streak_observed_at") or "")[:10]
-        if (
-            observed_at == today_key
-            and account_state.get("xiaomi_has_signed_today") is True
-        ):
-            return True
-        return str(record.get("result") or "") in signed_result_codes
+    def _record_is_fresh_today(record: dict[str, Any]) -> bool:
+        if not isinstance(record, dict) or not record:
+            return False
+        for ts_key in ("finished_utc", "started_utc", "observed_on"):
+            raw_ts = record.get(ts_key)
+            if isinstance(raw_ts, str) and raw_ts.strip():
+                obs_dt = _state_date(raw_ts)
+                if obs_dt is None or obs_dt != today:
+                    return False
+        res_code = str(record.get("result") or "")
+        return bool(
+            record.get("browser_launched")
+            or res_code in automated_result_codes
+            or res_code in already_result_codes
+            or res_code == "DIAGNOSTIC_ONLY"
+        )
 
     target = target_points if type(target_points) is int and target_points > 0 else 5000
     snapshots: dict[int, tuple[int | None, int | None, int | None]] = {}
@@ -3748,7 +3784,7 @@ def format_manager_telegram_summary(
         if not isinstance(situation, dict):
             situation = {}
         balance = snapshot[1]
-        if balance is None:
+        if balance is None and _record_is_fresh_today(record):
             balance = _as_nonnegative_int(record.get("after_points"))
             if balance is None and record.get("browser_launched"):
                 balance = _as_nonnegative_int(record.get("before_points"))
@@ -3784,6 +3820,10 @@ def format_manager_telegram_summary(
         )
         if len(measured_changes) < len(ROTATION_ACCOUNT_IDS):
             lines.append("   Matched snapshots only; this is not a nine-account total.")
+    else:
+        lines.append(
+            f"💰 Daily balance movement: unavailable (0/{len(ROTATION_ACCOUNT_IDS)} balances compared)"
+        )
     lines.extend([
         "🛡️ Healthy sessions: "
         f"{healthy_sessions}/{len(ROTATION_ACCOUNT_IDS)}",
@@ -3801,7 +3841,7 @@ def format_manager_telegram_summary(
         record = result_by_id.get(account_id, {})
         balance = display_balances[account_id]
         previous, snapshot_balance, change = snapshots[account_id]
-        signed_today = _signed_today(account_state, record)
+        signed_today = _is_account_signed_today(account_state, record)
         checkin_label = "VERIFIED" if signed_today else "NOT CONFIRMED"
         claim_label = _friendly_claim_result(record, signed_today)
         session_health = str(account_state.get("session_health") or "not confirmed")
@@ -3892,10 +3932,12 @@ def format_manager_telegram_summary(
         account_state = accounts.get(str(account_id), {})
         if not isinstance(account_state, dict):
             account_state = {}
-        pace = weekly_summary.get(str(account_id), {})
-        if not isinstance(pace, dict):
-            pace = {}
         entry = reasoning_accounts.get(account_id, {})
+        if not isinstance(entry, dict):
+            entry = {}
+        report_meta = entry.get("weekly_pace_report", {})
+        if not isinstance(report_meta, dict):
+            report_meta = {}
         calculation = (
             entry.get("post_action_calculation")
             or entry.get("calculation")
@@ -3914,15 +3956,20 @@ def format_manager_telegram_summary(
         )
         if not isinstance(account_pace, dict):
             account_pace = {}
+        pace = weekly_summary.get(str(account_id), {})
+        if not isinstance(pace, dict):
+            pace = {}
         cadence = (
-            pace.get("target_claims_per_week")
+            report_meta.get("target_claims_per_week")
             or calculation.get("target_claims_per_week")
             or account_pace.get("target_claims_per_week")
+            or pace.get("target_claims_per_week")
         )
         status = str(
-            pace.get("status")
+            report_meta.get("pace_status")
             or calculation.get("pace_status")
             or account_pace.get("status")
+            or pace.get("status")
             or "UNMEASURED"
         )
         if period_start is not None:
@@ -3933,22 +3980,43 @@ def format_manager_telegram_summary(
         else:
             actual_label = "?"
         cadence_label = str(cadence) if type(cadence) is int else "?"
-        signed_today = _signed_today(account_state, result_by_id.get(account_id, {}))
+        signed_today = _is_account_signed_today(account_state, result_by_id.get(account_id, {}))
+        planned_flag = report_meta.get("planned_claim_today")
+        if planned_flag is None and "scheduled_claim" in calculation:
+            planned_flag = calculation.get("scheduled_claim")
+        if planned_flag is None and "today_claim_scheduled" in pace:
+            planned_flag = pace.get("today_claim_scheduled")
+        next_planned_date = (
+            report_meta.get("next_scheduled_claim_date")
+            or pace.get("next_scheduled_claim_date")
+        )
+        if not next_planned_date and isinstance(account_pace.get("planned_claim_dates"), list):
+            future_dates = [
+                str(d) for d in account_pace["planned_claim_dates"]
+                if isinstance(d, str) and d > today_key
+            ]
+            if future_dates:
+                next_planned_date = future_dates[0]
         if signed_today:
             today_plan_label = "today verified"
-        elif "today_claim_scheduled" in pace:
-            today_plan_label = (
-                "planned today" if pace.get("today_claim_scheduled") else "not planned today"
-            )
+        elif isinstance(planned_flag, bool):
+            if planned_flag:
+                today_plan_label = "planned today"
+            elif isinstance(next_planned_date, str) and next_planned_date:
+                today_plan_label = f"not planned today (next {next_planned_date})"
+            else:
+                today_plan_label = "not planned today"
         else:
             today_plan_label = "today plan unavailable"
         responsibility_month = (
-            pace.get("responsibility_month")
+            report_meta.get("responsibility_month")
             or calendar_context.get("responsibility_month")
             or account_pace.get("responsibility_month")
+            or pace.get("responsibility_month")
         )
         responsibility_role = (
-            calendar_context.get("responsibility_role")
+            report_meta.get("responsibility_role")
+            or calendar_context.get("responsibility_role")
             or account_pace.get("responsibility_role")
         )
         responsibility = ""
@@ -3973,11 +4041,10 @@ def format_manager_telegram_summary(
     ledger_ready_count = 0
     ledger_status_counts: dict[str, int] = {}
     for account_id in ROTATION_ACCOUNT_IDS:
-        account_state = accounts.setdefault(str(account_id), {})
+        account_state = accounts.get(str(account_id), {})
         if not isinstance(account_state, dict):
             account_state = {}
-            accounts[str(account_id)] = account_state
-        budget = account_annual_credit_budget(account_state, today)
+        budget = account_annual_credit_budget(copy.deepcopy(account_state), today)
         ledger_ready_count += bool(budget.get("allowed"))
         status = str(budget.get("status") or "STATUS UNAVAILABLE")
         ledger_status_counts[status] = ledger_status_counts.get(status, 0) + 1
@@ -4010,6 +4077,7 @@ def format_manager_telegram_summary(
         f"Fleet ledger/policy alerts: {len(fleet_issues)}"
         + (" — details sent separately" if fleet_issues else "")
     )
+    lines.append(f"Run errors: {max(0, int(failures or 0))}")
     if account_issues or fleet_issues or failures:
         lines.append("Review the separate alert details before treating the run as fully clear.")
     elif daily_successful == len(ROTATION_ACCOUNT_IDS):
@@ -4017,6 +4085,35 @@ def format_manager_telegram_summary(
     else:
         lines.append("ℹ️ Some check-ins remain unconfirmed; review account results.")
     return "\n".join(lines)
+
+
+def split_telegram_message(text: str, max_chars: int = 3900) -> list[str]:
+    """Split an oversized Telegram message cleanly along section or line boundaries."""
+    if not text or len(text) <= max_chars:
+        return [text]
+    chunks: list[str] = []
+    current_lines: list[str] = []
+    current_len = 0
+    for line in text.splitlines():
+        if len(line) > max_chars:
+            if current_lines:
+                chunks.append("\n".join(current_lines))
+                current_lines = []
+                current_len = 0
+            for start in range(0, len(line), max_chars):
+                chunks.append(line[start:start + max_chars])
+            continue
+        added = len(line) + (1 if current_lines else 0)
+        if current_len + added > max_chars and current_lines:
+            chunks.append("\n".join(current_lines))
+            current_lines = [line]
+            current_len = len(line)
+        else:
+            current_lines.append(line)
+            current_len += added
+    if current_lines:
+        chunks.append("\n".join(current_lines))
+    return chunks or [text[:max_chars]]
 
 def automation_runtime_authorized() -> bool:
     """Require explicit operator release and Xiaomi terms clearance before any child run."""
@@ -4668,6 +4765,21 @@ def main() -> int:
         )
         entry["post_action_calculation"] = post_calc
         entry["calculation"] = post_calc
+        pre_calc = entry.get("pre_action_calculation") or {}
+        pre_sched = pre_calc.get("scheduled_claim") if isinstance(pre_calc, dict) else None
+        pre_reason = pre_calc.get("decision_reason") if isinstance(pre_calc, dict) else None
+        entry["weekly_pace_report"] = {
+            "planned_claim_today": pre_sched if isinstance(pre_sched, bool) else post_sched,
+            "planned_claim_reason": pre_reason if isinstance(pre_reason, str) else post_reason,
+            "target_claims_per_week": post_cadence,
+            "pace_status": adaptive_plans[account_id].get("status", "UNMEASURED"),
+            "responsibility_month": adaptive_plans[account_id].get("responsibility_month"),
+            "responsibility_role": (
+                (post_calc.get("calendar_context") or {}).get("responsibility_role")
+                or (acc_state.get("weekly_pace") or {}).get("responsibility_role")
+            ),
+            "next_scheduled_claim_date": adaptive_plans[account_id].get("next_scheduled_claim_date"),
+        }
 
     if next_month_plan.get("rotation_started"):
         rotation_summary = (
@@ -4787,7 +4899,8 @@ def main() -> int:
 
     telegram_sent = False
     if env_bool("MANAGER_NOTIFY_SUMMARY", True):
-        telegram_sent = send_telegram(summary_message[:3900])
+        chunks = split_telegram_message(summary_message, max_chars=3900)
+        telegram_sent = all(send_telegram(chunk) for chunk in chunks)
     else:
         print("Daily summary suppressed on this retry slot; new issue alerts remain enabled.")
     if reminder and telegram_sent:
