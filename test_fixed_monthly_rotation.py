@@ -259,6 +259,71 @@ class FixedMonthlyRotationTests(unittest.TestCase):
         self.assertEqual(kirtan_post["responsibility_role"], "BACKUP")
         self.assertEqual(kirtan_post["next_primary_month"], "2028-03")
 
+    def test_decision_matrix_insufficient_balance_unattributed_drop_and_overdue_recovery(self):
+        # 1. Primary insufficient balance (<5000, freshly verified) stays PRIMARY_ACTIVE in recovery (no backup swap!)
+        today_aim = date(2027, 6, 7)
+        state: dict = {"accounts": {}}
+        self._configure_all_nine_healthy(
+            state, {2: 4300, 1: 5000}, observed_on=today_aim.isoformat()
+        )
+        res_low = fixed_rotation.evaluate_monthly_slot_execution(
+            2027,
+            6,
+            state,
+            today_aim,
+            account_operational_fn=manager.account_operational_health,
+            account_verification_fn=manager.account_session_verification_status,
+            account_balance_fact_fn=manager.account_balance_verification_fact,
+        )
+        self.assertEqual(res_low["slot_status"], "PRIMARY_ACTIVE")
+        self.assertEqual(res_low["active_account_id"], 2)
+        self.assertEqual(
+            res_low["slot_execution_readiness"],
+            "PRIMARY_OPERATIONAL_BUILDING_OR_UNVERIFIED",
+        )
+        self.assertFalse(res_low["active_has_verified_target_balance"])
+
+        # 2. Primary unattributed decrease blocks verified readiness without triggering backup swap while operational
+        state["accounts"]["2"]["last_known_points"] = 5000
+        state["accounts"]["2"]["last_balance_decrease"] = {
+            "decrease_points": 200,
+            "detected_at": f"{today_aim.isoformat()}T12:00:00+05:30",
+        }
+        res_drop = fixed_rotation.evaluate_monthly_slot_execution(
+            2027,
+            6,
+            state,
+            today_aim,
+            account_operational_fn=manager.account_operational_health,
+            account_verification_fn=manager.account_session_verification_status,
+            account_balance_fact_fn=manager.account_balance_verification_fact,
+        )
+        self.assertEqual(res_drop["slot_status"], "PRIMARY_ACTIVE")
+        self.assertTrue(res_drop["primary_assessment"]["unattributed_decrease"])
+        self.assertIsNone(res_drop["primary_assessment"]["verified_actual_balance"])
+        self.assertFalse(res_drop["primary_assessment"]["verified_target_ready"])
+        self.assertFalse(res_drop["active_has_verified_target_balance"])
+
+        # 3. Overdue recovery after Day 14 (2027-06-20) still keeps slot locked to KIRTAN/PANAK
+        overdue_day = date(2027, 6, 20)
+        state_overdue: dict = {"accounts": {}}
+        self._configure_all_nine_healthy(
+            state_overdue, {2: 4700, 1: 4950}, observed_on=overdue_day.isoformat()
+        )
+        state_overdue["accounts"]["2"]["manual_reauth_required"] = True
+        res_overdue = fixed_rotation.evaluate_monthly_slot_execution(
+            2027,
+            6,
+            state_overdue,
+            overdue_day,
+            account_operational_fn=manager.account_operational_health,
+            account_verification_fn=manager.account_session_verification_status,
+            account_balance_fact_fn=manager.account_balance_verification_fact,
+        )
+        self.assertEqual(res_overdue["slot_status"], "BACKUP_ACTIVATED")
+        self.assertEqual(res_overdue["active_account_id"], 1)
+        self.assertEqual(res_overdue["slot_execution_readiness"], "BACKUP_OPERATIONAL_BELOW_TARGET")
+
 
 if __name__ == "__main__":
     unittest.main()

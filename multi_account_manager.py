@@ -1376,9 +1376,18 @@ def _multi_year_annual_budget_check(
                 "cross_year": False,
             }
 
+    if measured_rate is None or measured_rate <= 0:
+        return {
+            "allowed": False,
+            "status": "EARNING_RATE_UNTRUSTED",
+            "remaining_annual_headroom": None,
+            "earning_start": base_start,
+            "cross_year": True,
+        }
+
     # Cap each year's usable headroom by what can actually be earned within that year
-    # at the account's verified rate (or 170/week upper bound if needed).
-    pace_cap = measured_rate if (measured_rate is not None and measured_rate > 0) else 170.0
+    # at the account's verified rate.
+    pace_cap = measured_rate
     days_left_current_year = max(0, (date(today.year, 12, 31) - base_start).days + 1)
     max_earnable_current_year = int(days_left_current_year * pace_cap // 7)
     usable_current_headroom = min(current_headroom, max_earnable_current_year)
@@ -1502,7 +1511,7 @@ def assess_account_readiness(
         "theoretical_gap_points": ideal_gap,
         "ideal_ready_date": (today + timedelta(days=ideal_days)).isoformat(),
         "note": (
-            "Ideal 170 points/7-day mathematical reference only; "
+            f"Ideal {int(ideal_rate)} points/7-day mathematical reference only; "
             "not a guaranteed earning rate or certified readiness date."
         ),
     }

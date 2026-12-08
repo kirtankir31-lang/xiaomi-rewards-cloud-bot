@@ -339,14 +339,26 @@ class WeeklyPaceControllerTests(unittest.TestCase):
         self.assertEqual(by_id[7]["status"], "STALE_DATA")
         self.assertEqual(by_id[8]["status"], "BLOCKED")
 
-        # Conservative +/-1 checks:
-        self.assertEqual(by_id[2]["applied_claims_per_week"], 6)  # 7 -> 6 (-1)
-        self.assertEqual(by_id[1]["applied_claims_per_week"], 6)  # 7 -> 6 (-1)
+        # Conservative +/-1 checks (TARGET_REACHED keeps daily 7 activity!):
+        self.assertEqual(by_id[2]["applied_claims_per_week"], 7)  # TARGET_REACHED preserves 7
+        self.assertEqual(by_id[1]["applied_claims_per_week"], 6)  # AHEAD 7 -> 6 (-1) with >=28d history
         self.assertEqual(by_id[3]["applied_claims_per_week"], 6)  # 5 -> 6 (+1)
         self.assertEqual(by_id[4]["applied_claims_per_week"], 6)  # ON_TRACK hold 6 -> 6
+        self.assertEqual(by_id[5]["applied_claims_per_week"], 7)  # AT_RISK at 7 -> 7 (MAX)
+        self.assertTrue(by_id[5]["at_maximum_cadence"])
+        self.assertIn("cannot accelerate cadence further", by_id[5]["adjustment_rule"])
+        self.assertIn("7d/wk (MAX)", res["report_text"])
         self.assertEqual(by_id[6]["applied_claims_per_week"], 7)  # UNMEASURED hold 7 -> 7
         self.assertEqual(by_id[7]["applied_claims_per_week"], 7)  # STALE_DATA hold 7 -> 7
         self.assertEqual(by_id[8]["applied_claims_per_week"], 7)  # BLOCKED hold 7 -> 7
+
+        # Verify reaching 5000 from cadence=6 restores toward daily activity (+1 -> 7)
+        restore_cadence, restore_delta, _, restore_max = planner._conservative_cadence_step(
+            6, "TARGET_REACHED"
+        )
+        self.assertEqual(restore_cadence, 7)
+        self.assertEqual(restore_delta, 1)
+        self.assertFalse(restore_max)
 
     def test_eighth_day_review_month_leap_boundary_idempotency_and_outage_catchup(self):
         # Month + leap year boundary: 2028-02-26 + 7d = 2028-03-04 (leap day 2028-02-29 included)
@@ -450,7 +462,9 @@ class WeeklyPaceControllerTests(unittest.TestCase):
         migrated_once = manager.migrate_manager_state(raw_state, day)
         first_copy = copy.deepcopy(migrated_once)
         migrated_twice = manager.migrate_manager_state(migrated_once, day)
+        migrated_thrice = manager.migrate_manager_state(migrated_twice, day)
         self.assertEqual(migrated_twice, first_copy)
+        self.assertEqual(migrated_thrice, first_copy)
 
         self.assertIn("monthly_rotation_config", migrated_twice)
         self.assertEqual(
@@ -502,6 +516,44 @@ class WeeklyPaceControllerTests(unittest.TestCase):
             manager.adaptive_daily_claim_decision(acc2, today),
             (True, "PROTECT_SEVENTH_DAY_BONUS", 7),
         )
+
+    def test_cadence_offset_distributions_and_unmeasured_never_reduces_below_seven(self):
+        expected_offsets = {
+            1: (3,),
+            2: (1, 5),
+            3: (0, 3, 6),
+            4: (0, 2, 4, 6),
+            5: (0, 1, 3, 4, 6),
+            6: (0, 1, 2, 4, 5, 6),
+            7: (0, 1, 2, 3, 4, 5, 6),
+        }
+        p_start = date(2027, 6, 1)
+        for cadence, offsets in expected_offsets.items():
+            dates = planner.scheduled_claim_dates_for_period(p_start, cadence)
+            self.assertEqual(len(dates), cadence)
+            self.assertEqual(
+                dates, [(p_start + timedelta(days=o)).isoformat() for o in offsets]
+            )
+
+        # Less than 28 days of history -> UNMEASURED (never treated as AHEAD / never reduced)
+        day8 = date(2027, 6, 8)
+        state = _seed_healthy_state(day8, balances={1: 4950}, period_start=date(2027, 6, 1))
+        state["accounts"]["1"]["points_history"] = [
+            {"date": (day8 - timedelta(days=10)).isoformat(), "points": 4650},
+            {"date": day8.isoformat(), "points": 4950},
+        ]
+        res = planner.run_weekly_pace_controller(
+            state,
+            day8,
+            target_points=5000,
+            account_operational_fn=manager.account_operational_health,
+            account_balance_date_fn=manager.points_balance_observed_on,
+            account_rate_fn=manager.estimate_account_weekly_rate,
+            unattributed_drop_fn=lambda a, d: False,
+        )
+        by_id = {item["account_id"]: item for item in res["assessments"]}
+        self.assertEqual(by_id[1]["status"], "UNMEASURED")
+        self.assertEqual(by_id[1]["applied_claims_per_week"], 7)
 
 
 if __name__ == "__main__":

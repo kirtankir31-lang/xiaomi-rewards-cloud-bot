@@ -311,18 +311,37 @@ def _account_weekly_cadence_value(account_state: dict[str, Any]) -> int:
     return DEFAULT_CLAIMS_PER_WEEK
 
 
-def _conservative_cadence_step(current: int, status: str) -> tuple[int, int, str]:
-    """Adjust weekly claim cadence by at most +/-1 claim/week per completed 7-day period."""
+def _conservative_cadence_step(current: int, status: str) -> tuple[int, int, str, bool]:
+    """Adjust weekly claim cadence conservatively while keeping daily activity at >=5,000.
+
+    - ``TARGET_REACHED`` preserves daily activity (steps +1 up to 7, or holds 7).
+    - Only verified below-target ``AHEAD`` (>=28d evidence required before classification) steps -1.
+    - ``BEHIND`` / ``AT_RISK`` step +1 up to 7, or explicitly report maximum cadence when already at 7.
+    """
+    if status == "TARGET_REACHED":
+        if current < MAX_CLAIMS_PER_WEEK:
+            new_val = min(MAX_CLAIMS_PER_WEEK, current + 1)
+            rule = f"TARGET_REACHED: restore daily activity (+1 toward {MAX_CLAIMS_PER_WEEK} claims/week)"
+        else:
+            new_val = MAX_CLAIMS_PER_WEEK
+            rule = f"TARGET_REACHED: preserve {MAX_CLAIMS_PER_WEEK} claims/week daily activity at or above target"
+        return new_val, new_val - current, rule, False
     if status in {"BEHIND", "AT_RISK"}:
+        if current >= MAX_CLAIMS_PER_WEEK:
+            return (
+                MAX_CLAIMS_PER_WEEK,
+                0,
+                f"{status}: already at maximum {MAX_CLAIMS_PER_WEEK} claims/week; cannot accelerate cadence further",
+                True,
+            )
         new_val = min(MAX_CLAIMS_PER_WEEK, current + 1)
         rule = f"{status}: step +1 claim/week up to {MAX_CLAIMS_PER_WEEK}"
-    elif status in {"AHEAD", "TARGET_REACHED"}:
+        return new_val, new_val - current, rule, False
+    if status == "AHEAD":
         new_val = max(MIN_CLAIMS_PER_WEEK, current - 1)
-        rule = f"{status}: step -1 claim/week down to {MIN_CLAIMS_PER_WEEK}"
-    else:
-        new_val = current
-        rule = f"{status}: hold {current} claims/week unchanged"
-    return new_val, new_val - current, rule
+        rule = f"AHEAD: step -1 claim/week down to {MIN_CLAIMS_PER_WEEK} (verified >=28d pace surplus)"
+        return new_val, new_val - current, rule, False
+    return current, 0, f"{status}: hold {current} claims/week unchanged", False
 
 
 def _resolve_account_target_window(
@@ -485,8 +504,8 @@ def assess_account_weekly_pace(
             f"Observed pace {observed_rate:.1f}/wk meets Day-7 aim pace {req_aim:.1f}/wk."
         )
 
-    recommended_cadence, cadence_delta, adjustment_rule = _conservative_cadence_step(
-        current_cadence, status
+    recommended_cadence, cadence_delta, adjustment_rule, at_maximum_cadence = (
+        _conservative_cadence_step(current_cadence, status)
     )
 
     return {
@@ -523,6 +542,7 @@ def assess_account_weekly_pace(
         "recommended_claims_per_week": recommended_cadence,
         "cadence_adjustment": cadence_delta,
         "adjustment_rule": adjustment_rule,
+        "at_maximum_cadence": at_maximum_cadence,
     }
 
 
@@ -580,6 +600,8 @@ def format_weekly_pace_review_report(
         old_c = item.get("previous_claims_per_week", item.get("current_claims_per_week"))
         new_c = item.get("applied_claims_per_week", item.get("recommended_claims_per_week"))
         cadence_str = f"{old_c}->{new_c}d/wk" if old_c != new_c else f"{new_c}d/wk"
+        if item.get("at_maximum_cadence"):
+            cadence_str += " (MAX)"
         earned_val = item.get("period_verified_earned_points")
         earned_str = f"+{earned_val}" if earned_val is not None else "n/a"
         lines.append(
@@ -673,6 +695,7 @@ def run_weekly_pace_controller(
                 "overdue_past_deadline": assessment["overdue_past_deadline"],
                 "period_claim_days": assessment["period_claim_days"],
                 "period_verified_earned_points": assessment["period_verified_earned_points"],
+                "at_maximum_cadence": assessment["at_maximum_cadence"],
                 "updated_on": today.isoformat(),
             }
         return {
@@ -708,6 +731,7 @@ def run_weekly_pace_controller(
             "previous_claims_per_week": old_cadence,
             "last_cadence_adjustment": delta,
             "last_adjustment_rule": assessment["adjustment_rule"],
+            "at_maximum_cadence": assessment["at_maximum_cadence"],
             "last_reviewed_on": today.isoformat(),
             "last_completed_period_id": period_id,
             "period_start_date": new_period_start.isoformat(),

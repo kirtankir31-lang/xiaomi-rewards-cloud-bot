@@ -3889,7 +3889,7 @@ class MultiAccountManagerTests(unittest.TestCase):
         # Concurrency group serializes runs without cancelling active executions.
         self.assertIn("group: xiaomi-daily-fire-checkin", prod_wf)
         self.assertIn("cancel-in-progress: false", prod_wf)
-        # Verify 00:07, 02:17, 06:39 IST crons, 10-15s gap, step-scoped persistence auth, diagnostic manual default.
+        # Verify 00:07, 02:17, 06:39 IST crons, 10-15s gap, two-job GITHUB_TOKEN isolation, diagnostic manual default.
         for cron in ('"37 18 * * *"', '"47 20 * * *"', '"9 1 * * *"'):
             self.assertIn(cron, prod_wf)
         self.assertIn("github.event.schedule == '9 1 * * *'", prod_wf)
@@ -3898,7 +3898,25 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertIn("MANAGER_GIT_PUSH_TOKEN: ${{ github.token }}", prod_wf)
         self.assertIn("default: diagnostic", prod_wf)
         self.assertIn("bash scripts/persist_manager_state.sh", prod_wf)
+        self.assertNotIn("POINTS_PER_WEEK", prod_wf)
         self.assertTrue((repo_root / "scripts" / "persist_manager_state.sh").is_file())
+
+        import yaml
+
+        wf_data = yaml.safe_load(prod_wf)
+        claim_job = wf_data["jobs"]["manage-nine-active-accounts"]
+        persist_job = wf_data["jobs"]["persist-manager-state"]
+        self.assertEqual(claim_job["permissions"], {"contents": "read"})
+        self.assertEqual(persist_job["permissions"], {"contents": "write"})
+        self.assertEqual(persist_job["needs"], "manage-nine-active-accounts")
+        self.assertEqual(persist_job["runs-on"], "ubuntu-24.04")
+        persist_serialized = yaml.safe_dump(persist_job)
+        self.assertNotIn("MI_STORAGE_STATE", persist_serialized)
+        self.assertNotIn("TELEGRAM_BOT_TOKEN", persist_serialized)
+        self.assertEqual(
+            [s.get("with", {}).get("persist-credentials") for s in persist_job["steps"] if "actions/checkout" in str(s.get("uses", ""))],
+            [False],
+        )
 
         # Verify all production & CLI modules import cleanly with zero circular dependencies.
         import importlib
