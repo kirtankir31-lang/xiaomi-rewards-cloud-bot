@@ -2807,7 +2807,7 @@
       "capacity_status": "UNMEASURED"
     }
   },
-  "last_manager_run_ist": "2026-12-08T19:26:23.826781+05:30",
+  "last_manager_run_ist": "2026-12-08T21:15:56.557296+05:30",
   "last_mode": "claim",
   "last_run_summary": {
     "date_ist": "2026-12-08",
@@ -3822,8 +3822,8 @@
           "projected_valid_points": 770,
           "needs_points": 4230,
           "measured_weekly_rate": null,
-          "required_weekly_rate_to_aim": null,
-          "required_weekly_rate_to_deadline": null,
+          "required_weekly_rate_to_aim": 162.7,
+          "required_weekly_rate_to_deadline": 156.7,
           "pace_status": "UNMEASURED",
           "target_claims_per_week": 7,
           "remaining_weekly_claim_dates": [
@@ -3843,8 +3843,8 @@
             "today": "2026-12-08",
             "current_month_days": 31,
             "window_end": "2027-06-14",
-            "responsibility_month": null,
-            "responsibility_role": null,
+            "responsibility_month": "2027-06",
+            "responsibility_role": "PRIMARY",
             "year_boundary_crossed": true
           },
           "decision_reason": "XIAOMI_ALREADY_SIGNED_TODAY"
@@ -4063,18 +4063,18 @@
           "label": "PANAK",
           "configured": true,
           "enabled": true,
-          "previous_result": "DIAGNOSTIC_ONLY",
+          "previous_result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
           "previous_run_utc": null,
-          "claimed_today_confirmed": false,
-          "xiaomi_has_signed_today": false,
-          "xiaomi_streak_days": 7,
+          "claimed_today_confirmed": true,
+          "xiaomi_has_signed_today": true,
+          "xiaomi_streak_days": 1,
           "xiaomi_streak_source": "rewardcenter_api",
-          "saved_expected_balance": 390,
-          "persisted_observed_balance": 390,
+          "saved_expected_balance": 400,
+          "persisted_observed_balance": 400,
           "fresh_child_observed_balance": null,
           "fresh_child_after_balance": null,
           "balance_observation_provenance": "persisted_prior_snapshot",
-          "observed_balance": 390,
+          "observed_balance": 400,
           "balance_fresh": true,
           "wallet_delta_assessment": {
             "status": "AWAITING_LIVE_CHILD_OBSERVATION",
@@ -4089,8 +4089,8 @@
           "readiness_blockers": [],
           "verified_facts": [
             "Session verified",
-            "Earlier persisted wallet 390 pts on 2026-12-08",
-            "Today's Xiaomi claim status verified: unclaimed"
+            "Earlier persisted wallet 400 pts on 2026-12-08",
+            "Today's Xiaomi claim status verified: claimed"
           ],
           "unverified_or_missing": [
             "Point lots unreconciled",
@@ -4098,12 +4098,12 @@
           ]
         },
         "pre_action_calculation": {
-          "has_now_points": 390,
-          "projected_valid_points": 390,
-          "needs_points": 4610,
+          "has_now_points": 400,
+          "projected_valid_points": 400,
+          "needs_points": 4600,
           "measured_weekly_rate": null,
-          "required_weekly_rate_to_aim": null,
-          "required_weekly_rate_to_deadline": null,
+          "required_weekly_rate_to_aim": 176.9,
+          "required_weekly_rate_to_deadline": 170.4,
           "pace_status": "UNMEASURED",
           "target_claims_per_week": 7,
           "remaining_weekly_claim_dates": [
@@ -4117,17 +4117,17 @@
           ],
           "seventh_day_bonus_at_risk": false,
           "expiry_risk_points": 0,
-          "wallet_headroom_below_5000": 4610,
+          "wallet_headroom_below_5000": 4600,
           "wallet_credit_may_lapse": false,
           "calendar_context": {
             "today": "2026-12-08",
             "current_month_days": 31,
             "window_end": "2027-06-14",
-            "responsibility_month": null,
-            "responsibility_role": null,
+            "responsibility_month": "2027-06",
+            "responsibility_role": "BACKUP",
             "year_boundary_crossed": true
           },
-          "decision_reason": "WEEKLY_PACE_DAILY_CLAIM"
+          "decision_reason": "XIAOMI_ALREADY_SIGNED_TODAY"
         },
         "situation": {
           "account_id": 1,
@@ -4140,27 +4140,27 @@
           "xiaomi_has_signed_today": true,
           "xiaomi_streak_days": 1,
           "xiaomi_streak_source": "rewardcenter_api",
-          "saved_expected_balance": 390,
+          "saved_expected_balance": 400,
           "persisted_observed_balance": 400,
-          "fresh_child_observed_balance": 390,
-          "fresh_child_after_balance": 400,
-          "balance_observation_provenance": "fresh_child_browser_observation",
-          "observed_balance": 390,
+          "fresh_child_observed_balance": null,
+          "fresh_child_after_balance": null,
+          "balance_observation_provenance": "persisted_prior_snapshot",
+          "observed_balance": 400,
           "balance_fresh": true,
           "wallet_delta_assessment": {
-            "status": "UNCHANGED",
-            "delta": 0,
+            "status": "AWAITING_LIVE_CHILD_OBSERVATION",
+            "delta": null,
             "likely_manual_claim": false,
-            "proof_of_daily_claim": true,
+            "proof_of_daily_claim": false,
             "hold_unclaimed_action": false,
-            "summary": "Wallet matches saved snapshot; continue through live & weekly checks."
+            "summary": "Pre-run saved baseline present; awaiting fresh child-browser observation (never comparing persisted balance to itself)."
           },
           "probation_complete": true,
           "redemption_present": false,
           "readiness_blockers": [],
           "verified_facts": [
             "Session verified",
-            "Fresh child-browser live wallet 390 pts observed on 2026-12-08",
+            "Earlier persisted wallet 400 pts on 2026-12-08",
             "Today's Xiaomi claim status verified: claimed"
           ],
           "unverified_or_missing": [
@@ -4201,39 +4201,45 @@
           "decision_reason": "XIAOMI_ALREADY_SIGNED_TODAY"
         },
         "pre_action_safety": {
-          "all_passed": true,
+          "all_passed": false,
           "checks": {
             "1_authorized_and_healthy_session": true,
             "2_live_claim_status_verifiable_policy": true,
-            "3_weekly_plan_permits": true,
+            "3_weekly_plan_permits": false,
             "4_streak_and_seventh_day_safe": true,
             "5_monthly_and_annual_constraints_evaluated": true,
             "6_wallet_information_reliable": true,
-            "7_no_duplicate_action_possible": true,
+            "7_no_duplicate_action_possible": false,
             "8_unique_target_button_enforced_in_child": true,
             "9_pre_click_wallet_stability_enforced_in_child": true
           },
-          "blocking_gates": [],
-          "action": "ALLOW_CLAIM"
+          "blocking_gates": [
+            "3_weekly_plan_permits",
+            "7_no_duplicate_action_possible"
+          ],
+          "action": "NO_CLICK"
         },
         "pre_action_safety_history": [
           {
             "stage": "initial_pre_dispatch",
-            "decision_reason": "WEEKLY_PACE_DAILY_CLAIM",
-            "all_passed": true,
+            "decision_reason": "XIAOMI_ALREADY_SIGNED_TODAY",
+            "all_passed": false,
             "checks": {
               "1_authorized_and_healthy_session": true,
               "2_live_claim_status_verifiable_policy": true,
-              "3_weekly_plan_permits": true,
+              "3_weekly_plan_permits": false,
               "4_streak_and_seventh_day_safe": true,
               "5_monthly_and_annual_constraints_evaluated": true,
               "6_wallet_information_reliable": true,
-              "7_no_duplicate_action_possible": true,
+              "7_no_duplicate_action_possible": false,
               "8_unique_target_button_enforced_in_child": true,
               "9_pre_click_wallet_stability_enforced_in_child": true
             },
-            "blocking_gates": [],
-            "action": "ALLOW_CLAIM"
+            "blocking_gates": [
+              "3_weekly_plan_permits",
+              "7_no_duplicate_action_possible"
+            ],
+            "action": "NO_CLICK"
           }
         ],
         "post_action_situation": {
@@ -4247,27 +4253,27 @@
           "xiaomi_has_signed_today": true,
           "xiaomi_streak_days": 1,
           "xiaomi_streak_source": "rewardcenter_api",
-          "saved_expected_balance": 390,
+          "saved_expected_balance": 400,
           "persisted_observed_balance": 400,
-          "fresh_child_observed_balance": 390,
-          "fresh_child_after_balance": 400,
-          "balance_observation_provenance": "fresh_child_browser_observation",
-          "observed_balance": 390,
+          "fresh_child_observed_balance": null,
+          "fresh_child_after_balance": null,
+          "balance_observation_provenance": "persisted_prior_snapshot",
+          "observed_balance": 400,
           "balance_fresh": true,
           "wallet_delta_assessment": {
-            "status": "UNCHANGED",
-            "delta": 0,
+            "status": "AWAITING_LIVE_CHILD_OBSERVATION",
+            "delta": null,
             "likely_manual_claim": false,
-            "proof_of_daily_claim": true,
+            "proof_of_daily_claim": false,
             "hold_unclaimed_action": false,
-            "summary": "Wallet matches saved snapshot; continue through live & weekly checks."
+            "summary": "Pre-run saved baseline present; awaiting fresh child-browser observation (never comparing persisted balance to itself)."
           },
           "probation_complete": true,
           "redemption_present": false,
           "readiness_blockers": [],
           "verified_facts": [
             "Session verified",
-            "Fresh child-browser live wallet 390 pts observed on 2026-12-08",
+            "Earlier persisted wallet 400 pts on 2026-12-08",
             "Today's Xiaomi claim status verified: claimed"
           ],
           "unverified_or_missing": [
@@ -4310,19 +4316,22 @@
         "post_action_verification": {
           "account_id": 1,
           "label": "PANAK",
-          "planned_action": "CLAIM",
-          "decision_reason": "WEEKLY_PACE_DAILY_CLAIM",
-          "pre_action_safety_passed": true,
-          "blocking_gates": [],
-          "executed_mode": "claim",
-          "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
-          "before_points": 390,
+          "planned_action": "MONITOR/WAIT",
+          "decision_reason": "XIAOMI_ALREADY_SIGNED_TODAY",
+          "pre_action_safety_passed": false,
+          "blocking_gates": [
+            "3_weekly_plan_permits",
+            "7_no_duplicate_action_possible"
+          ],
+          "executed_mode": "skip",
+          "result": "ALREADY_CLAIMED_NO_ACTION",
+          "before_points": 400,
           "after_points": 400,
-          "expected_daily_credit": 10,
-          "observed_run_delta": 10,
-          "xiaomi_has_signed_today": true,
-          "xiaomi_streak_days": 1,
-          "xiaomi_streak_source": "rewardcenter_api",
+          "expected_daily_credit": null,
+          "observed_run_delta": 0,
+          "xiaomi_has_signed_today": null,
+          "xiaomi_streak_days": null,
+          "xiaomi_streak_source": null,
           "replan_scheduled": false
         }
       },
@@ -4334,18 +4343,18 @@
           "label": "MAYUR",
           "configured": true,
           "enabled": true,
-          "previous_result": "DIAGNOSTIC_ONLY",
+          "previous_result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
           "previous_run_utc": null,
-          "claimed_today_confirmed": false,
-          "xiaomi_has_signed_today": false,
-          "xiaomi_streak_days": 0,
+          "claimed_today_confirmed": true,
+          "xiaomi_has_signed_today": true,
+          "xiaomi_streak_days": 1,
           "xiaomi_streak_source": "rewardcenter_api",
-          "saved_expected_balance": 280,
-          "persisted_observed_balance": 280,
+          "saved_expected_balance": 290,
+          "persisted_observed_balance": 290,
           "fresh_child_observed_balance": null,
           "fresh_child_after_balance": null,
           "balance_observation_provenance": "persisted_prior_snapshot",
-          "observed_balance": 280,
+          "observed_balance": 290,
           "balance_fresh": true,
           "wallet_delta_assessment": {
             "status": "AWAITING_LIVE_CHILD_OBSERVATION",
@@ -4360,8 +4369,8 @@
           "readiness_blockers": [],
           "verified_facts": [
             "Session verified",
-            "Earlier persisted wallet 280 pts on 2026-12-08",
-            "Today's Xiaomi claim status verified: unclaimed"
+            "Earlier persisted wallet 290 pts on 2026-12-08",
+            "Today's Xiaomi claim status verified: claimed"
           ],
           "unverified_or_missing": [
             "Point lots unreconciled",
@@ -4369,12 +4378,12 @@
           ]
         },
         "pre_action_calculation": {
-          "has_now_points": 280,
-          "projected_valid_points": 280,
-          "needs_points": 4720,
+          "has_now_points": 290,
+          "projected_valid_points": 290,
+          "needs_points": 4710,
           "measured_weekly_rate": null,
-          "required_weekly_rate_to_aim": null,
-          "required_weekly_rate_to_deadline": null,
+          "required_weekly_rate_to_aim": 155.5,
+          "required_weekly_rate_to_deadline": 150.5,
           "pace_status": "UNMEASURED",
           "target_claims_per_week": 7,
           "remaining_weekly_claim_dates": [
@@ -4388,17 +4397,17 @@
           ],
           "seventh_day_bonus_at_risk": false,
           "expiry_risk_points": 0,
-          "wallet_headroom_below_5000": 4720,
+          "wallet_headroom_below_5000": 4710,
           "wallet_credit_may_lapse": false,
           "calendar_context": {
             "today": "2026-12-08",
             "current_month_days": 31,
             "window_end": "2027-07-14",
-            "responsibility_month": null,
-            "responsibility_role": null,
+            "responsibility_month": "2027-07",
+            "responsibility_role": "BACKUP",
             "year_boundary_crossed": true
           },
-          "decision_reason": "WEEKLY_PACE_DAILY_CLAIM"
+          "decision_reason": "XIAOMI_ALREADY_SIGNED_TODAY"
         },
         "situation": {
           "account_id": 3,
@@ -4411,27 +4420,27 @@
           "xiaomi_has_signed_today": true,
           "xiaomi_streak_days": 1,
           "xiaomi_streak_source": "rewardcenter_api",
-          "saved_expected_balance": 280,
+          "saved_expected_balance": 290,
           "persisted_observed_balance": 290,
-          "fresh_child_observed_balance": 280,
-          "fresh_child_after_balance": 290,
-          "balance_observation_provenance": "fresh_child_browser_observation",
-          "observed_balance": 280,
+          "fresh_child_observed_balance": null,
+          "fresh_child_after_balance": null,
+          "balance_observation_provenance": "persisted_prior_snapshot",
+          "observed_balance": 290,
           "balance_fresh": true,
           "wallet_delta_assessment": {
-            "status": "UNCHANGED",
-            "delta": 0,
+            "status": "AWAITING_LIVE_CHILD_OBSERVATION",
+            "delta": null,
             "likely_manual_claim": false,
-            "proof_of_daily_claim": true,
+            "proof_of_daily_claim": false,
             "hold_unclaimed_action": false,
-            "summary": "Wallet matches saved snapshot; continue through live & weekly checks."
+            "summary": "Pre-run saved baseline present; awaiting fresh child-browser observation (never comparing persisted balance to itself)."
           },
           "probation_complete": true,
           "redemption_present": false,
           "readiness_blockers": [],
           "verified_facts": [
             "Session verified",
-            "Fresh child-browser live wallet 280 pts observed on 2026-12-08",
+            "Earlier persisted wallet 290 pts on 2026-12-08",
             "Today's Xiaomi claim status verified: claimed"
           ],
           "unverified_or_missing": [
@@ -4472,39 +4481,45 @@
           "decision_reason": "XIAOMI_ALREADY_SIGNED_TODAY"
         },
         "pre_action_safety": {
-          "all_passed": true,
+          "all_passed": false,
           "checks": {
             "1_authorized_and_healthy_session": true,
             "2_live_claim_status_verifiable_policy": true,
-            "3_weekly_plan_permits": true,
+            "3_weekly_plan_permits": false,
             "4_streak_and_seventh_day_safe": true,
             "5_monthly_and_annual_constraints_evaluated": true,
             "6_wallet_information_reliable": true,
-            "7_no_duplicate_action_possible": true,
+            "7_no_duplicate_action_possible": false,
             "8_unique_target_button_enforced_in_child": true,
             "9_pre_click_wallet_stability_enforced_in_child": true
           },
-          "blocking_gates": [],
-          "action": "ALLOW_CLAIM"
+          "blocking_gates": [
+            "3_weekly_plan_permits",
+            "7_no_duplicate_action_possible"
+          ],
+          "action": "NO_CLICK"
         },
         "pre_action_safety_history": [
           {
             "stage": "initial_pre_dispatch",
-            "decision_reason": "WEEKLY_PACE_DAILY_CLAIM",
-            "all_passed": true,
+            "decision_reason": "XIAOMI_ALREADY_SIGNED_TODAY",
+            "all_passed": false,
             "checks": {
               "1_authorized_and_healthy_session": true,
               "2_live_claim_status_verifiable_policy": true,
-              "3_weekly_plan_permits": true,
+              "3_weekly_plan_permits": false,
               "4_streak_and_seventh_day_safe": true,
               "5_monthly_and_annual_constraints_evaluated": true,
               "6_wallet_information_reliable": true,
-              "7_no_duplicate_action_possible": true,
+              "7_no_duplicate_action_possible": false,
               "8_unique_target_button_enforced_in_child": true,
               "9_pre_click_wallet_stability_enforced_in_child": true
             },
-            "blocking_gates": [],
-            "action": "ALLOW_CLAIM"
+            "blocking_gates": [
+              "3_weekly_plan_permits",
+              "7_no_duplicate_action_possible"
+            ],
+            "action": "NO_CLICK"
           }
         ],
         "post_action_situation": {
@@ -4518,27 +4533,27 @@
           "xiaomi_has_signed_today": true,
           "xiaomi_streak_days": 1,
           "xiaomi_streak_source": "rewardcenter_api",
-          "saved_expected_balance": 280,
+          "saved_expected_balance": 290,
           "persisted_observed_balance": 290,
-          "fresh_child_observed_balance": 280,
-          "fresh_child_after_balance": 290,
-          "balance_observation_provenance": "fresh_child_browser_observation",
-          "observed_balance": 280,
+          "fresh_child_observed_balance": null,
+          "fresh_child_after_balance": null,
+          "balance_observation_provenance": "persisted_prior_snapshot",
+          "observed_balance": 290,
           "balance_fresh": true,
           "wallet_delta_assessment": {
-            "status": "UNCHANGED",
-            "delta": 0,
+            "status": "AWAITING_LIVE_CHILD_OBSERVATION",
+            "delta": null,
             "likely_manual_claim": false,
-            "proof_of_daily_claim": true,
+            "proof_of_daily_claim": false,
             "hold_unclaimed_action": false,
-            "summary": "Wallet matches saved snapshot; continue through live & weekly checks."
+            "summary": "Pre-run saved baseline present; awaiting fresh child-browser observation (never comparing persisted balance to itself)."
           },
           "probation_complete": true,
           "redemption_present": false,
           "readiness_blockers": [],
           "verified_facts": [
             "Session verified",
-            "Fresh child-browser live wallet 280 pts observed on 2026-12-08",
+            "Earlier persisted wallet 290 pts on 2026-12-08",
             "Today's Xiaomi claim status verified: claimed"
           ],
           "unverified_or_missing": [
@@ -4581,19 +4596,22 @@
         "post_action_verification": {
           "account_id": 3,
           "label": "MAYUR",
-          "planned_action": "CLAIM",
-          "decision_reason": "WEEKLY_PACE_DAILY_CLAIM",
-          "pre_action_safety_passed": true,
-          "blocking_gates": [],
-          "executed_mode": "claim",
-          "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
-          "before_points": 280,
+          "planned_action": "MONITOR/WAIT",
+          "decision_reason": "XIAOMI_ALREADY_SIGNED_TODAY",
+          "pre_action_safety_passed": false,
+          "blocking_gates": [
+            "3_weekly_plan_permits",
+            "7_no_duplicate_action_possible"
+          ],
+          "executed_mode": "skip",
+          "result": "ALREADY_CLAIMED_NO_ACTION",
+          "before_points": 290,
           "after_points": 290,
-          "expected_daily_credit": 10,
-          "observed_run_delta": 10,
-          "xiaomi_has_signed_today": true,
-          "xiaomi_streak_days": 1,
-          "xiaomi_streak_source": "rewardcenter_api",
+          "expected_daily_credit": null,
+          "observed_run_delta": 0,
+          "xiaomi_has_signed_today": null,
+          "xiaomi_streak_days": null,
+          "xiaomi_streak_source": null,
           "replan_scheduled": true
         }
       },
@@ -4644,8 +4662,8 @@
           "projected_valid_points": 380,
           "needs_points": 4620,
           "measured_weekly_rate": null,
-          "required_weekly_rate_to_aim": null,
-          "required_weekly_rate_to_deadline": null,
+          "required_weekly_rate_to_aim": 133.1,
+          "required_weekly_rate_to_deadline": 129.4,
           "pace_status": "UNMEASURED",
           "target_claims_per_week": 7,
           "remaining_weekly_claim_dates": [
@@ -4665,8 +4683,8 @@
             "today": "2026-12-08",
             "current_month_days": 31,
             "window_end": "2027-08-14",
-            "responsibility_month": null,
-            "responsibility_role": null,
+            "responsibility_month": "2027-08",
+            "responsibility_role": "BACKUP",
             "year_boundary_crossed": true
           },
           "decision_reason": "XIAOMI_ALREADY_SIGNED_TODAY"
@@ -4885,18 +4903,18 @@
           "label": "MAHENDRA",
           "configured": true,
           "enabled": true,
-          "previous_result": "DIAGNOSTIC_ONLY",
+          "previous_result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
           "previous_run_utc": null,
-          "claimed_today_confirmed": false,
-          "xiaomi_has_signed_today": false,
-          "xiaomi_streak_days": 0,
+          "claimed_today_confirmed": true,
+          "xiaomi_has_signed_today": true,
+          "xiaomi_streak_days": 1,
           "xiaomi_streak_source": "rewardcenter_api",
-          "saved_expected_balance": 270,
-          "persisted_observed_balance": 270,
+          "saved_expected_balance": 280,
+          "persisted_observed_balance": 280,
           "fresh_child_observed_balance": null,
           "fresh_child_after_balance": null,
           "balance_observation_provenance": "persisted_prior_snapshot",
-          "observed_balance": 270,
+          "observed_balance": 280,
           "balance_fresh": true,
           "wallet_delta_assessment": {
             "status": "AWAITING_LIVE_CHILD_OBSERVATION",
@@ -4911,8 +4929,8 @@
           "readiness_blockers": [],
           "verified_facts": [
             "Session verified",
-            "Earlier persisted wallet 270 pts on 2026-12-08",
-            "Today's Xiaomi claim status verified: unclaimed"
+            "Earlier persisted wallet 280 pts on 2026-12-08",
+            "Today's Xiaomi claim status verified: claimed"
           ],
           "unverified_or_missing": [
             "Point lots unreconciled",
@@ -4920,12 +4938,12 @@
           ]
         },
         "pre_action_calculation": {
-          "has_now_points": 270,
-          "projected_valid_points": 270,
-          "needs_points": 4730,
+          "has_now_points": 280,
+          "projected_valid_points": 280,
+          "needs_points": 4720,
           "measured_weekly_rate": null,
-          "required_weekly_rate_to_aim": null,
-          "required_weekly_rate_to_deadline": null,
+          "required_weekly_rate_to_aim": 120.6,
+          "required_weekly_rate_to_deadline": 117.6,
           "pace_status": "UNMEASURED",
           "target_claims_per_week": 7,
           "remaining_weekly_claim_dates": [
@@ -4939,17 +4957,17 @@
           ],
           "seventh_day_bonus_at_risk": false,
           "expiry_risk_points": 0,
-          "wallet_headroom_below_5000": 4730,
+          "wallet_headroom_below_5000": 4720,
           "wallet_credit_may_lapse": false,
           "calendar_context": {
             "today": "2026-12-08",
             "current_month_days": 31,
             "window_end": "2027-09-14",
-            "responsibility_month": null,
-            "responsibility_role": null,
+            "responsibility_month": "2027-09",
+            "responsibility_role": "BACKUP",
             "year_boundary_crossed": true
           },
-          "decision_reason": "WEEKLY_PACE_DAILY_CLAIM"
+          "decision_reason": "XIAOMI_ALREADY_SIGNED_TODAY"
         },
         "situation": {
           "account_id": 5,
@@ -4962,27 +4980,27 @@
           "xiaomi_has_signed_today": true,
           "xiaomi_streak_days": 1,
           "xiaomi_streak_source": "rewardcenter_api",
-          "saved_expected_balance": 270,
+          "saved_expected_balance": 280,
           "persisted_observed_balance": 280,
-          "fresh_child_observed_balance": 270,
-          "fresh_child_after_balance": 280,
-          "balance_observation_provenance": "fresh_child_browser_observation",
-          "observed_balance": 270,
+          "fresh_child_observed_balance": null,
+          "fresh_child_after_balance": null,
+          "balance_observation_provenance": "persisted_prior_snapshot",
+          "observed_balance": 280,
           "balance_fresh": true,
           "wallet_delta_assessment": {
-            "status": "UNCHANGED",
-            "delta": 0,
+            "status": "AWAITING_LIVE_CHILD_OBSERVATION",
+            "delta": null,
             "likely_manual_claim": false,
-            "proof_of_daily_claim": true,
+            "proof_of_daily_claim": false,
             "hold_unclaimed_action": false,
-            "summary": "Wallet matches saved snapshot; continue through live & weekly checks."
+            "summary": "Pre-run saved baseline present; awaiting fresh child-browser observation (never comparing persisted balance to itself)."
           },
           "probation_complete": true,
           "redemption_present": false,
           "readiness_blockers": [],
           "verified_facts": [
             "Session verified",
-            "Fresh child-browser live wallet 270 pts observed on 2026-12-08",
+            "Earlier persisted wallet 280 pts on 2026-12-08",
             "Today's Xiaomi claim status verified: claimed"
           ],
           "unverified_or_missing": [
@@ -5023,39 +5041,45 @@
           "decision_reason": "XIAOMI_ALREADY_SIGNED_TODAY"
         },
         "pre_action_safety": {
-          "all_passed": true,
+          "all_passed": false,
           "checks": {
             "1_authorized_and_healthy_session": true,
             "2_live_claim_status_verifiable_policy": true,
-            "3_weekly_plan_permits": true,
+            "3_weekly_plan_permits": false,
             "4_streak_and_seventh_day_safe": true,
             "5_monthly_and_annual_constraints_evaluated": true,
             "6_wallet_information_reliable": true,
-            "7_no_duplicate_action_possible": true,
+            "7_no_duplicate_action_possible": false,
             "8_unique_target_button_enforced_in_child": true,
             "9_pre_click_wallet_stability_enforced_in_child": true
           },
-          "blocking_gates": [],
-          "action": "ALLOW_CLAIM"
+          "blocking_gates": [
+            "3_weekly_plan_permits",
+            "7_no_duplicate_action_possible"
+          ],
+          "action": "NO_CLICK"
         },
         "pre_action_safety_history": [
           {
             "stage": "initial_pre_dispatch",
-            "decision_reason": "WEEKLY_PACE_DAILY_CLAIM",
-            "all_passed": true,
+            "decision_reason": "XIAOMI_ALREADY_SIGNED_TODAY",
+            "all_passed": false,
             "checks": {
               "1_authorized_and_healthy_session": true,
               "2_live_claim_status_verifiable_policy": true,
-              "3_weekly_plan_permits": true,
+              "3_weekly_plan_permits": false,
               "4_streak_and_seventh_day_safe": true,
               "5_monthly_and_annual_constraints_evaluated": true,
               "6_wallet_information_reliable": true,
-              "7_no_duplicate_action_possible": true,
+              "7_no_duplicate_action_possible": false,
               "8_unique_target_button_enforced_in_child": true,
               "9_pre_click_wallet_stability_enforced_in_child": true
             },
-            "blocking_gates": [],
-            "action": "ALLOW_CLAIM"
+            "blocking_gates": [
+              "3_weekly_plan_permits",
+              "7_no_duplicate_action_possible"
+            ],
+            "action": "NO_CLICK"
           }
         ],
         "post_action_situation": {
@@ -5069,27 +5093,27 @@
           "xiaomi_has_signed_today": true,
           "xiaomi_streak_days": 1,
           "xiaomi_streak_source": "rewardcenter_api",
-          "saved_expected_balance": 270,
+          "saved_expected_balance": 280,
           "persisted_observed_balance": 280,
-          "fresh_child_observed_balance": 270,
-          "fresh_child_after_balance": 280,
-          "balance_observation_provenance": "fresh_child_browser_observation",
-          "observed_balance": 270,
+          "fresh_child_observed_balance": null,
+          "fresh_child_after_balance": null,
+          "balance_observation_provenance": "persisted_prior_snapshot",
+          "observed_balance": 280,
           "balance_fresh": true,
           "wallet_delta_assessment": {
-            "status": "UNCHANGED",
-            "delta": 0,
+            "status": "AWAITING_LIVE_CHILD_OBSERVATION",
+            "delta": null,
             "likely_manual_claim": false,
-            "proof_of_daily_claim": true,
+            "proof_of_daily_claim": false,
             "hold_unclaimed_action": false,
-            "summary": "Wallet matches saved snapshot; continue through live & weekly checks."
+            "summary": "Pre-run saved baseline present; awaiting fresh child-browser observation (never comparing persisted balance to itself)."
           },
           "probation_complete": true,
           "redemption_present": false,
           "readiness_blockers": [],
           "verified_facts": [
             "Session verified",
-            "Fresh child-browser live wallet 270 pts observed on 2026-12-08",
+            "Earlier persisted wallet 280 pts on 2026-12-08",
             "Today's Xiaomi claim status verified: claimed"
           ],
           "unverified_or_missing": [
@@ -5132,19 +5156,22 @@
         "post_action_verification": {
           "account_id": 5,
           "label": "MAHENDRA",
-          "planned_action": "CLAIM",
-          "decision_reason": "WEEKLY_PACE_DAILY_CLAIM",
-          "pre_action_safety_passed": true,
-          "blocking_gates": [],
-          "executed_mode": "claim",
-          "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
-          "before_points": 270,
+          "planned_action": "MONITOR/WAIT",
+          "decision_reason": "XIAOMI_ALREADY_SIGNED_TODAY",
+          "pre_action_safety_passed": false,
+          "blocking_gates": [
+            "3_weekly_plan_permits",
+            "7_no_duplicate_action_possible"
+          ],
+          "executed_mode": "skip",
+          "result": "ALREADY_CLAIMED_NO_ACTION",
+          "before_points": 280,
           "after_points": 280,
-          "expected_daily_credit": 10,
-          "observed_run_delta": 10,
-          "xiaomi_has_signed_today": true,
-          "xiaomi_streak_days": 1,
-          "xiaomi_streak_source": "rewardcenter_api",
+          "expected_daily_credit": null,
+          "observed_run_delta": 0,
+          "xiaomi_has_signed_today": null,
+          "xiaomi_streak_days": null,
+          "xiaomi_streak_source": null,
           "replan_scheduled": true
         }
       },
@@ -5195,8 +5222,8 @@
           "projected_valid_points": 130,
           "needs_points": 4870,
           "measured_weekly_rate": null,
-          "required_weekly_rate_to_aim": null,
-          "required_weekly_rate_to_deadline": null,
+          "required_weekly_rate_to_aim": 112.1,
+          "required_weekly_rate_to_deadline": 109.6,
           "pace_status": "UNMEASURED",
           "target_claims_per_week": 7,
           "remaining_weekly_claim_dates": [
@@ -5216,8 +5243,8 @@
             "today": "2026-12-08",
             "current_month_days": 31,
             "window_end": "2027-10-14",
-            "responsibility_month": null,
-            "responsibility_role": null,
+            "responsibility_month": "2027-10",
+            "responsibility_role": "BACKUP",
             "year_boundary_crossed": true
           },
           "decision_reason": "XIAOMI_ALREADY_SIGNED_TODAY"
@@ -5436,18 +5463,18 @@
           "label": "VIMAL",
           "configured": true,
           "enabled": true,
-          "previous_result": "DIAGNOSTIC_ONLY",
+          "previous_result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
           "previous_run_utc": null,
-          "claimed_today_confirmed": false,
-          "xiaomi_has_signed_today": false,
-          "xiaomi_streak_days": 0,
+          "claimed_today_confirmed": true,
+          "xiaomi_has_signed_today": true,
+          "xiaomi_streak_days": 1,
           "xiaomi_streak_source": "rewardcenter_api",
-          "saved_expected_balance": 140,
-          "persisted_observed_balance": 140,
+          "saved_expected_balance": 150,
+          "persisted_observed_balance": 150,
           "fresh_child_observed_balance": null,
           "fresh_child_after_balance": null,
           "balance_observation_provenance": "persisted_prior_snapshot",
-          "observed_balance": 140,
+          "observed_balance": 150,
           "balance_fresh": true,
           "wallet_delta_assessment": {
             "status": "AWAITING_LIVE_CHILD_OBSERVATION",
@@ -5462,8 +5489,8 @@
           "readiness_blockers": [],
           "verified_facts": [
             "Session verified",
-            "Earlier persisted wallet 140 pts on 2026-12-08",
-            "Today's Xiaomi claim status verified: unclaimed"
+            "Earlier persisted wallet 150 pts on 2026-12-08",
+            "Today's Xiaomi claim status verified: claimed"
           ],
           "unverified_or_missing": [
             "Point lots unreconciled",
@@ -5471,12 +5498,12 @@
           ]
         },
         "pre_action_calculation": {
-          "has_now_points": 140,
-          "projected_valid_points": 140,
-          "needs_points": 4860,
+          "has_now_points": 150,
+          "projected_valid_points": 150,
+          "needs_points": 4850,
           "measured_weekly_rate": null,
-          "required_weekly_rate_to_aim": null,
-          "required_weekly_rate_to_deadline": null,
+          "required_weekly_rate_to_aim": 101.3,
+          "required_weekly_rate_to_deadline": 99.3,
           "pace_status": "UNMEASURED",
           "target_claims_per_week": 7,
           "remaining_weekly_claim_dates": [
@@ -5490,17 +5517,17 @@
           ],
           "seventh_day_bonus_at_risk": false,
           "expiry_risk_points": 0,
-          "wallet_headroom_below_5000": 4860,
+          "wallet_headroom_below_5000": 4850,
           "wallet_credit_may_lapse": false,
           "calendar_context": {
             "today": "2026-12-08",
             "current_month_days": 31,
             "window_end": "2027-11-14",
-            "responsibility_month": null,
-            "responsibility_role": null,
+            "responsibility_month": "2027-11",
+            "responsibility_role": "BACKUP",
             "year_boundary_crossed": true
           },
-          "decision_reason": "WEEKLY_PACE_DAILY_CLAIM"
+          "decision_reason": "XIAOMI_ALREADY_SIGNED_TODAY"
         },
         "situation": {
           "account_id": 7,
@@ -5513,27 +5540,27 @@
           "xiaomi_has_signed_today": true,
           "xiaomi_streak_days": 1,
           "xiaomi_streak_source": "rewardcenter_api",
-          "saved_expected_balance": 140,
+          "saved_expected_balance": 150,
           "persisted_observed_balance": 150,
-          "fresh_child_observed_balance": 140,
-          "fresh_child_after_balance": 150,
-          "balance_observation_provenance": "fresh_child_browser_observation",
-          "observed_balance": 140,
+          "fresh_child_observed_balance": null,
+          "fresh_child_after_balance": null,
+          "balance_observation_provenance": "persisted_prior_snapshot",
+          "observed_balance": 150,
           "balance_fresh": true,
           "wallet_delta_assessment": {
-            "status": "UNCHANGED",
-            "delta": 0,
+            "status": "AWAITING_LIVE_CHILD_OBSERVATION",
+            "delta": null,
             "likely_manual_claim": false,
-            "proof_of_daily_claim": true,
+            "proof_of_daily_claim": false,
             "hold_unclaimed_action": false,
-            "summary": "Wallet matches saved snapshot; continue through live & weekly checks."
+            "summary": "Pre-run saved baseline present; awaiting fresh child-browser observation (never comparing persisted balance to itself)."
           },
           "probation_complete": true,
           "redemption_present": false,
           "readiness_blockers": [],
           "verified_facts": [
             "Session verified",
-            "Fresh child-browser live wallet 140 pts observed on 2026-12-08",
+            "Earlier persisted wallet 150 pts on 2026-12-08",
             "Today's Xiaomi claim status verified: claimed"
           ],
           "unverified_or_missing": [
@@ -5574,39 +5601,45 @@
           "decision_reason": "XIAOMI_ALREADY_SIGNED_TODAY"
         },
         "pre_action_safety": {
-          "all_passed": true,
+          "all_passed": false,
           "checks": {
             "1_authorized_and_healthy_session": true,
             "2_live_claim_status_verifiable_policy": true,
-            "3_weekly_plan_permits": true,
+            "3_weekly_plan_permits": false,
             "4_streak_and_seventh_day_safe": true,
             "5_monthly_and_annual_constraints_evaluated": true,
             "6_wallet_information_reliable": true,
-            "7_no_duplicate_action_possible": true,
+            "7_no_duplicate_action_possible": false,
             "8_unique_target_button_enforced_in_child": true,
             "9_pre_click_wallet_stability_enforced_in_child": true
           },
-          "blocking_gates": [],
-          "action": "ALLOW_CLAIM"
+          "blocking_gates": [
+            "3_weekly_plan_permits",
+            "7_no_duplicate_action_possible"
+          ],
+          "action": "NO_CLICK"
         },
         "pre_action_safety_history": [
           {
             "stage": "initial_pre_dispatch",
-            "decision_reason": "WEEKLY_PACE_DAILY_CLAIM",
-            "all_passed": true,
+            "decision_reason": "XIAOMI_ALREADY_SIGNED_TODAY",
+            "all_passed": false,
             "checks": {
               "1_authorized_and_healthy_session": true,
               "2_live_claim_status_verifiable_policy": true,
-              "3_weekly_plan_permits": true,
+              "3_weekly_plan_permits": false,
               "4_streak_and_seventh_day_safe": true,
               "5_monthly_and_annual_constraints_evaluated": true,
               "6_wallet_information_reliable": true,
-              "7_no_duplicate_action_possible": true,
+              "7_no_duplicate_action_possible": false,
               "8_unique_target_button_enforced_in_child": true,
               "9_pre_click_wallet_stability_enforced_in_child": true
             },
-            "blocking_gates": [],
-            "action": "ALLOW_CLAIM"
+            "blocking_gates": [
+              "3_weekly_plan_permits",
+              "7_no_duplicate_action_possible"
+            ],
+            "action": "NO_CLICK"
           }
         ],
         "post_action_situation": {
@@ -5620,27 +5653,27 @@
           "xiaomi_has_signed_today": true,
           "xiaomi_streak_days": 1,
           "xiaomi_streak_source": "rewardcenter_api",
-          "saved_expected_balance": 140,
+          "saved_expected_balance": 150,
           "persisted_observed_balance": 150,
-          "fresh_child_observed_balance": 140,
-          "fresh_child_after_balance": 150,
-          "balance_observation_provenance": "fresh_child_browser_observation",
-          "observed_balance": 140,
+          "fresh_child_observed_balance": null,
+          "fresh_child_after_balance": null,
+          "balance_observation_provenance": "persisted_prior_snapshot",
+          "observed_balance": 150,
           "balance_fresh": true,
           "wallet_delta_assessment": {
-            "status": "UNCHANGED",
-            "delta": 0,
+            "status": "AWAITING_LIVE_CHILD_OBSERVATION",
+            "delta": null,
             "likely_manual_claim": false,
-            "proof_of_daily_claim": true,
+            "proof_of_daily_claim": false,
             "hold_unclaimed_action": false,
-            "summary": "Wallet matches saved snapshot; continue through live & weekly checks."
+            "summary": "Pre-run saved baseline present; awaiting fresh child-browser observation (never comparing persisted balance to itself)."
           },
           "probation_complete": true,
           "redemption_present": false,
           "readiness_blockers": [],
           "verified_facts": [
             "Session verified",
-            "Fresh child-browser live wallet 140 pts observed on 2026-12-08",
+            "Earlier persisted wallet 150 pts on 2026-12-08",
             "Today's Xiaomi claim status verified: claimed"
           ],
           "unverified_or_missing": [
@@ -5683,19 +5716,22 @@
         "post_action_verification": {
           "account_id": 7,
           "label": "VIMAL",
-          "planned_action": "CLAIM",
-          "decision_reason": "WEEKLY_PACE_DAILY_CLAIM",
-          "pre_action_safety_passed": true,
-          "blocking_gates": [],
-          "executed_mode": "claim",
-          "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
-          "before_points": 140,
+          "planned_action": "MONITOR/WAIT",
+          "decision_reason": "XIAOMI_ALREADY_SIGNED_TODAY",
+          "pre_action_safety_passed": false,
+          "blocking_gates": [
+            "3_weekly_plan_permits",
+            "7_no_duplicate_action_possible"
+          ],
+          "executed_mode": "skip",
+          "result": "ALREADY_CLAIMED_NO_ACTION",
+          "before_points": 150,
           "after_points": 150,
-          "expected_daily_credit": 10,
-          "observed_run_delta": 10,
-          "xiaomi_has_signed_today": true,
-          "xiaomi_streak_days": 1,
-          "xiaomi_streak_source": "rewardcenter_api",
+          "expected_daily_credit": null,
+          "observed_run_delta": 0,
+          "xiaomi_has_signed_today": null,
+          "xiaomi_streak_days": null,
+          "xiaomi_streak_source": null,
           "replan_scheduled": true
         }
       },
@@ -5707,18 +5743,18 @@
           "label": "VIKAS",
           "configured": true,
           "enabled": true,
-          "previous_result": "DIAGNOSTIC_ONLY",
+          "previous_result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
           "previous_run_utc": null,
-          "claimed_today_confirmed": false,
-          "xiaomi_has_signed_today": false,
-          "xiaomi_streak_days": 0,
+          "claimed_today_confirmed": true,
+          "xiaomi_has_signed_today": true,
+          "xiaomi_streak_days": 1,
           "xiaomi_streak_source": "rewardcenter_api",
-          "saved_expected_balance": 140,
-          "persisted_observed_balance": 140,
+          "saved_expected_balance": 150,
+          "persisted_observed_balance": 150,
           "fresh_child_observed_balance": null,
           "fresh_child_after_balance": null,
           "balance_observation_provenance": "persisted_prior_snapshot",
-          "observed_balance": 140,
+          "observed_balance": 150,
           "balance_fresh": true,
           "wallet_delta_assessment": {
             "status": "AWAITING_LIVE_CHILD_OBSERVATION",
@@ -5733,8 +5769,8 @@
           "readiness_blockers": [],
           "verified_facts": [
             "Session verified",
-            "Earlier persisted wallet 140 pts on 2026-12-08",
-            "Today's Xiaomi claim status verified: unclaimed"
+            "Earlier persisted wallet 150 pts on 2026-12-08",
+            "Today's Xiaomi claim status verified: claimed"
           ],
           "unverified_or_missing": [
             "Point lots unreconciled",
@@ -5742,12 +5778,12 @@
           ]
         },
         "pre_action_calculation": {
-          "has_now_points": 140,
-          "projected_valid_points": 140,
-          "needs_points": 4860,
+          "has_now_points": 150,
+          "projected_valid_points": 150,
+          "needs_points": 4850,
           "measured_weekly_rate": null,
-          "required_weekly_rate_to_aim": null,
-          "required_weekly_rate_to_deadline": null,
+          "required_weekly_rate_to_aim": 93.0,
+          "required_weekly_rate_to_deadline": 91.3,
           "pace_status": "UNMEASURED",
           "target_claims_per_week": 7,
           "remaining_weekly_claim_dates": [
@@ -5761,17 +5797,17 @@
           ],
           "seventh_day_bonus_at_risk": false,
           "expiry_risk_points": 0,
-          "wallet_headroom_below_5000": 4860,
+          "wallet_headroom_below_5000": 4850,
           "wallet_credit_may_lapse": false,
           "calendar_context": {
             "today": "2026-12-08",
             "current_month_days": 31,
             "window_end": "2027-12-14",
-            "responsibility_month": null,
-            "responsibility_role": null,
+            "responsibility_month": "2027-12",
+            "responsibility_role": "BACKUP",
             "year_boundary_crossed": true
           },
-          "decision_reason": "WEEKLY_PACE_DAILY_CLAIM"
+          "decision_reason": "XIAOMI_ALREADY_SIGNED_TODAY"
         },
         "situation": {
           "account_id": 8,
@@ -5784,27 +5820,27 @@
           "xiaomi_has_signed_today": true,
           "xiaomi_streak_days": 1,
           "xiaomi_streak_source": "rewardcenter_api",
-          "saved_expected_balance": 140,
+          "saved_expected_balance": 150,
           "persisted_observed_balance": 150,
-          "fresh_child_observed_balance": 140,
-          "fresh_child_after_balance": 150,
-          "balance_observation_provenance": "fresh_child_browser_observation",
-          "observed_balance": 140,
+          "fresh_child_observed_balance": null,
+          "fresh_child_after_balance": null,
+          "balance_observation_provenance": "persisted_prior_snapshot",
+          "observed_balance": 150,
           "balance_fresh": true,
           "wallet_delta_assessment": {
-            "status": "UNCHANGED",
-            "delta": 0,
+            "status": "AWAITING_LIVE_CHILD_OBSERVATION",
+            "delta": null,
             "likely_manual_claim": false,
-            "proof_of_daily_claim": true,
+            "proof_of_daily_claim": false,
             "hold_unclaimed_action": false,
-            "summary": "Wallet matches saved snapshot; continue through live & weekly checks."
+            "summary": "Pre-run saved baseline present; awaiting fresh child-browser observation (never comparing persisted balance to itself)."
           },
           "probation_complete": true,
           "redemption_present": false,
           "readiness_blockers": [],
           "verified_facts": [
             "Session verified",
-            "Fresh child-browser live wallet 140 pts observed on 2026-12-08",
+            "Earlier persisted wallet 150 pts on 2026-12-08",
             "Today's Xiaomi claim status verified: claimed"
           ],
           "unverified_or_missing": [
@@ -5845,39 +5881,45 @@
           "decision_reason": "XIAOMI_ALREADY_SIGNED_TODAY"
         },
         "pre_action_safety": {
-          "all_passed": true,
+          "all_passed": false,
           "checks": {
             "1_authorized_and_healthy_session": true,
             "2_live_claim_status_verifiable_policy": true,
-            "3_weekly_plan_permits": true,
+            "3_weekly_plan_permits": false,
             "4_streak_and_seventh_day_safe": true,
             "5_monthly_and_annual_constraints_evaluated": true,
             "6_wallet_information_reliable": true,
-            "7_no_duplicate_action_possible": true,
+            "7_no_duplicate_action_possible": false,
             "8_unique_target_button_enforced_in_child": true,
             "9_pre_click_wallet_stability_enforced_in_child": true
           },
-          "blocking_gates": [],
-          "action": "ALLOW_CLAIM"
+          "blocking_gates": [
+            "3_weekly_plan_permits",
+            "7_no_duplicate_action_possible"
+          ],
+          "action": "NO_CLICK"
         },
         "pre_action_safety_history": [
           {
             "stage": "initial_pre_dispatch",
-            "decision_reason": "WEEKLY_PACE_DAILY_CLAIM",
-            "all_passed": true,
+            "decision_reason": "XIAOMI_ALREADY_SIGNED_TODAY",
+            "all_passed": false,
             "checks": {
               "1_authorized_and_healthy_session": true,
               "2_live_claim_status_verifiable_policy": true,
-              "3_weekly_plan_permits": true,
+              "3_weekly_plan_permits": false,
               "4_streak_and_seventh_day_safe": true,
               "5_monthly_and_annual_constraints_evaluated": true,
               "6_wallet_information_reliable": true,
-              "7_no_duplicate_action_possible": true,
+              "7_no_duplicate_action_possible": false,
               "8_unique_target_button_enforced_in_child": true,
               "9_pre_click_wallet_stability_enforced_in_child": true
             },
-            "blocking_gates": [],
-            "action": "ALLOW_CLAIM"
+            "blocking_gates": [
+              "3_weekly_plan_permits",
+              "7_no_duplicate_action_possible"
+            ],
+            "action": "NO_CLICK"
           }
         ],
         "post_action_situation": {
@@ -5891,27 +5933,27 @@
           "xiaomi_has_signed_today": true,
           "xiaomi_streak_days": 1,
           "xiaomi_streak_source": "rewardcenter_api",
-          "saved_expected_balance": 140,
+          "saved_expected_balance": 150,
           "persisted_observed_balance": 150,
-          "fresh_child_observed_balance": 140,
-          "fresh_child_after_balance": 150,
-          "balance_observation_provenance": "fresh_child_browser_observation",
-          "observed_balance": 140,
+          "fresh_child_observed_balance": null,
+          "fresh_child_after_balance": null,
+          "balance_observation_provenance": "persisted_prior_snapshot",
+          "observed_balance": 150,
           "balance_fresh": true,
           "wallet_delta_assessment": {
-            "status": "UNCHANGED",
-            "delta": 0,
+            "status": "AWAITING_LIVE_CHILD_OBSERVATION",
+            "delta": null,
             "likely_manual_claim": false,
-            "proof_of_daily_claim": true,
+            "proof_of_daily_claim": false,
             "hold_unclaimed_action": false,
-            "summary": "Wallet matches saved snapshot; continue through live & weekly checks."
+            "summary": "Pre-run saved baseline present; awaiting fresh child-browser observation (never comparing persisted balance to itself)."
           },
           "probation_complete": true,
           "redemption_present": false,
           "readiness_blockers": [],
           "verified_facts": [
             "Session verified",
-            "Fresh child-browser live wallet 140 pts observed on 2026-12-08",
+            "Earlier persisted wallet 150 pts on 2026-12-08",
             "Today's Xiaomi claim status verified: claimed"
           ],
           "unverified_or_missing": [
@@ -5954,19 +5996,22 @@
         "post_action_verification": {
           "account_id": 8,
           "label": "VIKAS",
-          "planned_action": "CLAIM",
-          "decision_reason": "WEEKLY_PACE_DAILY_CLAIM",
-          "pre_action_safety_passed": true,
-          "blocking_gates": [],
-          "executed_mode": "claim",
-          "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
-          "before_points": 140,
+          "planned_action": "MONITOR/WAIT",
+          "decision_reason": "XIAOMI_ALREADY_SIGNED_TODAY",
+          "pre_action_safety_passed": false,
+          "blocking_gates": [
+            "3_weekly_plan_permits",
+            "7_no_duplicate_action_possible"
+          ],
+          "executed_mode": "skip",
+          "result": "ALREADY_CLAIMED_NO_ACTION",
+          "before_points": 150,
           "after_points": 150,
-          "expected_daily_credit": 10,
-          "observed_run_delta": 10,
-          "xiaomi_has_signed_today": true,
-          "xiaomi_streak_days": 1,
-          "xiaomi_streak_source": "rewardcenter_api",
+          "expected_daily_credit": null,
+          "observed_run_delta": 0,
+          "xiaomi_has_signed_today": null,
+          "xiaomi_streak_days": null,
+          "xiaomi_streak_source": null,
           "replan_scheduled": true
         }
       },
@@ -5978,18 +6023,18 @@
           "label": "DHAVAL",
           "configured": true,
           "enabled": true,
-          "previous_result": "DIAGNOSTIC_ONLY",
+          "previous_result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
           "previous_run_utc": null,
-          "claimed_today_confirmed": false,
-          "xiaomi_has_signed_today": false,
-          "xiaomi_streak_days": 0,
+          "claimed_today_confirmed": true,
+          "xiaomi_has_signed_today": true,
+          "xiaomi_streak_days": 1,
           "xiaomi_streak_source": "rewardcenter_api",
-          "saved_expected_balance": 140,
-          "persisted_observed_balance": 140,
+          "saved_expected_balance": 150,
+          "persisted_observed_balance": 150,
           "fresh_child_observed_balance": null,
           "fresh_child_after_balance": null,
           "balance_observation_provenance": "persisted_prior_snapshot",
-          "observed_balance": 140,
+          "observed_balance": 150,
           "balance_fresh": true,
           "wallet_delta_assessment": {
             "status": "AWAITING_LIVE_CHILD_OBSERVATION",
@@ -6004,8 +6049,8 @@
           "readiness_blockers": [],
           "verified_facts": [
             "Session verified",
-            "Earlier persisted wallet 140 pts on 2026-12-08",
-            "Today's Xiaomi claim status verified: unclaimed"
+            "Earlier persisted wallet 150 pts on 2026-12-08",
+            "Today's Xiaomi claim status verified: claimed"
           ],
           "unverified_or_missing": [
             "Point lots unreconciled",
@@ -6013,12 +6058,12 @@
           ]
         },
         "pre_action_calculation": {
-          "has_now_points": 140,
-          "projected_valid_points": 140,
-          "needs_points": 4860,
+          "has_now_points": 150,
+          "projected_valid_points": 150,
+          "needs_points": 4850,
           "measured_weekly_rate": null,
-          "required_weekly_rate_to_aim": null,
-          "required_weekly_rate_to_deadline": null,
+          "required_weekly_rate_to_aim": 85.7,
+          "required_weekly_rate_to_deadline": 84.2,
           "pace_status": "UNMEASURED",
           "target_claims_per_week": 7,
           "remaining_weekly_claim_dates": [
@@ -6032,17 +6077,17 @@
           ],
           "seventh_day_bonus_at_risk": false,
           "expiry_risk_points": 0,
-          "wallet_headroom_below_5000": 4860,
+          "wallet_headroom_below_5000": 4850,
           "wallet_credit_may_lapse": false,
           "calendar_context": {
             "today": "2026-12-08",
             "current_month_days": 31,
             "window_end": "2028-01-14",
-            "responsibility_month": null,
-            "responsibility_role": null,
+            "responsibility_month": "2028-01",
+            "responsibility_role": "BACKUP",
             "year_boundary_crossed": true
           },
-          "decision_reason": "WEEKLY_PACE_DAILY_CLAIM"
+          "decision_reason": "XIAOMI_ALREADY_SIGNED_TODAY"
         },
         "situation": {
           "account_id": 9,
@@ -6055,27 +6100,27 @@
           "xiaomi_has_signed_today": true,
           "xiaomi_streak_days": 1,
           "xiaomi_streak_source": "rewardcenter_api",
-          "saved_expected_balance": 140,
+          "saved_expected_balance": 150,
           "persisted_observed_balance": 150,
-          "fresh_child_observed_balance": 140,
-          "fresh_child_after_balance": 150,
-          "balance_observation_provenance": "fresh_child_browser_observation",
-          "observed_balance": 140,
+          "fresh_child_observed_balance": null,
+          "fresh_child_after_balance": null,
+          "balance_observation_provenance": "persisted_prior_snapshot",
+          "observed_balance": 150,
           "balance_fresh": true,
           "wallet_delta_assessment": {
-            "status": "UNCHANGED",
-            "delta": 0,
+            "status": "AWAITING_LIVE_CHILD_OBSERVATION",
+            "delta": null,
             "likely_manual_claim": false,
-            "proof_of_daily_claim": true,
+            "proof_of_daily_claim": false,
             "hold_unclaimed_action": false,
-            "summary": "Wallet matches saved snapshot; continue through live & weekly checks."
+            "summary": "Pre-run saved baseline present; awaiting fresh child-browser observation (never comparing persisted balance to itself)."
           },
           "probation_complete": true,
           "redemption_present": false,
           "readiness_blockers": [],
           "verified_facts": [
             "Session verified",
-            "Fresh child-browser live wallet 140 pts observed on 2026-12-08",
+            "Earlier persisted wallet 150 pts on 2026-12-08",
             "Today's Xiaomi claim status verified: claimed"
           ],
           "unverified_or_missing": [
@@ -6116,39 +6161,45 @@
           "decision_reason": "XIAOMI_ALREADY_SIGNED_TODAY"
         },
         "pre_action_safety": {
-          "all_passed": true,
+          "all_passed": false,
           "checks": {
             "1_authorized_and_healthy_session": true,
             "2_live_claim_status_verifiable_policy": true,
-            "3_weekly_plan_permits": true,
+            "3_weekly_plan_permits": false,
             "4_streak_and_seventh_day_safe": true,
             "5_monthly_and_annual_constraints_evaluated": true,
             "6_wallet_information_reliable": true,
-            "7_no_duplicate_action_possible": true,
+            "7_no_duplicate_action_possible": false,
             "8_unique_target_button_enforced_in_child": true,
             "9_pre_click_wallet_stability_enforced_in_child": true
           },
-          "blocking_gates": [],
-          "action": "ALLOW_CLAIM"
+          "blocking_gates": [
+            "3_weekly_plan_permits",
+            "7_no_duplicate_action_possible"
+          ],
+          "action": "NO_CLICK"
         },
         "pre_action_safety_history": [
           {
             "stage": "initial_pre_dispatch",
-            "decision_reason": "WEEKLY_PACE_DAILY_CLAIM",
-            "all_passed": true,
+            "decision_reason": "XIAOMI_ALREADY_SIGNED_TODAY",
+            "all_passed": false,
             "checks": {
               "1_authorized_and_healthy_session": true,
               "2_live_claim_status_verifiable_policy": true,
-              "3_weekly_plan_permits": true,
+              "3_weekly_plan_permits": false,
               "4_streak_and_seventh_day_safe": true,
               "5_monthly_and_annual_constraints_evaluated": true,
               "6_wallet_information_reliable": true,
-              "7_no_duplicate_action_possible": true,
+              "7_no_duplicate_action_possible": false,
               "8_unique_target_button_enforced_in_child": true,
               "9_pre_click_wallet_stability_enforced_in_child": true
             },
-            "blocking_gates": [],
-            "action": "ALLOW_CLAIM"
+            "blocking_gates": [
+              "3_weekly_plan_permits",
+              "7_no_duplicate_action_possible"
+            ],
+            "action": "NO_CLICK"
           }
         ],
         "post_action_situation": {
@@ -6162,27 +6213,27 @@
           "xiaomi_has_signed_today": true,
           "xiaomi_streak_days": 1,
           "xiaomi_streak_source": "rewardcenter_api",
-          "saved_expected_balance": 140,
+          "saved_expected_balance": 150,
           "persisted_observed_balance": 150,
-          "fresh_child_observed_balance": 140,
-          "fresh_child_after_balance": 150,
-          "balance_observation_provenance": "fresh_child_browser_observation",
-          "observed_balance": 140,
+          "fresh_child_observed_balance": null,
+          "fresh_child_after_balance": null,
+          "balance_observation_provenance": "persisted_prior_snapshot",
+          "observed_balance": 150,
           "balance_fresh": true,
           "wallet_delta_assessment": {
-            "status": "UNCHANGED",
-            "delta": 0,
+            "status": "AWAITING_LIVE_CHILD_OBSERVATION",
+            "delta": null,
             "likely_manual_claim": false,
-            "proof_of_daily_claim": true,
+            "proof_of_daily_claim": false,
             "hold_unclaimed_action": false,
-            "summary": "Wallet matches saved snapshot; continue through live & weekly checks."
+            "summary": "Pre-run saved baseline present; awaiting fresh child-browser observation (never comparing persisted balance to itself)."
           },
           "probation_complete": true,
           "redemption_present": false,
           "readiness_blockers": [],
           "verified_facts": [
             "Session verified",
-            "Fresh child-browser live wallet 140 pts observed on 2026-12-08",
+            "Earlier persisted wallet 150 pts on 2026-12-08",
             "Today's Xiaomi claim status verified: claimed"
           ],
           "unverified_or_missing": [
@@ -6225,19 +6276,22 @@
         "post_action_verification": {
           "account_id": 9,
           "label": "DHAVAL",
-          "planned_action": "CLAIM",
-          "decision_reason": "WEEKLY_PACE_DAILY_CLAIM",
-          "pre_action_safety_passed": true,
-          "blocking_gates": [],
-          "executed_mode": "claim",
-          "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
-          "before_points": 140,
+          "planned_action": "MONITOR/WAIT",
+          "decision_reason": "XIAOMI_ALREADY_SIGNED_TODAY",
+          "pre_action_safety_passed": false,
+          "blocking_gates": [
+            "3_weekly_plan_permits",
+            "7_no_duplicate_action_possible"
+          ],
+          "executed_mode": "skip",
+          "result": "ALREADY_CLAIMED_NO_ACTION",
+          "before_points": 150,
           "after_points": 150,
-          "expected_daily_credit": 10,
-          "observed_run_delta": 10,
-          "xiaomi_has_signed_today": true,
-          "xiaomi_streak_days": 1,
-          "xiaomi_streak_source": "rewardcenter_api",
+          "expected_daily_credit": null,
+          "observed_run_delta": 0,
+          "xiaomi_has_signed_today": null,
+          "xiaomi_streak_days": null,
+          "xiaomi_streak_source": null,
           "replan_scheduled": true
         }
       }
