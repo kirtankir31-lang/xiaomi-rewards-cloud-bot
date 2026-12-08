@@ -2866,7 +2866,54 @@ def send_telegram(message: str) -> bool:
         return False
 
 
-def wait_between_accounts(gaps: list[int], next_account_label: str) -> int | None:
+def _parse_gap_values(raw: str) -> list[int]:
+    values: list[int] = []
+    for part in raw.split(","):
+        token = part.strip()
+        if not token:
+            continue
+        if "-" in token:
+            lo_s, hi_s = token.split("-", 1)
+            lo = int(lo_s.strip())
+            hi = int(hi_s.strip())
+            if lo > 0 and hi >= lo:
+                values.extend(range(lo, hi + 1))
+        else:
+            val = int(token)
+            if val > 0:
+                values.append(val)
+    return values
+
+
+def _resolve_inter_account_gaps() -> tuple[list[int], int]:
+    """Return (gap_choices, unit_seconds), defaulting to random 10-15 seconds."""
+    default_seconds = [10, 11, 12, 13, 14, 15]
+    raw_seconds = os.getenv("MANAGER_GAP_SECONDS")
+    if raw_seconds is not None and raw_seconds.strip():
+        try:
+            parsed = _parse_gap_values(raw_seconds)
+            if parsed:
+                return parsed, 1
+        except ValueError:
+            pass
+        return default_seconds, 1
+    raw_minutes = os.getenv("MANAGER_GAP_MINUTES")
+    if raw_minutes is not None and raw_minutes.strip():
+        try:
+            parsed = _parse_gap_values(raw_minutes)
+            if parsed:
+                return parsed, 60
+        except ValueError:
+            pass
+    return default_seconds, 1
+
+
+def wait_between_accounts(
+    gaps: list[int],
+    next_account_label: str,
+    *,
+    unit_seconds: int = 60,
+) -> int | None:
     """Actually pause between configured account runs using the selected gap.
 
     The caller invokes this only when another configured account remains, so
@@ -2874,12 +2921,13 @@ def wait_between_accounts(gaps: list[int], next_account_label: str) -> int | Non
     ignored rather than causing a zero or negative sleep.
     """
     valid_gaps = [gap for gap in gaps if isinstance(gap, int) and gap > 0]
-    if not valid_gaps:
+    if not valid_gaps or unit_seconds <= 0:
         return None
-    gap_minutes = random.choice(valid_gaps)
-    print(f"Waiting {gap_minutes} minutes before starting {next_account_label}.")
-    time.sleep(gap_minutes * 60)
-    return gap_minutes
+    gap_value = random.choice(valid_gaps)
+    unit_label = "seconds" if unit_seconds == 1 else "minutes"
+    print(f"Waiting {gap_value} {unit_label} before starting {next_account_label}.")
+    time.sleep(gap_value * unit_seconds)
+    return gap_value
 
 
 def add_months(first_day: date, months: int) -> date:
@@ -4213,13 +4261,7 @@ def main() -> int:
     target_points = positive_int_env("TARGET_POINTS", 5000)
     fallback_points_per_week = positive_int_env("POINTS_PER_WEEK", 170)
     timeout_seconds = positive_int_env("ACCOUNT_RUN_TIMEOUT_SECONDS", 540)
-    try:
-        gaps = [int(part.strip()) for part in os.getenv("MANAGER_GAP_MINUTES", "5,10,15").split(",") if part.strip()]
-        gaps = [gap for gap in gaps if gap > 0]
-    except ValueError:
-        gaps = [5, 10, 15]
-    if not gaps:
-        gaps = [5, 10, 15]
+    gaps, gap_unit_seconds = _resolve_inter_account_gaps()
 
     try:
         state = load_state()
@@ -4758,7 +4800,11 @@ def main() -> int:
                 remaining_due = True
                 break
             if remaining_due:
-                wait_between_accounts(gaps, account_display_name(next_id))
+                wait_between_accounts(
+                    gaps,
+                    account_display_name(next_id),
+                    unit_seconds=gap_unit_seconds,
+                )
 
     successes = sum(1 for record in results if is_success_record(record))
     failures = sum(1 for record in results if is_failure_record(record))
