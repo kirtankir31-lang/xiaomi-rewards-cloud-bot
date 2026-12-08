@@ -860,22 +860,16 @@ class ClaimFlowIntegrationTests(unittest.TestCase):
         today = date(2026, 12, 7)
         account_state = {
             "last_known_points": 737,
-            "adaptive_pacing": {
-                "calendar": {
-                    "segments": [
-                        {
-                            "start_date": "2026-12-07",
-                            "end_date": "2026-12-13",
-                            "tier": 10,
-                            "planned_claim_dates": ["2026-12-13"],
-                        }
-                    ]
-                }
+            "weekly_pace": {
+                "target_claims_per_week": 1,
+                "period_start_date": "2026-12-07",
+                "next_review_date": "2026-12-14",
+                "planned_claim_dates": ["2026-12-13"],
             },
         }
         should_claim, reason, _ = manager.adaptive_daily_claim_decision(account_state, today)
         self.assertFalse(should_claim)
-        self.assertEqual(reason, "WAIT_FOR_WEEKLY_TIER_10_DATE")
+        self.assertEqual(reason, "WAIT_FOR_WEEKLY_PACE_CADENCE")
 
     def test_10_other_positive_increase_with_already_signed_today_no_action(self):
         code, diag, clicks = self._run_claim_flow(

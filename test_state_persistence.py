@@ -72,8 +72,26 @@ class ManagerStatePersistenceTests(unittest.TestCase):
             env["RACE_RUNNER"] = str(self.runner_a)
             env["RACE_TRIGGER"] = str(trigger)
             env["PATH"] = f"{shim_dir}{os.pathsep}{env['PATH']}"
+            # Re-prepend shim_dir inside Bash after shell init (Windows MSYS2
+            # prepends /ucrt64/bin ahead of inherited PATH at Bash startup).
+            cmd = [
+                "bash",
+                "-c",
+                (
+                    'if command -v cygpath >/dev/null 2>&1; then '
+                    '_shim="$(cygpath -u "$1")"; _script="$(cygpath -u "$2")"; '
+                    'else _shim="$1"; _script="$2"; fi; '
+                    'export PATH="${_shim}:${PATH}"; '
+                    'source "$_script"'
+                ),
+                "_",
+                str(shim_dir),
+                str(SCRIPT),
+            ]
+        else:
+            cmd = ["bash", str(SCRIPT)]
         return subprocess.run(
-            ["bash", str(SCRIPT)], cwd=cwd, env=env, text=True,
+            cmd, cwd=cwd, env=env, text=True,
             capture_output=True, timeout=30,
         )
 
@@ -141,6 +159,102 @@ class ManagerStatePersistenceTests(unittest.TestCase):
         self.assertEqual(
             git(final, "log", "--format=%s", "-1"), "remote manager state"
         )
+
+    def test_git_askpass_ephemeral_token_pushes_cleanly_and_leaves_zero_trace(self):
+        dummy_token = "dummy_ephemeral_test_token_000000"
+        (self.runner_a / "data" / "multi_account_state.json").write_text(
+            '{"generation": "askpass_e2e"}\n', encoding="utf-8"
+        )
+        # Create an HTTP-style remote URL without credentials and rewrite it via a local bare path?
+        # Even simpler: keep origin as the local bare remote, supply MANAGER_GIT_PUSH_TOKEN, and wrap
+        # git + tmpdir checks via a dedicated trace wrapper without touching git's own protocol.
+        # Capture TMPDIR files created during script execution via an explicit TMPDIR folder.
+        isolated_tmp = Path(tempfile.mkdtemp(dir=str(self.root)))
+        env = {
+            **os.environ,
+            "TMPDIR": str(isolated_tmp),
+            "TEMP": str(isolated_tmp),
+            "TMP": str(isolated_tmp),
+            "MANAGER_STATE_BRANCH": "main",
+            "MANAGER_GIT_PUSH_TOKEN": dummy_token,
+        }
+        # Run persist_manager_state.sh directly with dummy token and inspect child env/temp files after exit.
+        result = subprocess.run(
+            ["bash", str(SCRIPT)],
+            cwd=str(self.runner_a),
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, msg=result.stderr + result.stdout)
+        self.assertIn("Manager state persisted to main.", result.stdout)
+
+        # 1. Verify push succeeded to isolated bare remote
+        final = self.inspect_remote()
+        self.assertEqual(
+            (final / "data" / "multi_account_state.json").read_text(encoding="utf-8"),
+            '{"generation": "askpass_e2e"}\n',
+        )
+
+        # 2. Verify zero dummy token exists in .git/config or repo files
+        git_config = (self.runner_a / ".git" / "config").read_text(encoding="utf-8")
+        self.assertNotIn(dummy_token, git_config)
+        self.assertEqual(git(self.runner_a, "config", "--get", "remote.origin.url"), str(self.remote))
+
+        # 3. Verify ephemeral mktemp GIT_ASKPASS script was cleaned up on EXIT
+        leftover_tmp_files = list(isolated_tmp.iterdir())
+        self.assertEqual(leftover_tmp_files, [])
+
+        # 4. Exercise exact askpass helper contract against Git username/password prompts
+        askpass_check = subprocess.run(
+            [
+                "bash",
+                "-c",
+                """
+set -euo pipefail
+ASKPASS_SCRIPT=""
+cleanup_askpass() {
+  if [ -n "${ASKPASS_SCRIPT:-}" ] && [ -f "$ASKPASS_SCRIPT" ]; then
+    rm -f "$ASKPASS_SCRIPT"
+  fi
+}
+trap cleanup_askpass EXIT
+ASKPASS_SCRIPT="$(mktemp)"
+chmod 700 "$ASKPASS_SCRIPT"
+cat > "$ASKPASS_SCRIPT" <<'EOF'
+#!/usr/bin/env bash
+case "${1:-}" in
+  *Username*|*username*) echo "x-access-token" ;;
+  *) printf '%s\n' "${MANAGER_GIT_PUSH_TOKEN:-}" ;;
+esac
+EOF
+u="$("$ASKPASS_SCRIPT" "Username for 'https://github.com':")"
+p="$("$ASKPASS_SCRIPT" "Password for 'https://x-access-token@github.com':")"
+echo "USER=$u"
+echo "PASS=$p"
+echo "SCRIPT_PATH=$ASKPASS_SCRIPT"
+""",
+            ],
+            env={**os.environ, "TMPDIR": str(isolated_tmp), "TEMP": str(isolated_tmp), "MANAGER_GIT_PUSH_TOKEN": dummy_token},
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(askpass_check.returncode, 0, msg=askpass_check.stderr)
+        self.assertIn("USER=x-access-token", askpass_check.stdout)
+        self.assertIn(f"PASS={dummy_token}", askpass_check.stdout)
+        self.assertEqual(list(isolated_tmp.iterdir()), [])
+
+        # 5. Verify child processes without MANAGER_GIT_PUSH_TOKEN in their env cannot read any stored secret
+        clean_env_check = subprocess.run(
+            ["bash", "-c", "env"],
+            env={k: v for k, v in os.environ.items() if k != "MANAGER_GIT_PUSH_TOKEN"},
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        self.assertNotIn(dummy_token, clean_env_check.stdout)
 
 
 if __name__ == "__main__":

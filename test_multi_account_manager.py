@@ -354,19 +354,19 @@ class MultiAccountManagerTests(unittest.TestCase):
         )
         self.assertEqual(
             manager.fresh_diagnostic_claim_decision(
-                record(5), today, scheduled_claim=True, weekly_tier=170
+                record(5), today, scheduled_claim=True, target_claims_per_week=7
             ),
             "SIXTH_DAY_CLAIM_COMMIT_TO_SEVENTH_DAY",
         )
         self.assertEqual(
             manager.fresh_diagnostic_claim_decision(
-                record(4), today, scheduled_claim=True, weekly_tier=60
+                record(4), today, scheduled_claim=True, target_claims_per_week=6
             ),
-            "FOLLOW_WEEKLY_TIER_60_CALENDAR",
+            "FOLLOW_WEEKLY_PACE_CADENCE",
         )
         self.assertEqual(
             manager.fresh_diagnostic_claim_decision(
-                record(5), today, scheduled_claim=True, weekly_tier=60
+                record(5), today, scheduled_claim=True, target_claims_per_week=6
             ),
             "BREAK_STREAK_BEFORE_UNPLANNED_SEVENTH_DAY_BONUS",
         )
@@ -394,25 +394,22 @@ class MultiAccountManagerTests(unittest.TestCase):
             "xiaomi_streak_days": 5,
             "xiaomi_has_signed_today": False,
             "xiaomi_signed_dates": [],
-            "adaptive_pacing": {
-                "calendar": {
-                    "segments": [{
-                        "start_date": "2026-12-06",
-                        "end_date": "2026-12-12",
-                        "tier": 60,
-                        "planned_claim_dates": ["2026-12-06", "2026-12-07"],
-                    }]
-                }
+            "weekly_pace": {
+                "controller_version": 3,
+                "target_claims_per_week": 6,
+                "period_start_date": "2026-12-06",
+                "next_review_date": "2026-12-13",
+                "planned_claim_dates": ["2026-12-06", "2026-12-07"],
             },
         }
         self.assertEqual(
             manager.adaptive_daily_claim_decision(account, date(2026, 12, 6)),
-            (False, "BREAK_STREAK_BEFORE_UNPLANNED_SEVENTH_DAY_BONUS", 60),
+            (False, "BREAK_STREAK_BEFORE_UNPLANNED_SEVENTH_DAY_BONUS", 6),
         )
-        account["adaptive_pacing"]["calendar"]["segments"][0]["tier"] = 170
+        account["weekly_pace"]["target_claims_per_week"] = 7
         self.assertEqual(
             manager.adaptive_daily_claim_decision(account, date(2026, 12, 6)),
-            (True, "SIXTH_DAY_CLAIM_COMMIT_TO_SEVENTH_DAY", 170),
+            (True, "SIXTH_DAY_CLAIM_COMMIT_TO_SEVENTH_DAY", 7),
         )
 
     def test_full_target_balance_continues_daily_fire_streak_claims(self):
@@ -425,7 +422,7 @@ class MultiAccountManagerTests(unittest.TestCase):
         }
         self.assertEqual(
             manager.adaptive_daily_claim_decision(account, date(2026, 12, 6)),
-            (True, "PROTECT_SEVENTH_DAY_BONUS", 170),
+            (True, "PROTECT_SEVENTH_DAY_BONUS", 7),
         )
 
         account.update({
@@ -434,7 +431,7 @@ class MultiAccountManagerTests(unittest.TestCase):
         })
         self.assertEqual(
             manager.adaptive_daily_claim_decision(account, date(2026, 12, 6)),
-            (True, "MAINTAIN_DAILY_FIRE_STREAK_AT_OR_ABOVE_TARGET", 170),
+            (True, "MAINTAIN_DAILY_FIRE_STREAK_AT_OR_ABOVE_TARGET", 7),
         )
 
         # A same-day completed check-in is still idempotent at the full wallet.
@@ -444,27 +441,23 @@ class MultiAccountManagerTests(unittest.TestCase):
             (False, "XIAOMI_ALREADY_SIGNED_TODAY", None),
         )
 
-
     def test_old_streak_five_observation_does_not_block_current_slow_claim(self):
         account = {
             "xiaomi_streak_observed_at": "2026-12-03T00:15:00+05:30",
             "xiaomi_streak_days": 5,
             "xiaomi_has_signed_today": False,
             "xiaomi_signed_dates": [],
-            "adaptive_pacing": {
-                "calendar": {
-                    "segments": [{
-                        "start_date": "2026-12-06",
-                        "end_date": "2026-12-12",
-                        "tier": 60,
-                        "planned_claim_dates": ["2026-12-06", "2026-12-07"],
-                    }]
-                }
+            "weekly_pace": {
+                "controller_version": 3,
+                "target_claims_per_week": 6,
+                "period_start_date": "2026-12-06",
+                "next_review_date": "2026-12-13",
+                "planned_claim_dates": ["2026-12-06", "2026-12-07"],
             },
         }
         self.assertEqual(
             manager.adaptive_daily_claim_decision(account, date(2026, 12, 6)),
-            (True, "FOLLOW_WEEKLY_TIER_60_CALENDAR", 60),
+            (True, "FOLLOW_WEEKLY_PACE_CADENCE", 6),
         )
 
     def test_expected_plus10_claim_does_not_reanchor_or_accelerate_weekly_pace(self):
@@ -727,12 +720,12 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertEqual(state["accounts"]["6"]["label"], "HIRAL")
         self.assertEqual(state["accounts"]["8"]["label"], "VIKAS")
 
-    def test_vimal_is_account7_without_fixed_december_2027_slot(self):
+    def test_vimal_is_account7_in_fixed_december_2027_slot(self):
         self.set_empty_account_env()
         state = {}
         schedule = manager.initialize_account_schedule(state, date(2026, 12, 2))
         self.assertEqual(manager.account_display_name(7), "VIMAL")
-        self.assertEqual(schedule, {})
+        self.assertEqual(schedule["7"]["next_primary_month"], "2027-12")
         self.assertEqual(manager.ROTATION_ACCOUNT_IDS, (2, 1, 3, 4, 5, 6, 7, 8, 9))
         self.assertEqual(manager.PARKED_ACCOUNT_IDS, ())
 
@@ -754,7 +747,7 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertIsNone(ready)
         self.assertIsNone(pace)
         self.assertIsNone(measured)
-        self.assertIn("theoretical only", source)
+        self.assertIn("unverified", source)
 
     def test_nine_active_accounts_share_rotation_and_include_hiral(self):
         expected = (2, 1, 3, 4, 5, 6, 7, 8, 9)
@@ -814,35 +807,35 @@ class MultiAccountManagerTests(unittest.TestCase):
         )
 
     def test_wallet_reserve_separates_wallet_headroom_from_annual_budget(self):
-        # A slow tier needs only +10 wallet headroom on a normal day, even though
-        # its annual ledger reserves +110 in case Xiaomi reports a forced bonus.
+        # A reduced weekly cadence (<7) reserves +10 wallet headroom on a normal day,
+        # while a forced seventh-day claim always reserves +110.
         self.assertEqual(
             manager.wallet_reserve_points_for_daily_decision(
-                "FOLLOW_WEEKLY_TIER_60_CALENDAR", 60, 110
+                "FOLLOW_WEEKLY_PACE_CADENCE", 6, 110
             ),
             10,
         )
         self.assertEqual(
             manager.wallet_reserve_points_for_daily_decision(
-                "PROTECT_SEVENTH_DAY_BONUS", 60, 110
+                "PROTECT_SEVENTH_DAY_BONUS", 6, 110
             ),
             110,
         )
         self.assertEqual(
             manager.wallet_reserve_points_for_daily_decision(
-                "SIXTH_DAY_CLAIM_COMMIT_TO_SEVENTH_DAY", 170, 120
+                "SIXTH_DAY_CLAIM_COMMIT_TO_SEVENTH_DAY", 7, 120
             ),
             120,
         )
         self.assertEqual(
             manager.wallet_reserve_points_for_daily_decision(
-                "FOLLOW_WEEKLY_TIER_170_CALENDAR", 170, 170
+                "WEEKLY_PACE_DAILY_CLAIM", 7, 170
             ),
             170,
         )
         self.assertIsNone(
             manager.wallet_reserve_points_for_daily_decision(
-                "FOLLOW_WEEKLY_TIER_170_CALENDAR", 170, None
+                "WEEKLY_PACE_DAILY_CLAIM", 7, None
             )
         )
 
@@ -998,78 +991,36 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertEqual(manager.account_configuration(9), ("DHAVAL_SESSION", True))
         self.assertTrue(manager.account_is_rotation_eligible(9, {"accounts": {}}))
 
-    def test_all_nine_ids_are_primary_and_selection_is_dynamic_without_kirtan_privilege(self):
+    def test_all_nine_ids_are_primary_and_follow_fixed_june_2027_order(self):
         expected_order = (2, 1, 3, 4, 5, 6, 7, 8, 9)
         self.assertEqual(manager.CORE_ACCOUNT_IDS, expected_order)
         self.assertEqual(manager.ACCOUNT_IDS, expected_order)
         self.assertEqual(manager.ROTATION_ACCOUNT_IDS, expected_order)
         self.assertEqual(manager.PARKED_ACCOUNT_IDS, ())
-        self.assertFalse(hasattr(manager, "ROTATION_ANCHOR_MONTH"))
 
-        # Empty/unverified accounts must not be forced into a fixed June 2027 schedule.
+        # Empty state still follows deterministic fixed schedule starting 2027-06
         self.set_empty_account_env()
-        empty_state = {}
-        schedule = manager.initialize_account_schedule(empty_state, date(2026, 12, 7))
-        self.assertEqual(schedule, {})
-        self.assertFalse(empty_state["next_month_candidate"]["current_slot_available"])
-        self.assertIsNone(empty_state["next_month_candidate"]["current_slot_account_id"])
-        self.assertEqual(empty_state["annual_calendar"][0]["slot_status"], "NOT_CERTIFIABLE")
-        self.assertIsNone(empty_state["annual_calendar"][0]["estimated_ready_date"])
-
-        # Any of the nine accounts can become first or next when genuinely ready earliest.
-        today = date(2026, 12, 7)
-        for candidate_id in (9, 7, 3, 1):
-            with self.subTest(candidate_id=candidate_id):
-                self.set_empty_account_env()
-                state = {"accounts": {}}
-                for account_id in manager.ROTATION_ACCOUNT_IDS:
-                    os.environ[f"MI_STORAGE_STATE_ACCOUNT{account_id}_B64"] = f"SESSION_{account_id}"
-                    os.environ[f"ENABLE_DAILY_CLAIM_ACCOUNT{account_id}"] = "true"
-                    balance = 5000 if account_id == candidate_id else 500
-                    self.mark_calendar_ready(state, account_id, balance, observed_on=today.isoformat())
-                plan = manager.update_dynamic_monthly_calendar(state, today, 5000, 170)
-                self.assertTrue(plan["current_slot_available"])
-                self.assertEqual(plan["current_slot_account_id"], candidate_id)
-                self.assertEqual(plan["current_slot_month"], "2026-12")
-                self.assertEqual(state["account_schedule"][str(candidate_id)]["target_ready_month"], "2026-12")
-
-    def test_balance_changes_and_readiness_dates_dynamically_change_selection(self):
-        self.set_empty_account_env()
-        today = date(2026, 12, 7)
         state = {"accounts": {}}
-        for account_id in (2, 7, 9):
+        schedule = manager.initialize_account_schedule(state, date(2026, 12, 7))
+        self.assertEqual(schedule["2"]["next_primary_month"], "2027-06")
+        self.assertEqual(schedule["1"]["next_primary_month"], "2027-07")
+        self.assertEqual(schedule["9"]["next_primary_month"], "2028-02")
+        self.assertFalse(state["current_monthly_slot"]["rotation_started"])
+
+    def test_balance_changes_update_weekly_pace_without_changing_fixed_slots(self):
+        self.set_empty_account_env()
+        today = date(2027, 6, 3)
+        state = {"accounts": {}}
+        for account_id in manager.ROTATION_ACCOUNT_IDS:
             os.environ[f"MI_STORAGE_STATE_ACCOUNT{account_id}_B64"] = f"SESSION_{account_id}"
             os.environ[f"ENABLE_DAILY_CLAIM_ACCOUNT{account_id}"] = "true"
-        # Account 9 (DHAVAL) needs fewer points (4,750 at 140/wk -> ready 2026-12-20 -> Jan 2027)
-        # than Account 2 (KIRTAN, 4,000 at 140/wk -> ready 2027-01-26 -> Feb 2027).
-        self.mark_calendar_ready(state, 2, 4000, observed_on=today.isoformat())
-        state["accounts"]["2"]["points_history"] = [
-            {"date": "2026-11-09", "points": 3440},
-            {"date": "2026-12-07", "points": 4000},
-        ]
-        self.mark_calendar_ready(state, 9, 4750, observed_on=today.isoformat())
-        state["accounts"]["9"]["points_history"] = [
-            {"date": "2026-11-09", "points": 4190},
-            {"date": "2026-12-07", "points": 4750},
-        ]
-        self.mark_calendar_ready(state, 7, 3000, observed_on=today.isoformat())
-        state["accounts"]["7"]["points_history"] = [
-            {"date": "2026-11-09", "points": 2440},
-            {"date": "2026-12-07", "points": 3000},
-        ]
+            self.mark_calendar_ready(state, account_id, 5000 if account_id == 9 else 200, observed_on=today.isoformat())
 
-        plan = manager.update_dynamic_monthly_calendar(state, today, 5000, 170)
-        self.assertEqual(plan["account_id"], 9)
-        self.assertEqual(plan["month"], "2027-01")
-        self.assertEqual(state["account_schedule"]["9"]["target_ready_month"], "2027-01")
-
-        # Now Account 7's verified balance rises to 4,850 (ready ~2026-12-15, competing for 2027-01) -> Account 7 overtakes Account 9!
-        state["accounts"]["7"]["last_known_points"] = 4850
-        state["accounts"]["7"]["mi_points_ledger"]["verified_point_lots"][0]["remaining_points"] = 4850
-        updated_plan = manager.update_dynamic_monthly_calendar(state, today, 5000, 170)
-        self.assertEqual(updated_plan["account_id"], 7)
-        self.assertEqual(updated_plan["month"], "2027-01")
-        self.assertEqual(state["account_schedule"]["7"]["target_ready_month"], "2027-01")
+        slot = manager.update_fixed_monthly_rotation(state, today, 5000)
+        # Even though DHAVAL (A9) is 5,000 and KIRTAN (A2) is 200, June 2027 remains KIRTAN (PRIMARY) / PANAK (BACKUP)
+        self.assertEqual(slot["primary_account_id"], 2)
+        self.assertEqual(slot["backup_account_id"], 1)
+        self.assertEqual(slot["active_account_id"], 2)
 
     def test_full_and_partial_redemptions_produce_different_refill_calculations(self):
         self.set_empty_account_env()
@@ -1404,8 +1355,13 @@ class MultiAccountManagerTests(unittest.TestCase):
         ]
         schedule = manager.initialize_account_schedule(state, date(2027, 1, 29))
         manager.refresh_pacing_schedule(state, schedule, date(2027, 2, 1), 5000, 170)
-        self.assertEqual(schedule["3"]["planned_activation_date"], "2027-01-13")
-        self.assertIn("never paused", schedule["3"]["pacing_source"])
+        self.assertEqual(schedule["3"]["target_ready_month"], "2027-07")
+        decision, reason, cadence = manager.adaptive_daily_claim_decision(
+            state["accounts"]["3"], date(2027, 2, 1)
+        )
+        self.assertTrue(decision)
+        self.assertEqual(cadence, 7)
+        self.assertEqual(reason, "WEEKLY_PACE_DAILY_CLAIM")
 
     def test_failure_and_success_result_classification(self):
         self.assertTrue(manager.is_failure_record({"result": "AMBIGUOUS_SELECTOR", "exit_code": 1}))
@@ -2023,15 +1979,7 @@ class MultiAccountManagerTests(unittest.TestCase):
         }]
         today = date(2026, 12, 6)
         manager.initialize_account_schedule(state, today, 170)
-        plan = manager.update_dynamic_monthly_calendar(state, today, 5000, 170)
-
-        june = next(
-            item for item in state["annual_calendar"]
-            if item["month"] == "2027-06"
-        )
-        self.assertIsNone(june["account_id"])
-        self.assertEqual(june["slot_status"], "NOT_CERTIFIABLE")
-        self.assertIsNone(june["estimated_ready_date"])
+        manager.update_fixed_monthly_rotation(state, today, 5000)
 
         assessment = manager.assess_account_readiness(
             2, state, today, target_points=5000, target_month=date(2027, 6, 1)
@@ -2042,7 +1990,6 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertFalse(assessment["eligible_for_monthly_slot"])
         self.assertEqual(assessment["primary_blocker"], "POINTS_EXPIRING_BEFORE_WINDOW")
         self.assertIsNone(assessment["certified_ready_date"])
-        self.assertFalse(plan["next_month_policy_ready"] if plan.get("month") == "2027-06" else False)
 
     def test_monthly_slot_diagnostic_reports_unreconciled_lots_not_active_claim_verification(self):
         self.set_empty_account_env()
@@ -2068,18 +2015,12 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertFalse(eligible)
         self.assertEqual(blocker, "POINT_LOTS_UNRECONCILED")
 
-        plan = manager.update_dynamic_monthly_calendar(state, today, 5000, 170)
-        slot0 = state["annual_calendar"][0]
-        self.assertIsNone(plan["current_slot_account_id"])
-        self.assertFalse(plan["current_slot_available"])
-        self.assertEqual(slot0["slot_status"], "NOT_CERTIFIABLE")
-        self.assertEqual(plan["current_slot_blocker_status"], "POINT_LOTS_UNRECONCILED")
-        self.assertEqual(
-            plan["replacement_blocker_counts"],
-            {"POINT_LOTS_UNRECONCILED": len(manager.ROTATION_ACCOUNT_IDS)},
+        manager.update_fixed_monthly_rotation(state, today, 5000)
+        assessment = manager.assess_account_readiness(
+            2, state, today, target_points=5000, target_month=date(2026, 12, 1)
         )
-        self.assertIn("POINT_LOTS_UNRECONCILED", plan["slot_replacement_reason"])
-        self.assertNotIn("active-claim verification", plan["slot_replacement_reason"])
+        self.assertFalse(assessment["eligible_for_monthly_slot"])
+        self.assertEqual(assessment["primary_blocker"], "POINT_LOTS_UNRECONCILED")
         self.assertEqual(
             sum(
                 manager.account_is_rotation_eligible(account_id, state)
@@ -2088,77 +2029,56 @@ class MultiAccountManagerTests(unittest.TestCase):
             len(manager.ROTATION_ACCOUNT_IDS),
         )
 
-    def test_dynamic_calendar_ranks_configured_accounts_before_unconfigured_placeholders(self):
+    def test_fixed_rotation_ignores_higher_unconfigured_balance_and_uses_operational_backup(self):
         self.set_empty_account_env()
         for account_id in (1, 2):
             os.environ[f"MI_STORAGE_STATE_ACCOUNT{account_id}_B64"] = f"SESSION_{account_id}"
             os.environ[f"ENABLE_DAILY_CLAIM_ACCOUNT{account_id}"] = "true"
 
         state = {"accounts": {}}
-        self.mark_calendar_ready(state, 2, 5000, observed_on="2026-12-06")
-        self.mark_calendar_ready(state, 1, 3000, observed_on="2026-12-06")
-        state["accounts"]["1"]["mi_points_ledger"]["calendar_years"]["2027"]["baseline_credited_points"] = 0
-        state["accounts"]["1"]["points_history"] = [
-            {"date": "2026-11-08", "points": 2000},
-            {"date": "2026-12-06", "points": 3000},
-        ]
-        self.mark_calendar_ready(state, 3, 4900, observed_on="2026-12-06")  # Higher balance, but no session secret.
-        manager.initialize_account_schedule(state, date(2026, 12, 6))
+        self.mark_calendar_ready(state, 2, 5000, observed_on="2027-06-06")
+        self.mark_calendar_ready(state, 1, 3000, observed_on="2027-06-06")
+        self.mark_calendar_ready(state, 3, 4900, observed_on="2027-06-06")  # Higher balance, no session secret.
+        manager.initialize_account_schedule(state, date(2027, 6, 6))
+        slot = manager.update_fixed_monthly_rotation(state, date(2027, 6, 6), 5000)
+        # Fixed assignment stays strictly KIRTAN (2) primary, PANAK (1) backup for 2027-06
+        self.assertEqual(slot["primary_account_id"], 2)
+        self.assertEqual(slot["backup_account_id"], 1)
+        self.assertEqual(slot["slot_status"], "PRIMARY_ACTIVE")
 
-        manager.update_dynamic_monthly_calendar(
-            state, date(2026, 12, 6), 5000, 170
-        )
-
-        self.assertEqual(state["account_schedule"]["2"]["target_ready_month"], "2026-12")
-        self.assertEqual(state["account_schedule"]["1"]["target_ready_month"], "2027-03")
-        self.assertIsNone(state["account_schedule"].get("3", {}).get("target_ready_month"))
-
-    def test_next_month_dynamic_choice_uses_fastest_enabled_balance_and_preserves_current_slot(self):
+    def test_fixed_calendar_preserves_current_and_future_months_despite_balance_order(self):
         self.set_empty_account_env()
-        today = date(2026, 11, 5)
+        today = date(2027, 6, 5)
         for account_id in (1, 2, 3):
             os.environ[f"MI_STORAGE_STATE_ACCOUNT{account_id}_B64"] = f"SESSION_{account_id}"
             os.environ[f"ENABLE_DAILY_CLAIM_ACCOUNT{account_id}"] = "true"
         state = {"accounts": {}}
-        for account_id, points in ((1, 4500), (2, 5000), (3, 4900)):
+        for account_id, points in ((1, 4500), (2, 100), (3, 5000)):
             self.mark_calendar_ready(state, account_id, points, observed_on=today.isoformat())
-            state["accounts"][str(account_id)]["mi_points_ledger"]["calendar_years"]["2027"]["baseline_credited_points"] = 0
-            state["accounts"][str(account_id)]["points_history"] = [
-                {"date": (today - timedelta(days=28)).isoformat(), "points": max(0, points - 680)},
-                {"date": today.isoformat(), "points": points},
-            ]
         schedule = manager.initialize_account_schedule(state, today)
-        plan = manager.update_dynamic_monthly_calendar(state, today, 5000, 170)
-        self.assertEqual(plan["current_slot_account_id"], 2)
-        self.assertEqual(plan["account_id"], 3)
-        self.assertEqual(plan["month"], "2026-12")
-        self.assertTrue(plan["selected_from_enabled_account"])
-        self.assertEqual(schedule["2"]["target_ready_month"], "2026-11")
-        self.assertEqual(schedule["3"]["target_ready_month"], "2026-12")
-        self.assertEqual(schedule["1"]["target_ready_month"], "2027-01")
+        slot = manager.update_fixed_monthly_rotation(state, today, 5000)
+        self.assertEqual(slot["primary_account_id"], 2)
+        self.assertEqual(slot["active_account_id"], 2)
+        self.assertEqual(schedule["2"]["target_ready_month"], "2027-06")
+        self.assertEqual(schedule["1"]["next_primary_month"], "2027-07")
+        self.assertEqual(schedule["3"]["target_ready_month"], "2027-07")
 
-    def test_dynamic_calendar_assignment_survives_next_daily_initialization(self):
+    def test_fixed_calendar_assignment_survives_next_daily_initialization(self):
         self.set_empty_account_env()
-        today = date(2026, 11, 5)
+        today = date(2027, 6, 5)
         for account_id in (2, 1, 3):
             os.environ[f"MI_STORAGE_STATE_ACCOUNT{account_id}_B64"] = f"SESSION_{account_id}"
             os.environ[f"ENABLE_DAILY_CLAIM_ACCOUNT{account_id}"] = "true"
         state = {"accounts": {}}
         for account_id, points in ((2, 5000), (1, 100), (3, 4900)):
             self.mark_calendar_ready(state, account_id, points, observed_on=today.isoformat())
-            state["accounts"][str(account_id)]["mi_points_ledger"]["calendar_years"]["2027"]["baseline_credited_points"] = 0
-            state["accounts"][str(account_id)]["points_history"] = [
-                {"date": (today - timedelta(days=28)).isoformat(), "points": max(0, points - 680)},
-                {"date": today.isoformat(), "points": points},
-            ]
         schedule = manager.initialize_account_schedule(state, today)
-        manager.update_dynamic_monthly_calendar(state, today, 5000, 170)
-        self.assertEqual(schedule["2"]["target_ready_month"], "2026-11")
-        self.assertEqual(schedule["3"]["target_ready_month"], "2026-12")
+        self.assertEqual(schedule["2"]["target_ready_month"], "2027-06")
+        self.assertEqual(schedule["3"]["next_primary_month"], "2027-08")
         next_day = manager.initialize_account_schedule(state, today + timedelta(days=1))
-        self.assertEqual(next_day["3"]["target_ready_month"], "2026-12")
-        self.assertEqual(next_day["2"]["target_ready_month"], "2026-11")
-        self.assertEqual(state["calendar_version"], 6)
+        self.assertEqual(next_day["2"]["target_ready_month"], "2027-06")
+        self.assertEqual(next_day["3"]["next_primary_month"], "2027-08")
+        self.assertEqual(state["calendar_version"], 7)
 
 
     def test_new_account_requires_seven_successful_claim_days_and_seven_elapsed_days(self):
@@ -2280,38 +2200,26 @@ class MultiAccountManagerTests(unittest.TestCase):
             )
         )
 
-    def test_rolling_calendar_covers_twelve_months_and_leaves_uncertifiable_slots_unassigned(self):
+    def test_rolling_calendar_covers_twelve_fixed_months_deterministically(self):
         self.set_empty_account_env()
-        today = date(2026, 11, 5)
+        today = date(2027, 6, 5)
         state = {"accounts": {}}
-        balances = {
-            1: 4800, 2: 5000, 3: 4500, 4: 4100, 5: 3700,
-            6: 3300, 7: 2900, 8: 2500, 9: 2100,
-        }
         for account_id in manager.ROTATION_ACCOUNT_IDS:
             os.environ[f"MI_STORAGE_STATE_ACCOUNT{account_id}_B64"] = f"SESSION_{account_id}"
             os.environ[f"ENABLE_DAILY_CLAIM_ACCOUNT{account_id}"] = "true"
-            pts = balances[account_id]
-            self.mark_calendar_ready(state, account_id, pts, observed_on=today.isoformat())
-            state["accounts"][str(account_id)]["mi_points_ledger"]["calendar_years"]["2027"]["baseline_credited_points"] = 0
-            state["accounts"][str(account_id)]["points_history"] = [
-                {"date": (today - timedelta(days=28)).isoformat(), "points": max(0, pts - 680)},
-                {"date": today.isoformat(), "points": pts},
-            ]
+            self.mark_calendar_ready(state, account_id, 5000, observed_on=today.isoformat())
         schedule = manager.initialize_account_schedule(state, today)
-        manager.update_dynamic_monthly_calendar(state, today, 5000, 170)
+        manager.update_fixed_monthly_rotation(state, today, 5000)
         calendar = state["annual_calendar"]
         self.assertEqual(len(calendar), 12)
-        self.assertEqual(calendar[0]["month"], "2026-11")
-        self.assertEqual(calendar[-1]["month"], "2027-10")
-        self.assertEqual(calendar[0]["window_start"], "2026-11-01")
-        self.assertEqual(calendar[0]["window_end"], "2026-11-14")
-        self.assertEqual(schedule["2"]["target_ready_month"], "2026-11")
-        # Without any recorded redemptions, only the 9 primary accounts can fill 9 unique slots;
-        # the remaining 3 months stay honestly NOT_CERTIFIABLE instead of forcing a fake repeat.
-        uncertifiable_tail = [item for item in calendar if item["account_id"] is None]
-        self.assertEqual(len(uncertifiable_tail), 3)
-        self.assertTrue(all(item["slot_status"] == "NOT_CERTIFIABLE" for item in uncertifiable_tail))
+        self.assertEqual(calendar[0]["month"], "2027-06")
+        self.assertEqual(calendar[0]["primary_account_id"], 2)
+        self.assertEqual(calendar[0]["backup_account_id"], 1)
+        self.assertEqual(calendar[8]["month"], "2028-02")
+        self.assertEqual(calendar[8]["primary_account_id"], 9)
+        self.assertEqual(calendar[9]["month"], "2028-03")
+        self.assertEqual(calendar[9]["primary_account_id"], 2)
+        self.assertEqual(schedule["2"]["target_ready_month"], "2027-06")
 
     def test_login_required_quarantines_account_until_successful_diagnostic(self):
         os.environ["MI_STORAGE_STATE_ACCOUNT3_B64"] = "SESSION_3"
@@ -2329,64 +2237,47 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertTrue(manager.account_is_rotation_eligible(3, state))
         self.assertEqual(state["accounts"]["3"]["session_health"], "healthy")
 
-    def test_logged_out_current_account_is_replaced_and_excluded_from_calendar(self):
+    def test_logged_out_primary_activates_designated_backup_without_changing_calendar(self):
         self.set_empty_account_env()
-        today = date(2026, 11, 5)
+        today = date(2027, 6, 5)
         for account_id in (2, 1):
             os.environ[f"MI_STORAGE_STATE_ACCOUNT{account_id}_B64"] = f"SESSION_{account_id}"
             os.environ[f"ENABLE_DAILY_CLAIM_ACCOUNT{account_id}"] = "true"
         state = {"accounts": {"2": {"manual_reauth_required": True, "session_health": "login_required"}}}
         self.mark_calendar_ready(state, 1, 5000, observed_on=today.isoformat())
         schedule = manager.initialize_account_schedule(state, today)
-        plan = manager.update_dynamic_monthly_calendar(state, today, 5000, 170)
-        self.assertEqual(plan["current_slot_account_id"], 1)
-        self.assertTrue(plan["current_slot_available"])
-        self.assertNotIn("2", schedule)
-        self.assertEqual(schedule["1"]["target_ready_month"], "2026-11")
+        slot = manager.update_fixed_monthly_rotation(state, today, 5000)
+        self.assertEqual(slot["slot_status"], "BACKUP_ACTIVATED")
+        self.assertEqual(slot["primary_account_id"], 2)
+        self.assertEqual(slot["active_account_id"], 1)
+        self.assertTrue(slot["backup_activated"])
+        # Primary slot ownership in the calendar never moves off KIRTAN
+        self.assertEqual(schedule["2"]["target_ready_month"], "2027-06")
 
-    def test_dhaval_is_primary_and_eligible_without_fixed_ninth_month(self):
+    def test_dhaval_is_ninth_in_fixed_june_2027_cycle(self):
         self.set_empty_account_env()
-        today = date(2026, 11, 5)
+        today = date(2027, 6, 5)
         os.environ["MI_STORAGE_STATE_ACCOUNT9_B64"] = "DHAVAL_SESSION"
         os.environ["ENABLE_DAILY_CLAIM_ACCOUNT9"] = "true"
-        # Empty unverified state does NOT invent a 2028-02 hard-coded assignment.
-        empty_state = {"accounts": {}}
-        empty_schedule = manager.initialize_account_schedule(empty_state, today)
-        self.assertTrue(manager.account_is_rotation_eligible(9, empty_state))
-        self.assertEqual(empty_schedule, {})
-
-        # When DHAVAL is genuinely ready first, DHAVAL wins the immediate slot dynamically.
-        ready_state = {"accounts": {}}
-        self.mark_calendar_ready(ready_state, 9, 5000, observed_on=today.isoformat())
-        manager.initialize_account_schedule(ready_state, today)
-        plan = manager.update_dynamic_monthly_calendar(ready_state, today, 5000, 170)
-        self.assertEqual(plan["current_slot_account_id"], 9)
-        self.assertEqual(ready_state["account_schedule"]["9"]["target_ready_month"], "2026-11")
+        state = {"accounts": {}}
+        schedule = manager.initialize_account_schedule(state, today)
+        self.assertTrue(manager.account_is_rotation_eligible(9, state))
+        self.assertEqual(schedule["9"]["next_primary_month"], "2028-02")
 
     def test_hiral_and_dhaval_appear_in_the_nine_account_annual_calendar(self):
         self.set_empty_account_env()
-        today = date(2026, 11, 5)
+        today = date(2027, 6, 5)
         state = {"accounts": {}}
-        balances = {
-            1: 5000, 2: 4700, 3: 4400, 4: 4100, 5: 3800,
-            6: 3500, 7: 3200, 8: 2900, 9: 2600,
-        }
         for account_id in manager.ROTATION_ACCOUNT_IDS:
             os.environ[f"MI_STORAGE_STATE_ACCOUNT{account_id}_B64"] = f"SESSION_{account_id}"
             os.environ[f"ENABLE_DAILY_CLAIM_ACCOUNT{account_id}"] = "true"
-            pts = balances[account_id]
-            self.mark_calendar_ready(state, account_id, pts, observed_on=today.isoformat())
-            state["accounts"][str(account_id)]["mi_points_ledger"]["calendar_years"]["2027"]["baseline_credited_points"] = 0
-            state["accounts"][str(account_id)]["points_history"] = [
-                {"date": (today - timedelta(days=28)).isoformat(), "points": max(0, pts - 680)},
-                {"date": today.isoformat(), "points": pts},
-            ]
+            self.mark_calendar_ready(state, account_id, 5000, observed_on=today.isoformat())
         manager.initialize_account_schedule(state, today)
-        manager.update_dynamic_monthly_calendar(state, today, 5000, 170)
+        manager.update_fixed_monthly_rotation(state, today, 5000)
         self.assertEqual(len(state["account_schedule"]), 9)
         self.assertEqual(len(state["annual_calendar"]), 12)
-        annual_ids = [item["account_id"] for item in state["annual_calendar"]]
-        annual_labels = [item["label"] for item in state["annual_calendar"]]
+        annual_ids = [item["primary_account_id"] for item in state["annual_calendar"]]
+        annual_labels = [item["primary_label"] for item in state["annual_calendar"]]
         self.assertIn(6, annual_ids)
         self.assertIn(9, annual_ids)
         self.assertIn("HIRAL", annual_labels)
@@ -2400,16 +2291,20 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertGreater(required, 127.0)
         self.assertLess(required, 129.0)
         state = {"accounts": {}}
-        self.mark_calendar_ready(state, 3, 4500, observed_on="2027-01-30")
+        # MAYUR (3) owns 2027-08-07 (189 days from 2027-01-30); 4,500 needs 500 pts (~18.5/wk); 500 needs ~166/wk
+        self.mark_calendar_ready(state, 3, 500, observed_on="2027-01-30")
         state["accounts"]["3"]["mi_points_ledger"]["calendar_years"]["2027"]["baseline_credited_points"] = 0
         state["accounts"]["3"]["points_history"] = [
-            {"date": "2027-01-01", "points": 4293},
-            {"date": "2027-01-30", "points": 4500},
+            {"date": "2027-01-01", "points": 293},
+            {"date": "2027-01-30", "points": 500},
         ]
         schedule = manager.initialize_account_schedule(state, date(2027, 1, 30))
         manager.refresh_pacing_schedule(state, schedule, date(2027, 1, 30), 5000, 170)
-        self.assertEqual(schedule["3"]["capacity_status"], "BELOW_BREAK_EVEN")
-        self.assertLess(schedule["3"]["measured_weekly_rate_points"], required)
+        self.assertEqual(schedule["3"]["capacity_status"], "BELOW_REQUIRED_PACE")
+        self.assertLess(
+            schedule["3"]["measured_weekly_rate_points"],
+            schedule["3"]["required_weekly_rate_points"],
+        )
 
     def test_account_cycle_rate_uses_target_day_anniversary_not_month_start(self):
         cases = (
@@ -2603,21 +2498,24 @@ class MultiAccountManagerTests(unittest.TestCase):
         for unwanted in ("12-MONTH CALENDAR", "NEXT MONTH", "probation", "break-even", "earning rate"):
             self.assertNotIn(unwanted, message)
 
-    def test_planner_infeasibility_and_uncovered_monthly_slot_raise_alerts(self):
+    def test_fixed_slot_blocked_and_overdue_recovery_raise_alerts(self):
         state = {
             "accounts": {
                 "2": {
-                    "adaptive_pacing": {
-                        "window_feasible": False,
-                        "window_shortfall_points": 240,
-                        "slot_day": "2027-06-07",
+                    "weekly_pace": {
+                        "status": "AT_RISK",
+                        "overdue_past_deadline": True,
+                        "responsibility_month": "2027-06",
+                        "remaining_points": 240,
                     }
                 }
             },
-            "next_month_candidate": {
+            "current_monthly_slot": {
+                "rotation_started": True,
                 "month": "2027-06",
-                "current_slot_available": False,
-                "slot_replacement_reason": "No verified replacement is ready.",
+                "primary_label": "KIRTAN",
+                "backup_label": "PANAK",
+                "slot_status": "BLOCKED",
             },
         }
         issues = manager.collect_manager_issues([], state)
@@ -2625,26 +2523,25 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertIn(2, by_id)
         self.assertIn(0, by_id)
         self.assertIn("240", by_id[2]["action"])
-        self.assertIn("2027-06", by_id[0]["action"])
-        self.assertIn("WINDOW_INFEASIBLE", by_id[2]["fingerprint"])
-        self.assertIn("MONTHLY_SLOT_NOT_CERTIFIABLE", by_id[0]["fingerprint"])
+        self.assertIn("2027-06", by_id[0]["title"])
+        self.assertIn("FIXED_SLOT_OVERDUE", by_id[2]["fingerprint"])
+        self.assertIn("FIXED_SLOT_BLOCKED", by_id[0]["fingerprint"])
 
-    def test_fresh_monthly_annual_cap_policy_conflict_is_alerted(self):
-        # Nine primary accounts with redemption-reopened cycles sustain 12x5,000/yr cleanly.
-        issues_nine = manager.collect_manager_issues([], {"accounts": {}})
-        self.assertFalse(
-            any(item["fingerprint"].startswith("XIAOMI_ANNUAL_CAP|") for item in issues_nine)
-        )
-        # Reducing fleet size below sustainable pace ceiling raises the capacity alert.
-        with patch.object(manager, "ROTATION_ACCOUNT_IDS", (1, 2, 3, 4)):
-            issues_four = manager.collect_manager_issues([], {"accounts": {}})
-        policy = next(
-            item for item in issues_four
-            if item["fingerprint"].startswith("XIAOMI_ANNUAL_CAP|")
-        )
-        self.assertEqual(policy["account_id"], 0)
-        self.assertIn("60,000", policy["action"])
-        self.assertIn("shortfall", policy["action"])
+    def test_backup_activation_raises_fleet_notice(self):
+        state = {
+            "accounts": {},
+            "current_monthly_slot": {
+                "rotation_started": True,
+                "month": "2027-06",
+                "primary_label": "KIRTAN",
+                "backup_label": "PANAK",
+                "slot_status": "BACKUP_ACTIVATED",
+                "backup_activation_reason": ["LOGIN_REQUIRED"],
+            },
+        }
+        issues = manager.collect_manager_issues([], state)
+        self.assertEqual(len(issues), 1)
+        self.assertIn("FIXED_SLOT_BACKUP_ACTIVE|2027-06|KIRTAN|PANAK", issues[0]["fingerprint"])
 
     def test_issue_alert_identifies_logged_out_session_and_missing_secret(self):
         results = [
@@ -2677,49 +2574,50 @@ class MultiAccountManagerTests(unittest.TestCase):
         state = {
             "accounts": {
                 "7": {
-                    "adaptive_pacing": {
-                        "window_feasible": False,
-                        "slot_day": "2027-11-07",
-                        "window_shortfall_points": 50,
+                    "weekly_pace": {
+                        "status": "AT_RISK",
+                        "overdue_past_deadline": True,
+                        "responsibility_month": "2027-11",
+                        "remaining_points": 50,
                     }
                 }
             },
-            "next_month_candidate": {
-                "current_slot_available": False,
-                "current_slot_month": "2027-06",
-                "slot_replacement_reason": "No verified replacement is ready.",
+            "current_monthly_slot": {
+                "rotation_started": True,
+                "month": "2027-06",
+                "primary_label": "KIRTAN",
+                "backup_label": "PANAK",
+                "slot_status": "BLOCKED",
             },
         }
         results = [
             {"account_id": 7, "configured": True, "enabled": True, "result": "LOGIN_REQUIRED"}
         ]
-        with patch.object(manager, "ROTATION_ACCOUNT_IDS", (1, 2, 3, 7)), patch.object(
-            manager, "send_telegram", return_value=True
-        ) as send:
+        with patch.object(manager, "send_telegram", return_value=True) as send:
             self.assertTrue(manager.send_manager_issue_alerts(results, state))
             first_message = send.call_args.args[0]
             self.assertIn("VIMAL (A7) — Session logged out", first_message)
-            self.assertIn("Fresh monthly 5,000-point cycles exceed sustainable fleet capacity", first_message)
-            self.assertIn("Monthly slot is not currently certifiable", first_message)
-            self.assertIn("Primary blocker: UNCLASSIFIED_READINESS_BLOCK", first_message)
-            self.assertIn("5,000-point readiness window is mathematically at risk", first_message)
+            self.assertIn("Fixed monthly slot 2027-06 is operationally blocked", first_message)
+            self.assertIn("Fixed monthly slot is overdue / in recovery", first_message)
             self.assertFalse(manager.send_manager_issue_alerts(results, state))
             send.assert_called_once()
 
         keys = list(state["telegram_issue_state"])
-        self.assertEqual(len(keys), 4)
-        self.assertEqual(len(set(keys)), 4)
-        self.assertEqual(sum(key.startswith("fleet:") for key in keys), 2)
+        self.assertEqual(len(keys), 3)
+        self.assertEqual(len(set(keys)), 3)
+        self.assertEqual(sum(key.startswith("fleet:") for key in keys), 1)
         self.assertEqual(sum(key.startswith("account:7:") for key in keys), 2)
 
     def test_legacy_single_fleet_alert_key_migrates_without_duplicate_notification(self):
-        fingerprint = "MONTHLY_SLOT_NOT_CERTIFIABLE|2027-06|UNCLASSIFIED_READINESS_BLOCK|No verified replacement is ready."
+        fingerprint = "FIXED_SLOT_BLOCKED|2027-06|KIRTAN|PANAK"
         state = {
             "accounts": {},
-            "next_month_candidate": {
-                "current_slot_available": False,
-                "current_slot_month": "2027-06",
-                "slot_replacement_reason": "No verified replacement is ready.",
+            "current_monthly_slot": {
+                "rotation_started": True,
+                "month": "2027-06",
+                "primary_label": "KIRTAN",
+                "backup_label": "PANAK",
+                "slot_status": "BLOCKED",
             },
             "telegram_issue_state": {"0": fingerprint},
         }
@@ -2887,10 +2785,6 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertFalse(
             manager.account_can_fill_monthly_slot(2, state, today, date(2027, 6, 1), 5000)
         )
-        manager.update_dynamic_monthly_calendar(state, today, 5000, 170)
-        june = next(item for item in state["annual_calendar"] if item["month"] == "2027-06")
-        self.assertIsNone(june["account_id"])
-        self.assertEqual(june["slot_status"], "NOT_CERTIFIABLE")
         assessment = manager.assess_account_readiness(
             2, state, today, target_points=5000, target_month=date(2027, 6, 1)
         )
@@ -2989,12 +2883,6 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertFalse(assessment["operational_for_daily_claims"])
         self.assertFalse(assessment["eligible_for_monthly_slot"])
         self.assertEqual(assessment["primary_blocker"], "SESSION_NOT_VERIFIED_BY_DIAGNOSTIC")
-
-        plan = manager.update_dynamic_monthly_calendar(state, today, 5000, 170)
-        self.assertEqual(plan["configured_active_accounts"], 1)
-        self.assertEqual(plan["verified_session_accounts_count"], 0)
-        self.assertIsNone(plan["current_slot_account_id"])
-        self.assertFalse(plan["current_slot_available"])
 
         # After an initial read-only diagnostic verifies session health, slot certification unlocks.
         manager.update_account_session_health(
@@ -3175,47 +3063,17 @@ class MultiAccountManagerTests(unittest.TestCase):
         )
 
 
-    def test_policy_alert_covers_next_month_future_year_ledger_hold(self):
-        state = {
-            "accounts": {},
-            "next_month_candidate": {
-                "current_slot_available": True,
-                "current_slot_policy_ready": True,
-                "current_slot_month": "2027-06",
-                "current_slot_annual_ledger_status": "CAP_HEADROOM_AVAILABLE",
-                "month": "2027-07",
-                "policy_ready_for_target_year": False,
-                "annual_ledger_status": "ANNUAL_BASELINE_UNVERIFIED",
-            },
-        }
-        issues = manager.collect_manager_issues([], state)
-        issue = next(
-            item for item in issues
-            if item["fingerprint"].startswith("ANNUAL_LEDGER_HOLD|")
-        )
-        self.assertIn("2027-07", issue["action"])
-        self.assertIn("ANNUAL_BASELINE_UNVERIFIED", issue["action"])
-        self.assertIn("No adaptive claim is released", issue["action"])
-
-
-    def test_170_point_claim_reserves_the_remaining_weekly_segment(self):
-        calendar = {
-            "segments": [{
-                "start_date": "2027-01-01",
-                "end_date": "2027-01-07",
-                "tier": 170,
-                "planned_claim_dates": [
-                    "2027-01-01", "2027-01-02", "2027-01-03",
-                    "2027-01-04", "2027-01-05", "2027-01-06",
-                    "2027-01-07",
-                ],
-            }]
-        }
-        account = {"adaptive_pacing": {"calendar": calendar}}
+    def test_weekly_pace_daily_cadence_reserves_remaining_days_and_cross_year_held(self):
+        planned = [
+            "2027-01-01", "2027-01-02", "2027-01-03",
+            "2027-01-04", "2027-01-05", "2027-01-06",
+            "2027-01-07",
+        ]
+        account = {"weekly_pace": {"target_claims_per_week": 7, "planned_claim_dates": planned}}
         today = date(2027, 1, 1)
         self.assertEqual(
             manager.required_credit_points_for_daily_decision(
-                account, today, "FOLLOW_WEEKLY_TIER_170_CALENDAR", 170
+                account, today, "WEEKLY_PACE_DAILY_CLAIM", 7
             ),
             170,
         )
@@ -3225,67 +3083,55 @@ class MultiAccountManagerTests(unittest.TestCase):
         ]
         self.assertEqual(
             manager.required_credit_points_for_daily_decision(
-                account, date(2027, 1, 6), "SIXTH_DAY_CLAIM_COMMIT_TO_SEVENTH_DAY", 170
+                account, date(2027, 1, 6), "SIXTH_DAY_CLAIM_COMMIT_TO_SEVENTH_DAY", 7
             ),
             120,
         )
         account["xiaomi_signed_dates"].append("2027-01-06")
         self.assertEqual(
             manager.required_credit_points_for_daily_decision(
-                account, date(2027, 1, 7), "FOLLOW_WEEKLY_TIER_170_CALENDAR", 170
+                account, date(2027, 1, 7), "WEEKLY_PACE_DAILY_CLAIM", 7
             ),
             110,
         )
 
-    def test_slow_tier_keeps_seventh_day_safety_reserve(self):
+    def test_slow_cadence_keeps_seventh_day_safety_reserve(self):
         account = {
-            "adaptive_pacing": {
-                "calendar": {
-                    "segments": [{
-                        "start_date": "2027-01-01",
-                        "end_date": "2027-01-07",
-                        "tier": 60,
-                        "planned_claim_dates": [
-                            "2027-01-01", "2027-01-02", "2027-01-03",
-                            "2027-01-05", "2027-01-06", "2027-01-07",
-                        ],
-                    }]
-                }
+            "weekly_pace": {
+                "target_claims_per_week": 6,
+                "planned_claim_dates": [
+                    "2027-01-01", "2027-01-02", "2027-01-03",
+                    "2027-01-05", "2027-01-06", "2027-01-07",
+                ],
             }
         }
         self.assertEqual(
             manager.required_credit_points_for_daily_decision(
-                account, date(2027, 1, 1), "FOLLOW_WEEKLY_TIER_60_CALENDAR", 60
+                account, date(2027, 1, 1), "FOLLOW_WEEKLY_PACE_CADENCE", 6
             ),
             110,
         )
         self.assertEqual(
             manager.required_credit_points_for_daily_decision(
-                account, date(2027, 1, 7), "PROTECT_SEVENTH_DAY_BONUS", 60
+                account, date(2027, 1, 7), "PROTECT_SEVENTH_DAY_BONUS", 6
             ),
             110,
         )
 
-    def test_170_point_segment_crossing_calendar_year_is_held(self):
+    def test_daily_cadence_crossing_calendar_year_is_held(self):
         account = {
-            "adaptive_pacing": {
-                "calendar": {
-                    "segments": [{
-                        "start_date": "2026-12-28",
-                        "end_date": "2027-01-03",
-                        "tier": 170,
-                        "planned_claim_dates": [
-                            "2026-12-28", "2026-12-29", "2026-12-30",
-                            "2026-12-31", "2027-01-01", "2027-01-02",
-                            "2027-01-03",
-                        ],
-                    }]
-                }
+            "weekly_pace": {
+                "target_claims_per_week": 7,
+                "planned_claim_dates": [
+                    "2026-12-28", "2026-12-29", "2026-12-30",
+                    "2026-12-31", "2027-01-01", "2027-01-02",
+                    "2027-01-03",
+                ],
             }
         }
         self.assertEqual(
             manager.required_credit_points_for_daily_decision(
-                account, date(2026, 12, 28), "FOLLOW_WEEKLY_TIER_170_CALENDAR", 170
+                account, date(2026, 12, 28), "WEEKLY_PACE_DAILY_CLAIM", 7
             ),
             manager.mi_points_ledger.ANNUAL_ACCUMULATION_CAP + 1,
         )
@@ -3482,7 +3328,7 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertTrue(manager.should_force_seventh_day_claim(acct, day7))
         self.assertEqual(
             manager.adaptive_daily_claim_decision(acct, day7),
-            (True, "PROTECT_SEVENTH_DAY_BONUS", 170),
+            (True, "PROTECT_SEVENTH_DAY_BONUS", 7),
         )
 
         # Claim Day 7 + verify seventh-day +100 weekly bonus (total +110 Daily Fire delta).
@@ -3682,7 +3528,7 @@ class MultiAccountManagerTests(unittest.TestCase):
         })
         self.assertEqual(
             manager.adaptive_daily_claim_decision(acct, date(2026, 12, 11)),
-            (True, "PROTECT_SEVENTH_DAY_BONUS", 170),
+            (True, "PROTECT_SEVENTH_DAY_BONUS", 7),
         )
 
         # Next day (Dec 12) with live API unavailable: conflicting history fails safely cleanly!
@@ -4043,13 +3889,77 @@ class MultiAccountManagerTests(unittest.TestCase):
         # Concurrency group serializes runs without cancelling active executions.
         self.assertIn("group: xiaomi-daily-fire-checkin", prod_wf)
         self.assertIn("cancel-in-progress: false", prod_wf)
-        # Verify 00:07, 02:17, 06:39 IST crons, 10-15s gap, diagnostic manual default, and persistence script.
+        # Verify 00:07, 02:17, 06:39 IST crons, 10-15s gap, two-job GITHUB_TOKEN isolation, diagnostic manual default.
         for cron in ('"37 18 * * *"', '"47 20 * * *"', '"9 1 * * *"'):
             self.assertIn(cron, prod_wf)
+        self.assertIn("github.event.schedule == '9 1 * * *'", prod_wf)
         self.assertIn('MANAGER_GAP_SECONDS: "10,11,12,13,14,15"', prod_wf)
+        self.assertIn("persist-credentials: false", prod_wf)
+        self.assertIn("MANAGER_GIT_PUSH_TOKEN: ${{ github.token }}", prod_wf)
         self.assertIn("default: diagnostic", prod_wf)
         self.assertIn("bash scripts/persist_manager_state.sh", prod_wf)
+        self.assertNotIn("POINTS_PER_WEEK", prod_wf)
         self.assertTrue((repo_root / "scripts" / "persist_manager_state.sh").is_file())
+
+        # Parse top-level job blocks under `jobs:` using stdlib text/indentation parsing (no PyYAML in CI).
+        jobs_marker = "\njobs:\n"
+        self.assertIn(jobs_marker, prod_wf)
+        jobs_section = prod_wf.split(jobs_marker, 1)[1]
+        job_blocks: dict[str, str] = {}
+        current_job: str | None = None
+        current_lines: list[str] = []
+        for raw_line in jobs_section.splitlines():
+            stripped = raw_line.strip()
+            if (
+                raw_line.startswith("  ")
+                and not raw_line.startswith("   ")
+                and stripped.endswith(":")
+                and not stripped.startswith("#")
+            ):
+                if current_job is not None:
+                    job_blocks[current_job] = "\n".join(current_lines)
+                current_job = stripped[:-1]
+                current_lines = [raw_line]
+            elif current_job is not None:
+                if raw_line and not raw_line.startswith((" ", "#")):
+                    break
+                current_lines.append(raw_line)
+        if current_job is not None:
+            job_blocks[current_job] = "\n".join(current_lines)
+
+        self.assertEqual(
+            set(job_blocks.keys()),
+            {"manage-nine-active-accounts", "persist-manager-state"},
+        )
+        claim_block = job_blocks["manage-nine-active-accounts"]
+        persist_block = job_blocks["persist-manager-state"]
+
+        # Job 1: read-only token, persist-credentials: false checkout, state artifact upload, zero push script.
+        self.assertRegex(claim_block, r"(?m)^\s{4}permissions:\s*\n\s{6}contents:\s*read\b")
+        self.assertNotIn("contents: write", claim_block)
+        self.assertIn("uses: actions/checkout@", claim_block)
+        self.assertIn("persist-credentials: false", claim_block)
+        self.assertIn("actions/upload-artifact@", claim_block)
+        self.assertIn("name: xiaomi-manager-state-${{ github.run_id }}", claim_block)
+        self.assertIn("path: data/multi_account_state.json", claim_block)
+        self.assertNotIn("persist_manager_state.sh", claim_block)
+        self.assertNotIn("MANAGER_GIT_PUSH_TOKEN", claim_block)
+
+        # Job 2: depends on job 1, contents: write, ubuntu-24.04, persist-credentials: false, artifact download + persist script, zero Xiaomi/Telegram secrets.
+        self.assertRegex(persist_block, r"(?m)^\s{4}needs:\s*manage-nine-active-accounts\b")
+        self.assertRegex(persist_block, r"(?m)^\s{4}runs-on:\s*ubuntu-24\.04\b")
+        self.assertRegex(persist_block, r"(?m)^\s{4}permissions:\s*\n\s{6}contents:\s*write\b")
+        self.assertNotIn("contents: read", persist_block)
+        self.assertIn("uses: actions/checkout@", persist_block)
+        self.assertIn("persist-credentials: false", persist_block)
+        self.assertIn("actions/download-artifact@", persist_block)
+        self.assertIn("name: xiaomi-manager-state-${{ github.run_id }}", persist_block)
+        self.assertIn("path: data", persist_block)
+        self.assertIn("MANAGER_GIT_PUSH_TOKEN: ${{ github.token }}", persist_block)
+        self.assertIn("bash scripts/persist_manager_state.sh", persist_block)
+        self.assertNotIn("MI_STORAGE_STATE", persist_block)
+        self.assertNotIn("TELEGRAM_BOT_TOKEN", persist_block)
+        self.assertNotIn("TELEGRAM_CHAT_ID", persist_block)
 
         # Verify all production & CLI modules import cleanly with zero circular dependencies.
         import importlib
@@ -4057,6 +3967,7 @@ class MultiAccountManagerTests(unittest.TestCase):
             "claim",
             "multi_account_manager",
             "streak_memory",
+            "fixed_rotation",
             "adaptive_streak_planner",
             "mi_points_ledger",
             "save_session",
@@ -4069,11 +3980,10 @@ class MultiAccountManagerTests(unittest.TestCase):
             mod = importlib.import_module(module_name)
             self.assertIsNotNone(mod)
 
-        # Nine equal primary accounts: when all have verified target balances and healthy sessions,
-        # dynamic calendar assigns slots across all nine without fixed-month lockin and maintains
-        # post-5,000 daily claims.
+        # Nine fixed-rotation primary accounts: verified 5,000 balances maintain post-target
+        # check-ins cleanly and follow the June 2027 cyclical schedule.
         self.set_empty_account_env()
-        today = date(2026, 12, 7)
+        today = date(2027, 6, 7)
         state = {"accounts": {}}
         for account_id in manager.ROTATION_ACCOUNT_IDS:
             os.environ[f"MI_STORAGE_STATE_ACCOUNT{account_id}_B64"] = f"SESSION_{account_id}"
@@ -4081,19 +3991,17 @@ class MultiAccountManagerTests(unittest.TestCase):
             self.mark_calendar_ready(state, account_id, 5000, observed_on=today.isoformat())
             self.assertEqual(
                 manager.adaptive_daily_claim_decision(state["accounts"][str(account_id)], today),
-                (True, "MAINTAIN_DAILY_FIRE_STREAK_AT_OR_ABOVE_TARGET", 170),
+                (True, "MAINTAIN_DAILY_FIRE_STREAK_AT_OR_ABOVE_TARGET", 7),
             )
-        plan = manager.update_dynamic_monthly_calendar(state, today, 5000, 170)
-        self.assertEqual(plan["rotation_size"], 9)
+        manager.initialize_account_schedule(state, today)
+        slot = manager.update_fixed_monthly_rotation(state, today, 5000)
+        self.assertEqual(slot["primary_account_id"], 2)
+        self.assertEqual(slot["backup_account_id"], 1)
         self.assertEqual(len(state["account_schedule"]), 9)
         self.assertEqual(
             set(int(k) for k in state["account_schedule"].keys()),
             set(manager.ROTATION_ACCOUNT_IDS),
         )
-        # Validate theoretical_forecast strictly carries non-certified theoretical label.
-        for row in state["annual_calendar"][:9]:
-            self.assertTrue(row["theoretical_forecast"]["is_theoretical_only"])
-            self.assertEqual(row["theoretical_forecast"]["ideal_rate_points_per_week"], 170.0)
 
     def test_claim_without_post_click_api_uses_verified_claim_source_and_preserves_day6_to_day7(self):
         sm = manager.streak_memory
@@ -4170,7 +4078,7 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertTrue(manager.should_force_seventh_day_claim(acct_after_day6, day7))
         self.assertEqual(
             manager.adaptive_daily_claim_decision(acct_after_day6, day7),
-            (True, "PROTECT_SEVENTH_DAY_BONUS", 170),
+            (True, "PROTECT_SEVENTH_DAY_BONUS", 7),
         )
 
         # Complete Day 7 (+110 with post-click API unavailable -> verified_claim_result + bonus verified).
