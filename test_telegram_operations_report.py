@@ -579,6 +579,67 @@ class TelegramOperationsReportTests(unittest.TestCase):
         self.assertIn("Live browser already-claimed results: 0", msg_edge)
         self.assertIn("Claim: No browser check (source unconfirmed)", msg_edge)
 
+    def test_strict_balance_freshness_rejects_started_utc_or_unverified_provenance(self):
+        results = [
+            # A2: started today, NO finished_utc, NO observed_on -> unverified
+            {"account_id": 2, "configured": True, "enabled": True, "browser_launched": True, "result": "DIAGNOSTIC_ONLY", "started_utc": "2026-12-08T01:09:00Z", "after_points": 770},
+            # A1: started today, browser launched, after_points populated, NO observation timestamp -> unverified
+            {"account_id": 1, "configured": True, "enabled": True, "browser_launched": True, "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED", "started_utc": "2026-12-07T18:37:00Z", "after_points": 410},
+            # A3: provenance says fresh_child_browser_observation WITHOUT observation date -> unverified
+            {"account_id": 3, "configured": True, "enabled": True, "browser_launched": True, "result": "DIAGNOSTIC_ONLY", "balance_observation_provenance": "fresh_child_browser_observation", "after_points": 290},
+            # A4: provenance + matching balance_observed_ist_date == 2026-12-08 -> VERIFIED
+            {"account_id": 4, "configured": True, "enabled": True, "browser_launched": True, "result": "DIAGNOSTIC_ONLY", "balance_observation_provenance": "fresh_child_browser_observation", "balance_observed_ist_date": "2026-12-08", "after_points": 380},
+            # A5: valid finished_utc (crosses UTC date -> 2026-12-08 00:07 IST) -> VERIFIED
+            {"account_id": 5, "configured": True, "enabled": True, "browser_launched": True, "result": "DIAGNOSTIC_ONLY", "finished_utc": "2026-12-07T18:37:00Z", "after_points": 280},
+            # A6: valid observed_on ("2026-12-08") -> VERIFIED
+            {"account_id": 6, "configured": True, "enabled": True, "browser_launched": True, "result": "DIAGNOSTIC_ONLY", "observed_on": "2026-12-08", "after_points": 130},
+            # A7: stale observation (yesterday IST) -> unverified
+            {"account_id": 7, "configured": True, "enabled": True, "browser_launched": True, "result": "DIAGNOSTIC_ONLY", "finished_utc": "2026-12-07T18:00:00Z", "after_points": 150},
+        ]
+        msg = self.render({"accounts": {}}, results)
+        self.assertIn("KIRTAN (A2) — balance unverified", msg)
+        self.assertIn("PANAK (A1) — balance unverified", msg)
+        self.assertIn("MAYUR (A3) — balance unverified", msg)
+        self.assertIn("DEV (A4) — 380/5,000", msg)
+        self.assertIn("MAHENDRA (A5) — 280/5,000", msg)
+        self.assertIn("HIRAL (A6) — 130/5,000", msg)
+        self.assertIn("VIMAL (A7) — balance unverified", msg)
+
+    def test_session_verification_timestamp_validation(self):
+        state = {
+            "accounts": {
+                # A2: prior-day valid ISO timestamp with +05:30 offset -> STILL healthy
+                "2": {"session_health": "healthy", "last_session_verified_at": "2026-12-01T19:26:47+05:30"},
+                # A1: prior valid Z ISO timestamp -> STILL healthy
+                "1": {"session_health": "healthy", "last_session_verified_at": "2026-12-02T01:00:00Z"},
+                # A3: malformed string -> not confirmed
+                "3": {"session_health": "healthy", "last_session_verified_at": "not-a-timestamp"},
+                # A4: empty/whitespace -> not confirmed
+                "4": {"session_health": "healthy", "last_session_verified_at": "   "},
+                # A5: date-only without time -> not confirmed
+                "5": {"session_health": "healthy", "last_session_verified_at": "2026-12-08"},
+                # A6: None -> not confirmed
+                "6": {"session_health": "healthy", "last_session_verified_at": None},
+            }
+        }
+        mock_env = {
+            f"MI_STORAGE_STATE_ACCOUNT{aid}_B64": f"mock-secret-{aid}"
+            for aid in manager.ROTATION_ACCOUNT_IDS
+        }
+        for aid in manager.ROTATION_ACCOUNT_IDS:
+            mock_env[f"ENABLE_DAILY_CLAIM_ACCOUNT{aid}"] = "true"
+        with patch.dict(manager.os.environ, mock_env, clear=False):
+            msg = self.render(state, [])
+            # Claim-safety helper remains unchanged
+            self.assertEqual(manager.account_session_verification_status(2, state), (True, "VERIFIED"))
+        self.assertIn("Healthy sessions: 2/9", msg)
+        self.assertIn("KIRTAN (A2) — balance unverified\n  Daily Δ: unavailable | Check-in: NOT CONFIRMED | Claim: No result recorded | Session: healthy", msg)
+        self.assertIn("PANAK (A1) — balance unverified\n  Daily Δ: unavailable | Check-in: NOT CONFIRMED | Claim: No result recorded | Session: healthy", msg)
+        self.assertIn("MAYUR (A3) — balance unverified\n  Daily Δ: unavailable | Check-in: NOT CONFIRMED | Claim: No result recorded | Session: not confirmed", msg)
+        self.assertIn("DEV (A4) — balance unverified\n  Daily Δ: unavailable | Check-in: NOT CONFIRMED | Claim: No result recorded | Session: not confirmed", msg)
+        self.assertIn("MAHENDRA (A5) — balance unverified\n  Daily Δ: unavailable | Check-in: NOT CONFIRMED | Claim: No result recorded | Session: not confirmed", msg)
+        self.assertIn("HIRAL (A6) — balance unverified\n  Daily Δ: unavailable | Check-in: NOT CONFIRMED | Claim: No result recorded | Session: not confirmed", msg)
+
 
 if __name__ == "__main__":
     unittest.main()

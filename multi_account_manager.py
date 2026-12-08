@@ -1336,6 +1336,19 @@ def account_session_verification_status(
     return True, "VERIFIED"
 
 
+def _is_valid_iso_timestamp(raw: Any) -> bool:
+    if not isinstance(raw, str):
+        return False
+    text = raw.strip()
+    if not text or ("T" not in text and " " not in text):
+        return False
+    try:
+        datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return False
+    return True
+
+
 def account_session_health_display_status(
     account_id: int, state: dict[str, Any]
 ) -> tuple[bool, str, bool]:
@@ -1352,7 +1365,11 @@ def account_session_health_display_status(
         return False, "login required", bool(enabled)
     if account_state.get("session_health") == "degraded":
         return False, "degraded", bool(enabled)
-    if not storage or account_requires_initial_diagnostic(account_state):
+    if (
+        not storage
+        or account_requires_initial_diagnostic(account_state)
+        or not _is_valid_iso_timestamp(account_state.get("last_session_verified_at"))
+    ):
         return False, "not confirmed", bool(enabled)
     return True, "healthy", bool(enabled)
 
@@ -3838,13 +3855,10 @@ def format_manager_telegram_summary(
         raw_observed = record.get("observed_on")
         if isinstance(raw_observed, str) and raw_observed.strip():
             return _timestamp_to_ist_date(raw_observed, default_tz=None) == today
-        raw_started = record.get("started_utc")
-        if isinstance(raw_started, str) and raw_started.strip():
-            return _timestamp_to_ist_date(raw_started, default_tz=timezone.utc) == today
-        return (
-            record.get("balance_observation_provenance") == "fresh_child_browser_observation"
-            or record.get("balance_observed_ist_date") == today_key
-        )
+        if record.get("balance_observation_provenance") == "fresh_child_browser_observation":
+            raw_ist_date = record.get("balance_observed_ist_date")
+            return _timestamp_to_ist_date(raw_ist_date, default_tz=None) == today
+        return False
 
     target = target_points if type(target_points) is int and target_points > 0 else 5000
     snapshots: dict[int, tuple[int | None, int | None, int | None]] = {}
@@ -3878,8 +3892,14 @@ def format_manager_telegram_summary(
             observed_balance = _as_nonnegative_int(situation.get("observed_balance"))
             if observed_balance is not None and (
                 situation.get("balance_fresh") is True
-                or situation.get("balance_observation_provenance")
-                == "fresh_child_browser_observation"
+                or (
+                    situation.get("balance_observation_provenance")
+                    == "fresh_child_browser_observation"
+                    and _timestamp_to_ist_date(
+                        situation.get("balance_observed_ist_date"), default_tz=None
+                    )
+                    == today
+                )
             ):
                 balance = observed_balance
         if balance is None and points_balance_observed_on(account_state) == today:
