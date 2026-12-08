@@ -3822,28 +3822,28 @@ def format_manager_telegram_summary(
         code = str(record.get("result") or "").strip()
         if code in already_result_codes and record.get("browser_launched") is False:
             if str(record.get("decision_reason") or "") == "FRESH_SIGNED_TODAY_STATE_REUSED":
-                return "Reused same-day signed state"
-            return "No browser check (source unconfirmed)"
+                return "Reused state"
+            return "No browser"
         labels = {
             "DAILY_CLAIM_VERIFIED_POINTS_INCREASED": "Bot claim verified",
             "DAILY_CLAIM_UI_CONFIRMED": "Claim confirmed",
             "ALREADY_CLAIMED_NO_ACTION": "Already claimed",
             "ALREADY_CLAIMED": "Already claimed",
             "CLAIM_ALREADY_DONE": "Already claimed",
-            "DIAGNOSTIC_ONLY": "Monitoring only",
-            "SKIPPED_PACING_WAIT": "Weekly pace wait",
+            "DIAGNOSTIC_ONLY": "Monitoring",
+            "SKIPPED_PACING_WAIT": "Pace wait",
             "SKIPPED_CLAIMS_DISABLED": "Claims held",
-            "SKIPPED_MISSING_SESSION_SECRET": "Session secret missing",
-            "SKIPPED_REPEAT_SIGNED_TODAY": "Already signed today",
+            "SKIPPED_MISSING_SESSION_SECRET": "Secret missing",
+            "SKIPPED_REPEAT_SIGNED_TODAY": "Already signed",
         }
         if code in labels:
             return labels[code]
         if signed_today and not code:
-            return "Already signed today"
+            return "Already signed"
         if not code or code == "UNKNOWN":
-            return "No result recorded"
+            return "No result"
         if "ERROR" in code or "FAILED" in code:
-            return "Error — details in alert"
+            return "Error"
         return code.replace("_", " ").title()
 
     def _record_is_fresh_today(record: dict[str, Any]) -> bool:
@@ -3906,41 +3906,70 @@ def format_manager_telegram_summary(
             balance = _as_nonnegative_int(account_state.get("last_known_points"))
         display_balances[account_id] = balance
 
+    def _box_table(headers: list[str], rows: list[list[str]], alignments: list[str] | None = None) -> list[str]:
+        widths = [len(h) for h in headers]
+        for row in rows:
+            for idx, cell in enumerate(row):
+                widths[idx] = max(widths[idx], len(cell))
+        align = alignments or ["<"] * len(headers)
+
+        def _fmt_row(cells: list[str]) -> str:
+            parts = []
+            for idx, cell in enumerate(cells):
+                spec = f"{align[idx]}{widths[idx]}"
+                parts.append(f" {format(cell, spec)} ")
+            return "│" + "│".join(parts) + "│"
+
+        top = "┌" + "┬".join("─" * (w + 2) for w in widths) + "┐"
+        mid = "├" + "┼".join("─" * (w + 2) for w in widths) + "┤"
+        bot = "└" + "┴".join("─" * (w + 2) for w in widths) + "┘"
+        out = [top, _fmt_row(headers), mid]
+        out.extend(_fmt_row(r) for r in rows)
+        out.append(bot)
+        return out
+
+    def _kv_box(rows: list[tuple[str, str]], key_min: int = 0, val_min: int = 0) -> list[str]:
+        kw = max([key_min, *(len(k) for k, _ in rows)])
+        vw = max([val_min, *(len(v) for _, v in rows)])
+        top = f"┌{'─' * (kw + 2)}┬{'─' * (vw + 2)}┐"
+        bot = f"└{'─' * (kw + 2)}┴{'─' * (vw + 2)}┘"
+        out = [top]
+        for k, v in rows:
+            out.append(f"│ {k:<{kw}} │ {v:<{vw}} │")
+        out.append(bot)
+        return out
+
+    total_accounts = len(ROTATION_ACCOUNT_IDS)
+    report_kind = "Final report" if mode == "claim" else "Diagnostic report"
     lines = [
         "🔥 XIAOMI REWARDS",
-        "🔥 XIAOMI DAILY OPERATIONS REPORT",
-        f"📅 {today.strftime('%A · %d %b %Y')}  |  {'Final daily report' if mode == 'claim' else 'Diagnostic report'}",
-        "━━━━━━━━━━━━━━━━━━",
+        "DAILY OPERATIONS REPORT",
+        f"📅 {today.strftime('%A · %d %B %Y')} · {report_kind}",
+        "",
         "1. FLEET OVERVIEW",
-        f"🔍 Accounts processed: {processed_count}/{len(ROTATION_ACCOUNT_IDS)}",
-        f"🌐 Fresh browser checks: {browser_checked_count}/{len(ROTATION_ACCOUNT_IDS)}",
-        f"♻️ Same-day signed states reused: {reused_state_count}/{len(ROTATION_ACCOUNT_IDS)}",
-        f"✅ Check-ins verified: {daily_successful}/{len(ROTATION_ACCOUNT_IDS)}",
-        f"🤖 Bot-confirmed claims today: {daily_automated}",
-        f"🔁 Live browser already-claimed results: {live_already_claimed}",
     ]
     if measured_changes:
         net_change = sum(measured_changes)
         sign = "+" if net_change > 0 else ""
-        lines.append(
-            f"💰 Daily balance movement: {sign}{net_change:,} Mi Points "
-            f"({len(measured_changes)}/{len(ROTATION_ACCOUNT_IDS)} balances compared)"
-        )
-        if len(measured_changes) < len(ROTATION_ACCOUNT_IDS):
-            lines.append("   Matched snapshots only; this is not a nine-account total.")
+        delta_summary = f"{sign}{net_change:,} ({len(measured_changes)}/{total_accounts})"
     else:
-        lines.append(
-            f"💰 Daily balance movement: unavailable (0/{len(ROTATION_ACCOUNT_IDS)} balances compared)"
-        )
-    lines.extend([
-        "🛡️ Healthy sessions: "
-        f"{healthy_sessions}/{len(ROTATION_ACCOUNT_IDS)}",
-        f"⚠️ Run errors: {max(0, int(failures or 0))}",
-        "   Claim and already-claimed counters can overlap across retries; do not add them.",
-        "",
-        "2. ACCOUNT PROGRESS",
-    ])
+        delta_summary = f"— (0/{total_accounts})"
+    lines.extend(_kv_box([
+        ("Accounts checked", f"{processed_count}/{total_accounts}"),
+        ("Browser / reused", f"{browser_checked_count}/{total_accounts} | {reused_state_count} reused"),
+        ("Check-ins / bot", f"{daily_successful}/{total_accounts} | {daily_automated} bot"),
+        ("Already claimed", str(live_already_claimed)),
+        ("Healthy sessions", f"{healthy_sessions}/{total_accounts}"),
+        ("Balance change", delta_summary),
+        ("Run errors", str(max(0, int(failures or 0)))),
+    ]))
+    if measured_changes and len(measured_changes) < total_accounts:
+        lines.append("Matched snapshots only; not a 9-account total.")
+    lines.append("Already-claimed checks & claims can overlap; do not add.")
+    lines.extend(["", "2. ACCOUNT PROGRESS"])
 
+    progress_rows: list[list[str]] = []
+    status_lines: list[str] = []
     for account_id in ROTATION_ACCOUNT_IDS:
         label = account_display_name(account_id)
         account_state = accounts.get(str(account_id), {})
@@ -3948,33 +3977,40 @@ def format_manager_telegram_summary(
             account_state = {}
         record = result_by_id.get(account_id, {})
         balance = display_balances[account_id]
-        previous, snapshot_balance, change = snapshots[account_id]
+        _, _, change = snapshots[account_id]
         signed_today = _is_account_signed_today(account_state, record)
-        checkin_label = "VERIFIED" if signed_today else "NOT CONFIRMED"
+        checkin_label = "VERIFIED" if signed_today else "UNCONF"
         claim_label = _friendly_claim_result(record, signed_today)
         _, session_health, claims_enabled = session_status_by_id[account_id]
 
         if balance is None:
-            balance_line = "balance unverified"
+            bal_cell, prog_cell, left_cell = "unverif", "—", "—"
         else:
             percent = min(100.0, balance * 100.0 / target)
             remaining = max(0, target - balance)
-            balance_line = (
-                f"{balance:,}/{target:,} ({percent:.1f}%) | remaining {remaining:,}"
-            )
+            bal_cell = f"{balance:,}"
+            prog_cell = f"{percent:.1f}%"
+            left_cell = f"{remaining:,}"
         if change is None:
-            delta_label = "unavailable"
+            delta_cell = "—"
         else:
             delta_sign = "+" if change > 0 else ""
-            delta_label = f"{delta_sign}{change:,}"
-        lines.append(f"• {label} (A{account_id}) — {balance_line}")
-        lines.append(
-            f"  Daily Δ: {delta_label} | Check-in: {checkin_label} | "
-            f"Claim: {claim_label} | Session: {session_health} | "
-            f"Account claims: {'enabled' if claims_enabled else 'disabled'}"
+            delta_cell = f"{delta_sign}{change:,}"
+        progress_rows.append([f"{label} A{account_id}", bal_cell, prog_cell, left_cell, delta_cell])
+        claims_suffix = "" if claims_enabled else " | claims off"
+        status_lines.append(
+            f"A{account_id}: {checkin_label} | {claim_label} | {session_health}{claims_suffix}"
         )
 
-    lines.extend(["━━━━━━━━━━━━━━━━━━", "3. FIXED MONTHLY ROTATION"])
+    lines.extend(_box_table(
+        ["Account", "Bal", "Prog", "Left", "Δ"],
+        progress_rows,
+        ["<", ">", ">", ">", ">"],
+    ))
+    lines.extend(status_lines)
+    lines.append("— = daily Δ unavailable, not 0.")
+
+    lines.extend(["", "3. FIXED MONTHLY ROTATION"])
     slot = next_month_plan if isinstance(next_month_plan, dict) and next_month_plan else {}
     if not slot:
         slot = state.get("current_monthly_slot", {})
@@ -3994,13 +4030,17 @@ def format_manager_telegram_summary(
             f"{slot.get('backup_label')} (A{backup_id})"
             if backup_id is not None else "not available"
         )
-        lines.append(f"Current slot: {slot_month} | {slot_status}")
-        lines.append(f"Primary: {primary_label} | Backup: {backup_label}")
+        rot_rows = [
+            ("Status", slot_status),
+            ("Current slot", slot_month),
+            ("Primary", primary_label),
+            ("Backup", backup_label),
+        ]
         if slot.get("active_label"):
-            lines.append(
-                f"Active account: {slot.get('active_label')} | role: "
-                f"{slot.get('active_role') or 'not available'}"
-            )
+            rot_rows.append((
+                "Active",
+                f"{slot.get('active_label')} ({slot.get('active_role') or 'n/a'})",
+            ))
     else:
         first_assignment = slot.get("next_scheduled_assignment") or {}
         if not isinstance(first_assignment, dict):
@@ -4010,31 +4050,36 @@ def format_manager_telegram_summary(
         first_backup_id = first_assignment.get("backup_account_id", 1)
         first_primary = str(first_assignment.get("primary_label") or "KIRTAN")
         first_backup = str(first_assignment.get("backup_label") or "PANAK")
-        lines.append(f"Current month: {slot_month} | rotation NOT STARTED")
-        lines.append(
-            f"First assignment: {first_month} | Primary {first_primary} (A{first_primary_id}) "
-            f"| Backup {first_backup} (A{first_backup_id})"
-        )
+        rot_rows = [
+            ("Status", "NOT STARTED"),
+            ("Current month", today.strftime("%B %Y")),
+            ("Rotation begins", first_month),
+            ("First primary", f"{first_primary} (A{first_primary_id})"),
+            ("First backup", f"{first_backup} (A{first_backup_id})"),
+        ]
+    lines.extend(_kv_box(rot_rows))
     rotation_order = " → ".join(
-        f"{account_display_name(account_id)} A{account_id}"
+        account_display_name(account_id)
         for account_id in ROTATION_ACCOUNT_IDS
     )
-    lines.append(f"Fixed order: {rotation_order}")
-    lines.append("Assignments never change because of balances or forecasts.")
+    lines.append(f"Order: {rotation_order} → repeat.")
+    lines.append("Assignments stay fixed; balances never change roles.")
 
-    lines.extend(["━━━━━━━━━━━━━━━━━━", "4. INDEPENDENT WEEKLY PACE"])
+    lines.extend(["", "4. INDEPENDENT WEEKLY PACE"])
     period_start = _state_date(weekly_review.get("period_start_date"))
     next_review = str(weekly_review.get("next_review_date") or "not available")
     if period_start is not None:
         period_end = period_start + timedelta(days=6)
         lines.append(
-            f"Cycle: {period_start.strftime('%d %b')}–{period_end.strftime('%d %b %Y')} "
-            f"| next review: {next_review}"
+            f"Cycle: {period_start.strftime('%d')}–{period_end.strftime('%d %B %Y')} "
+            f"| Next review: {next_review}"
         )
     else:
         period_end = today
-        lines.append(f"Cycle start unavailable | next review: {next_review}")
+        lines.append(f"Cycle unavailable | Next review: {next_review}")
 
+    pace_rows: list[list[str]] = []
+    slot_roles: list[str] = []
     for account_id in ROTATION_ACCOUNT_IDS:
         account_state = accounts.get(str(account_id), {})
         if not isinstance(account_state, dict):
@@ -4105,16 +4150,16 @@ def format_manager_telegram_summary(
             if future_dates:
                 next_planned_date = future_dates[0]
         if signed_today:
-            today_plan_label = "today verified"
+            today_plan_label = "Verified"
         elif isinstance(planned_flag, bool):
             if planned_flag:
-                today_plan_label = "planned today"
+                today_plan_label = "Planned"
             elif isinstance(next_planned_date, str) and next_planned_date:
-                today_plan_label = f"not planned today (next {next_planned_date})"
+                today_plan_label = next_planned_date[5:]
             else:
-                today_plan_label = "not planned today"
+                today_plan_label = "No"
         else:
-            today_plan_label = "today plan unavailable"
+            today_plan_label = "Unavail"
         responsibility_month = (
             report_meta.get("responsibility_month")
             or calendar_context.get("responsibility_month")
@@ -4126,25 +4171,26 @@ def format_manager_telegram_summary(
             or calendar_context.get("responsibility_role")
             or account_pace.get("responsibility_role")
         )
-        responsibility = ""
         if responsibility_month:
-            responsibility = f" | slot {responsibility_month}"
-            if responsibility_role:
-                responsibility += f" {responsibility_role}"
-        status_note = (
-            " | daily activity continues"
-            if status == "TARGET_REACHED" else ""
-        )
-        lines.append(
-            f"• {account_display_name(account_id)} (A{account_id}): "
-            f"{actual_label}/{cadence_label} verified | {status} | "
-            f"{today_plan_label}{responsibility}{status_note}"
-        )
+            role_txt = f" {responsibility_role}" if responsibility_role else ""
+            slot_roles.append(f"{account_display_name(account_id)} A{account_id} ({responsibility_month}{role_txt})")
+        pace_rows.append([
+            f"{account_display_name(account_id)} A{account_id}",
+            f"{actual_label}/{cadence_label}",
+            status,
+            today_plan_label,
+        ])
 
-    lines.append("Actual verified claims are separate from planned claims.")
-    lines.append("TARGET_REACHED never disables daily activity.")
+    lines.extend(_box_table(
+        ["Account", "Clm", "Pace Status", "Today"],
+        pace_rows,
+        ["<", ">", "<", "<"],
+    ))
+    if slot_roles:
+        lines.append(f"Slot roles: {', '.join(slot_roles)}")
+    lines.append("Actual vs planned claims separate; TARGET_REACHED never disables daily activity.")
 
-    lines.extend(["━━━━━━━━━━━━━━━━━━", "5. CLAIM RELEASE & CREDIT LEDGER"])
+    lines.extend(["", "5. CLAIM RELEASE & CREDIT LEDGER"])
     ledger_ready_count = 0
     ledger_status_counts: dict[str, int] = {}
     for account_id in ROTATION_ACCOUNT_IDS:
@@ -4160,37 +4206,39 @@ def format_manager_telegram_summary(
         release_label = "RELEASED" if global_release_open else "HOLD"
     else:
         release_label = "DIAGNOSTIC ONLY"
+    lines.extend(_kv_box([
+        ("Daily check-in release", release_label),
+        ("Global release switch", "ON" if global_release_open else "OFF"),
+        ("Credit-ledger ready", f"{ledger_ready_count}/{total_accounts}"),
+    ]))
     lines.append(
-        f"Daily check-in release: {release_label} | "
-        f"global switch {'ON' if global_release_open else 'OFF'}"
+        "Daily claim permission and annual credit-ledger forecasting are separate. "
+        "Claims can be released while ledger forecasts remain uncertified."
     )
-    lines.append(
-        f"Credit-ledger forecast readiness: {ledger_ready_count}/"
-        f"{len(ROTATION_ACCOUNT_IDS)}"
-    )
-    if ledger_status_counts and ledger_ready_count < len(ROTATION_ACCOUNT_IDS):
-        common_status = max(ledger_status_counts, key=ledger_status_counts.get)
-        lines.append(
-            f"Ledger status: {common_status.replace('_', ' ').title()} "
-            "(forecast/accounting readiness only; not a separate claim-release switch)."
-        )
 
-    lines.extend(["━━━━━━━━━━━━━━━━━━", "6. ALERTS & SYSTEM HEALTH"])
-    lines.append(
-        f"Account/session alerts: {len(account_issues)}"
-        + (" — details sent separately" if account_issues else "")
+    lines.extend(["", "6. ALERTS & SYSTEM HEALTH"])
+    session_health_summary = (
+        f"{healthy_sessions}/{total_accounts} HEALTHY"
+        if healthy_sessions == total_accounts
+        else f"{healthy_sessions}/{total_accounts}"
     )
-    lines.append(
-        f"Fleet ledger/policy alerts: {len(fleet_issues)}"
-        + (" — details sent separately" if fleet_issues else "")
-    )
-    lines.append(f"Run errors: {max(0, int(failures or 0))}")
+    run_error_count = max(0, int(failures or 0))
+    lines.extend(_kv_box([
+        ("Session health", session_health_summary),
+        ("Account errors", f"{len(account_issues)} alerts | {run_error_count} run"),
+        ("Ledger / policy warnings", str(len(fleet_issues))),
+    ]))
+    lines.append("Only real warnings are listed. Detailed account problems and fleet-level warnings are sent separately.")
     if account_issues or fleet_issues or failures:
-        lines.append("Review the separate alert details before treating the run as fully clear.")
-    elif daily_successful == len(ROTATION_ACCOUNT_IDS):
+        lines.append("Review separate alert details before treating run as clear.")
+    elif daily_successful == total_accounts:
         lines.append("✅ All nine accounts have verified today's check-in.")
     else:
         lines.append("ℹ️ Some check-ins remain unconfirmed; review account results.")
+    lines.extend([
+        "━━━━━━━━━━━━━━━━━━",
+        "Xiaomi Rewards · Nine-account operations · Asia/Kolkata",
+    ])
     return "\n".join(lines)
 
 

@@ -142,24 +142,25 @@ class TelegramOperationsReportTests(unittest.TestCase):
             message = self.render(state, self.make_results())
 
         self.assertIn("🔥 XIAOMI REWARDS", message)
-        self.assertIn("🔥 XIAOMI DAILY OPERATIONS REPORT", message)
-        self.assertIn("Check-ins verified: 9/9", message)
-        self.assertIn("Bot-confirmed claims today: 9", message)
-        self.assertIn("Live browser already-claimed results: 1", message)
-        self.assertIn("KIRTAN (A2) — 5,000/5,000 (100.0%) | remaining 0", message)
-        self.assertIn("PANAK (A1) — 400/5,000 (8.0%) | remaining 4,600", message)
-        self.assertIn("Daily Δ: +10", message)
-        self.assertIn("Claim: Already claimed", message)
-        self.assertIn("Session: healthy", message)
-        self.assertIn("Current month: 2026-12 | rotation NOT STARTED", message)
-        self.assertIn("First assignment: 2027-06 | Primary KIRTAN (A2) | Backup PANAK (A1)", message)
-        self.assertIn("KIRTAN A2 → PANAK A1 → MAYUR A3 → DEV A4", message)
-        self.assertIn("Cycle: 08 Dec–14 Dec 2026 | next review: 2026-12-15", message)
-        self.assertIn("KIRTAN (A2): 1/7 verified | TARGET_REACHED", message)
+        self.assertIn("DAILY OPERATIONS REPORT", message)
+        self.assertRegex(message, r"Check-ins / bot\s*│\s*9/9 \| 9 bot")
+        self.assertRegex(message, r"Already claimed\s*│\s*1\b")
+        self.assertRegex(message, r"│ KIRTAN A2\s*│\s*5,000 │\s*100\.0% │\s*0 │")
+        self.assertRegex(message, r"│ PANAK A1\s*│\s*400 │\s*8\.0% │\s*4,600 │\s*\+10 │")
+        self.assertIn("A4: VERIFIED | Already claimed | healthy", message)
+        self.assertRegex(message, r"Status\s*│\s*NOT STARTED")
+        self.assertRegex(message, r"Current month\s*│\s*December 2026")
+        self.assertRegex(message, r"Rotation begins\s*│\s*2027-06")
+        self.assertRegex(message, r"First primary\s*│\s*KIRTAN \(A2\)")
+        self.assertRegex(message, r"First backup\s*│\s*PANAK \(A1\)")
+        self.assertIn("KIRTAN → PANAK → MAYUR → DEV → MAHENDRA → HIRAL → VIMAL → VIKAS → DHAVAL → repeat.", message)
+        self.assertIn("Cycle: 08–14 December 2026 | Next review: 2026-12-15", message)
+        self.assertRegex(message, r"│ KIRTAN A2\s*│\s*1/7 │\s*TARGET_REACHED\s*│\s*Verified")
         self.assertIn("TARGET_REACHED never disables daily activity.", message)
-        self.assertIn("Daily check-in release: RELEASED | global switch ON", message)
-        self.assertIn("Credit-ledger forecast readiness: 0/9", message)
-        self.assertIn("Claim and already-claimed counters can overlap across retries", message)
+        self.assertRegex(message, r"Daily check-in release\s*│\s*RELEASED")
+        self.assertRegex(message, r"Global release switch\s*│\s*ON")
+        self.assertRegex(message, r"Credit-ledger ready\s*│\s*0/9")
+        self.assertIn("Already-claimed checks & claims can overlap; do not add.", message)
         self.assertNotIn("DAILY_CLAIM_VERIFIED_POINTS_INCREASED", message)
         self.assertNotIn("ALREADY_CLAIMED_NO_ACTION", message)
 
@@ -178,10 +179,10 @@ class TelegramOperationsReportTests(unittest.TestCase):
 
         message = self.render(state, self.make_results(diagnostic=True))
 
-        self.assertIn("Daily balance movement: +20 Mi Points (2/9 balances compared)", message)
-        self.assertIn("Matched snapshots only; this is not a nine-account total.", message)
-        self.assertIn("MAYUR (A3) — balance unverified", message)
-        self.assertNotIn("MAYUR (A3) — 290/5,000", message)
+        self.assertRegex(message, r"Balance change\s*│\s*\+20 \(2/9\)")
+        self.assertIn("Matched snapshots only; not a 9-account total.", message)
+        self.assertRegex(message, r"│ MAYUR A3\s*│\s*unverif │")
+        self.assertNotRegex(message, r"│ MAYUR A3\s*│\s*290 │")
 
     def test_missing_history_does_not_manufacture_balances_or_pace_counts(self):
         state = {
@@ -215,11 +216,12 @@ class TelegramOperationsReportTests(unittest.TestCase):
                 results, state, {}, TODAY, "claim", 5000, {}, 9
             )
 
-        self.assertIn("KIRTAN (A2) — balance unverified", message)
-        self.assertIn("KIRTAN (A2): ?/? verified | UNMEASURED", message)
-        self.assertIn("Daily check-in release: HOLD | global switch OFF", message)
-        self.assertNotIn("KIRTAN (A2) — 900/5,000", message)
-        self.assertNotIn("0/7 verified", message)
+        self.assertRegex(message, r"│ KIRTAN A2\s*│\s*unverif │")
+        self.assertRegex(message, r"│ KIRTAN A2\s*│\s*\?/\? │\s*UNMEASURED\s*│")
+        self.assertRegex(message, r"Daily check-in release\s*│\s*HOLD")
+        self.assertRegex(message, r"Global release switch\s*│\s*OFF")
+        self.assertNotRegex(message, r"│ KIRTAN A2\s*│\s*900 │")
+        self.assertNotIn("0/7", message)
 
     def test_formatter_is_strictly_read_only_and_leaves_input_state_unchanged(self):
         state = {
@@ -245,7 +247,7 @@ class TelegramOperationsReportTests(unittest.TestCase):
         self.assertEqual(state, snapshot_before)
         self.assertNotIn("1", state["accounts"])
         self.assertNotIn("mi_points_ledger", state["accounts"]["2"])
-        self.assertIn("Daily check-in release: DIAGNOSTIC ONLY", message)
+        self.assertRegex(message, r"Daily check-in release\s*│\s*DIAGNOSTIC ONLY")
 
     def test_signed_today_precedence_consistent_across_fleet_and_account_rows(self):
         # Test all 7 cases: signed_dates today, signed_dates non-empty missing today,
@@ -283,13 +285,13 @@ class TelegramOperationsReportTests(unittest.TestCase):
         ]
         msg = self.render(state, results)
         # Exactly 3 verified accounts: A2, A3, A6 (never A1 or stale A4 or A5)
-        self.assertIn("Check-ins verified: 3/9", msg)
-        self.assertIn("KIRTAN (A2) — balance unverified\n  Daily Δ: unavailable | Check-in: VERIFIED", msg)
-        self.assertIn("PANAK (A1) — balance unverified\n  Daily Δ: unavailable | Check-in: NOT CONFIRMED", msg)
-        self.assertIn("MAYUR (A3) — balance unverified\n  Daily Δ: unavailable | Check-in: VERIFIED", msg)
-        self.assertIn("DEV (A4) — balance unverified\n  Daily Δ: unavailable | Check-in: NOT CONFIRMED", msg)
-        self.assertIn("MAHENDRA (A5) — balance unverified\n  Daily Δ: unavailable | Check-in: NOT CONFIRMED", msg)
-        self.assertIn("HIRAL (A6) — balance unverified\n  Daily Δ: unavailable | Check-in: VERIFIED", msg)
+        self.assertRegex(msg, r"Check-ins / bot\s*│\s*3/9 \| 1 bot")
+        self.assertIn("A2: VERIFIED | Monitoring", msg)
+        self.assertIn("A1: UNCONF | Already claimed", msg)
+        self.assertIn("A3: VERIFIED | Monitoring", msg)
+        self.assertIn("A4: UNCONF | Monitoring", msg)
+        self.assertIn("A5: UNCONF | Monitoring", msg)
+        self.assertIn("A6: VERIFIED | Bot claim verified", msg)
 
     def test_duplicate_retry_results_deduplicate_counts_and_preserve_latest_outcome(self):
         # Account 2 had bot-confirmed claim on attempt 1 + ALREADY_CLAIMED on retry 2.
@@ -301,11 +303,10 @@ class TelegramOperationsReportTests(unittest.TestCase):
             {"account_id": 1, "configured": True, "enabled": True, "browser_launched": True, "result": "ERROR_TIMEOUT"},
         ]
         msg = self.render({"accounts": {}}, results)
-        self.assertIn("Accounts processed: 2/9", msg)
-        self.assertIn("Fresh browser checks: 2/9", msg)
-        self.assertIn("Check-ins verified: 1/9", msg)
-        self.assertIn("Bot-confirmed claims today: 1", msg)
-        self.assertIn("Live browser already-claimed results: 1", msg)
+        self.assertRegex(msg, r"Accounts checked\s*│\s*2/9")
+        self.assertRegex(msg, r"Browser / reused\s*│\s*2/9 \| 0 reused")
+        self.assertRegex(msg, r"Check-ins / bot\s*│\s*1/9 \| 1 bot")
+        self.assertRegex(msg, r"Already claimed\s*│\s*1\b")
 
     def test_current_run_weekly_pace_beats_stale_last_run_summary_and_active_rotation(self):
         june_day = date(2027, 6, 3)
@@ -350,10 +351,12 @@ class TelegramOperationsReportTests(unittest.TestCase):
             next_month_plan=active_slot,
             failures=0,
         )
-        self.assertIn("Current slot: 2027-06 | BACKUP_ACTIVATED", msg)
-        self.assertIn("Active account: PANAK | role: BACKUP", msg)
-        self.assertIn("KIRTAN (A2): 0/7 verified | TARGET_REACHED | planned today | slot 2027-06 PRIMARY | daily activity continues", msg)
-        self.assertNotIn("0/3 verified", msg)
+        self.assertRegex(msg, r"Status\s*│\s*BACKUP_ACTIVATED")
+        self.assertRegex(msg, r"Current slot\s*│\s*2027-06")
+        self.assertRegex(msg, r"Active\s*│\s*PANAK \(BACKUP\)")
+        self.assertRegex(msg, r"│ KIRTAN A2\s*│\s*0/7 │\s*TARGET_REACHED\s*│\s*Planned")
+        self.assertIn("Slot roles: KIRTAN A2 (2027-06 PRIMARY)", msg)
+        self.assertNotIn("0/3", msg)
 
     def test_worst_case_nine_account_report_fits_limit_and_splitter_prevents_truncation(self):
         state = self.make_state()
@@ -373,7 +376,7 @@ class TelegramOperationsReportTests(unittest.TestCase):
         ]
         worst = self.render(state, results)
         self.assertLessEqual(len(worst), 3900)
-        self.assertIn("Run errors: 0", worst)
+        self.assertRegex(worst, r"Run errors\s*│\s*0\b")
         self.assertIn("1. FLEET OVERVIEW", worst)
         self.assertIn("6. ALERTS & SYSTEM HEALTH", worst)
 
@@ -486,14 +489,16 @@ class TelegramOperationsReportTests(unittest.TestCase):
             self.assertEqual(manager.account_session_verification_status(2, state), (True, "VERIFIED"))
 
         # Healthy sessions: A2, A4 (claims disabled yet session healthy!), A7, A8, A9 -> 5/9
-        self.assertIn("Healthy sessions: 5/9", msg)
-        self.assertIn("Daily check-in release: HOLD | global switch OFF", msg)
-        self.assertIn("KIRTAN (A2) — balance unverified\n  Daily Δ: unavailable | Check-in: NOT CONFIRMED | Claim: Monitoring only | Session: healthy | Account claims: enabled", msg)
-        self.assertIn("PANAK (A1) — balance unverified\n  Daily Δ: unavailable | Check-in: NOT CONFIRMED | Claim: Monitoring only | Session: not confirmed | Account claims: enabled", msg)
-        self.assertIn("MAYUR (A3) — balance unverified\n  Daily Δ: unavailable | Check-in: NOT CONFIRMED | Claim: Claims held | Session: not confirmed | Account claims: enabled", msg)
-        self.assertIn("DEV (A4) — balance unverified\n  Daily Δ: unavailable | Check-in: NOT CONFIRMED | Claim: Claims held | Session: healthy | Account claims: disabled", msg)
-        self.assertIn("MAHENDRA (A5) — balance unverified\n  Daily Δ: unavailable | Check-in: NOT CONFIRMED | Claim: Monitoring only | Session: degraded | Account claims: enabled", msg)
-        self.assertIn("HIRAL (A6) — balance unverified\n  Daily Δ: unavailable | Check-in: NOT CONFIRMED | Claim: Monitoring only | Session: login required | Account claims: enabled", msg)
+        self.assertRegex(msg, r"Healthy sessions\s*│\s*5/9")
+        self.assertRegex(msg, r"Daily check-in release\s*│\s*HOLD")
+        self.assertRegex(msg, r"Global release switch\s*│\s*OFF")
+        self.assertIn("A2: UNCONF | Monitoring | healthy", msg)
+        self.assertNotIn("A2: UNCONF | Monitoring | healthy | claims off", msg)
+        self.assertIn("A1: UNCONF | Monitoring | not confirmed", msg)
+        self.assertIn("A3: UNCONF | Claims held | not confirmed", msg)
+        self.assertIn("A4: UNCONF | Claims held | healthy | claims off", msg)
+        self.assertIn("A5: UNCONF | Monitoring | degraded", msg)
+        self.assertIn("A6: UNCONF | Monitoring | login required", msg)
         for leaked in ("mock-secret", "MI_STORAGE_STATE"):
             self.assertNotIn(leaked, msg)
 
@@ -518,15 +523,15 @@ class TelegramOperationsReportTests(unittest.TestCase):
             {"account_id": 9, "configured": True, "enabled": True, "browser_launched": True, "result": "DIAGNOSTIC_ONLY", "observed_on": "2026-12-08T00:05:00+05:30", "after_points": 170},
         ]
         msg = self.render({"accounts": {}}, results)
-        self.assertIn("KIRTAN (A2) — 770/5,000", msg)
-        self.assertIn("PANAK (A1) — 410/5,000", msg)
-        self.assertIn("MAYUR (A3) — 290/5,000", msg)
-        self.assertIn("DEV (A4) — balance unverified", msg)
-        self.assertIn("MAHENDRA (A5) — 280/5,000", msg)
-        self.assertIn("HIRAL (A6) — balance unverified", msg)
-        self.assertIn("VIMAL (A7) — balance unverified", msg)
-        self.assertIn("VIKAS (A8) — 160/5,000", msg)
-        self.assertIn("DHAVAL (A9) — 170/5,000", msg)
+        self.assertRegex(msg, r"│ KIRTAN A2\s*│\s*770 │")
+        self.assertRegex(msg, r"│ PANAK A1\s*│\s*410 │")
+        self.assertRegex(msg, r"│ MAYUR A3\s*│\s*290 │")
+        self.assertRegex(msg, r"│ DEV A4\s*│\s*unverif │")
+        self.assertRegex(msg, r"│ MAHENDRA A5\s*│\s*280 │")
+        self.assertRegex(msg, r"│ HIRAL A6\s*│\s*unverif │")
+        self.assertRegex(msg, r"│ VIMAL A7\s*│\s*unverif │")
+        self.assertRegex(msg, r"│ VIKAS A8\s*│\s*160 │")
+        self.assertRegex(msg, r"│ DHAVAL A9\s*│\s*170 │")
 
     def test_distinguishes_fresh_browser_checks_from_reused_state_and_non_browser_skips(self):
         # Mixed 5 fresh browser checks + 4 saved-state reuses
@@ -538,12 +543,11 @@ class TelegramOperationsReportTests(unittest.TestCase):
             for aid in (6, 7, 8, 9)
         ]
         msg_mix = self.render({"accounts": {}}, mixed)
-        self.assertIn("Accounts processed: 9/9", msg_mix)
-        self.assertIn("Fresh browser checks: 5/9", msg_mix)
-        self.assertIn("Same-day signed states reused: 4/9", msg_mix)
-        self.assertIn("Live browser already-claimed results: 5", msg_mix)
-        self.assertIn("KIRTAN (A2) — balance unverified\n  Daily Δ: unavailable | Check-in: VERIFIED | Claim: Already claimed", msg_mix)
-        self.assertIn("HIRAL (A6) — balance unverified\n  Daily Δ: unavailable | Check-in: VERIFIED | Claim: Reused same-day signed state", msg_mix)
+        self.assertRegex(msg_mix, r"Accounts checked\s*│\s*9/9")
+        self.assertRegex(msg_mix, r"Browser / reused\s*│\s*5/9 \| 4 reused")
+        self.assertRegex(msg_mix, r"Already claimed\s*│\s*5\b")
+        self.assertIn("A2: VERIFIED | Already claimed", msg_mix)
+        self.assertIn("A6: VERIFIED | Reused state", msg_mix)
 
         # All 9 reused same-day state -> 0 fresh browser checks, 0 live already-claimed
         all_reused = [
@@ -551,10 +555,9 @@ class TelegramOperationsReportTests(unittest.TestCase):
             for aid in manager.ROTATION_ACCOUNT_IDS
         ]
         msg_reused = self.render({"accounts": {}}, all_reused)
-        self.assertIn("Accounts processed: 9/9", msg_reused)
-        self.assertIn("Fresh browser checks: 0/9", msg_reused)
-        self.assertIn("Same-day signed states reused: 9/9", msg_reused)
-        self.assertIn("Live browser already-claimed results: 0", msg_reused)
+        self.assertRegex(msg_reused, r"Accounts checked\s*│\s*9/9")
+        self.assertRegex(msg_reused, r"Browser / reused\s*│\s*0/9 \| 9 reused")
+        self.assertRegex(msg_reused, r"Already claimed\s*│\s*0\b")
 
         # Disabled, missing-secret, pacing-wait, unknown non-browser, stale reuse, and browser+retry overlap
         edge_results = [
@@ -573,11 +576,10 @@ class TelegramOperationsReportTests(unittest.TestCase):
             {"account_id": 6, "configured": True, "enabled": True, "browser_launched": False, "result": "ALREADY_CLAIMED_NO_ACTION", "decision_reason": "FRESH_SIGNED_TODAY_STATE_REUSED", "finished_utc": "2026-12-07T18:00:00Z"},
         ]
         msg_edge = self.render({"accounts": {}}, edge_results)
-        self.assertIn("Accounts processed: 5/9", msg_edge)
-        self.assertIn("Fresh browser checks: 1/9", msg_edge)
-        self.assertIn("Same-day signed states reused: 1/9", msg_edge)
-        self.assertIn("Live browser already-claimed results: 0", msg_edge)
-        self.assertIn("Claim: No browser check (source unconfirmed)", msg_edge)
+        self.assertRegex(msg_edge, r"Accounts checked\s*│\s*5/9")
+        self.assertRegex(msg_edge, r"Browser / reused\s*│\s*1/9 \| 1 reused")
+        self.assertRegex(msg_edge, r"Already claimed\s*│\s*0\b")
+        self.assertIn("A5: VERIFIED | No browser", msg_edge)
 
     def test_strict_balance_freshness_rejects_started_utc_or_unverified_provenance(self):
         results = [
@@ -597,13 +599,13 @@ class TelegramOperationsReportTests(unittest.TestCase):
             {"account_id": 7, "configured": True, "enabled": True, "browser_launched": True, "result": "DIAGNOSTIC_ONLY", "finished_utc": "2026-12-07T18:00:00Z", "after_points": 150},
         ]
         msg = self.render({"accounts": {}}, results)
-        self.assertIn("KIRTAN (A2) — balance unverified", msg)
-        self.assertIn("PANAK (A1) — balance unverified", msg)
-        self.assertIn("MAYUR (A3) — balance unverified", msg)
-        self.assertIn("DEV (A4) — 380/5,000", msg)
-        self.assertIn("MAHENDRA (A5) — 280/5,000", msg)
-        self.assertIn("HIRAL (A6) — 130/5,000", msg)
-        self.assertIn("VIMAL (A7) — balance unverified", msg)
+        self.assertRegex(msg, r"│ KIRTAN A2\s*│\s*unverif │")
+        self.assertRegex(msg, r"│ PANAK A1\s*│\s*unverif │")
+        self.assertRegex(msg, r"│ MAYUR A3\s*│\s*unverif │")
+        self.assertRegex(msg, r"│ DEV A4\s*│\s*380 │")
+        self.assertRegex(msg, r"│ MAHENDRA A5\s*│\s*280 │")
+        self.assertRegex(msg, r"│ HIRAL A6\s*│\s*130 │")
+        self.assertRegex(msg, r"│ VIMAL A7\s*│\s*unverif │")
 
     def test_session_verification_timestamp_validation(self):
         state = {
@@ -632,13 +634,13 @@ class TelegramOperationsReportTests(unittest.TestCase):
             msg = self.render(state, [])
             # Claim-safety helper remains unchanged
             self.assertEqual(manager.account_session_verification_status(2, state), (True, "VERIFIED"))
-        self.assertIn("Healthy sessions: 2/9", msg)
-        self.assertIn("KIRTAN (A2) — balance unverified\n  Daily Δ: unavailable | Check-in: NOT CONFIRMED | Claim: No result recorded | Session: healthy", msg)
-        self.assertIn("PANAK (A1) — balance unverified\n  Daily Δ: unavailable | Check-in: NOT CONFIRMED | Claim: No result recorded | Session: healthy", msg)
-        self.assertIn("MAYUR (A3) — balance unverified\n  Daily Δ: unavailable | Check-in: NOT CONFIRMED | Claim: No result recorded | Session: not confirmed", msg)
-        self.assertIn("DEV (A4) — balance unverified\n  Daily Δ: unavailable | Check-in: NOT CONFIRMED | Claim: No result recorded | Session: not confirmed", msg)
-        self.assertIn("MAHENDRA (A5) — balance unverified\n  Daily Δ: unavailable | Check-in: NOT CONFIRMED | Claim: No result recorded | Session: not confirmed", msg)
-        self.assertIn("HIRAL (A6) — balance unverified\n  Daily Δ: unavailable | Check-in: NOT CONFIRMED | Claim: No result recorded | Session: not confirmed", msg)
+        self.assertRegex(msg, r"Healthy sessions\s*│\s*2/9")
+        self.assertIn("A2: UNCONF | No result | healthy", msg)
+        self.assertIn("A1: UNCONF | No result | healthy", msg)
+        self.assertIn("A3: UNCONF | No result | not confirmed", msg)
+        self.assertIn("A4: UNCONF | No result | not confirmed", msg)
+        self.assertIn("A5: UNCONF | No result | not confirmed", msg)
+        self.assertIn("A6: UNCONF | No result | not confirmed", msg)
 
 
 if __name__ == "__main__":

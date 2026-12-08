@@ -687,8 +687,7 @@ class MultiAccountManagerTests(unittest.TestCase):
             results, {"accounts": accounts}, {}, today,
             "claim", 5000, {}, 0,
         )
-        self.assertIn("Check-ins verified: 0/9", message)
-        self.assertIn("Bot-confirmed claims today: 0", message)
+        self.assertRegex(message, r"Check-ins / bot\s*│\s*0/9 \| 0 bot")
         self.assertNotIn("DIAGNOSTIC_ONLY", message)
 
     def test_named_accounts_and_other_ids_keep_stable_labels(self):
@@ -2336,13 +2335,12 @@ class MultiAccountManagerTests(unittest.TestCase):
             results, {"accounts": {}}, {}, date(2026, 11, 28),
             "claim", 5000, {}, 6,
         )
-        self.assertIn("Accounts processed: 3/9", message)
-        self.assertIn("Fresh browser checks: 3/9", message)
-        self.assertIn("Check-ins verified: 2/9", message)
-        self.assertIn("Bot-confirmed claims today: 1", message)
-        self.assertIn("Live browser already-claimed results: 1", message)
-        self.assertIn("Run errors: 6", message)
-        self.assertIn("Account/session alerts: 6", message)
+        self.assertRegex(message, r"Accounts checked\s*│\s*3/9")
+        self.assertRegex(message, r"Browser / reused\s*│\s*3/9 \| 0 reused")
+        self.assertRegex(message, r"Check-ins / bot\s*│\s*2/9 \| 1 bot")
+        self.assertRegex(message, r"Already claimed\s*│\s*1\b")
+        self.assertRegex(message, r"Run errors\s*│\s*6\b")
+        self.assertRegex(message, r"Account errors\s*│\s*6 alerts \| 6 run")
         self.assertNotIn("12-MONTH CALENDAR", message)
         self.assertNotIn("NEXT MONTH", message)
     def test_daily_telegram_summary_aggregates_claims_across_retries(self):
@@ -2385,13 +2383,12 @@ class MultiAccountManagerTests(unittest.TestCase):
                 results, {"accounts": accounts}, {}, today,
                 "claim", 5000, {}, 0,
             )
-        self.assertIn("Check-ins verified: 9/9", message)
-        self.assertIn("Bot-confirmed claims today: 9", message)
-        self.assertIn("Live browser already-claimed results: 9", message)
-        self.assertIn("Daily balance movement: +190 Mi Points (9/9 balances compared)", message)
-        self.assertIn("KIRTAN (A2) — 680/5,000 (13.6%) | remaining 4,320", message)
-        self.assertIn("Daily Δ: +110 | Check-in: VERIFIED | Claim: Already claimed", message)
-        self.assertIn("Healthy sessions: 9/9", message)
+        self.assertRegex(message, r"Check-ins / bot\s*│\s*9/9 \| 9 bot")
+        self.assertRegex(message, r"Already claimed\s*│\s*9\b")
+        self.assertRegex(message, r"Balance change\s*│\s*\+190 \(9/9\)")
+        self.assertRegex(message, r"│ KIRTAN A2\s*│\s*680 │\s*13\.6% │\s*4,320 │\s*\+110 │")
+        self.assertIn("A2: VERIFIED | Already claimed", message)
+        self.assertRegex(message, r"Healthy sessions\s*│\s*9/9")
         self.assertIn("All nine accounts have verified today's check-in.", message)
         self.assertNotIn("Claims completed: 0", message)
 
@@ -2404,9 +2401,9 @@ class MultiAccountManagerTests(unittest.TestCase):
             results, {"accounts": {}}, {}, date(2026, 11, 28),
             "diagnostic", 5000, {}, 0,
         )
-        self.assertIn("🔥 XIAOMI DAILY OPERATIONS REPORT", message)
-        self.assertIn("Check-ins verified: 1/9", message)
-        self.assertIn("Live browser already-claimed results: 1", message)
+        self.assertIn("DAILY OPERATIONS REPORT", message)
+        self.assertRegex(message, r"Check-ins / bot\s*│\s*1/9 \| 0 bot")
+        self.assertRegex(message, r"Already claimed\s*│\s*1\b")
         for internal_code in (
             "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
             "ALREADY_CLAIMED_NO_ACTION",
@@ -2484,8 +2481,9 @@ class MultiAccountManagerTests(unittest.TestCase):
                 [], {"accounts": {}}, {}, date(2026, 12, 6),
                 "claim", 5000, {}, 0,
             )
-        self.assertIn("Daily check-in release: HOLD | global switch OFF", held_message)
-        self.assertIn("Credit-ledger forecast readiness: 0/9", held_message)
+        self.assertRegex(held_message, r"Daily check-in release\s*│\s*HOLD")
+        self.assertRegex(held_message, r"Global release switch\s*│\s*OFF")
+        self.assertRegex(held_message, r"Credit-ledger ready\s*│\s*0/9")
 
         with patch.dict(os.environ, {
             "XIAOMI_ADAPTIVE_CLAIMS_RELEASED": "true",
@@ -2496,8 +2494,9 @@ class MultiAccountManagerTests(unittest.TestCase):
                 "claim", 5000, {}, 0,
             )
         # A missing annual ledger must not be reported as a check-in hold.
-        self.assertIn("Daily check-in release: RELEASED | global switch ON", released_message)
-        self.assertIn("Credit-ledger forecast readiness: 0/9", released_message)
+        self.assertRegex(released_message, r"Daily check-in release\s*│\s*RELEASED")
+        self.assertRegex(released_message, r"Global release switch\s*│\s*ON")
+        self.assertRegex(released_message, r"Credit-ledger ready\s*│\s*0/9")
 
     def test_telegram_daily_summary_is_compact_and_excludes_planning_dashboard(self):
         results = [
@@ -2509,11 +2508,10 @@ class MultiAccountManagerTests(unittest.TestCase):
         message = manager.format_manager_telegram_summary(
             results, state, {}, date(2026, 12, 3), "claim", 5000, {}, 0
         )
-        self.assertIn("Check-ins verified: 2/9", message)
-        self.assertIn("Bot-confirmed claims today: 1", message)
-        self.assertIn("Live browser already-claimed results: 1", message)
-        self.assertIn("Daily balance movement: unavailable (0/9 balances compared)", message)
-        self.assertIn("Claim: Monitoring only", message)
+        self.assertRegex(message, r"Check-ins / bot\s*│\s*2/9 \| 1 bot")
+        self.assertRegex(message, r"Already claimed\s*│\s*1\b")
+        self.assertRegex(message, r"Balance change\s*│\s*— \(0/9\)")
+        self.assertIn("A7: UNCONF | Monitoring", message)
         for unwanted in ("12-MONTH CALENDAR", "NEXT MONTH", "probation", "break-even", "earning rate"):
             self.assertNotIn(unwanted, message)
 
