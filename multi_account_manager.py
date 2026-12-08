@@ -3937,6 +3937,99 @@ def daily_points_snapshot(
     return previous, current, current - previous
 
 
+def strategic_pause_summary_rows(
+    results: list[dict[str, Any]],
+    state: dict[str, Any],
+    today: date,
+) -> list[dict[str, Any]]:
+    """List only enabled accounts explicitly held by the adaptive weekly calendar."""
+    accounts = state.get("accounts", {}) if isinstance(state, dict) else {}
+    result_by_id = {
+        int(item.get("account_id", 0)): item
+        for item in results
+        if item.get("account_id") is not None
+    }
+    rows: list[dict[str, Any]] = []
+
+    for account_id in ROTATION_ACCOUNT_IDS:
+        record = result_by_id.get(account_id, {})
+        result_name = str(record.get("result", "UNKNOWN"))
+        decision_reason = str(record.get("decision_reason", ""))
+        if (
+            not record.get("configured")
+            or not record.get("enabled")
+            or result_name not in {"DIAGNOSTIC_ONLY", "SKIPPED_PACING_WAIT"}
+            or not decision_reason.startswith("WAIT_FOR_WEEKLY_TIER_")
+        ):
+            continue
+
+        account_state = accounts.get(str(account_id), {})
+        adaptive = account_state.get("adaptive_pacing", {})
+        calendar = adaptive.get("calendar", {}) if isinstance(adaptive, dict) else {}
+        segments = calendar.get("segments", []) if isinstance(calendar, dict) else []
+        if not isinstance(segments, list):
+            continue
+
+        active_segment = None
+        for segment in segments:
+            if not isinstance(segment, dict):
+                continue
+            try:
+                start_day = date.fromisoformat(str(segment.get("start_date", ""))[:10])
+                end_day = date.fromisoformat(str(segment.get("end_date", ""))[:10])
+            except ValueError:
+                continue
+            if start_day <= today <= end_day:
+                active_segment = segment
+                break
+        if active_segment is None:
+            continue
+
+        planned_today = active_segment.get("planned_claim_dates", [])
+        if not isinstance(planned_today, list):
+            continue
+        parsed_today = set()
+        for raw_day in planned_today:
+            try:
+                parsed_today.add(date.fromisoformat(str(raw_day)[:10]))
+            except ValueError:
+                continue
+        # A wait reason alone is not enough: confirm today's date is absent
+        # from the persisted active segment before calling it a strategic pause.
+        if today in parsed_today:
+            continue
+
+        try:
+            tier = int(active_segment.get("tier"))
+        except (TypeError, ValueError):
+            continue
+        if tier not in {10, 20, 30, 40, 50, 60, 170}:
+            continue
+
+        future_claim_dates: list[date] = []
+        for segment in segments:
+            if not isinstance(segment, dict):
+                continue
+            dates = segment.get("planned_claim_dates", [])
+            if not isinstance(dates, list):
+                continue
+            for raw_day in dates:
+                try:
+                    claim_day = date.fromisoformat(str(raw_day)[:10])
+                except ValueError:
+                    continue
+                if claim_day > today:
+                    future_claim_dates.append(claim_day)
+
+        rows.append({
+            "account_id": account_id,
+            "tier": tier,
+            "next_claim_date": min(future_claim_dates) if future_claim_dates else None,
+        })
+
+    return rows
+
+
 def format_manager_telegram_summary(
     results: list[dict[str, Any]],
     state: dict[str, Any],
@@ -4096,6 +4189,25 @@ def format_manager_telegram_summary(
             )
         else:
             lines.append(f"• {label} (A{account_id})  balance: {int(current):,}  (daily change unavailable)")
+
+    strategic_pauses = (
+        strategic_pause_summary_rows(configured, state, today)
+        if mode == "claim" else []
+    )
+    if strategic_pauses:
+        lines.extend(["", f"⏸️ STRATEGICALLY PAUSED ({len(strategic_pauses)})"])
+        for item in strategic_pauses:
+            next_claim = item.get("next_claim_date")
+            resume_text = (
+                f"next planned claim {format_short_date(next_claim)}"
+                if isinstance(next_claim, date)
+                else "next claim date unavailable — calendar review needed"
+            )
+            lines.append(
+                f"• {account_display_name(item['account_id'])} "
+                f"(A{item['account_id']}) — Tier {item['tier']}; {resume_text}"
+            )
+        lines.append("ℹ️ Dates are planner targets; fresh Xiaomi checks still apply.")
 
     lines.extend([
         "━━━━━━━━━━━━━━━━━━",
