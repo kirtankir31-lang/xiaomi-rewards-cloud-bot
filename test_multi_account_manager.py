@@ -1917,7 +1917,7 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertTrue(assessment["operational_for_daily_claims"])
         self.assertTrue(assessment["has_verified_target_balance"])
         self.assertFalse(assessment["eligible_for_monthly_slot"])
-        self.assertEqual(assessment["primary_blocker"], "POINT_LOTS_UNRECONCILED")
+        self.assertEqual(assessment["primary_blocker"], "LEGACY_POINT_BALANCE_EXPIRY_DATE_UNVERIFIED")
 
     def test_stale_5000_wallet_snapshot_is_not_treated_as_live_monthly_readiness(self):
         self.set_empty_account_env()
@@ -2013,14 +2013,14 @@ class MultiAccountManagerTests(unittest.TestCase):
             2, state, today, date(2026, 12, 1), 5000
         )
         self.assertFalse(eligible)
-        self.assertEqual(blocker, "POINT_LOTS_UNRECONCILED")
+        self.assertEqual(blocker, "LEGACY_POINT_BALANCE_EXPIRY_DATE_UNVERIFIED")
 
         manager.update_fixed_monthly_rotation(state, today, 5000)
         assessment = manager.assess_account_readiness(
             2, state, today, target_points=5000, target_month=date(2026, 12, 1)
         )
         self.assertFalse(assessment["eligible_for_monthly_slot"])
-        self.assertEqual(assessment["primary_blocker"], "POINT_LOTS_UNRECONCILED")
+        self.assertEqual(assessment["primary_blocker"], "LEGACY_POINT_BALANCE_EXPIRY_DATE_UNVERIFIED")
         self.assertEqual(
             sum(
                 manager.account_is_rotation_eligible(account_id, state)
