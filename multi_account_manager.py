@@ -4257,11 +4257,12 @@ def format_manager_telegram_summary(
 
 
 def format_manager_telegram_html_report(message: str) -> str:
-    """Render the plain report as Telegram HTML with monospace box tables.
+    """Render the operations report with clean, mobile-friendly monospace tables.
 
-    Only the operations summary uses this conversion. Every source line is
-    HTML-escaped before the limited presentation tags are added, so dynamic
-    account and diagnostic values cannot inject Telegram markup.
+    The source report keeps its existing box-table representation for tests and
+    diagnostics. Telegram receives the same data as lightweight aligned tables:
+    a clear header, one horizontal rule, and whitespace-separated columns.
+    Dynamic cell and prose values are HTML-escaped before formatting.
     """
     section_headings = {
         "1. FLEET OVERVIEW": "📊 1. FLEET OVERVIEW",
@@ -4271,19 +4272,75 @@ def format_manager_telegram_html_report(message: str) -> str:
         "5. CLAIM RELEASE & CREDIT LEDGER": "🔐 5. CLAIM RELEASE & CREDIT LEDGER",
         "6. ALERTS & SYSTEM HEALTH": "🩺 6. ALERTS & SYSTEM HEALTH",
     }
+    right_aligned_headers = {"Bal", "Prog", "Left", "Δ", "Clm"}
+
+    def _cells(line: str) -> list[str] | None:
+        if not line.startswith("│") or not line.endswith("│"):
+            return None
+        return [cell.strip() for cell in line[1:-1].split("│")]
+
+    def _render_table(table_lines: list[str]) -> str:
+        row_lines = [line for line in table_lines if line.startswith("│")]
+        rows = [_cells(line) for line in row_lines]
+        if not rows or any(row is None for row in rows):
+            return "<pre>" + "\n".join(
+                html.escape(line, quote=False) for line in table_lines
+            ) + "</pre>"
+
+        parsed_rows = [row for row in rows if row is not None]
+        has_header = any(line.startswith("├") for line in table_lines)
+        if has_header:
+            headers = parsed_rows[0]
+            data_rows = parsed_rows[1:]
+        else:
+            headers = ["Metric", "Result"]
+            data_rows = parsed_rows
+
+        column_count = len(headers)
+        if column_count < 2 or any(len(row) != column_count for row in data_rows):
+            return "<pre>" + "\n".join(
+                html.escape(line, quote=False) for line in table_lines
+            ) + "</pre>"
+
+        widths = [
+            max(len(headers[i]), *(len(row[i]) for row in data_rows))
+            for i in range(column_count)
+        ]
+
+        def _format_row(row: list[str], *, header: bool = False) -> str:
+            formatted: list[str] = []
+            for index, value in enumerate(row):
+                align_right = not header and headers[index] in right_aligned_headers
+                formatted.append(
+                    value.rjust(widths[index]) if align_right
+                    else value.ljust(widths[index])
+                )
+            return "  ".join(formatted).rstrip()
+
+        rendered_rows = [_format_row(headers, header=True)]
+        rendered_rows.append("  ".join("─" * width for width in widths))
+        rendered_rows.extend(_format_row(row) for row in data_rows)
+        escaped_rows = [html.escape(line, quote=False) for line in rendered_rows]
+        return "<pre>\n" + "\n".join(escaped_rows) + "\n</pre>"
+
+    source_lines = message.splitlines()
     rendered: list[str] = []
-    in_pre = False
-    for line in message.splitlines():
-        is_box_line = line.startswith(("┌", "├", "│", "└"))
-        if is_box_line:
-            if not in_pre:
-                rendered.append("<pre>")
-                in_pre = True
-            rendered.append(html.escape(line, quote=False))
+    index = 0
+    while index < len(source_lines):
+        line = source_lines[index]
+        if line.startswith("┌"):
+            table_lines = [line]
+            index += 1
+            while index < len(source_lines):
+                candidate = source_lines[index]
+                if not candidate.startswith(("│", "├", "└")):
+                    break
+                table_lines.append(candidate)
+                index += 1
+                if candidate.startswith("└"):
+                    break
+            rendered.append(_render_table(table_lines))
             continue
-        if in_pre:
-            rendered.append("</pre>")
-            in_pre = False
 
         heading = section_headings.get(line)
         if heading is not None:
@@ -4292,10 +4349,9 @@ def format_manager_telegram_html_report(message: str) -> str:
             rendered.append(f"<b>{html.escape(line, quote=False)}</b>")
         else:
             rendered.append(html.escape(line, quote=False))
-    if in_pre:
-        rendered.append("</pre>")
-    return "\n".join(rendered)
+        index += 1
 
+    return "\n".join(rendered)
 
 def split_telegram_message(text: str, max_chars: int = 3900) -> list[str]:
     """Split report text without cutting a boxed table across Telegram messages."""
