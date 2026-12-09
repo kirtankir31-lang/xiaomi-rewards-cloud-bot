@@ -67,7 +67,7 @@ def _seed_verified_weekly_points(
         raise ValueError("Test weekly points must be a non-negative multiple of 10.")
     if total_points == 0:
         credits: list[int] = []
-    elif total_points <= 70:
+    elif total_points <= 60:
         credits = [10] * (total_points // 10)
     elif total_points == 170:
         # Six ordinary consecutive claims, followed by the seventh-day +110.
@@ -76,7 +76,7 @@ def _seed_verified_weekly_points(
         # A prior six-day streak supports the first +110; later credits restart at +10.
         credits = [110] + [10] * ((total_points - 110) // 10)
     else:
-        raise ValueError("Test weekly credit total must be 0..70 or 110..170.")
+        raise ValueError("Test weekly credit total must be 0..60 or 110..170; 70..100 cannot occur in a seven-day Daily Fire window.")
 
     if claim_offsets is None:
         claim_offsets = tuple(range(len(credits)))
@@ -214,7 +214,7 @@ def _seed_healthy_state(
         _seed_verified_weekly_points(
             acc,
             p_start,
-            (verified_weekly_points or {}).get(aid, 70),
+            (verified_weekly_points or {}).get(aid, 60),
             claim_offsets=(verified_weekly_claim_offsets or {}).get(aid),
         )
         state["accounts"][str(aid)] = acc
@@ -243,6 +243,11 @@ class WeeklyPaceControllerTests(unittest.TestCase):
             "compare_weekly_pacing_alternatives",
         ):
             self.assertFalse(hasattr(planner, symbol), f"Obsolete symbol {symbol} still exported")
+
+    def test_fixture_rejects_impossible_70_point_seven_day_total(self):
+        account = {"mi_points_ledger": {"events": []}}
+        with self.assertRaisesRegex(ValueError, "70..100 cannot occur"):
+            _seed_verified_weekly_points(account, date(2027, 6, 1), 70)
 
     def test_fixture_rejects_110_without_six_preceding_consecutive_claims(self):
         unproven_bonus = [{
@@ -445,14 +450,14 @@ class WeeklyPaceControllerTests(unittest.TestCase):
                 9: 4700,  # DHAVAL -> 300 points remaining; verified 10/week -> ON_TRACK
             },
             verified_weekly_points={
-                2: 70,
+                2: 60,
                 1: 120,
                 3: 30,
                 4: 110,
                 5: 170,
-                6: 70,
-                7: 70,
-                8: 70,
+                6: 60,
+                7: 60,
+                8: 60,
                 9: 10,
             },
             period_start=p_start,
