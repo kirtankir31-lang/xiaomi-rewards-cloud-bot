@@ -510,7 +510,34 @@ class WeeklyPaceControllerTests(unittest.TestCase):
             self.assertEqual(new_acc.get("last_known_points"), orig_acc.get("last_known_points"))
             self.assertEqual(new_acc.get("points_history"), orig_acc.get("points_history"))
             self.assertEqual(new_acc.get("streak_memory"), orig_acc.get("streak_memory"))
-            self.assertEqual(new_acc.get("mi_points_ledger"), orig_acc.get("mi_points_ledger"))
+            original_ledger = orig_acc.get("mi_points_ledger")
+            migrated_ledger = new_acc.get("mi_points_ledger")
+            if isinstance(original_ledger, dict):
+                self.assertIsInstance(migrated_ledger, dict)
+                # Existing transaction and verified-credit history remains intact.
+                for history_key in (
+                    "events", "uncredited_checkins", "redemptions",
+                    "cancellations", "expirations",
+                ):
+                    self.assertEqual(
+                        migrated_ledger.get(history_key, []),
+                        original_ledger.get(history_key, []),
+                    )
+                original_adjustments = original_ledger.get("balance_adjustments", [])
+                migrated_adjustments = migrated_ledger.get("balance_adjustments", [])
+                self.assertEqual(len(migrated_adjustments), len(original_adjustments))
+                for original_row, migrated_row in zip(
+                    original_adjustments, migrated_adjustments
+                ):
+                    for key, value in original_row.items():
+                        self.assertEqual(migrated_row.get(key), value)
+                if migrated_ledger.get("point_lots_reconciled") is not True:
+                    self.assertIn("estimated_point_lot_inventory", migrated_ledger)
+                    inventory = migrated_ledger["estimated_point_lot_inventory"]
+                    self.assertEqual(
+                        inventory["current_wallet_balance"],
+                        new_acc.get("last_known_points"),
+                    )
             self.assertNotIn("adaptive_pacing", new_acc)
             self.assertIn("weekly_pace", new_acc)
 
