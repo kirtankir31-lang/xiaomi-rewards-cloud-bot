@@ -593,26 +593,40 @@ def record_verified_daily_fire_credit(
             "Verified credit event did not match the persisted wallet snapshot."
         )
 
-    if ledger.get("point_lots_reconciled") is True:
-        lots = ledger.get("verified_point_lots", [])
-        try:
-            known_lot_balance = sum(int(item.get("remaining_points", 0)) for item in lots)
-        except (AttributeError, TypeError, ValueError):
-            known_lot_balance = -1
-        if known_lot_balance == int(before_points):
-            lots.append({
-                "credited_on": day.isoformat(),
-                "remaining_points": delta,
-                "estimated_expires_on": event["estimated_expires_on"],
-                "expiry_date_is_estimate": True,
-                "source": "verified_daily_fire_claim_window_balance_delta_and_live_streak",
-            })
-            ledger["verified_point_lots"] = lots
-        else:
-            ledger["point_lots_reconciled"] = False
-            ledger["point_lot_reconciliation_reason"] = (
-                "Verified point lots did not match the pre-claim wallet balance."
-            )
+    # Always preserve a lot for each independently verified credit, even when
+    # older wallet points are still untraceable. In that case this list is the
+    # known, verified subset; point_lots_reconciled remains False until the
+    # complete wallet inventory (including the opening balance) is verified.
+    lots = ledger.get("verified_point_lots", [])
+    if not isinstance(lots, list):
+        lots = []
+        ledger["verified_point_lots"] = lots
+        ledger["point_lots_reconciled"] = False
+        ledger["point_lot_reconciliation_reason"] = (
+            "Stored point-lot history is malformed; known verified credits are being rebuilt."
+        )
+    try:
+        known_lot_balance = sum(int(item.get("remaining_points", 0)) for item in lots)
+    except (AttributeError, TypeError, ValueError):
+        known_lot_balance = -1
+
+    if ledger.get("point_lots_reconciled") is True and known_lot_balance != int(before_points):
+        ledger["point_lots_reconciled"] = False
+        ledger["point_lot_reconciliation_reason"] = (
+            "Verified point lots did not match the pre-claim wallet balance."
+        )
+
+    # Do not let an unresolved opening balance prevent tracking of new,
+    # date-known credits. The lot carries the official India FAQ month-end
+    # 12-month expiry estimate calculated above.
+    lots.append({
+        "credited_on": day.isoformat(),
+        "remaining_points": delta,
+        "estimated_expires_on": event["estimated_expires_on"],
+        "expiry_date_is_estimate": True,
+        "source": "verified_daily_fire_claim_window_balance_delta_and_live_streak",
+    })
+    ledger["verified_point_lots"] = lots
     return {"recorded": True, "event": event}
 
 
