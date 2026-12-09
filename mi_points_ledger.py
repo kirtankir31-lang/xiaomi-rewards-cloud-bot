@@ -178,6 +178,20 @@ def _initialize_pending_balance_reconciliation(
     }
     ledger["balance_movement_reconciled"] = False
 
+    # Unknown positive movements are charged immediately as provisional annual
+    # credits. Their balance settlement is tracked separately and must not close
+    # the annual claim budget by itself.
+    for year_state in ledger.get("calendar_years", {}).values():
+        if not isinstance(year_state, dict):
+            continue
+        reasons = year_state.get("reconciliation_reasons")
+        if isinstance(reasons, list) and "unattributed_positive_balance_movement" in reasons:
+            reasons[:] = [
+                reason for reason in reasons
+                if reason != "unattributed_positive_balance_movement"
+            ]
+            year_state["reconciliation_required"] = bool(reasons)
+
 
 def _annual_unattributed_credit_points(
     ledger: dict[str, Any],
@@ -187,7 +201,7 @@ def _annual_unattributed_credit_points(
     through_date: date,
     baseline_included_adjustment_ids: set[str] | None = None,
 ) -> int | None:
-    """Count settled positive unknown movements conservatively against the annual cap."""
+    """Count positive unknown movements immediately against annual cap headroom, pending or settled."""
     adjustments = ledger.get("balance_adjustments")
     if not isinstance(adjustments, list):
         return None
@@ -219,8 +233,8 @@ def _annual_unattributed_credit_points(
         ):
             return None
         seen_ids.add(adjustment_id)
-        if item.get("settlement_status") != "BALANCE_RECONCILED":
-            return None
+        # Pending unknown credits are charged now, before settlement, so the
+        # Daily Fire claims needed to validate them are not deadlocked.
         if observed_on > after_date or (
             observed_on == after_date and adjustment_id not in included
         ):
@@ -690,10 +704,9 @@ def record_unattributed_balance_change(
         "its source and exact expiry remain unknown."
     )
 
-    year_state = ledger["calendar_years"][str(day.year)]
-    if delta > 0:
-        year_state["reconciliation_required"] = True
-        _add_reason(year_state, "unattributed_positive_balance_movement")
+    # Positive unknown movements are charged provisionally by the annual
+    # credit budget; their balance-validation window is tracked independently.
+    # Negative movements never create earning headroom.
 
 
 def reconcile_pending_balance_movement(
@@ -1653,14 +1666,9 @@ def annual_claim_budget(
         return {"allowed": False, "status": "LEDGER_NOT_INITIALIZED"}
     ledger = ensure_account_ledger(account_state, day)
 
-    pending_balance = ledger.get("pending_balance_reconciliation")
-    if isinstance(pending_balance, dict) and pending_balance.get("status") != "settled":
-        return {
-            "allowed": False,
-            "status": "BALANCE_RECONCILIATION_PENDING",
-            "validation_count": int(pending_balance.get("validation_count") or 0),
-            "required_validation_count": 2,
-        }
+    # A pending unexplained movement is counted provisionally in
+    # _annual_unattributed_credit_points below. Do not block the verified
+    # Daily Fire claims needed to complete its two-day settlement window.
 
     year_state = ledger.get("calendar_years", {}).get(str(day.year))
     if not isinstance(year_state, dict) or year_state.get("baseline_verified") is not True:
