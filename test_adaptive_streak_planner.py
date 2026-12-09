@@ -29,28 +29,119 @@ def _make_verified_history(
     return history, points
 
 
+def _validate_fixture_streak_history(events: list[dict]) -> None:
+    """Reject fixture +110 credits that lack six immediately preceding +10 claims."""
+    credits_by_day: dict[date, int] = {}
+    for event in events:
+        if type(event) is not dict:
+            raise ValueError("Daily Fire fixture event must be an object.")
+        try:
+            credited_on = date.fromisoformat(event["credited_on"])
+        except (KeyError, TypeError, ValueError):
+            raise ValueError("Daily Fire fixture event has an invalid credited_on date.") from None
+        points = event.get("points")
+        if credited_on in credits_by_day:
+            raise ValueError(f"Duplicate Daily Fire fixture date: {credited_on}.")
+        credits_by_day[credited_on] = points
+
+    for credited_on, points in credits_by_day.items():
+        if points != 110:
+            continue
+        prior_days = [credited_on - timedelta(days=offset) for offset in range(1, 7)]
+        if any(credits_by_day.get(day) != 10 for day in prior_days):
+            raise ValueError(
+                f"Fixture +110 credit on {credited_on} requires six immediately "
+                "preceding consecutive +10 claims."
+            )
+
+
 def _seed_verified_weekly_points(
     account_state: dict,
     start_date: date,
     total_points: int,
+    *,
+    claim_offsets: tuple[int, ...] | None = None,
 ) -> None:
-    """Seed a valid seven-day Daily Fire event total for controller tests."""
+    """Seed a realistic seven-day Daily Fire total with a proven +110 streak bonus."""
     if type(total_points) is not int or total_points < 0 or total_points % 10:
         raise ValueError("Test weekly points must be a non-negative multiple of 10.")
     if total_points == 0:
         credits: list[int] = []
-    elif total_points <= 70:
+    elif total_points <= 60:
         credits = [10] * (total_points // 10)
-    elif 110 <= total_points <= 170:
+    elif total_points == 170:
+        # Six ordinary consecutive claims, followed by the seventh-day +110.
+        credits = [10] * 6 + [110]
+    elif 110 <= total_points < 170:
+        # A prior six-day streak supports the first +110; later credits restart at +10.
         credits = [110] + [10] * ((total_points - 110) // 10)
     else:
-        raise ValueError("Test weekly credit total must be 0..70 or 110..170.")
+        raise ValueError("Test weekly credit total must be 0..60 or 110..170; 70..100 cannot occur in a seven-day Daily Fire window.")
+
+    if claim_offsets is None:
+        claim_offsets = tuple(range(len(credits)))
+    if (
+        len(claim_offsets) != len(credits)
+        or any(type(offset) is not int or not 0 <= offset <= 6 for offset in claim_offsets)
+        or tuple(sorted(set(claim_offsets))) != claim_offsets
+    ):
+        raise ValueError("Claim offsets must be unique, sorted dates within the seven-day window.")
+    if total_points == 170 and claim_offsets != tuple(range(7)):
+        raise ValueError("A 170-point seven-day total requires seven consecutive claim dates.")
 
     events = account_state["mi_points_ledger"].setdefault("events", [])
-    for offset, credit in enumerate(credits):
-        day = start_date + timedelta(days=offset)
-        before = 500 + (offset * 200)
-        events.append({
+    if not isinstance(events, list):
+        raise ValueError("Test ledger events must be a list.")
+
+    new_credits = {
+        start_date + timedelta(days=offset): credit
+        for offset, credit in zip(claim_offsets, credits)
+    }
+    known_points: dict[date, int] = {}
+    for event in events:
+        if type(event) is dict and isinstance(event.get("credited_on"), str):
+            try:
+                known_points[date.fromisoformat(event["credited_on"])] = event.get("points")
+            except ValueError:
+                continue
+    known_points.update(new_credits)
+
+    # A +110 on the first day of the review window can inherit its six-day
+    # streak from the six dates immediately before that window.
+    for bonus_day, credit in list(new_credits.items()):
+        if credit != 110:
+            continue
+        prior_days = [bonus_day - timedelta(days=offset) for offset in range(1, 7)]
+        if all(known_points.get(day) == 10 for day in prior_days):
+            continue
+        if bonus_day != start_date:
+            raise ValueError(
+                f"Cannot seed +110 on {bonus_day}: six preceding +10 claims are missing."
+            )
+        for day in prior_days:
+            existing = known_points.get(day)
+            if existing is not None and existing != 10:
+                raise ValueError(
+                    f"Cannot seed +110 on {bonus_day}: preceding date {day} is not a +10 claim."
+                )
+            if existing is None:
+                new_credits[day] = 10
+                known_points[day] = 10
+
+    existing_dates = set()
+    for event in events:
+        if type(event) is dict and isinstance(event.get("credited_on"), str):
+            try:
+                existing_dates.add(date.fromisoformat(event["credited_on"]))
+            except ValueError:
+                continue
+    if existing_dates.intersection(new_credits):
+        raise ValueError("Test fixture would create a duplicate Daily Fire event date.")
+
+    seeded_events = []
+    for index, (day, credit) in enumerate(sorted(new_credits.items())):
+        before = 500 + (index * 200)
+        seeded_events.append({
             "event_id": f"daily-fire:{day.isoformat()}",
             "credited_on": day.isoformat(),
             "credited_at": f"{day.isoformat()}T00:15:00+05:30",
@@ -62,6 +153,9 @@ def _seed_verified_weekly_points(
             "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
         })
 
+    _validate_fixture_streak_history(events + seeded_events)
+    events.extend(seeded_events)
+
 
 def _seed_healthy_state(
     today: date,
@@ -69,6 +163,7 @@ def _seed_healthy_state(
     balances: dict[int, int] | None = None,
     weekly_gains: dict[int, int] | None = None,
     verified_weekly_points: dict[int, int] | None = None,
+    verified_weekly_claim_offsets: dict[int, tuple[int, ...]] | None = None,
     period_start: date | None = None,
 ) -> dict:
     p_start = period_start or today
@@ -119,7 +214,8 @@ def _seed_healthy_state(
         _seed_verified_weekly_points(
             acc,
             p_start,
-            (verified_weekly_points or {}).get(aid, 70),
+            (verified_weekly_points or {}).get(aid, 60),
+            claim_offsets=(verified_weekly_claim_offsets or {}).get(aid),
         )
         state["accounts"][str(aid)] = acc
     return state
@@ -147,6 +243,31 @@ class WeeklyPaceControllerTests(unittest.TestCase):
             "compare_weekly_pacing_alternatives",
         ):
             self.assertFalse(hasattr(planner, symbol), f"Obsolete symbol {symbol} still exported")
+
+    def test_fixture_rejects_impossible_70_point_seven_day_total(self):
+        account = {"mi_points_ledger": {"events": []}}
+        with self.assertRaisesRegex(ValueError, "70..100 cannot occur"):
+            _seed_verified_weekly_points(account, date(2027, 6, 1), 70)
+
+    def test_fixture_rejects_110_without_six_preceding_consecutive_claims(self):
+        unproven_bonus = [{
+            "event_id": "daily-fire:2027-06-07",
+            "credited_on": "2027-06-07",
+            "points": 110,
+        }]
+        with self.assertRaisesRegex(ValueError, "six immediately preceding consecutive"):
+            _validate_fixture_streak_history(unproven_bonus)
+
+        valid_history = [
+            {
+                "event_id": f"daily-fire:{(date(2027, 6, 1) + timedelta(days=offset)).isoformat()}",
+                "credited_on": (date(2027, 6, 1) + timedelta(days=offset)).isoformat(),
+                "points": 10,
+            }
+            for offset in range(6)
+        ]
+        valid_history.append(unproven_bonus[0])
+        _validate_fixture_streak_history(valid_history)
 
     def test_live_claim_safety_gates_preserved_without_invented_points(self):
         day = date(2027, 6, 3)
@@ -329,14 +450,14 @@ class WeeklyPaceControllerTests(unittest.TestCase):
                 9: 4700,  # DHAVAL -> 300 points remaining; verified 10/week -> ON_TRACK
             },
             verified_weekly_points={
-                2: 70,
+                2: 60,
                 1: 120,
                 3: 30,
                 4: 110,
                 5: 170,
-                6: 70,
-                7: 70,
-                8: 70,
+                6: 60,
+                7: 60,
+                8: 60,
                 9: 10,
             },
             period_start=p_start,
@@ -579,10 +700,26 @@ class WeeklyPaceControllerTests(unittest.TestCase):
             day8,
             balances={9: 4930},
             verified_weekly_points={9: 130},
+            verified_weekly_claim_offsets={9: (0, 3, 6)},
             period_start=period_start,
         )
         account = state["accounts"]["9"]
         account["weekly_pace"]["target_claims_per_week"] = 3
+        # The first scheduled claim inherits a proven six-day streak (+110).
+        # Gaps at offsets 1–2 and 4–5 break the streak; offsets 3 and 6 earn +10.
+        seeded_credits = {
+            date.fromisoformat(event["credited_on"]): event["points"]
+            for event in account["mi_points_ledger"]["events"]
+        }
+        self.assertEqual(
+            [seeded_credits[period_start - timedelta(days=offset)] for offset in range(6, 0, -1)],
+            [10] * 6,
+        )
+        self.assertEqual(seeded_credits[period_start], 110)
+        self.assertEqual(seeded_credits[period_start + timedelta(days=3)], 10)
+        self.assertEqual(seeded_credits[period_start + timedelta(days=6)], 10)
+        for gap_offset in (1, 2, 4, 5):
+            self.assertNotIn(period_start + timedelta(days=gap_offset), seeded_credits)
         # Prove the legacy estimator has no 28-day points history to work with.
         account["points_history"] = [
             {"date": day8.isoformat(), "points": 4930},
