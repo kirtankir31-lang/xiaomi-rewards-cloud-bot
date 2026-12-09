@@ -3899,5 +3899,131 @@ class MiPointsLedgerTests(unittest.TestCase):
             ["BALANCE_RECONCILED", "BALANCE_RECONCILED"],
         )
 
+
+class EstimatedExpiryInventoryTests(unittest.TestCase):
+    def test_india_faq_expiry_is_month_end_after_twelve_month_validity(self):
+        self.assertEqual(
+            ledger._one_year_anniversary(date(2025, 3, 5)),
+            date(2026, 3, 31),
+        )
+        self.assertEqual(
+            ledger._one_year_anniversary(date(2025, 12, 12)),
+            date(2026, 12, 31),
+        )
+
+    def test_consecutive_daily_balance_history_builds_expiry_lots_automatically(self):
+        account = {
+            "last_known_points": 120,
+            "balance_history": [
+                {"date": "2025-03-04", "points": 0},
+                {"date": "2025-03-05", "points": 10},
+                {"date": "2025-03-06", "points": 120},
+            ],
+        }
+        inventory = ledger.refresh_estimated_point_lot_inventory(
+            account, as_of="2025-03-06"
+        )
+        self.assertTrue(inventory["inventory_complete"])
+        self.assertTrue(inventory["inventory_balance_matches_current"])
+        self.assertEqual(inventory["untracked_legacy_points"], 0)
+        self.assertEqual(
+            [item["remaining_points"] for item in inventory["lots"]],
+            [10, 110],
+        )
+        self.assertEqual(
+            [item["estimated_expires_on"] for item in inventory["lots"]],
+            ["2026-03-31", "2026-03-31"],
+        )
+        projection = ledger.projected_valid_point_balance(
+            account, as_of="2026-03-30"
+        )
+        self.assertTrue(projection["verified"])
+        self.assertEqual(projection["projected_valid_points"], 120)
+        self.assertEqual(projection["expiry_confidence"], "ESTIMATED")
+
+    def test_only_untraceable_opening_balance_remains_separately_flagged(self):
+        account = {
+            "last_known_points": 540,
+            "balance_history": [
+                {"date": "2026-11-28", "points": 520},
+                {"date": "2026-11-29", "points": 530},
+                {"date": "2026-11-30", "points": 540},
+            ],
+        }
+        inventory = ledger.refresh_estimated_point_lot_inventory(
+            account, as_of="2026-11-30"
+        )
+        self.assertEqual(inventory["known_credit_points"], 20)
+        self.assertEqual(inventory["untracked_legacy_points"], 520)
+        self.assertEqual(inventory["status"], "LEGACY_BALANCE_DATE_UNTRACEABLE")
+        projection = ledger.projected_valid_point_balance(
+            account, as_of="2026-12-01"
+        )
+        self.assertFalse(projection["verified"])
+        self.assertEqual(
+            projection["status"],
+            "LEGACY_POINT_BALANCE_EXPIRY_DATE_UNVERIFIED",
+        )
+        self.assertEqual(projection["known_valid_points"], 20)
+        self.assertEqual(projection["untracked_legacy_points"], 520)
+
+    def test_multiday_gap_uses_only_dated_ledger_evidence(self):
+        account = {
+            "last_known_points": 120,
+            "balance_history": [
+                {"date": "2025-03-01", "points": 100},
+                {"date": "2025-03-04", "points": 120},
+            ],
+            "mi_points_ledger": {
+                "schema_version": 1,
+                "tracking_started_on": "2025-03-01",
+                "events": [{
+                    "event_id": "daily-fire:2025-03-02",
+                    "credited_on": "2025-03-02",
+                    "points": 10,
+                    "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+                }],
+                "balance_adjustments": [{
+                    "adjustment_id": "adjustment:2025-03-03",
+                    "observed_on": "2025-03-03",
+                    "delta_points": 10,
+                    "attribution": "unknown",
+                }],
+                "pending_balance_reconciliation": None,
+                "calendar_years": {},
+                "redemptions": [],
+                "cancellations": [],
+                "expirations": [],
+                "point_lots_reconciled": False,
+            },
+        }
+        inventory = ledger.refresh_estimated_point_lot_inventory(
+            account, as_of="2025-03-04"
+        )
+        self.assertEqual(inventory["known_credit_points"], 20)
+        self.assertEqual(inventory["untracked_legacy_points"], 100)
+        self.assertEqual(
+            [item["credited_on"] for item in inventory["lots"]],
+            ["2025-03-02", "2025-03-03"],
+        )
+        self.assertTrue(inventory["inventory_balance_matches_current"])
+
+    def test_history_date_is_not_invented_for_unexplained_multiday_gap(self):
+        account = {
+            "last_known_points": 130,
+            "balance_history": [
+                {"date": "2025-03-01", "points": 100},
+                {"date": "2025-03-04", "points": 130},
+            ],
+        }
+        inventory = ledger.refresh_estimated_point_lot_inventory(
+            account, as_of="2025-03-04"
+        )
+        self.assertEqual(inventory["known_credit_points"], 0)
+        self.assertEqual(inventory["untracked_legacy_points"], 130)
+        self.assertEqual(inventory["status"], "LEGACY_BALANCE_DATE_UNTRACEABLE")
+        self.assertTrue(inventory["inventory_balance_matches_current"])
+
+
 if __name__ == "__main__":
     unittest.main()
