@@ -801,7 +801,7 @@ class MiPointsLedgerTests(unittest.TestCase):
             delta_points=10,
             reason="Unknown positive wallet movement during current day",
         )
-        with self.assertRaisesRegex(ValueError, "unattributed positive balance movement"):
+        with self.assertRaisesRegex(ValueError, "Balance movement reconciliation is still pending"):
             ledger.reconcile_calendar_year(
                 account,
                 year=2027,
@@ -3285,10 +3285,10 @@ class MiPointsLedgerTests(unittest.TestCase):
             saved = json.loads(state_path.read_text(encoding="utf-8"))
             saved_acct = saved["accounts"]["2"]
             self.assertFalse(saved_acct["mi_points_ledger"]["point_lots_reconciled"])
-            self.assertEqual(
-                ledger.annual_claim_budget(saved_acct, today=today_iso)["status"],
-                "POINT_LOTS_UNRECONCILED",
-            )
+            expiry_budget = ledger.annual_claim_budget(saved_acct, today=today_iso)
+            self.assertFalse(expiry_budget["allowed"])
+            self.assertEqual(expiry_budget["status"], "ANNUAL_CAP_HEADROOM_INSUFFICIENT")
+            self.assertEqual(expiry_budget["remaining_annual_headroom"], 0)
             self.assertFalse(
                 ledger.projected_valid_point_balance(saved_acct, as_of=today_iso)["verified"]
             )
@@ -3475,11 +3475,15 @@ class MiPointsLedgerTests(unittest.TestCase):
         ledger.record_unattributed_balance_change(
             acct, observed_on="2027-06-01", delta_points=-200, reason="Unexplained drop"
         )
-        # An unexplained deduction does not restore allowance; the 5,000 baseline
-        # plus 200 verified credits remains over the annual cap.
+        # An unexplained deduction does not restore allowance. It remains
+        # possible to use the 1,800 points of annual headroom still left after
+        # counting the 5,000 baseline plus 200 verified credits.
+        acct["last_known_points"] = 2500
         after_drop = ledger.annual_claim_budget(acct, today="2027-06-02", required_credit_points=10)
-        self.assertFalse(after_drop["allowed"])
-        self.assertEqual(after_drop["status"], "ANNUAL_CAP_ALREADY_EXCEEDED")
+        self.assertTrue(after_drop["allowed"])
+        self.assertEqual(after_drop["status"], "CAP_HEADROOM_AVAILABLE")
+        self.assertEqual(after_drop["gross_calendar_year_credits"], 5200)
+        self.assertEqual(after_drop["remaining_annual_headroom"], 1800)
         self.assertTrue(ledger.has_unattributed_decrease_without_redemption(acct, today="2027-06-02"))
         # Gross tracked credits remain 5,000 baseline + 200 verified events = 5,200 intact.
         self.assertEqual(sum(ev["points"] for ev in acct["mi_points_ledger"]["events"]), 200)
