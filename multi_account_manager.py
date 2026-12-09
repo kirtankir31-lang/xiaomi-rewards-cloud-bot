@@ -2660,9 +2660,15 @@ def run_one_account(
     # can advance its two-consecutive-day settlement window. Run this after
     # recording today's possible adjustment so an unusual same-day delta can
     # never validate itself.
-    record["balance_reconciliation"] = (
-        mi_points_ledger.reconcile_pending_balance_movement(previous)
+    pending_balance_reconciliation = (
+        previous.get(mi_points_ledger.LEDGER_KEY, {}).get("pending_balance_reconciliation")
+        if isinstance(previous.get(mi_points_ledger.LEDGER_KEY), dict)
+        else None
     )
+    if isinstance(pending_balance_reconciliation, dict):
+        record["balance_reconciliation"] = (
+            mi_points_ledger.reconcile_pending_balance_movement(previous)
+        )
 
     if known_points is not None:
         observed_at = datetime.now(IST).isoformat(timespec="seconds")
