@@ -20,14 +20,13 @@ import fixed_rotation
 import mi_points_ledger
 import streak_memory
 
-PLANNER_VERSION = 3
+PLANNER_VERSION = 4
 WEEKLY_CYCLE_DAYS = 7
 MIN_CLAIMS_PER_WEEK = 1
 MAX_CLAIMS_PER_WEEK = 7
 INITIAL_CLAIMS_PER_WEEK = 7
 DEFAULT_CLAIMS_PER_WEEK = INITIAL_CLAIMS_PER_WEEK
-MIN_PACE_OBSERVATION_DAYS = 28
-PACE_HISTORY_DAYS = 35
+PACE_OBSERVATION_WINDOW_DAYS = WEEKLY_CYCLE_DAYS
 STALE_BALANCE_MAX_DAYS = 7
 AHEAD_RATE_MULTIPLIER = 1.15
 
@@ -222,35 +221,15 @@ def verified_earned_points_in_window(
     start_date: date,
     end_date: date,
 ) -> int | None:
-    """Return total verified Daily Fire credits earned inside ``[start_date .. end_date]``.
+    """Return fully validated Daily Fire credits in an inclusive date window.
 
-    Reads strictly from ``mi_points_ledger.events`` (Daily Fire check-in credits).
-    Redemptions, expiries, and manual adjustments are separated and never summed
-    into earned Daily Fire credits or treated as negative earning.
+    Missing or corrupt ledgers return None; a valid window with no verified
+    credited events returns zero. Redemptions, expiries and adjustments are
+    excluded by the ledger's event validator.
     """
-    if end_date < start_date or not isinstance(account_state, dict):
-        return None
-    ledger = account_state.get(mi_points_ledger.LEDGER_KEY)
-    if not isinstance(ledger, dict):
-        return None
-    events = ledger.get("events")
-    if not isinstance(events, list):
-        return None
-
-    total = 0
-    for item in events:
-        if not isinstance(item, dict):
-            continue
-        event_date = _parse_iso_date(item.get("credited_on"))
-        if event_date is None or not (start_date <= event_date <= end_date):
-            continue
-        pts = item.get("points")
-        if type(pts) is not int or pts not in (10, 110):
-            return None
-        if item.get("result") not in mi_points_ledger.VERIFIED_CLAIM_RESULTS:
-            return None
-        total += pts
-    return total
+    return mi_points_ledger.verified_daily_fire_points_in_window(
+        account_state, start_date, end_date
+    )
 
 
 def ensure_weekly_pace_review(state: dict[str, Any], today: date) -> dict[str, Any]:
@@ -315,7 +294,7 @@ def _conservative_cadence_step(current: int, status: str) -> tuple[int, int, str
     """Adjust weekly claim cadence conservatively while keeping daily activity at >=5,000.
 
     - ``TARGET_REACHED`` preserves daily activity (steps +1 up to 7, or holds 7).
-    - Only verified below-target ``AHEAD`` (>=28d evidence required before classification) steps -1.
+    - Only verified below-target ``AHEAD`` (latest 7-day earnings exceed the required pace) steps -1.
     - ``BEHIND`` / ``AT_RISK`` step +1 up to 7, or explicitly report maximum cadence when already at 7.
     """
     if status == "TARGET_REACHED":
@@ -339,7 +318,7 @@ def _conservative_cadence_step(current: int, status: str) -> tuple[int, int, str
         return new_val, new_val - current, rule, False
     if status == "AHEAD":
         new_val = max(MIN_CLAIMS_PER_WEEK, current - 1)
-        rule = f"AHEAD: step -1 claim/week down to {MIN_CLAIMS_PER_WEEK} (verified >=28d pace surplus)"
+        rule = f"AHEAD: step -1 claim/week down to {MIN_CLAIMS_PER_WEEK} (verified 7-day pace surplus)"
         return new_val, new_val - current, rule, False
     return current, 0, f"{status}: hold {current} claims/week unchanged", False
 
@@ -406,7 +385,11 @@ def assess_account_weekly_pace(
     account_rate_fn: Callable[[dict[str, Any], date], float | None],
     unattributed_drop_fn: Callable[[dict[str, Any], date], bool],
 ) -> dict[str, Any]:
-    """Calculate one account's weekly earning pace completely independently of all others."""
+    """Classify pace from this account's latest seven-day verified credit total.
+
+    account_rate_fn remains in the signature for backwards-compatible callers;
+    this controller intentionally does not use its legacy rolling-rate output.
+    """
     label = fixed_rotation.account_display_name(account_id)
     operational_ok, operational_blockers = account_operational_fn(account_id, state)
 
@@ -435,10 +418,25 @@ def assess_account_weekly_pace(
         remaining_points, today, window_end
     )
 
-    observed_rate = account_rate_fn(account_state, today)
     period_claim_days = count_verified_claim_days(account_state, period_start, obs_end)
     period_earned_points = verified_earned_points_in_window(
         account_state, period_start, obs_end
+    )
+
+    # Pace decisions use the most recent seven completed calendar days only.
+    # Keep account_rate_fn in the public signature for older call sites, but do
+    # not let the legacy 28-35-day estimator influence this weekly controller.
+    pace_window_end = today - timedelta(days=1)
+    pace_window_start = pace_window_end - timedelta(
+        days=PACE_OBSERVATION_WINDOW_DAYS - 1
+    )
+    pace_window_earned_points = verified_earned_points_in_window(
+        account_state, pace_window_start, pace_window_end
+    )
+    observed_rate = (
+        float(pace_window_earned_points)
+        if pace_window_earned_points is not None
+        else None
     )
 
     current_cadence = _account_weekly_cadence_value(account_state)
@@ -465,8 +463,8 @@ def assess_account_weekly_pace(
             status_reason = "No verified wallet balance recorded yet."
         else:
             status_reason = (
-                f"Requires {MIN_PACE_OBSERVATION_DAYS} elapsed days of verified "
-                "non-redemption earning history before classifying pace."
+                "Requires a valid verified Daily Fire credit ledger for the "
+                "latest seven-day pace window before classifying pace."
             )
     elif window_info["overdue_past_deadline"] or req_deadline is None or observed_rate < req_deadline:
         status = "AT_RISK"
@@ -538,6 +536,9 @@ def assess_account_weekly_pace(
         "period_end_date": obs_end.isoformat(),
         "period_claim_days": period_claim_days,
         "period_verified_earned_points": period_earned_points,
+        "pace_window_start_date": pace_window_start.isoformat(),
+        "pace_window_end_date": pace_window_end.isoformat(),
+        "pace_window_verified_earned_points": pace_window_earned_points,
         "current_claims_per_week": current_cadence,
         "recommended_claims_per_week": recommended_cadence,
         "cadence_adjustment": cadence_delta,
@@ -602,14 +603,17 @@ def format_weekly_pace_review_report(
         cadence_str = f"{old_c}->{new_c}d/wk" if old_c != new_c else f"{new_c}d/wk"
         if item.get("at_maximum_cadence"):
             cadence_str += " (MAX)"
-        earned_val = item.get("period_verified_earned_points")
+        earned_val = item.get(
+            "pace_window_verified_earned_points",
+            item.get("period_verified_earned_points"),
+        )
         earned_str = f"+{earned_val}" if earned_val is not None else "n/a"
         lines.append(
             f"• {item['label']} (A{item['account_id']}) [{item['status']}] "
             f"bal={bal_text} rem={rem_text} | "
             f"obs={_fmt_rate(item.get('observed_weekly_rate_points'))} "
             f"aim={_fmt_rate(item.get('required_weekly_rate_to_aim'))} | "
-            f"claims={item.get('period_claim_days', 0)}d earned={earned_str} | "
+            f"claims={item.get('period_claim_days', 0)}d last7d={earned_str} | "
             f"cadence={cadence_str} | "
             f"slot={item.get('responsibility_month')}({item.get('responsibility_role')})"
         )
@@ -627,7 +631,7 @@ def run_weekly_pace_controller(
     unattributed_drop_fn: Callable[[dict[str, Any], date], bool],
     current_slot_execution: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Update per-account pace metrics daily and execute the shared 8th-day review once per cycle."""
+    """Update pace metrics daily; Day-8 decisions use the latest 7 days of verified credits."""
     review_state = ensure_weekly_pace_review(state, today)
     period_start = _parse_iso_date(review_state["period_start_date"]) or today
     scheduled_review = _parse_iso_date(review_state["next_review_date"]) or (
@@ -695,6 +699,9 @@ def run_weekly_pace_controller(
                 "overdue_past_deadline": assessment["overdue_past_deadline"],
                 "period_claim_days": assessment["period_claim_days"],
                 "period_verified_earned_points": assessment["period_verified_earned_points"],
+                "pace_window_start_date": assessment["pace_window_start_date"],
+                "pace_window_end_date": assessment["pace_window_end_date"],
+                "pace_window_verified_earned_points": assessment["pace_window_verified_earned_points"],
                 "at_maximum_cadence": assessment["at_maximum_cadence"],
                 "updated_on": today.isoformat(),
             }
@@ -752,6 +759,9 @@ def run_weekly_pace_controller(
             "overdue_past_deadline": assessment["overdue_past_deadline"],
             "period_claim_days": assessment["period_claim_days"],
             "period_verified_earned_points": assessment["period_verified_earned_points"],
+            "pace_window_start_date": assessment["pace_window_start_date"],
+            "pace_window_end_date": assessment["pace_window_end_date"],
+            "pace_window_verified_earned_points": assessment["pace_window_verified_earned_points"],
             "updated_on": today.isoformat(),
         }
         review_accounts_payload.append({

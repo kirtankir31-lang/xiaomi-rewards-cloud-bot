@@ -29,11 +29,46 @@ def _make_verified_history(
     return history, points
 
 
+def _seed_verified_weekly_points(
+    account_state: dict,
+    start_date: date,
+    total_points: int,
+) -> None:
+    """Seed a valid seven-day Daily Fire event total for controller tests."""
+    if type(total_points) is not int or total_points < 0 or total_points % 10:
+        raise ValueError("Test weekly points must be a non-negative multiple of 10.")
+    if total_points == 0:
+        credits: list[int] = []
+    elif total_points <= 70:
+        credits = [10] * (total_points // 10)
+    elif 110 <= total_points <= 170:
+        credits = [110] + [10] * ((total_points - 110) // 10)
+    else:
+        raise ValueError("Test weekly credit total must be 0..70 or 110..170.")
+
+    events = account_state["mi_points_ledger"].setdefault("events", [])
+    for offset, credit in enumerate(credits):
+        day = start_date + timedelta(days=offset)
+        before = 500 + (offset * 200)
+        events.append({
+            "event_id": f"daily-fire:{day.isoformat()}",
+            "credited_on": day.isoformat(),
+            "credited_at": f"{day.isoformat()}T00:15:00+05:30",
+            "calendar_year": day.year,
+            "points": credit,
+            "before_points": before,
+            "after_points": before + credit,
+            "observed_balance_delta": credit,
+            "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+        })
+
+
 def _seed_healthy_state(
     today: date,
     *,
     balances: dict[int, int] | None = None,
     weekly_gains: dict[int, int] | None = None,
+    verified_weekly_points: dict[int, int] | None = None,
     period_start: date | None = None,
 ) -> dict:
     p_start = period_start or today
@@ -81,6 +116,11 @@ def _seed_healthy_state(
             "weekly_pace": {"target_claims_per_week": 7},
         }
         mi_points_ledger.ensure_account_ledger(acc, today)
+        _seed_verified_weekly_points(
+            acc,
+            p_start,
+            (verified_weekly_points or {}).get(aid, 70),
+        )
         state["accounts"][str(aid)] = acc
     return state
 
@@ -278,46 +318,34 @@ class WeeklyPaceControllerTests(unittest.TestCase):
         state = _seed_healthy_state(
             today,
             balances={
-                2: 5000,  # KIRTAN (slot 2027-06) -> TARGET_REACHED (5000 >= 5000)
-                1: 4920,  # PANAK  (slot 2027-06 backup, next 2027-07) -> remaining 80, req ~18.7 -> AHEAD
-                3: 4800,  # MAYUR  -> BEHIND or ON_TRACK tested below
-                4: 4100,  # DEV    -> needs careful rate check
-                5: 1000,  # MAHENDRA -> AT_RISK (high remaining vs low rate)
-                6: 3000,  # HIRAL  -> UNMEASURED (<28d history)
-                7: 3000,  # VIMAL  -> STALE_DATA (no recent observation timestamp)
-                8: 3000,  # VIKAS  -> BLOCKED (logged out)
-                9: 4500,  # DHAVAL -> normal
+                2: 5000,  # KIRTAN -> TARGET_REACHED
+                1: 4920,  # PANAK -> 80 points remaining; verified 120/week -> AHEAD
+                3: 4820,  # MAYUR -> 180 points remaining; verified 30/week -> BEHIND
+                4: 4050,  # DEV -> 950 points remaining; verified 110/week -> ON_TRACK
+                5: 1000,  # MAHENDRA -> AT_RISK (high remaining vs max weekly earning)
+                6: 3000,  # HIRAL -> UNMEASURED (ledger unavailable)
+                7: 3000,  # VIMAL -> STALE_DATA
+                8: 3000,  # VIKAS -> BLOCKED
+                9: 4700,  # DHAVAL -> 300 points remaining; verified 10/week -> ON_TRACK
             },
-            weekly_gains={
-                2: 120,
+            verified_weekly_points={
+                2: 70,
                 1: 120,
-                3: 45,   # MAYUR slot 2027-07-07 (30d): rem 200 -> req aim 46.7, req dl 37.8 -> BEHIND!
-                4: 50,   # DEV   slot 2027-08-07 (61d): rem 900 -> req aim 103.3 -> AT_RISK
-                5: 60,   # MAHENDRA slot 2027-09-07 (92d): rem 4000 -> req aim 304.3 -> AT_RISK
-                9: 15,   # DHAVAL slot 2028-01-07 (214d): rem 500 -> req aim 16.4, obs~15 -> tune ON_TRACK via exact rate
+                3: 30,
+                4: 110,
+                5: 170,
+                6: 70,
+                7: 70,
+                8: 70,
+                9: 10,
             },
             period_start=p_start,
         )
-        # Tune exact scenarios for ON_TRACK, BEHIND, UNMEASURED, STALE_DATA, BLOCKED:
-        state["accounts"]["6"]["points_history"] = [{"date": today.isoformat(), "points": 3000}]  # <28d -> UNMEASURED
+        # A missing/unavailable ledger remains UNMEASURED, not a fabricated zero-credit week.
+        state["accounts"]["6"].pop("mi_points_ledger", None)
         state["accounts"]["7"]["points_updated_utc"] = None  # STALE_DATA
         state["accounts"]["8"]["manual_reauth_required"] = True  # BLOCKED
-        # Set MAYUR (3, slot 2027-07-07 = 37d -> dl 2027-07-14 = 44d): rem 200 -> req_aim=37.8, req_dl=31.8
-        # Give MAYUR exact rate ~35.0 -> BEHIND (between 31.8 and 37.8)
-        hist_m, _ = _make_verified_history(
-            start_date=today - timedelta(days=30), days=30, start_points=4650, weekly_gain=35
-        )
-        hist_m[-1]["points"] = 4800
-        state["accounts"]["3"]["points_history"] = hist_m
         state["accounts"]["3"]["weekly_pace"]["target_claims_per_week"] = 5
-
-        # Set DEV (4, slot 2027-08-07 = 68d -> dl 2027-08-14 = 75d): rem 900 -> req_aim=92.6, dl=84.0
-        # Set exact obs_rate in [92.6, 106.5) -> 98.0 -> ON_TRACK!
-        hist_d, _ = _make_verified_history(
-            start_date=today - timedelta(days=30), days=30, start_points=3680, weekly_gain=98
-        )
-        hist_d[-1]["points"] = 4100
-        state["accounts"]["4"]["points_history"] = hist_d
         state["accounts"]["4"]["weekly_pace"]["target_claims_per_week"] = 6
 
         res = planner.run_weekly_pace_controller(
@@ -341,7 +369,7 @@ class WeeklyPaceControllerTests(unittest.TestCase):
 
         # Conservative +/-1 checks (TARGET_REACHED keeps daily 7 activity!):
         self.assertEqual(by_id[2]["applied_claims_per_week"], 7)  # TARGET_REACHED preserves 7
-        self.assertEqual(by_id[1]["applied_claims_per_week"], 6)  # AHEAD 7 -> 6 (-1) with >=28d history
+        self.assertEqual(by_id[1]["applied_claims_per_week"], 6)  # AHEAD 7 -> 6 from the latest verified 7 days
         self.assertEqual(by_id[3]["applied_claims_per_week"], 6)  # 5 -> 6 (+1)
         self.assertEqual(by_id[4]["applied_claims_per_week"], 6)  # ON_TRACK hold 6 -> 6
         self.assertEqual(by_id[5]["applied_claims_per_week"], 7)  # AT_RISK at 7 -> 7 (MAX)
@@ -517,6 +545,44 @@ class WeeklyPaceControllerTests(unittest.TestCase):
             (True, "PROTECT_SEVENTH_DAY_BONUS", 7),
         )
 
+    def test_day8_uses_130_verified_points_from_last_seven_days_to_reduce_three_to_two(self):
+        day8 = date(2026, 12, 22)
+        period_start = date(2026, 12, 15)
+        state = _seed_healthy_state(
+            day8,
+            balances={9: 4930},
+            verified_weekly_points={9: 130},
+            period_start=period_start,
+        )
+        account = state["accounts"]["9"]
+        account["weekly_pace"]["target_claims_per_week"] = 3
+        # Prove the legacy estimator has no 28-day points history to work with.
+        account["points_history"] = [
+            {"date": day8.isoformat(), "points": 4930},
+        ]
+        self.assertIsNone(manager.estimate_account_weekly_rate(account, day8))
+
+        result = planner.run_weekly_pace_controller(
+            state,
+            day8,
+            target_points=5000,
+            account_operational_fn=manager.account_operational_health,
+            account_balance_date_fn=manager.points_balance_observed_on,
+            account_rate_fn=lambda *_: self.fail("legacy rolling-rate callback must not be used"),
+            unattributed_drop_fn=lambda a, d: False,
+        )
+        assessment = next(item for item in result["assessments"] if item["account_id"] == 9)
+        self.assertTrue(result["review_executed"])
+        self.assertEqual(assessment["latest_balance"], 4930)
+        self.assertEqual(assessment["remaining_points"], 70)
+        self.assertEqual(assessment["period_verified_earned_points"], 130)
+        self.assertEqual(assessment["pace_window_verified_earned_points"], 130)
+        self.assertEqual(assessment["observed_weekly_rate_points"], 130.0)
+        self.assertEqual(assessment["status"], "AHEAD")
+        self.assertEqual(assessment["previous_claims_per_week"], 3)
+        self.assertEqual(assessment["applied_claims_per_week"], 2)
+        self.assertEqual(account["weekly_pace"]["target_claims_per_week"], 2)
+
     def test_cadence_offset_distributions_and_unmeasured_never_reduces_below_seven(self):
         expected_offsets = {
             1: (3,),
@@ -535,25 +601,36 @@ class WeeklyPaceControllerTests(unittest.TestCase):
                 dates, [(p_start + timedelta(days=o)).isoformat() for o in offsets]
             )
 
-        # Less than 28 days of history -> UNMEASURED (never treated as AHEAD / never reduced)
+        # A single 7-day verified window is sufficient even with no 28-day history.
         day8 = date(2027, 6, 8)
-        state = _seed_healthy_state(day8, balances={1: 4950}, period_start=date(2027, 6, 1))
-        state["accounts"]["1"]["points_history"] = [
-            {"date": (day8 - timedelta(days=10)).isoformat(), "points": 4650},
+        state = _seed_healthy_state(
+            day8,
+            balances={9: 4950},
+            verified_weekly_points={9: 130},
+            period_start=date(2027, 6, 1),
+        )
+        state["accounts"]["9"]["points_history"] = [
             {"date": day8.isoformat(), "points": 4950},
         ]
+        self.assertIsNone(
+            manager.estimate_account_weekly_rate(state["accounts"]["9"], day8)
+        )
         res = planner.run_weekly_pace_controller(
             state,
             day8,
             target_points=5000,
             account_operational_fn=manager.account_operational_health,
             account_balance_date_fn=manager.points_balance_observed_on,
-            account_rate_fn=manager.estimate_account_weekly_rate,
+            account_rate_fn=lambda *_: self.fail("legacy rolling-rate callback must not be used"),
             unattributed_drop_fn=lambda a, d: False,
         )
         by_id = {item["account_id"]: item for item in res["assessments"]}
-        self.assertEqual(by_id[1]["status"], "UNMEASURED")
-        self.assertEqual(by_id[1]["applied_claims_per_week"], 7)
+        self.assertEqual(by_id[9]["status"], "AHEAD")
+        self.assertEqual(by_id[9]["observed_weekly_rate_points"], 130.0)
+        self.assertEqual(by_id[9]["pace_window_verified_earned_points"], 130)
+        self.assertEqual(by_id[9]["pace_window_start_date"], "2027-06-01")
+        self.assertEqual(by_id[9]["pace_window_end_date"], "2027-06-07")
+        self.assertEqual(by_id[9]["applied_claims_per_week"], 6)
 
 
 if __name__ == "__main__":
