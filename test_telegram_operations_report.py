@@ -357,6 +357,9 @@ class TelegramOperationsReportTests(unittest.TestCase):
         self.assertRegex(msg, r"│ KIRTAN A2\s*│\s*0/7 │\s*TARGET_REACHED\s*│\s*Planned")
         self.assertIn("Upcoming fixed assignments", msg)
         self.assertIn("│ 2027-06 │ KIRTAN A2 │ PRIMARY │", msg)
+        self.assertIn("│ 2027-06 │ PANAK A1  │ BACKUP  │", msg)
+        self.assertIn("│ 2027-07 │ MAYUR A3  │ BACKUP  │", msg)
+        self.assertIn("│ 2027-08 │ DEV A4    │ BACKUP  │", msg)
         self.assertNotIn("0/3", msg)
 
     def test_worst_case_nine_account_report_fits_limit_and_splitter_prevents_truncation(self):
@@ -662,7 +665,13 @@ class TelegramOperationsReportTests(unittest.TestCase):
         self.assertGreaterEqual(formatted.count("<pre>"), 6)
         self.assertIn("Already-claimed checks &amp; claims can overlap; do not add.", formatted)
         self.assertNotIn("Already-claimed checks & claims can overlap; do not add.", formatted)
-        self.assertLessEqual(len(formatted), 3900)
+        plain_chunks = manager.split_telegram_message(plain, max_chars=3500)
+        self.assertGreaterEqual(len(plain_chunks), 1)
+        self.assertEqual("\n".join(plain_chunks), plain)
+        formatted_chunks = manager.format_manager_telegram_report_chunks(plain, max_chars=3500)
+        self.assertEqual(len(formatted_chunks), len(plain_chunks))
+        self.assertTrue(all(len(chunk) <= 3900 for chunk in formatted_chunks))
+        self.assertTrue(all(chunk.count("<pre>") == chunk.count("</pre>") for chunk in formatted_chunks))
 
         hostile = "1. FLEET OVERVIEW\n┌───────┐\n│ A&B <tag> │\n└───────┘"
         escaped = manager.format_manager_telegram_html_report(hostile)
