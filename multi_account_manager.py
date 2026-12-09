@@ -4298,32 +4298,60 @@ def format_manager_telegram_html_report(message: str) -> str:
 
 
 def split_telegram_message(text: str, max_chars: int = 3900) -> list[str]:
-    """Split an oversized Telegram message cleanly along section or line boundaries."""
+    """Split report text without cutting a boxed table across Telegram messages."""
     if not text or len(text) <= max_chars:
         return [text]
-    chunks: list[str] = []
-    current_lines: list[str] = []
-    current_len = 0
-    for line in text.splitlines():
-        if len(line) > max_chars:
-            if current_lines:
-                chunks.append("\n".join(current_lines))
-                current_lines = []
-                current_len = 0
-            for start in range(0, len(line), max_chars):
-                chunks.append(line[start:start + max_chars])
-            continue
-        added = len(line) + (1 if current_lines else 0)
-        if current_len + added > max_chars and current_lines:
-            chunks.append("\n".join(current_lines))
-            current_lines = [line]
-            current_len = len(line)
+
+    lines = text.splitlines()
+    blocks: list[str] = []
+    index = 0
+    while index < len(lines):
+        if lines[index].startswith("┌"):
+            table_lines = [lines[index]]
+            index += 1
+            while index < len(lines) and lines[index].startswith(("│", "├", "└")):
+                table_lines.append(lines[index])
+                index += 1
+                if table_lines[-1].startswith("└"):
+                    break
+            blocks.append("\n".join(table_lines))
         else:
-            current_lines.append(line)
+            blocks.append(lines[index])
+            index += 1
+
+    chunks: list[str] = []
+    current_blocks: list[str] = []
+    current_len = 0
+    for block in blocks:
+        if len(block) > max_chars:
+            if current_blocks:
+                chunks.append("\n".join(current_blocks))
+                current_blocks = []
+                current_len = 0
+            block_lines = block.splitlines()
+            for line in block_lines:
+                if len(line) <= max_chars:
+                    chunks.append(line)
+                else:
+                    chunks.extend(
+                        line[start:start + max_chars]
+                        for start in range(0, len(line), max_chars)
+                    )
+            continue
+
+        added = len(block) + (1 if current_blocks else 0)
+        if current_len + added > max_chars and current_blocks:
+            chunks.append("\n".join(current_blocks))
+            current_blocks = [block]
+            current_len = len(block)
+        else:
+            current_blocks.append(block)
             current_len += added
-    if current_lines:
-        chunks.append("\n".join(current_lines))
+
+    if current_blocks:
+        chunks.append("\n".join(current_blocks))
     return chunks or [text[:max_chars]]
+
 
 def format_manager_telegram_report_chunks(
     message: str, *, max_chars: int = 3500
