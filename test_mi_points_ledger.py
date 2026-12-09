@@ -245,7 +245,7 @@ class MiPointsLedgerTests(unittest.TestCase):
         self.assertEqual(budget["total_accounted_for"], 4910)
         self.assertEqual(budget["remaining_annual_headroom"], 90)
 
-    def test_unattributed_positive_balance_increase_closes_annual_cap_budget(self):
+    def test_pending_positive_adjustment_is_charged_but_does_not_block_validation_claims(self):
         account = {}
         reconcile_for_test(account, 2027, 1000, "2027-01-01", "Owner verified annual credit history")
         ledger.record_unattributed_balance_change(
@@ -254,9 +254,14 @@ class MiPointsLedgerTests(unittest.TestCase):
             delta_points=50,
             reason="Balance rose outside a verified bot claim window",
         )
-        budget = ledger.annual_claim_budget(account, today="2027-01-03")
-        self.assertFalse(budget["allowed"])
-        self.assertEqual(budget["status"], "BALANCE_RECONCILIATION_PENDING")
+        budget = ledger.annual_claim_budget(account, today="2027-01-03", required_credit_points=110)
+        self.assertTrue(budget["allowed"])
+        self.assertEqual(budget["tracked_unattributed_positive_adjustments"], 50)
+        self.assertEqual(budget["remaining_annual_headroom"], 3950)
+        self.assertEqual(
+            account["mi_points_ledger"]["pending_balance_reconciliation"]["status"],
+            "pending",
+        )
 
     def test_unknown_claim_credit_delta_closes_annual_budget(self):
         account = {}
@@ -333,7 +338,7 @@ class MiPointsLedgerTests(unittest.TestCase):
         self.assertEqual(lot["estimated_expires_on"], "2026-03-31")
         self.assertFalse(lot["expiry_date_is_estimate"])
 
-    def test_negative_balance_adjustment_requires_point_lot_reconciliation(self):
+    def test_pending_negative_adjustment_does_not_reopen_annual_credit_allowance(self):
         account = {}
         reconcile_for_test(account, 2027, 1000, "2027-01-01", "Owner verified annual credit history")
         ledger.record_unattributed_balance_change(
@@ -342,9 +347,13 @@ class MiPointsLedgerTests(unittest.TestCase):
             delta_points=-100,
             reason="Cannot distinguish redemption from point expiry",
         )
-        budget = ledger.annual_claim_budget(account, today="2027-01-03")
-        self.assertFalse(budget["allowed"])
-        self.assertEqual(budget["status"], "BALANCE_RECONCILIATION_PENDING")
+        budget = ledger.annual_claim_budget(account, today="2027-01-03", required_credit_points=10)
+        self.assertTrue(budget["allowed"])
+        self.assertEqual(budget["remaining_annual_headroom"], 4000)
+        self.assertFalse(account["mi_points_ledger"]["point_lots_reconciled"])
+        self.assertTrue(
+            ledger.has_unattributed_decrease_without_redemption(account, today="2027-01-03")
+        )
 
     def test_expiry_estimate_matches_official_march_fifth_to_march_end_example(self):
         account = {}
@@ -3466,10 +3475,11 @@ class MiPointsLedgerTests(unittest.TestCase):
         ledger.record_unattributed_balance_change(
             acct, observed_on="2027-06-01", delta_points=-200, reason="Unexplained drop"
         )
-        # Reconcile cannot lower baseline or invent credits; point lots without owner evidence stay blocked.
+        # An unexplained deduction does not restore allowance; the 5,000 baseline
+        # plus 200 verified credits remains over the annual cap.
         after_drop = ledger.annual_claim_budget(acct, today="2027-06-02", required_credit_points=10)
         self.assertFalse(after_drop["allowed"])
-        self.assertEqual(after_drop["status"], "BALANCE_RECONCILIATION_PENDING")
+        self.assertEqual(after_drop["status"], "ANNUAL_CAP_ALREADY_EXCEEDED")
         self.assertTrue(ledger.has_unattributed_decrease_without_redemption(acct, today="2027-06-02"))
         # Gross tracked credits remain 5,000 baseline + 200 verified events = 5,200 intact.
         self.assertEqual(sum(ev["points"] for ev in acct["mi_points_ledger"]["events"]), 200)
