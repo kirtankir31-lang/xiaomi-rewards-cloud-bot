@@ -4084,7 +4084,6 @@ def format_manager_telegram_summary(
         lines.append(f"Cycle unavailable | Next review: {next_review}")
 
     pace_rows: list[list[str]] = []
-    slot_roles: list[str] = []
     for account_id in ROTATION_ACCOUNT_IDS:
         account_state = accounts.get(str(account_id), {})
         if not isinstance(account_state, dict):
@@ -4176,9 +4175,6 @@ def format_manager_telegram_summary(
             or calendar_context.get("responsibility_role")
             or account_pace.get("responsibility_role")
         )
-        if responsibility_month:
-            role_txt = f" {responsibility_role}" if responsibility_role else ""
-            slot_roles.append(f"{account_display_name(account_id)} A{account_id} ({responsibility_month}{role_txt})")
         pace_rows.append([
             f"{account_display_name(account_id)} A{account_id}",
             f"{actual_label}/{cadence_label}",
@@ -4191,20 +4187,21 @@ def format_manager_telegram_summary(
         pace_rows,
         ["<", ">", "<", "<"],
     ))
-    if slot_roles:
-        assignment_rows: list[list[str]] = []
-        for slot_role in slot_roles:
-            account_ref, separator, details = slot_role.partition(" (")
-            if separator and details.endswith(")"):
-                month, _, role = details[:-1].partition(" ")
-                assignment_rows.append([month, account_ref, role or "—"])
-            else:
-                assignment_rows.append(["—", slot_role, "—"])
-        assignment_block = ["Upcoming fixed assignments"]
-        assignment_block.extend(_box_table(
-            ["Month", "Account", "Role"], assignment_rows, ["<", "<", "<"]
-        ))
-        lines[rotation_assignments_insert_at:rotation_assignments_insert_at] = assignment_block
+    assignment_rows: list[list[str]] = []
+    for account_id in ROTATION_ACCOUNT_IDS:
+        responsibility = fixed_rotation.next_responsibility_month(
+            account_id, today, target_points=target
+        )
+        assignment_rows.append([
+            str(responsibility.get("responsibility_month") or "—"),
+            f"{account_display_name(account_id)} A{account_id}",
+            str(responsibility.get("responsibility_role") or "—"),
+        ])
+    assignment_block = ["Upcoming fixed assignments"]
+    assignment_block.extend(_box_table(
+        ["Month", "Account", "Role"], assignment_rows, ["<", "<", "<"]
+    ))
+    lines[rotation_assignments_insert_at:rotation_assignments_insert_at] = assignment_block
     lines.append("Actual vs planned claims separate; TARGET_REACHED never disables daily activity.")
 
     lines.extend(["", "5. CLAIM RELEASE & CREDIT LEDGER"])
@@ -4327,6 +4324,16 @@ def split_telegram_message(text: str, max_chars: int = 3900) -> list[str]:
     if current_lines:
         chunks.append("\n".join(current_lines))
     return chunks or [text[:max_chars]]
+
+def format_manager_telegram_report_chunks(
+    message: str, *, max_chars: int = 3500
+) -> list[str]:
+    """Split visible report text first, then safely format each Telegram HTML chunk."""
+    return [
+        format_manager_telegram_html_report(chunk)
+        for chunk in split_telegram_message(message, max_chars=max_chars)
+    ]
+
 
 def automation_runtime_authorized() -> bool:
     """Require explicit operator release and Xiaomi terms clearance before any child run."""
@@ -5112,8 +5119,7 @@ def main() -> int:
 
     telegram_sent = False
     if env_bool("MANAGER_NOTIFY_SUMMARY", True):
-        telegram_report = format_manager_telegram_html_report(summary_message)
-        chunks = split_telegram_message(telegram_report, max_chars=3900)
+        chunks = format_manager_telegram_report_chunks(summary_message, max_chars=3500)
         telegram_sent = all(send_telegram(chunk) for chunk in chunks)
     else:
         print("Daily summary suppressed on this retry slot; new issue alerts remain enabled.")
