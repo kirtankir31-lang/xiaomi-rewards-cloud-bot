@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import html
 import json
 import math
 import os
@@ -2864,7 +2865,10 @@ def send_telegram(message: str) -> bool:
         print("Telegram manager summary skipped: Telegram credentials are not configured.")
         return False
     url = f"https://api.telegram.org/bot{token}/sendMessage"
-    body = urllib.parse.urlencode({"chat_id": chat_id, "text": message, "disable_web_page_preview": "true"}).encode()
+    body_values = {"chat_id": chat_id, "text": message, "disable_web_page_preview": "true"}
+    if "<pre>" in message and "</pre>" in message:
+        body_values["parse_mode"] = "HTML"
+    body = urllib.parse.urlencode(body_values).encode()
     request = urllib.request.Request(url, data=body, method="POST")
     try:
         with urllib.request.urlopen(request, timeout=20) as response:
@@ -4058,6 +4062,7 @@ def format_manager_telegram_summary(
             ("First backup", f"{first_backup} (A{first_backup_id})"),
         ]
     lines.extend(_kv_box(rot_rows))
+    rotation_assignments_insert_at = len(lines)
     rotation_order = " → ".join(
         account_display_name(account_id)
         for account_id in ROTATION_ACCOUNT_IDS
@@ -4079,7 +4084,6 @@ def format_manager_telegram_summary(
         lines.append(f"Cycle unavailable | Next review: {next_review}")
 
     pace_rows: list[list[str]] = []
-    slot_roles: list[str] = []
     for account_id in ROTATION_ACCOUNT_IDS:
         account_state = accounts.get(str(account_id), {})
         if not isinstance(account_state, dict):
@@ -4171,9 +4175,6 @@ def format_manager_telegram_summary(
             or calendar_context.get("responsibility_role")
             or account_pace.get("responsibility_role")
         )
-        if responsibility_month:
-            role_txt = f" {responsibility_role}" if responsibility_role else ""
-            slot_roles.append(f"{account_display_name(account_id)} A{account_id} ({responsibility_month}{role_txt})")
         pace_rows.append([
             f"{account_display_name(account_id)} A{account_id}",
             f"{actual_label}/{cadence_label}",
@@ -4186,8 +4187,21 @@ def format_manager_telegram_summary(
         pace_rows,
         ["<", ">", "<", "<"],
     ))
-    if slot_roles:
-        lines.append(f"Slot roles: {', '.join(slot_roles)}")
+    assignment_rows: list[list[str]] = []
+    for account_id in ROTATION_ACCOUNT_IDS:
+        responsibility = fixed_rotation.next_responsibility_month(
+            account_id, today, target_points=target
+        )
+        assignment_rows.append([
+            str(responsibility.get("responsibility_month") or "—"),
+            f"{account_display_name(account_id)} A{account_id}",
+            str(responsibility.get("responsibility_role") or "—"),
+        ])
+    assignment_block = ["Upcoming fixed assignments"]
+    assignment_block.extend(_box_table(
+        ["Month", "Account", "Role"], assignment_rows, ["<", "<", "<"]
+    ))
+    lines[rotation_assignments_insert_at:rotation_assignments_insert_at] = assignment_block
     lines.append("Actual vs planned claims separate; TARGET_REACHED never disables daily activity.")
 
     lines.extend(["", "5. CLAIM RELEASE & CREDIT LEDGER"])
@@ -4242,33 +4256,168 @@ def format_manager_telegram_summary(
     return "\n".join(lines)
 
 
+def format_manager_telegram_html_report(message: str) -> str:
+    """Render the operations report with clean, mobile-friendly monospace tables.
+
+    The source report keeps its existing box-table representation for tests and
+    diagnostics. Telegram receives the same data as lightweight aligned tables:
+    a clear header, one horizontal rule, and whitespace-separated columns.
+    Dynamic cell and prose values are HTML-escaped before formatting.
+    """
+    section_headings = {
+        "1. FLEET OVERVIEW": "📊 1. FLEET OVERVIEW",
+        "2. ACCOUNT PROGRESS": "💰 2. ACCOUNT PROGRESS",
+        "3. FIXED MONTHLY ROTATION": "🔄 3. FIXED MONTHLY ROTATION",
+        "4. INDEPENDENT WEEKLY PACE": "🎯 4. INDEPENDENT WEEKLY PACE",
+        "5. CLAIM RELEASE & CREDIT LEDGER": "🔐 5. CLAIM RELEASE & CREDIT LEDGER",
+        "6. ALERTS & SYSTEM HEALTH": "🩺 6. ALERTS & SYSTEM HEALTH",
+    }
+    right_aligned_headers = {"Bal", "Prog", "Left", "Δ", "Clm"}
+
+    def _cells(line: str) -> list[str] | None:
+        if not line.startswith("│") or not line.endswith("│"):
+            return None
+        return [cell.strip() for cell in line[1:-1].split("│")]
+
+    def _render_table(table_lines: list[str]) -> str:
+        row_lines = [line for line in table_lines if line.startswith("│")]
+        rows = [_cells(line) for line in row_lines]
+        if not rows or any(row is None for row in rows):
+            return "<pre>" + "\n".join(
+                html.escape(line, quote=False) for line in table_lines
+            ) + "</pre>"
+
+        parsed_rows = [row for row in rows if row is not None]
+        has_header = any(line.startswith("├") for line in table_lines)
+        if has_header:
+            headers = parsed_rows[0]
+            data_rows = parsed_rows[1:]
+        else:
+            headers = ["Metric", "Result"]
+            data_rows = parsed_rows
+
+        column_count = len(headers)
+        if column_count < 2 or any(len(row) != column_count for row in data_rows):
+            return "<pre>" + "\n".join(
+                html.escape(line, quote=False) for line in table_lines
+            ) + "</pre>"
+
+        widths = [
+            max(len(headers[i]), *(len(row[i]) for row in data_rows))
+            for i in range(column_count)
+        ]
+
+        def _format_row(row: list[str], *, header: bool = False) -> str:
+            formatted: list[str] = []
+            for index, value in enumerate(row):
+                align_right = not header and headers[index] in right_aligned_headers
+                formatted.append(
+                    value.rjust(widths[index]) if align_right
+                    else value.ljust(widths[index])
+                )
+            return "  ".join(formatted).rstrip()
+
+        rendered_rows = [_format_row(headers, header=True)]
+        rendered_rows.append("  ".join("─" * width for width in widths))
+        rendered_rows.extend(_format_row(row) for row in data_rows)
+        escaped_rows = [html.escape(line, quote=False) for line in rendered_rows]
+        return "<pre>\n" + "\n".join(escaped_rows) + "\n</pre>"
+
+    source_lines = message.splitlines()
+    rendered: list[str] = []
+    index = 0
+    while index < len(source_lines):
+        line = source_lines[index]
+        if line.startswith("┌"):
+            table_lines = [line]
+            index += 1
+            while index < len(source_lines):
+                candidate = source_lines[index]
+                if not candidate.startswith(("│", "├", "└")):
+                    break
+                table_lines.append(candidate)
+                index += 1
+                if candidate.startswith("└"):
+                    break
+            rendered.append(_render_table(table_lines))
+            continue
+
+        heading = section_headings.get(line)
+        if heading is not None:
+            rendered.append(f"<b>{html.escape(heading, quote=False)}</b>")
+        elif line in {"🔥 XIAOMI REWARDS", "DAILY OPERATIONS REPORT"}:
+            rendered.append(f"<b>{html.escape(line, quote=False)}</b>")
+        else:
+            rendered.append(html.escape(line, quote=False))
+        index += 1
+
+    return "\n".join(rendered)
+
 def split_telegram_message(text: str, max_chars: int = 3900) -> list[str]:
-    """Split an oversized Telegram message cleanly along section or line boundaries."""
+    """Split report text without cutting a boxed table across Telegram messages."""
     if not text or len(text) <= max_chars:
         return [text]
-    chunks: list[str] = []
-    current_lines: list[str] = []
-    current_len = 0
-    for line in text.splitlines():
-        if len(line) > max_chars:
-            if current_lines:
-                chunks.append("\n".join(current_lines))
-                current_lines = []
-                current_len = 0
-            for start in range(0, len(line), max_chars):
-                chunks.append(line[start:start + max_chars])
-            continue
-        added = len(line) + (1 if current_lines else 0)
-        if current_len + added > max_chars and current_lines:
-            chunks.append("\n".join(current_lines))
-            current_lines = [line]
-            current_len = len(line)
+
+    lines = text.splitlines()
+    blocks: list[str] = []
+    index = 0
+    while index < len(lines):
+        if lines[index].startswith("┌"):
+            table_lines = [lines[index]]
+            index += 1
+            while index < len(lines) and lines[index].startswith(("│", "├", "└")):
+                table_lines.append(lines[index])
+                index += 1
+                if table_lines[-1].startswith("└"):
+                    break
+            blocks.append("\n".join(table_lines))
         else:
-            current_lines.append(line)
+            blocks.append(lines[index])
+            index += 1
+
+    chunks: list[str] = []
+    current_blocks: list[str] = []
+    current_len = 0
+    for block in blocks:
+        if len(block) > max_chars:
+            if current_blocks:
+                chunks.append("\n".join(current_blocks))
+                current_blocks = []
+                current_len = 0
+            block_lines = block.splitlines()
+            for line in block_lines:
+                if len(line) <= max_chars:
+                    chunks.append(line)
+                else:
+                    chunks.extend(
+                        line[start:start + max_chars]
+                        for start in range(0, len(line), max_chars)
+                    )
+            continue
+
+        added = len(block) + (1 if current_blocks else 0)
+        if current_len + added > max_chars and current_blocks:
+            chunks.append("\n".join(current_blocks))
+            current_blocks = [block]
+            current_len = len(block)
+        else:
+            current_blocks.append(block)
             current_len += added
-    if current_lines:
-        chunks.append("\n".join(current_lines))
+
+    if current_blocks:
+        chunks.append("\n".join(current_blocks))
     return chunks or [text[:max_chars]]
+
+
+def format_manager_telegram_report_chunks(
+    message: str, *, max_chars: int = 3500
+) -> list[str]:
+    """Split visible report text first, then safely format each Telegram HTML chunk."""
+    return [
+        format_manager_telegram_html_report(chunk)
+        for chunk in split_telegram_message(message, max_chars=max_chars)
+    ]
+
 
 def automation_runtime_authorized() -> bool:
     """Require explicit operator release and Xiaomi terms clearance before any child run."""
@@ -5054,7 +5203,7 @@ def main() -> int:
 
     telegram_sent = False
     if env_bool("MANAGER_NOTIFY_SUMMARY", True):
-        chunks = split_telegram_message(summary_message, max_chars=3900)
+        chunks = format_manager_telegram_report_chunks(summary_message, max_chars=3500)
         telegram_sent = all(send_telegram(chunk) for chunk in chunks)
     else:
         print("Daily summary suppressed on this retry slot; new issue alerts remain enabled.")

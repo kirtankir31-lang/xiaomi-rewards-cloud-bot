@@ -355,7 +355,11 @@ class TelegramOperationsReportTests(unittest.TestCase):
         self.assertRegex(msg, r"Current slot\s*│\s*2027-06")
         self.assertRegex(msg, r"Active\s*│\s*PANAK \(BACKUP\)")
         self.assertRegex(msg, r"│ KIRTAN A2\s*│\s*0/7 │\s*TARGET_REACHED\s*│\s*Planned")
-        self.assertIn("Slot roles: KIRTAN A2 (2027-06 PRIMARY)", msg)
+        self.assertIn("Upcoming fixed assignments", msg)
+        self.assertRegex(msg, r"│ 2027-06 │ KIRTAN A2\s+│ PRIMARY\s+│")
+        self.assertRegex(msg, r"│ 2027-06 │ PANAK A1\s+│ BACKUP\s+│")
+        self.assertRegex(msg, r"│ 2027-07 │ MAYUR A3\s+│ BACKUP\s+│")
+        self.assertRegex(msg, r"│ 2027-08 │ DEV A4\s+│ BACKUP\s+│")
         self.assertNotIn("0/3", msg)
 
     def test_worst_case_nine_account_report_fits_limit_and_splitter_prevents_truncation(self):
@@ -375,10 +379,19 @@ class TelegramOperationsReportTests(unittest.TestCase):
             for aid in manager.ROTATION_ACCOUNT_IDS
         ]
         worst = self.render(state, results)
-        self.assertLessEqual(len(worst), 3900)
+        self.assertGreater(len(worst), 3500)
         self.assertRegex(worst, r"Run errors\s*│\s*0\b")
         self.assertIn("1. FLEET OVERVIEW", worst)
         self.assertIn("6. ALERTS & SYSTEM HEALTH", worst)
+
+        report_chunks = manager.format_manager_telegram_report_chunks(worst, max_chars=3500)
+        self.assertGreaterEqual(len(report_chunks), 2)
+        self.assertTrue(all(len(chunk) <= 3900 for chunk in report_chunks))
+        self.assertTrue(all(chunk.count("<pre>") == chunk.count("</pre>") for chunk in report_chunks))
+        self.assertEqual(
+            "\n".join(manager.split_telegram_message(worst, max_chars=3500)),
+            worst,
+        )
 
         oversized = worst + "\n\n" + "\n".join(f"• Extra notice line {i} — unicode ✓ 🔥" for i in range(80))
         self.assertGreater(len(oversized), 3900)
@@ -641,6 +654,80 @@ class TelegramOperationsReportTests(unittest.TestCase):
         self.assertIn("A4: UNCONF | No result | not confirmed", msg)
         self.assertIn("A5: UNCONF | No result | not confirmed", msg)
         self.assertIn("A6: UNCONF | No result | not confirmed", msg)
+
+
+    def test_html_report_uses_clean_aligned_tables_and_preserves_all_six_sections(self):
+        plain = self.render(self.make_state(), self.make_results())
+        formatted = manager.format_manager_telegram_html_report(plain)
+
+        for heading in (
+            "<b>📊 1. FLEET OVERVIEW</b>",
+            "<b>💰 2. ACCOUNT PROGRESS</b>",
+            "<b>🔄 3. FIXED MONTHLY ROTATION</b>",
+            "<b>🎯 4. INDEPENDENT WEEKLY PACE</b>",
+            "<b>🔐 5. CLAIM RELEASE &amp; CREDIT LEDGER</b>",
+            "<b>🩺 6. ALERTS &amp; SYSTEM HEALTH</b>",
+        ):
+            self.assertIn(heading, formatted)
+
+        self.assertEqual(formatted.count("<pre>"), formatted.count("</pre>"))
+        self.assertGreaterEqual(formatted.count("<pre>"), 6)
+        self.assertRegex(formatted, r"<pre>\nMetric\s+Result\n─+")
+        self.assertRegex(formatted, r"<pre>\nAccount\s+Bal\s+Prog\s+Left\s+Δ\n")
+        self.assertIn("Accounts checked", formatted)
+        self.assertIn("KIRTAN A2", formatted)
+        self.assertIn("DHAVAL A9", formatted)
+        self.assertIn("Upcoming fixed assignments", formatted)
+
+        # Telegram output should be aligned monospace tables, not the old heavy grid.
+        for border in ("┌", "┐", "├", "┤", "└", "┘", "┬", "┼", "┴", "│"):
+            self.assertNotIn(border, formatted)
+
+        self.assertIn("Already-claimed checks &amp; claims can overlap; do not add.", formatted)
+        self.assertNotIn("Already-claimed checks & claims can overlap; do not add.", formatted)
+        plain_chunks = manager.split_telegram_message(plain, max_chars=3500)
+        self.assertGreaterEqual(len(plain_chunks), 1)
+        self.assertEqual("\n".join(plain_chunks), plain)
+        formatted_chunks = manager.format_manager_telegram_report_chunks(plain, max_chars=3500)
+        self.assertEqual(len(formatted_chunks), len(plain_chunks))
+        self.assertTrue(all(len(chunk) <= 3900 for chunk in formatted_chunks))
+        self.assertTrue(all(chunk.count("<pre>") == chunk.count("</pre>") for chunk in formatted_chunks))
+
+        hostile = (
+            "1. FLEET OVERVIEW\n"
+            "┌───────┬────────┐\n"
+            "│ Label │ Value  │\n"
+            "├───────┼────────┤\n"
+            "│ A&B   │ <tag>  │\n"
+            "└───────┴────────┘"
+        )
+        escaped = manager.format_manager_telegram_html_report(hostile)
+        self.assertIn("A&amp;B", escaped)
+        self.assertIn("&lt;tag&gt;", escaped)
+        self.assertNotIn("┌", escaped)
+        self.assertNotIn("│", escaped)
+
+    def test_send_telegram_uses_html_parse_mode_only_for_preformatted_reports(self):
+        with patch.dict(
+            manager.os.environ,
+            {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "12345"},
+            clear=False,
+        ):
+            with patch.object(manager.urllib.request, "urlopen") as mocked_urlopen:
+                response = mocked_urlopen.return_value.__enter__.return_value
+                response.status = 200
+                response.read.return_value = b'{"ok": true}'
+
+                self.assertTrue(manager.send_telegram("<pre>│ aligned │</pre>"))
+                request = mocked_urlopen.call_args.args[0]
+                payload = manager.urllib.parse.parse_qs(request.data.decode("utf-8"))
+                self.assertEqual(payload.get("parse_mode"), ["HTML"])
+
+                mocked_urlopen.reset_mock()
+                self.assertTrue(manager.send_telegram("plain notification"))
+                plain_request = mocked_urlopen.call_args.args[0]
+                plain_payload = manager.urllib.parse.parse_qs(plain_request.data.decode("utf-8"))
+                self.assertNotIn("parse_mode", plain_payload)
 
 
 if __name__ == "__main__":
