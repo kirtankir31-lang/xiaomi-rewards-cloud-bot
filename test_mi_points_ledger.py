@@ -73,6 +73,45 @@ class MiPointsLedgerTests(unittest.TestCase):
             "ANNUAL_BASELINE_UNVERIFIED",
         )
 
+    def test_verified_daily_fire_points_window_counts_only_validated_events(self):
+        account = {}
+        ledger.ensure_account_ledger(account, date(2027, 6, 8))
+        credits = (
+            ("2027-06-01", 100, 210, 110),
+            ("2027-06-02", 210, 220, 10),
+            ("2027-06-03", 220, 230, 10),
+        )
+        for credited_on, before, after, expected in credits:
+            result = ledger.record_verified_daily_fire_credit(
+                account,
+                credited_on=credited_on,
+                before_points=before,
+                after_points=after,
+                result_name="DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+                expected_credit_points=expected,
+            )
+            self.assertTrue(result["recorded"])
+
+        self.assertEqual(
+            ledger.verified_daily_fire_points_in_window(
+                account, date(2027, 6, 1), date(2027, 6, 7)
+            ),
+            130,
+        )
+        self.assertEqual(
+            ledger.verified_daily_fire_points_in_window(
+                account, date(2027, 6, 8), date(2027, 6, 14)
+            ),
+            0,
+        )
+
+        account["mi_points_ledger"]["events"][0]["observed_balance_delta"] = 100
+        self.assertIsNone(
+            ledger.verified_daily_fire_points_in_window(
+                account, date(2027, 6, 1), date(2027, 6, 7)
+            )
+        )
+
     def test_verified_daily_fire_credit_creates_idempotent_lot_with_estimated_expiry(self):
         account = {}
         result = ledger.record_verified_daily_fire_credit(
