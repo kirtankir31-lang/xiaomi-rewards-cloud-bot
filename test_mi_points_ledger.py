@@ -139,6 +139,45 @@ class MiPointsLedgerTests(unittest.TestCase):
         self.assertFalse(duplicate["recorded"])
         self.assertEqual(len(account["mi_points_ledger"]["events"]), 1)
 
+    def test_verified_credits_keep_known_expiry_lots_updated_with_unreconciled_opening_balance(self):
+        account = {"last_known_points": 710}
+        state = ledger.ensure_account_ledger(account, "2026-12-07")
+        self.assertFalse(state["point_lots_reconciled"])
+        original_reason = state["point_lot_reconciliation_reason"]
+
+        first = ledger.record_verified_daily_fire_credit(
+            account,
+            credited_on="2026-12-08",
+            before_points=710,
+            after_points=720,
+            result_name="DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            expected_credit_points=10,
+        )
+        second = ledger.record_verified_daily_fire_credit(
+            account,
+            credited_on="2026-12-09",
+            before_points=720,
+            after_points=730,
+            result_name="DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            expected_credit_points=10,
+        )
+
+        self.assertTrue(first["recorded"])
+        self.assertTrue(second["recorded"])
+        lots = state["verified_point_lots"]
+        self.assertEqual(
+            [(lot["credited_on"], lot["remaining_points"], lot["estimated_expires_on"]) for lot in lots],
+            [
+                ("2026-12-08", 10, "2027-12-31"),
+                ("2026-12-09", 10, "2027-12-31"),
+            ],
+        )
+        # Known credits are tracked, but the older 710-point opening balance
+        # is not falsely assigned an earning date or expiry date.
+        self.assertFalse(state["point_lots_reconciled"])
+        self.assertEqual(state["point_lot_reconciliation_reason"], original_reason)
+        self.assertEqual(account["last_known_points"], 730)
+
     def test_confirmed_checkin_with_zero_wallet_delta_is_recorded_without_inventing_credit(self):
         account = {"last_known_points": 5000}
         result = ledger.record_uncredited_daily_fire_observation(
