@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import hashlib
+import html
 import json
 import math
 import os
@@ -2864,7 +2865,10 @@ def send_telegram(message: str) -> bool:
         print("Telegram manager summary skipped: Telegram credentials are not configured.")
         return False
     url = f"https://api.telegram.org/bot{token}/sendMessage"
-    body = urllib.parse.urlencode({"chat_id": chat_id, "text": message, "disable_web_page_preview": "true"}).encode()
+    body_values = {"chat_id": chat_id, "text": message, "disable_web_page_preview": "true"}
+    if "<pre>" in message and "</pre>" in message:
+        body_values["parse_mode"] = "HTML"
+    body = urllib.parse.urlencode(body_values).encode()
     request = urllib.request.Request(url, data=body, method="POST")
     try:
         with urllib.request.urlopen(request, timeout=20) as response:
@@ -4058,6 +4062,7 @@ def format_manager_telegram_summary(
             ("First backup", f"{first_backup} (A{first_backup_id})"),
         ]
     lines.extend(_kv_box(rot_rows))
+    rotation_assignments_insert_at = len(lines)
     rotation_order = " → ".join(
         account_display_name(account_id)
         for account_id in ROTATION_ACCOUNT_IDS
@@ -4187,7 +4192,19 @@ def format_manager_telegram_summary(
         ["<", ">", "<", "<"],
     ))
     if slot_roles:
-        lines.append(f"Slot roles: {', '.join(slot_roles)}")
+        assignment_rows: list[list[str]] = []
+        for slot_role in slot_roles:
+            account_ref, separator, details = slot_role.partition(" (")
+            if separator and details.endswith(")"):
+                month, _, role = details[:-1].partition(" ")
+                assignment_rows.append([month, account_ref, role or "—"])
+            else:
+                assignment_rows.append(["—", slot_role, "—"])
+        assignment_block = ["Upcoming fixed assignments"]
+        assignment_block.extend(_box_table(
+            ["Month", "Account", "Role"], assignment_rows, ["<", "<", "<"]
+        ))
+        lines[rotation_assignments_insert_at:rotation_assignments_insert_at] = assignment_block
     lines.append("Actual vs planned claims separate; TARGET_REACHED never disables daily activity.")
 
     lines.extend(["", "5. CLAIM RELEASE & CREDIT LEDGER"])
@@ -4240,6 +4257,47 @@ def format_manager_telegram_summary(
         "Xiaomi Rewards · Nine-account operations · Asia/Kolkata",
     ])
     return "\n".join(lines)
+
+
+def format_manager_telegram_html_report(message: str) -> str:
+    """Render the plain report as Telegram HTML with monospace box tables.
+
+    Only the operations summary uses this conversion. Every source line is
+    HTML-escaped before the limited presentation tags are added, so dynamic
+    account and diagnostic values cannot inject Telegram markup.
+    """
+    section_headings = {
+        "1. FLEET OVERVIEW": "📊 1. FLEET OVERVIEW",
+        "2. ACCOUNT PROGRESS": "💰 2. ACCOUNT PROGRESS",
+        "3. FIXED MONTHLY ROTATION": "🔄 3. FIXED MONTHLY ROTATION",
+        "4. INDEPENDENT WEEKLY PACE": "🎯 4. INDEPENDENT WEEKLY PACE",
+        "5. CLAIM RELEASE & CREDIT LEDGER": "🔐 5. CLAIM RELEASE & CREDIT LEDGER",
+        "6. ALERTS & SYSTEM HEALTH": "🩺 6. ALERTS & SYSTEM HEALTH",
+    }
+    rendered: list[str] = []
+    in_pre = False
+    for line in message.splitlines():
+        is_box_line = line.startswith(("┌", "├", "│", "└"))
+        if is_box_line:
+            if not in_pre:
+                rendered.append("<pre>")
+                in_pre = True
+            rendered.append(html.escape(line, quote=False))
+            continue
+        if in_pre:
+            rendered.append("</pre>")
+            in_pre = False
+
+        heading = section_headings.get(line)
+        if heading is not None:
+            rendered.append(f"<b>{html.escape(heading, quote=False)}</b>")
+        elif line in {"🔥 XIAOMI REWARDS", "DAILY OPERATIONS REPORT"}:
+            rendered.append(f"<b>{html.escape(line, quote=False)}</b>")
+        else:
+            rendered.append(html.escape(line, quote=False))
+    if in_pre:
+        rendered.append("</pre>")
+    return "\n".join(rendered)
 
 
 def split_telegram_message(text: str, max_chars: int = 3900) -> list[str]:
@@ -5054,7 +5112,8 @@ def main() -> int:
 
     telegram_sent = False
     if env_bool("MANAGER_NOTIFY_SUMMARY", True):
-        chunks = split_telegram_message(summary_message, max_chars=3900)
+        telegram_report = format_manager_telegram_html_report(summary_message)
+        chunks = split_telegram_message(telegram_report, max_chars=3900)
         telegram_sent = all(send_telegram(chunk) for chunk in chunks)
     else:
         print("Daily summary suppressed on this retry slot; new issue alerts remain enabled.")
