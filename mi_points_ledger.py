@@ -1980,6 +1980,40 @@ def _validated_events(ledger: dict[str, Any]) -> list[tuple[date, dict[str, Any]
     return parsed
 
 
+def verified_daily_fire_points_in_window(
+    account_state: dict[str, Any],
+    start_date: str | date,
+    end_date: str | date,
+) -> int | None:
+    """Return validated Daily Fire credit points in an inclusive date window.
+
+    A missing or invalid event ledger returns None (unmeasured). A structurally
+    valid ledger with no verified credits in the window returns 0. Only events
+    passing the complete ledger integrity validator are counted.
+    """
+    if not isinstance(account_state, dict):
+        return None
+    try:
+        start = _parse_date(start_date)
+        end = _parse_date(end_date)
+    except (TypeError, ValueError):
+        return None
+    if end < start:
+        return None
+
+    ledger = account_state.get(LEDGER_KEY)
+    if not isinstance(ledger, dict):
+        return None
+    validated = _validated_events(ledger)
+    if validated is None:
+        return None
+    return sum(
+        int(event["points"])
+        for event_date, event in validated
+        if start <= event_date <= end
+    )
+
+
 def latest_redemption_summary(
     account_state: dict[str, Any], *, today: str | date | None = None
 ) -> dict[str, Any] | None:
