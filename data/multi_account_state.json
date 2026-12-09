@@ -252,10 +252,136 @@
           }
         },
         "point_lots_reconciled": false,
-        "point_lot_reconciliation_reason": "Opening balance contains pre-tracking points with unknown credit dates.",
+        "point_lot_reconciliation_reason": "Automatic expiry dates are tracked for 310 dated points; 100 opening/gap points remain without an earning date (since 2026-11-28).",
         "redemptions": [],
         "cancellations": [],
-        "expirations": []
+        "expirations": [],
+        "estimated_point_lot_inventory": {
+          "schema_version": 1,
+          "as_of": "2026-12-09",
+          "status": "LEGACY_BALANCE_DATE_UNTRACEABLE",
+          "basis": "daily_wallet_balance_history_plus_dated_verified_ledger_movements",
+          "lots": [
+            {
+              "lot_id": "estimated:2026-11-29:1",
+              "credited_on": "2026-11-29",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-11-30",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-11-30:2",
+              "credited_on": "2026-11-30",
+              "remaining_points": 110,
+              "estimated_expires_on": "2027-11-30",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-01:3",
+              "credited_on": "2026-12-01",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-02:4",
+              "credited_on": "2026-12-02",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-03:5",
+              "credited_on": "2026-12-03",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-04:6",
+              "credited_on": "2026-12-04",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-05:7",
+              "credited_on": "2026-12-05",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-06:8",
+              "credited_on": "2026-12-06",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-07:9",
+              "credited_on": "2026-12-07",
+              "remaining_points": 110,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-08:10",
+              "credited_on": "2026-12-08",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-09:11",
+              "credited_on": "2026-12-09",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            }
+          ],
+          "known_credit_points": 310,
+          "untracked_legacy_points": 100,
+          "untracked_legacy_since": "2026-11-28",
+          "reconstructed_balance": 410,
+          "current_wallet_balance": 410,
+          "inventory_balance_matches_current": true,
+          "inventory_complete": false,
+          "errors": []
+        }
       },
       "xiaomi_has_signed_today": true,
       "xiaomi_streak_days": 2,
@@ -658,10 +784,136 @@
           }
         },
         "point_lots_reconciled": false,
-        "point_lot_reconciliation_reason": "Unattributed balance movement changed the remaining point-lot inventory.",
+        "point_lot_reconciliation_reason": "Automatic expiry dates are tracked for 260 dated points; 520 opening/gap points remain without an earning date (since 2026-11-28).",
         "redemptions": [],
         "cancellations": [],
-        "expirations": []
+        "expirations": [],
+        "estimated_point_lot_inventory": {
+          "schema_version": 1,
+          "as_of": "2026-12-09",
+          "status": "LEGACY_BALANCE_DATE_UNTRACEABLE",
+          "basis": "daily_wallet_balance_history_plus_dated_verified_ledger_movements",
+          "lots": [
+            {
+              "lot_id": "estimated:2026-11-29:1",
+              "credited_on": "2026-11-29",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-11-30",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-11-30:2",
+              "credited_on": "2026-11-30",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-11-30",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-01:3",
+              "credited_on": "2026-12-01",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-02:4",
+              "credited_on": "2026-12-02",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-03:5",
+              "credited_on": "2026-12-03",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-04:6",
+              "credited_on": "2026-12-04",
+              "remaining_points": 110,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-05:7",
+              "credited_on": "2026-12-05",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-06:8",
+              "credited_on": "2026-12-06",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-07:9",
+              "credited_on": "2026-12-07",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-08:10",
+              "credited_on": "2026-12-08",
+              "remaining_points": 60,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-09:11",
+              "credited_on": "2026-12-09",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            }
+          ],
+          "known_credit_points": 260,
+          "untracked_legacy_points": 520,
+          "untracked_legacy_since": "2026-11-28",
+          "reconstructed_balance": 780,
+          "current_wallet_balance": 780,
+          "inventory_balance_matches_current": true,
+          "inventory_complete": false,
+          "errors": []
+        }
       },
       "xiaomi_has_signed_today": true,
       "xiaomi_streak_days": 5,
@@ -1032,10 +1284,126 @@
           }
         },
         "point_lots_reconciled": false,
-        "point_lot_reconciliation_reason": "Opening balance contains pre-tracking points with unknown credit dates.",
+        "point_lot_reconciliation_reason": "Automatic expiry dates are tracked for 200 dated points; 100 opening/gap points remain without an earning date (since 2026-11-28).",
         "redemptions": [],
         "cancellations": [],
-        "expirations": []
+        "expirations": [],
+        "estimated_point_lot_inventory": {
+          "schema_version": 1,
+          "as_of": "2026-12-09",
+          "status": "LEGACY_BALANCE_DATE_UNTRACEABLE",
+          "basis": "daily_wallet_balance_history_plus_dated_verified_ledger_movements",
+          "lots": [
+            {
+              "lot_id": "estimated:2026-11-29:1",
+              "credited_on": "2026-11-29",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-11-30",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-11-30:2",
+              "credited_on": "2026-11-30",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-11-30",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-01:3",
+              "credited_on": "2026-12-01",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-02:4",
+              "credited_on": "2026-12-02",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-03:5",
+              "credited_on": "2026-12-03",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-04:6",
+              "credited_on": "2026-12-04",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-05:7",
+              "credited_on": "2026-12-05",
+              "remaining_points": 110,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-06:8",
+              "credited_on": "2026-12-06",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-08:9",
+              "credited_on": "2026-12-08",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-09:10",
+              "credited_on": "2026-12-09",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            }
+          ],
+          "known_credit_points": 200,
+          "untracked_legacy_points": 100,
+          "untracked_legacy_since": "2026-11-28",
+          "reconstructed_balance": 300,
+          "current_wallet_balance": 300,
+          "inventory_balance_matches_current": true,
+          "inventory_complete": false,
+          "errors": []
+        }
       },
       "xiaomi_has_signed_today": true,
       "xiaomi_streak_days": 2,
@@ -1410,10 +1778,136 @@
           }
         },
         "point_lots_reconciled": false,
-        "point_lot_reconciliation_reason": "Unattributed balance movement changed the remaining point-lot inventory.",
+        "point_lot_reconciliation_reason": "Automatic expiry dates are tracked for 210 dated points; 180 opening/gap points remain without an earning date (since 2026-11-28).",
         "redemptions": [],
         "cancellations": [],
-        "expirations": []
+        "expirations": [],
+        "estimated_point_lot_inventory": {
+          "schema_version": 1,
+          "as_of": "2026-12-09",
+          "status": "LEGACY_BALANCE_DATE_UNTRACEABLE",
+          "basis": "daily_wallet_balance_history_plus_dated_verified_ledger_movements",
+          "lots": [
+            {
+              "lot_id": "estimated:2026-11-29:1",
+              "credited_on": "2026-11-29",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-11-30",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-11-30:2",
+              "credited_on": "2026-11-30",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-11-30",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-01:3",
+              "credited_on": "2026-12-01",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-02:4",
+              "credited_on": "2026-12-02",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-03:5",
+              "credited_on": "2026-12-03",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-04:6",
+              "credited_on": "2026-12-04",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-05:7",
+              "credited_on": "2026-12-05",
+              "remaining_points": 110,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-06:8",
+              "credited_on": "2026-12-06",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-07:9",
+              "credited_on": "2026-12-07",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-08:10",
+              "credited_on": "2026-12-08",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-09:11",
+              "credited_on": "2026-12-09",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            }
+          ],
+          "known_credit_points": 210,
+          "untracked_legacy_points": 180,
+          "untracked_legacy_since": "2026-11-28",
+          "reconstructed_balance": 390,
+          "current_wallet_balance": 390,
+          "inventory_balance_matches_current": true,
+          "inventory_complete": false,
+          "errors": []
+        }
       },
       "xiaomi_has_signed_today": true,
       "xiaomi_streak_days": 4,
@@ -1766,10 +2260,106 @@
           }
         },
         "point_lots_reconciled": false,
-        "point_lot_reconciliation_reason": "Opening balance contains pre-tracking points with unknown credit dates.",
+        "point_lot_reconciliation_reason": "Automatic expiry dates are tracked for 180 dated points; 110 opening/gap points remain without an earning date (since 2026-11-30).",
         "redemptions": [],
         "cancellations": [],
-        "expirations": []
+        "expirations": [],
+        "estimated_point_lot_inventory": {
+          "schema_version": 1,
+          "as_of": "2026-12-09",
+          "status": "LEGACY_BALANCE_DATE_UNTRACEABLE",
+          "basis": "daily_wallet_balance_history_plus_dated_verified_ledger_movements",
+          "lots": [
+            {
+              "lot_id": "estimated:2026-12-01:1",
+              "credited_on": "2026-12-01",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-02:2",
+              "credited_on": "2026-12-02",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-03:3",
+              "credited_on": "2026-12-03",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-04:4",
+              "credited_on": "2026-12-04",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-05:5",
+              "credited_on": "2026-12-05",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-06:6",
+              "credited_on": "2026-12-06",
+              "remaining_points": 110,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-08:7",
+              "credited_on": "2026-12-08",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-09:8",
+              "credited_on": "2026-12-09",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            }
+          ],
+          "known_credit_points": 180,
+          "untracked_legacy_points": 110,
+          "untracked_legacy_since": "2026-11-30",
+          "reconstructed_balance": 290,
+          "current_wallet_balance": 290,
+          "inventory_balance_matches_current": true,
+          "inventory_complete": false,
+          "errors": []
+        }
       },
       "xiaomi_has_signed_today": true,
       "xiaomi_streak_days": 2,
@@ -2078,10 +2668,56 @@
           }
         },
         "point_lots_reconciled": false,
-        "point_lot_reconciliation_reason": "Opening balance contains pre-tracking points with unknown credit dates.",
+        "point_lot_reconciliation_reason": "Automatic expiry dates are tracked for 30 dated points; 110 opening/gap points remain without an earning date (since 2026-12-06).",
         "redemptions": [],
         "cancellations": [],
-        "expirations": []
+        "expirations": [],
+        "estimated_point_lot_inventory": {
+          "schema_version": 1,
+          "as_of": "2026-12-09",
+          "status": "LEGACY_BALANCE_DATE_UNTRACEABLE",
+          "basis": "daily_wallet_balance_history_plus_dated_verified_ledger_movements",
+          "lots": [
+            {
+              "lot_id": "estimated:2026-12-07:1",
+              "credited_on": "2026-12-07",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-08:2",
+              "credited_on": "2026-12-08",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-09:3",
+              "credited_on": "2026-12-09",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            }
+          ],
+          "known_credit_points": 30,
+          "untracked_legacy_points": 110,
+          "untracked_legacy_since": "2026-12-06",
+          "reconstructed_balance": 140,
+          "current_wallet_balance": 140,
+          "inventory_balance_matches_current": true,
+          "inventory_complete": false,
+          "errors": []
+        }
       },
       "xiaomi_has_signed_today": true,
       "xiaomi_streak_days": 4,
@@ -2397,10 +3033,76 @@
           }
         },
         "point_lots_reconciled": false,
-        "point_lot_reconciliation_reason": "Opening balance contains pre-tracking points with unknown credit dates.",
+        "point_lot_reconciliation_reason": "Automatic expiry dates are tracked for 50 dated points; 110 opening/gap points remain without an earning date (since 2026-12-03).",
         "redemptions": [],
         "cancellations": [],
-        "expirations": []
+        "expirations": [],
+        "estimated_point_lot_inventory": {
+          "schema_version": 1,
+          "as_of": "2026-12-09",
+          "status": "LEGACY_BALANCE_DATE_UNTRACEABLE",
+          "basis": "daily_wallet_balance_history_plus_dated_verified_ledger_movements",
+          "lots": [
+            {
+              "lot_id": "estimated:2026-12-04:1",
+              "credited_on": "2026-12-04",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-05:2",
+              "credited_on": "2026-12-05",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-06:3",
+              "credited_on": "2026-12-06",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-08:4",
+              "credited_on": "2026-12-08",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-09:5",
+              "credited_on": "2026-12-09",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            }
+          ],
+          "known_credit_points": 50,
+          "untracked_legacy_points": 110,
+          "untracked_legacy_since": "2026-12-03",
+          "reconstructed_balance": 160,
+          "current_wallet_balance": 160,
+          "inventory_balance_matches_current": true,
+          "inventory_complete": false,
+          "errors": []
+        }
       },
       "xiaomi_has_signed_today": true,
       "xiaomi_streak_days": 2,
@@ -2715,10 +3417,76 @@
           }
         },
         "point_lots_reconciled": false,
-        "point_lot_reconciliation_reason": "Opening balance contains pre-tracking points with unknown credit dates.",
+        "point_lot_reconciliation_reason": "Automatic expiry dates are tracked for 50 dated points; 110 opening/gap points remain without an earning date (since 2026-12-03).",
         "redemptions": [],
         "cancellations": [],
-        "expirations": []
+        "expirations": [],
+        "estimated_point_lot_inventory": {
+          "schema_version": 1,
+          "as_of": "2026-12-09",
+          "status": "LEGACY_BALANCE_DATE_UNTRACEABLE",
+          "basis": "daily_wallet_balance_history_plus_dated_verified_ledger_movements",
+          "lots": [
+            {
+              "lot_id": "estimated:2026-12-04:1",
+              "credited_on": "2026-12-04",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-05:2",
+              "credited_on": "2026-12-05",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-06:3",
+              "credited_on": "2026-12-06",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-08:4",
+              "credited_on": "2026-12-08",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-09:5",
+              "credited_on": "2026-12-09",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            }
+          ],
+          "known_credit_points": 50,
+          "untracked_legacy_points": 110,
+          "untracked_legacy_since": "2026-12-03",
+          "reconstructed_balance": 160,
+          "current_wallet_balance": 160,
+          "inventory_balance_matches_current": true,
+          "inventory_complete": false,
+          "errors": []
+        }
       },
       "xiaomi_has_signed_today": true,
       "xiaomi_streak_days": 2,
@@ -3033,10 +3801,76 @@
           }
         },
         "point_lots_reconciled": false,
-        "point_lot_reconciliation_reason": "Opening balance contains pre-tracking points with unknown credit dates.",
+        "point_lot_reconciliation_reason": "Automatic expiry dates are tracked for 50 dated points; 110 opening/gap points remain without an earning date (since 2026-12-03).",
         "redemptions": [],
         "cancellations": [],
-        "expirations": []
+        "expirations": [],
+        "estimated_point_lot_inventory": {
+          "schema_version": 1,
+          "as_of": "2026-12-09",
+          "status": "LEGACY_BALANCE_DATE_UNTRACEABLE",
+          "basis": "daily_wallet_balance_history_plus_dated_verified_ledger_movements",
+          "lots": [
+            {
+              "lot_id": "estimated:2026-12-04:1",
+              "credited_on": "2026-12-04",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-05:2",
+              "credited_on": "2026-12-05",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-06:3",
+              "credited_on": "2026-12-06",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-08:4",
+              "credited_on": "2026-12-08",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            },
+            {
+              "lot_id": "estimated:2026-12-09:5",
+              "credited_on": "2026-12-09",
+              "remaining_points": 10,
+              "estimated_expires_on": "2027-12-31",
+              "expiry_date_is_estimate": true,
+              "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+              "credit_date_basis": "consecutive_daily_wallet_snapshots",
+              "source": "daily_wallet_balance_increase"
+            }
+          ],
+          "known_credit_points": 50,
+          "untracked_legacy_points": 110,
+          "untracked_legacy_since": "2026-12-03",
+          "reconstructed_balance": 160,
+          "current_wallet_balance": 160,
+          "inventory_balance_matches_current": true,
+          "inventory_complete": false,
+          "errors": []
+        }
       },
       "xiaomi_has_signed_today": true,
       "xiaomi_streak_days": 2,
@@ -3193,19 +4027,6 @@
   },
   "monthly_reminders": {},
   "account_schedule": {
-    "2": {
-      "target_ready_month": "2027-06",
-      "target_ready_role": "PRIMARY",
-      "target_ready_date": "2027-06-07",
-      "target_window_start": "2027-06-01",
-      "target_window_end": "2027-06-14",
-      "next_primary_month": "2027-06",
-      "next_backup_month": "2028-02",
-      "measured_weekly_rate_points": null,
-      "required_weekly_rate_points": 163.2,
-      "minimum_required_weekly_rate_points": 163.2,
-      "capacity_status": "UNMEASURED"
-    },
     "1": {
       "target_ready_month": "2027-06",
       "target_ready_role": "BACKUP",
@@ -3217,6 +4038,19 @@
       "measured_weekly_rate_points": null,
       "required_weekly_rate_points": 177.5,
       "minimum_required_weekly_rate_points": 177.5,
+      "capacity_status": "UNMEASURED"
+    },
+    "2": {
+      "target_ready_month": "2027-06",
+      "target_ready_role": "PRIMARY",
+      "target_ready_date": "2027-06-07",
+      "target_window_start": "2027-06-01",
+      "target_window_end": "2027-06-14",
+      "next_primary_month": "2027-06",
+      "next_backup_month": "2028-02",
+      "measured_weekly_rate_points": null,
+      "required_weekly_rate_points": 163.2,
+      "minimum_required_weekly_rate_points": 163.2,
       "capacity_status": "UNMEASURED"
     },
     "3": {
@@ -3321,11 +4155,11 @@
     "error_count": 0,
     "adaptive_claim_release_gate_open": true,
     "annual_credit_ledger": {
-      "2": {
+      "1": {
         "allowed": false,
         "status": "ANNUAL_BASELINE_UNVERIFIED"
       },
-      "1": {
+      "2": {
         "allowed": false,
         "status": "ANNUAL_BASELINE_UNVERIFIED"
       },
@@ -3359,13 +4193,13 @@
       }
     },
     "weekly_pace": {
-      "2": {
+      "1": {
         "target_claims_per_week": 7,
         "status": "UNMEASURED",
         "today_claim_scheduled": false,
         "responsibility_month": "2027-06"
       },
-      "1": {
+      "2": {
         "target_claims_per_week": 7,
         "status": "UNMEASURED",
         "today_claim_scheduled": false,
