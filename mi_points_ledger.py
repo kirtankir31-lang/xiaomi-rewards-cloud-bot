@@ -131,7 +131,11 @@ def _initialize_pending_balance_reconciliation(
 
     legacy_rows: list[tuple[int, dict[str, Any], date]] = []
     for index, item in enumerate(adjustments):
-        if not isinstance(item, dict) or item.get("settlement_status") == "BALANCE_RECONCILED":
+        if (
+            not isinstance(item, dict)
+            or item.get("attribution", "unknown") != "unknown"
+            or item.get("settlement_status") == "BALANCE_RECONCILED"
+        ):
             continue
         try:
             adjusted_on = _parse_date(item.get("observed_on"))
@@ -208,7 +212,12 @@ def _annual_unattributed_credit_points(
         ):
             return None
         seen_ids.add(adjustment_id)
-        if delta <= 0 or observed_on.year != year or observed_on > through_date:
+        if (
+            delta <= 0
+            or item.get("attribution", "unknown") != "unknown"
+            or observed_on.year != year
+            or observed_on > through_date
+        ):
             continue
         if item.get("settlement_status") != "BALANCE_RECONCILED":
             return None
@@ -758,6 +767,7 @@ def reconcile_pending_balance_movement(
             or after_points - before_points != points
             or event.get("observed_balance_delta") != points
             or event.get("result") not in VERIFIED_CLAIM_RESULTS
+            or event.get("calendar_year") != event_day.year
         ):
             continue
 
@@ -1402,7 +1412,7 @@ def reconcile_calendar_year(
 
     if value < minimum_baseline:
         raise ValueError(
-            "Annual baseline cannot be lower than previously reconciled credits plus verified Daily Fire events through the new date."
+            "Annual baseline cannot be lower than previously reconciled verified Daily Fire credits plus settled positive balance adjustments through the new date."
         )
 
     normalized_lots: list[dict[str, Any]] = []
