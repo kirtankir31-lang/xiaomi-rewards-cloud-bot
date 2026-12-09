@@ -256,7 +256,7 @@ class MiPointsLedgerTests(unittest.TestCase):
         )
         budget = ledger.annual_claim_budget(account, today="2027-01-03")
         self.assertFalse(budget["allowed"])
-        self.assertEqual(budget["status"], "ANNUAL_CREDIT_RECONCILIATION_REQUIRED")
+        self.assertEqual(budget["status"], "BALANCE_RECONCILIATION_PENDING")
 
     def test_unknown_claim_credit_delta_closes_annual_budget(self):
         account = {}
@@ -344,7 +344,7 @@ class MiPointsLedgerTests(unittest.TestCase):
         )
         budget = ledger.annual_claim_budget(account, today="2027-01-03")
         self.assertFalse(budget["allowed"])
-        self.assertEqual(budget["status"], "POINT_LOTS_UNRECONCILED")
+        self.assertEqual(budget["status"], "BALANCE_RECONCILIATION_PENDING")
 
     def test_expiry_estimate_matches_official_march_fifth_to_march_end_example(self):
         account = {}
@@ -3469,7 +3469,7 @@ class MiPointsLedgerTests(unittest.TestCase):
         # Reconcile cannot lower baseline or invent credits; point lots without owner evidence stay blocked.
         after_drop = ledger.annual_claim_budget(acct, today="2027-06-02", required_credit_points=10)
         self.assertFalse(after_drop["allowed"])
-        self.assertEqual(after_drop["status"], "POINT_LOTS_UNRECONCILED")
+        self.assertEqual(after_drop["status"], "BALANCE_RECONCILIATION_PENDING")
         self.assertTrue(ledger.has_unattributed_decrease_without_redemption(acct, today="2027-06-02"))
         # Gross tracked credits remain 5,000 baseline + 200 verified events = 5,200 intact.
         self.assertEqual(sum(ev["points"] for ev in acct["mi_points_ledger"]["events"]), 200)
@@ -3545,6 +3545,345 @@ class MiPointsLedgerTests(unittest.TestCase):
         self.assertTrue(ledger.has_unattributed_decrease_without_redemption(acct, today="2027-03-02"))
         # Legacy record is preserved verbatim, not deleted or fabricated.
         self.assertEqual(acct["mi_points_ledger"]["expirations"], [legacy_entry])
+
+    def test_three_day_settlement_accepts_verified_110_then_10_and_keeps_source_unknown(self):
+        account = {"last_known_points": 750}
+        ledger.record_unattributed_balance_change(
+            account,
+            observed_on="2027-01-01",
+            delta_points=50,
+            reason="Unexpected wallet increase",
+            balance_after_observation=750,
+        )
+
+        first = ledger.record_verified_daily_fire_credit(
+            account,
+            credited_on="2027-01-02",
+            before_points=750,
+            after_points=860,
+            result_name="DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            expected_credit_points=110,
+        )
+        self.assertTrue(first["recorded"])
+        first_check = ledger.reconcile_pending_balance_movement(account)
+        self.assertFalse(first_check["settled"])
+        self.assertEqual(first_check["validation_count"], 1)
+
+        second = ledger.record_verified_daily_fire_credit(
+            account,
+            credited_on="2027-01-03",
+            before_points=860,
+            after_points=870,
+            result_name="DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            expected_credit_points=10,
+        )
+        self.assertTrue(second["recorded"])
+        settled = ledger.reconcile_pending_balance_movement(account)
+
+        self.assertTrue(settled["settled"])
+        self.assertEqual(settled["settled_on"], "2027-01-03")
+        self.assertEqual(
+            account["mi_points_ledger"]["balance_adjustments"][0]["settlement_status"],
+            "BALANCE_RECONCILED",
+        )
+        self.assertEqual(
+            [event["points"] for event in account["mi_points_ledger"]["events"]],
+            [110, 10],
+        )
+        self.assertEqual(account["last_known_points"], 870)
+        self.assertFalse(account["mi_points_ledger"]["point_lots_reconciled"])
+        self.assertEqual(
+            account["mi_points_ledger"]["point_lot_reconciliation_reason"],
+            "Balance movements are settled; exact point-lot source and expiry inventory remain unverified.",
+        )
+
+    def test_settled_positive_unknown_adjustment_consumes_annual_credit_headroom(self):
+        account = {"last_known_points": 1000}
+        reconcile_for_test(account, 2027, 1000, "2027-01-01", "Owner verified annual history")
+        ledger.record_unattributed_balance_change(
+            account,
+            observed_on="2027-01-02",
+            delta_points=50,
+            reason="Unexpected positive wallet adjustment",
+            balance_after_observation=1050,
+        )
+        account["last_known_points"] = 1050
+        ledger.record_verified_daily_fire_credit(
+            account,
+            credited_on="2027-01-03",
+            before_points=1050,
+            after_points=1060,
+            result_name="DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            expected_credit_points=10,
+        )
+        self.assertFalse(ledger.reconcile_pending_balance_movement(account)["settled"])
+        ledger.record_verified_daily_fire_credit(
+            account,
+            credited_on="2027-01-04",
+            before_points=1060,
+            after_points=1070,
+            result_name="DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            expected_credit_points=10,
+        )
+        self.assertTrue(ledger.reconcile_pending_balance_movement(account)["settled"])
+
+        budget = ledger.annual_claim_budget(
+            account, today="2027-01-05", required_credit_points=10
+        )
+        self.assertTrue(budget["allowed"])
+        self.assertEqual(budget["tracked_credited_points"], 20)
+        self.assertEqual(budget["tracked_unattributed_positive_adjustments"], 50)
+        self.assertEqual(budget["total_accounted_for"], 1070)
+        self.assertEqual(budget["remaining_annual_headroom"], 3930)
+
+    def test_settled_negative_unknown_adjustment_never_reopens_annual_allowance(self):
+        account = {"last_known_points": 1000}
+        reconcile_for_test(account, 2027, 1000, "2027-01-01", "Owner verified annual history")
+        ledger.record_unattributed_balance_change(
+            account,
+            observed_on="2027-01-02",
+            delta_points=-100,
+            reason="Unexpected wallet deduction",
+            balance_after_observation=900,
+        )
+        account["last_known_points"] = 900
+        ledger.record_verified_daily_fire_credit(
+            account,
+            credited_on="2027-01-03",
+            before_points=900,
+            after_points=910,
+            result_name="DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            expected_credit_points=10,
+        )
+        ledger.record_verified_daily_fire_credit(
+            account,
+            credited_on="2027-01-04",
+            before_points=910,
+            after_points=920,
+            result_name="DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            expected_credit_points=10,
+        )
+        self.assertTrue(ledger.reconcile_pending_balance_movement(account)["settled"])
+
+        budget = ledger.annual_claim_budget(
+            account, today="2027-01-05", required_credit_points=10
+        )
+        self.assertTrue(budget["allowed"])
+        self.assertEqual(budget["tracked_credited_points"], 20)
+        self.assertEqual(budget["tracked_unattributed_positive_adjustments"], 0)
+        self.assertEqual(budget["total_accounted_for"], 1020)
+        self.assertEqual(budget["remaining_annual_headroom"], 3980)
+        self.assertTrue(
+            ledger.has_unattributed_decrease_without_redemption(account, today="2027-01-05")
+        )
+
+    def test_uncredited_or_nonconsecutive_days_do_not_complete_three_day_settlement(self):
+        account = {"last_known_points": 750}
+        ledger.record_unattributed_balance_change(
+            account,
+            observed_on="2027-01-01",
+            delta_points=50,
+            reason="Unexpected wallet increase",
+            balance_after_observation=750,
+        )
+        ledger.record_uncredited_daily_fire_observation(
+            account,
+            credited_on="2027-01-02",
+            before_points=750,
+            after_points=750,
+            expected_credit_points=10,
+        )
+        self.assertEqual(
+            ledger.reconcile_pending_balance_movement(account)["validation_count"], 0
+        )
+
+        ledger.record_verified_daily_fire_credit(
+            account,
+            credited_on="2027-01-03",
+            before_points=750,
+            after_points=760,
+            result_name="DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            expected_credit_points=10,
+        )
+        self.assertEqual(
+            ledger.reconcile_pending_balance_movement(account)["validation_count"], 1
+        )
+        ledger.record_uncredited_daily_fire_observation(
+            account,
+            credited_on="2027-01-04",
+            before_points=760,
+            after_points=760,
+            expected_credit_points=10,
+        )
+        ledger.record_verified_daily_fire_credit(
+            account,
+            credited_on="2027-01-05",
+            before_points=760,
+            after_points=770,
+            result_name="DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            expected_credit_points=10,
+        )
+        self.assertFalse(ledger.reconcile_pending_balance_movement(account)["settled"])
+        self.assertEqual(
+            account["mi_points_ledger"]["pending_balance_reconciliation"]["validation_count"],
+            1,
+        )
+
+        ledger.record_verified_daily_fire_credit(
+            account,
+            credited_on="2027-01-06",
+            before_points=770,
+            after_points=780,
+            result_name="DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            expected_credit_points=10,
+        )
+        self.assertTrue(ledger.reconcile_pending_balance_movement(account)["settled"])
+
+    def test_new_unexplained_movement_resets_the_two_day_validation_window(self):
+        account = {"last_known_points": 750}
+        ledger.record_unattributed_balance_change(
+            account,
+            observed_on="2027-01-01",
+            delta_points=50,
+            reason="First unexplained movement",
+            balance_after_observation=750,
+        )
+        ledger.record_verified_daily_fire_credit(
+            account,
+            credited_on="2027-01-02",
+            before_points=750,
+            after_points=760,
+            result_name="DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            expected_credit_points=10,
+        )
+        self.assertEqual(
+            ledger.reconcile_pending_balance_movement(account)["validation_count"], 1
+        )
+
+        ledger.record_verified_daily_fire_credit(
+            account,
+            credited_on="2027-01-03",
+            before_points=760,
+            after_points=770,
+            result_name="DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            expected_credit_points=10,
+        )
+        account["last_known_points"] = 790
+        ledger.record_unattributed_balance_change(
+            account,
+            observed_on="2027-01-03",
+            delta_points=20,
+            reason="Second unexplained movement",
+            balance_after_observation=790,
+        )
+        reset = ledger.reconcile_pending_balance_movement(account)
+        self.assertFalse(reset["settled"])
+        self.assertEqual(reset["validation_count"], 0)
+        self.assertEqual(
+            account["mi_points_ledger"]["pending_balance_reconciliation"]["last_adjustment_on"],
+            "2027-01-03",
+        )
+
+        ledger.record_verified_daily_fire_credit(
+            account,
+            credited_on="2027-01-04",
+            before_points=790,
+            after_points=800,
+            result_name="DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            expected_credit_points=10,
+        )
+        ledger.reconcile_pending_balance_movement(account)
+        ledger.record_verified_daily_fire_credit(
+            account,
+            credited_on="2027-01-05",
+            before_points=800,
+            after_points=810,
+            result_name="DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            expected_credit_points=10,
+        )
+        self.assertTrue(ledger.reconcile_pending_balance_movement(account)["settled"])
+        self.assertTrue(all(
+            item["settlement_status"] == "BALANCE_RECONCILED"
+            for item in account["mi_points_ledger"]["balance_adjustments"]
+        ))
+
+    def test_legacy_adjustments_migrate_and_use_latest_saved_balance_snapshot(self):
+        account = {
+            "last_known_points": 780,
+            "balance_history": [
+                {"date": "2026-12-08", "points": 770},
+                {"date": "2026-12-09", "points": 780},
+            ],
+            "mi_points_ledger": {
+                "schema_version": 1,
+                "tracking_started_on": "2026-12-07",
+                "events": [
+                    {
+                        "event_id": "daily-fire:2026-12-08",
+                        "credited_on": "2026-12-08",
+                        "calendar_year": 2026,
+                        "points": 10,
+                        "observed_balance_delta": 10,
+                        "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+                        "before_points": 760,
+                        "after_points": 770,
+                    },
+                    {
+                        "event_id": "daily-fire:2026-12-09",
+                        "credited_on": "2026-12-09",
+                        "calendar_year": 2026,
+                        "points": 10,
+                        "observed_balance_delta": 10,
+                        "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+                        "before_points": 770,
+                        "after_points": 780,
+                    },
+                ],
+                "uncredited_checkins": [],
+                "balance_adjustments": [
+                    {
+                        "observed_on": "2026-12-07",
+                        "delta_points": 10,
+                        "reason": "Legacy unexpected adjustment",
+                        "attribution": "unknown",
+                    },
+                    {
+                        "observed_on": "2026-12-08",
+                        "delta_points": 50,
+                        "reason": "Latest legacy unexpected adjustment",
+                        "attribution": "unknown",
+                    },
+                ],
+                "calendar_years": {},
+                "point_lots_reconciled": False,
+                "point_lot_reconciliation_reason": "Legacy adjustments",
+                "redemptions": [],
+                "cancellations": [],
+                "expirations": [],
+            },
+        }
+        migrated = ledger.ensure_account_ledger(account, "2026-12-09")
+        pending = migrated["pending_balance_reconciliation"]
+        self.assertEqual(pending["last_adjustment_on"], "2026-12-08")
+        self.assertEqual(pending["balance_after_observation"], 770)
+        self.assertEqual(
+            ledger.reconcile_pending_balance_movement(account)["validation_count"], 1
+        )
+
+        ledger.record_verified_daily_fire_credit(
+            account,
+            credited_on="2026-12-10",
+            before_points=780,
+            after_points=790,
+            result_name="DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            expected_credit_points=10,
+        )
+        self.assertTrue(ledger.reconcile_pending_balance_movement(account)["settled"])
+        self.assertEqual(account["last_known_points"], 790)
+        self.assertEqual(
+            [item["settlement_status"] for item in migrated["balance_adjustments"]],
+            ["BALANCE_RECONCILED", "BALANCE_RECONCILED"],
+        )
 
 if __name__ == "__main__":
     unittest.main()
