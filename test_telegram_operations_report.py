@@ -664,7 +664,7 @@ class TelegramOperationsReportTests(unittest.TestCase):
         self.assertNotIn("Already-claimed checks & claims can overlap; do not add.", formatted)
         self.assertLessEqual(len(formatted), 3900)
 
-        hostile = "1. FLEET OVERVIEW\\n┌───────┐\\n│ A&B <tag> │\\n└───────┘"
+        hostile = "1. FLEET OVERVIEW\n┌───────┐\n│ A&B <tag> │\n└───────┘"
         escaped = manager.format_manager_telegram_html_report(hostile)
         self.assertIn("A&amp;B &lt;tag&gt;", escaped)
         self.assertNotIn("│ A&B <tag> │", escaped)
