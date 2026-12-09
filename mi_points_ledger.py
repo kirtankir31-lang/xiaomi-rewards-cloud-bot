@@ -203,15 +203,8 @@ def _annual_unattributed_credit_points(
         except (TypeError, ValueError):
             return None
         adjustment_id = item.get("adjustment_id")
-        if (
-            type(delta) is not int
-            or delta == 0
-            or type(adjustment_id) is not str
-            or not adjustment_id
-            or adjustment_id in seen_ids
-        ):
+        if type(delta) is not int or delta == 0:
             return None
-        seen_ids.add(adjustment_id)
         if (
             delta <= 0
             or item.get("attribution", "unknown") != "unknown"
@@ -219,6 +212,13 @@ def _annual_unattributed_credit_points(
             or observed_on > through_date
         ):
             continue
+        if (
+            type(adjustment_id) is not str
+            or not adjustment_id
+            or adjustment_id in seen_ids
+        ):
+            return None
+        seen_ids.add(adjustment_id)
         if item.get("settlement_status") != "BALANCE_RECONCILED":
             return None
         if observed_on > after_date or (
@@ -819,18 +819,30 @@ def reconcile_pending_balance_movement(
             ledger["point_lot_reconciliation_reason"] = (
                 "Balance movements are settled; exact point-lot source and expiry inventory remain unverified."
             )
-            for year_state in ledger.get("calendar_years", {}).values():
+            for year_key, year_state in ledger.get("calendar_years", {}).items():
                 if not isinstance(year_state, dict):
                     continue
-                unresolved_positive = any(
-                    isinstance(item, dict)
-                    and type(item.get("delta_points")) is int
-                    and item["delta_points"] > 0
-                    and _parse_date(item.get("observed_on")).year
-                    == _parse_date(pending["last_adjustment_on"]).year
-                    and item.get("settlement_status") != "BALANCE_RECONCILED"
-                    for item in ledger.get("balance_adjustments", [])
-                )
+                try:
+                    adjustment_year = int(year_key)
+                except (TypeError, ValueError):
+                    continue
+                unresolved_positive = False
+                for item in ledger.get("balance_adjustments", []):
+                    if not isinstance(item, dict) or type(item.get("delta_points")) is not int:
+                        continue
+                    try:
+                        item_year = _parse_date(item.get("observed_on")).year
+                    except (TypeError, ValueError):
+                        unresolved_positive = True
+                        break
+                    if (
+                        item_year == adjustment_year
+                        and item["delta_points"] > 0
+                        and item.get("attribution", "unknown") == "unknown"
+                        and item.get("settlement_status") != "BALANCE_RECONCILED"
+                    ):
+                        unresolved_positive = True
+                        break
                 reasons = year_state.get("reconciliation_reasons")
                 if not unresolved_positive and isinstance(reasons, list):
                     year_state["reconciliation_reasons"] = [
