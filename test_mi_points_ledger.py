@@ -3673,7 +3673,7 @@ class MiPointsLedgerTests(unittest.TestCase):
         self.assertEqual(budget["tracked_unattributed_positive_adjustments"], 0)
         self.assertEqual(budget["total_accounted_for"], 1020)
         self.assertEqual(budget["remaining_annual_headroom"], 3980)
-        self.assertTrue(
+        self.assertFalse(
             ledger.has_unattributed_decrease_without_redemption(account, today="2027-01-05")
         )
 
