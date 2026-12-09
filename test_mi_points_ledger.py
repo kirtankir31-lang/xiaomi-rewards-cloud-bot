@@ -4025,5 +4025,57 @@ class EstimatedExpiryInventoryTests(unittest.TestCase):
         self.assertTrue(inventory["inventory_balance_matches_current"])
 
 
+    def test_dated_lots_survive_rolling_balance_history_window(self):
+        account = {
+            "last_known_points": 120,
+            "balance_history": [
+                {"date": "2025-04-01", "points": 110},
+                {"date": "2025-04-02", "points": 120},
+            ],
+            "mi_points_ledger": {
+                "schema_version": 1,
+                "tracking_started_on": "2025-03-31",
+                "events": [],
+                "balance_adjustments": [],
+                "pending_balance_reconciliation": None,
+                "calendar_years": {},
+                "redemptions": [],
+                "cancellations": [],
+                "expirations": [],
+                "point_lots_reconciled": False,
+                "estimated_point_lot_inventory": {
+                    "schema_version": 1,
+                    "as_of": "2025-03-31",
+                    "status": "LEGACY_BALANCE_DATE_UNTRACEABLE",
+                    "lots": [{
+                        "lot_id": "estimated:2025-03-30:1",
+                        "credited_on": "2025-03-30",
+                        "remaining_points": 10,
+                        "estimated_expires_on": "2026-03-31",
+                        "expiry_date_is_estimate": True,
+                        "source": "daily_wallet_balance_increase",
+                    }],
+                    "known_credit_points": 10,
+                    "untracked_legacy_points": 100,
+                    "untracked_legacy_since": "2025-01-01",
+                    "reconstructed_balance": 110,
+                    "current_wallet_balance": 110,
+                    "inventory_balance_matches_current": True,
+                    "inventory_complete": False,
+                },
+            },
+        }
+        inventory = ledger.refresh_estimated_point_lot_inventory(
+            account, as_of="2025-04-02"
+        )
+        self.assertEqual(inventory["known_credit_points"], 20)
+        self.assertEqual(inventory["untracked_legacy_points"], 100)
+        self.assertEqual(
+            [item["credited_on"] for item in inventory["lots"]],
+            ["2025-03-30", "2025-04-02"],
+        )
+        self.assertTrue(inventory["inventory_balance_matches_current"])
+
+
 if __name__ == "__main__":
     unittest.main()
