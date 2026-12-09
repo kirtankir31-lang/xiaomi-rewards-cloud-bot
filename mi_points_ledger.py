@@ -814,6 +814,20 @@ def reconcile_pending_balance_movement(
                     adjustment["settlement_status"] = "BALANCE_RECONCILED"
                     adjustment["settled_on"] = event_day.isoformat()
                     adjustment["settlement_validation_event_ids"] = list(validation_event_ids)
+                    if type(adjustment.get("delta_points")) is int and adjustment["delta_points"] < 0:
+                        last_drop = account_state.get("last_balance_decrease")
+                        try:
+                            drop_day = _parse_date(str(last_drop.get("detected_at", ""))[:10]) if isinstance(last_drop, dict) else None
+                        except (TypeError, ValueError):
+                            drop_day = None
+                        if (
+                            isinstance(last_drop, dict)
+                            and drop_day == _parse_date(adjustment.get("observed_on"))
+                            and last_drop.get("decrease_points") == -adjustment["delta_points"]
+                        ):
+                            # The decrease is now balance-accounted, but is not
+                            # upgraded to a verified redemption or expiry.
+                            last_drop["balance_movement_reconciled"] = True
             ledger["balance_movement_reconciled"] = True
             ledger["point_lots_reconciled"] = False
             ledger["point_lot_reconciliation_reason"] = (
@@ -2697,6 +2711,11 @@ def has_unattributed_decrease_without_redemption(
             delta = item.get("delta_points")
             if type(delta) is not int or delta >= 0:
                 continue
+            if (
+                item.get("attribution", "unknown") == "unknown"
+                and item.get("settlement_status") == "BALANCE_RECONCILED"
+            ):
+                continue
             if cutoff is not None:
                 try:
                     if _parse_date(item.get("observed_on")) > cutoff:
@@ -2740,6 +2759,11 @@ def has_unattributed_decrease_without_redemption(
             delta = item.get("delta_points")
             if type(delta) is not int or delta >= 0:
                 continue
+            if (
+                item.get("attribution", "unknown") == "unknown"
+                and item.get("settlement_status") == "BALANCE_RECONCILED"
+            ):
+                continue
             try:
                 obs_on = _parse_date(item.get("observed_on"))
             except (TypeError, ValueError):
@@ -2766,7 +2790,10 @@ def has_unattributed_decrease_without_redemption(
             consumed_ids.add(id(match))
 
     last_decrease = account_state.get("last_balance_decrease")
-    if isinstance(last_decrease, dict):
+    if (
+        isinstance(last_decrease, dict)
+        and last_decrease.get("balance_movement_reconciled") is not True
+    ):
         try:
             decrease_points = int(last_decrease.get("decrease_points", 0))
             detected_raw = str(last_decrease.get("detected_at", ""))[:10]
