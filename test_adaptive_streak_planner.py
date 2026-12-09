@@ -605,15 +605,15 @@ class WeeklyPaceControllerTests(unittest.TestCase):
         day8 = date(2027, 6, 8)
         state = _seed_healthy_state(
             day8,
-            balances={1: 4950},
-            verified_weekly_points={1: 130},
+            balances={9: 4950},
+            verified_weekly_points={9: 130},
             period_start=date(2027, 6, 1),
         )
-        state["accounts"]["1"]["points_history"] = [
+        state["accounts"]["9"]["points_history"] = [
             {"date": day8.isoformat(), "points": 4950},
         ]
         self.assertIsNone(
-            manager.estimate_account_weekly_rate(state["accounts"]["1"], day8)
+            manager.estimate_account_weekly_rate(state["accounts"]["9"], day8)
         )
         res = planner.run_weekly_pace_controller(
             state,
@@ -625,9 +625,9 @@ class WeeklyPaceControllerTests(unittest.TestCase):
             unattributed_drop_fn=lambda a, d: False,
         )
         by_id = {item["account_id"]: item for item in res["assessments"]}
-        self.assertEqual(by_id[1]["status"], "AHEAD")
-        self.assertEqual(by_id[1]["observed_weekly_rate_points"], 130.0)
-        self.assertEqual(by_id[1]["pace_window_verified_earned_points"], 130)
+        self.assertEqual(by_id[9]["status"], "AHEAD")
+        self.assertEqual(by_id[9]["observed_weekly_rate_points"], 130.0)
+        self.assertEqual(by_id[9]["pace_window_verified_earned_points"], 130)
         self.assertEqual(by_id[1]["pace_window_start_date"], "2027-06-01")
         self.assertEqual(by_id[1]["pace_window_end_date"], "2027-06-07")
         self.assertEqual(by_id[1]["applied_claims_per_week"], 6)
