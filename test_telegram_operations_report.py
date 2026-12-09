@@ -356,7 +356,7 @@ class TelegramOperationsReportTests(unittest.TestCase):
         self.assertRegex(msg, r"Active\s*│\s*PANAK \(BACKUP\)")
         self.assertRegex(msg, r"│ KIRTAN A2\s*│\s*0/7 │\s*TARGET_REACHED\s*│\s*Planned")
         self.assertIn("Upcoming fixed assignments", msg)
-        self.assertIn("│ 2027-06 │ KIRTAN A2 │ PRIMARY │", msg)
+        self.assertRegex(msg, r"│ 2027-06 │ KIRTAN A2\s+│ PRIMARY\s+│")
         self.assertRegex(msg, r"│ 2027-06 │ PANAK A1\s+│ BACKUP\s+│")
         self.assertRegex(msg, r"│ 2027-07 │ MAYUR A3\s+│ BACKUP\s+│")
         self.assertRegex(msg, r"│ 2027-08 │ DEV A4\s+│ BACKUP\s+│")
