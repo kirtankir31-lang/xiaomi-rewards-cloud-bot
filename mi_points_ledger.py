@@ -2039,7 +2039,14 @@ def annual_claim_budget(
             ]
         except (AttributeError, TypeError, ValueError):
             return {"allowed": False, "status": "POINT_LOTS_INVALID"}
-        if lot_balance != current_balance:
+        inventory_is_complete = (
+            ledger.get("point_lots_reconciled") is True
+            or (
+                isinstance(estimated_inventory, dict)
+                and estimated_inventory.get("inventory_complete") is True
+            )
+        )
+        if inventory_is_complete and lot_balance != current_balance:
             return {"allowed": False, "status": "POINT_LOTS_UNRECONCILED"}
         if expired_lots:
             return {
