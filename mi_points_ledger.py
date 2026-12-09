@@ -322,6 +322,13 @@ def ensure_account_ledger(
         ledger = {
             "schema_version": LEDGER_SCHEMA_VERSION,
             "tracking_started_on": observed_on.isoformat(),
+            "opening_balance_points": (
+                account_state.get("last_known_points")
+                if type(account_state.get("last_known_points")) is int
+                and 0 <= account_state.get("last_known_points") <= ANNUAL_ACCUMULATION_CAP
+                else None
+            ),
+            "opening_balance_observed_on": observed_on.isoformat(),
             "events": [],
             "uncredited_checkins": [],
             "balance_adjustments": [],
@@ -433,6 +440,281 @@ def ensure_account_ledger(
 
     _initialize_pending_balance_reconciliation(account_state, ledger)
     return ledger
+
+
+def refresh_estimated_point_lot_inventory(
+    account_state: dict[str, Any], *, as_of: str | date
+) -> dict[str, Any]:
+    """Rebuild estimated expiry lots from dated wallet movements.
+
+    Daily consecutive wallet snapshots give an observed credit date. Gaps are
+    allocated only when verified Daily Fire events or dated balance adjustments
+    explain the movement; any unexplained remainder stays in an undated legacy
+    bucket instead of receiving an invented expiry date.
+    """
+    if not isinstance(account_state, dict):
+        return {"status": "ACCOUNT_STATE_INVALID"}
+    day = _parse_date(as_of)
+    ledger = ensure_account_ledger(account_state, day)
+    if ledger.get("point_lots_reconciled") is True:
+        return {
+            "status": "OWNER_RECONCILED",
+            "inventory_complete": True,
+            "lots": copy.deepcopy(ledger.get("verified_point_lots", [])),
+            "untracked_legacy_points": 0,
+        }
+
+    snapshots: dict[date, tuple[int, int]] = {}
+    # balance_history is the primary wallet record; points_history fills dates
+    # absent from it. A daily snapshot is never counted twice.
+    for priority, key in ((1, "points_history"), (2, "balance_history")):
+        history = account_state.get(key)
+        if not isinstance(history, list):
+            continue
+        for item in history:
+            if not isinstance(item, dict):
+                continue
+            try:
+                snapshot_day = _parse_date(item.get("date"))
+            except (TypeError, ValueError):
+                continue
+            points = item.get("points")
+            if snapshot_day > day or type(points) is not int or not 0 <= points <= ANNUAL_ACCUMULATION_CAP:
+                continue
+            current = snapshots.get(snapshot_day)
+            if current is None or priority >= current[1]:
+                snapshots[snapshot_day] = (points, priority)
+
+    current_balance = account_state.get("last_known_points")
+    if type(current_balance) is not int or not 0 <= current_balance <= ANNUAL_ACCUMULATION_CAP:
+        current_balance = None
+
+    lots: list[dict[str, Any]] = []
+    untracked = 0
+    legacy_since: str | None = None
+    errors: list[str] = []
+
+    def add_lot(credited_on: date, points: int, source: str, basis: str) -> None:
+        if points <= 0:
+            return
+        lots.append({
+            "lot_id": f"estimated:{credited_on.isoformat()}:{len(lots) + 1}",
+            "credited_on": credited_on.isoformat(),
+            "remaining_points": int(points),
+            "estimated_expires_on": _one_year_anniversary(credited_on).isoformat(),
+            "expiry_date_is_estimate": True,
+            "expiry_basis": "xiaomi_india_faq_12_month_validity_month_end",
+            "credit_date_basis": basis,
+            "source": source,
+        })
+
+    def reduce_inventory(points: int, observed_on: date) -> None:
+        nonlocal untracked
+        remaining = int(points)
+        if remaining <= 0:
+            return
+        # An undated opening balance is treated as the oldest inventory and
+        # consumed first. Known lots are then reduced by earliest estimated expiry.
+        take = min(untracked, remaining)
+        untracked -= take
+        remaining -= take
+        for lot in sorted(
+            lots,
+            key=lambda item: (item["estimated_expires_on"], item["credited_on"], item["lot_id"]),
+        ):
+            if remaining <= 0:
+                break
+            available = int(lot["remaining_points"])
+            used = min(available, remaining)
+            lot["remaining_points"] = available - used
+            remaining -= used
+        lots[:] = [item for item in lots if item["remaining_points"] > 0]
+        if remaining:
+            errors.append(
+                f"Observed decrease on {observed_on.isoformat()} exceeds the reconstructed inventory by {remaining} points."
+            )
+
+    def dated_movements(start: date, end: date, *, include_start: bool = False) -> list[tuple[date, int, str, str]]:
+        rows: list[tuple[date, int, str, str]] = []
+        for event in ledger.get("events", []) if isinstance(ledger.get("events"), list) else []:
+            if not isinstance(event, dict):
+                continue
+            try:
+                event_day = _parse_date(event.get("credited_on"))
+            except (TypeError, ValueError):
+                continue
+            in_range = start <= event_day <= end if include_start else start < event_day <= end
+            points = event.get("points")
+            if (
+                in_range
+                and type(points) is int
+                and points in (10, 110)
+                and event.get("event_id") == f"daily-fire:{event_day.isoformat()}"
+                and event.get("result") in VERIFIED_CLAIM_RESULTS
+            ):
+                rows.append((
+                    event_day, points,
+                    "verified_daily_fire_event",
+                    "verified_daily_fire_credit_date",
+                ))
+        for adjustment in ledger.get("balance_adjustments", []) if isinstance(ledger.get("balance_adjustments"), list) else []:
+            if not isinstance(adjustment, dict):
+                continue
+            try:
+                adjustment_day = _parse_date(adjustment.get("observed_on"))
+            except (TypeError, ValueError):
+                continue
+            in_range = start <= adjustment_day <= end if include_start else start < adjustment_day <= end
+            points = adjustment.get("delta_points")
+            if in_range and type(points) is int and points > 0:
+                rows.append((
+                    adjustment_day, points,
+                    "unattributed_balance_movement",
+                    "balance_movement_observation_date_estimate",
+                ))
+        return sorted(rows, key=lambda row: (row[0], row[2]))
+
+    ordered = sorted(snapshots.items(), key=lambda pair: pair[0])
+    if ordered:
+        first_day, (first_balance, _) = ordered[0]
+        untracked = first_balance
+        legacy_since = first_day.isoformat() if first_balance else None
+        previous_day = first_day
+        previous_balance = first_balance
+
+        for snapshot_day, (snapshot_balance, _) in ordered[1:]:
+            delta = snapshot_balance - previous_balance
+            gap_days = (snapshot_day - previous_day).days
+            if delta > 0:
+                if gap_days == 1:
+                    add_lot(
+                        snapshot_day, delta,
+                        "daily_wallet_balance_increase",
+                        "consecutive_daily_wallet_snapshots",
+                    )
+                else:
+                    evidence = dated_movements(previous_day, snapshot_day)
+                    identified = sum(row[1] for row in evidence)
+                    if identified <= delta:
+                        for credit_day, points, source, basis in evidence:
+                            add_lot(credit_day, points, source, basis)
+                        residual = delta - identified
+                        if residual:
+                            untracked += residual
+                            if legacy_since is None:
+                                legacy_since = (previous_day + timedelta(days=1)).isoformat()
+                    else:
+                        untracked += delta
+                        errors.append(
+                            f"Dated ledger credits exceed the wallet increase between {previous_day.isoformat()} and {snapshot_day.isoformat()}."
+                        )
+            elif delta < 0:
+                reduce_inventory(-delta, snapshot_day)
+            previous_day = snapshot_day
+            previous_balance = snapshot_balance
+
+        if current_balance is not None and current_balance != previous_balance:
+            delta = current_balance - previous_balance
+            gap_days = (day - previous_day).days
+            if delta > 0:
+                if gap_days == 1:
+                    add_lot(
+                        day, delta,
+                        "daily_wallet_balance_increase",
+                        "consecutive_daily_wallet_snapshots",
+                    )
+                elif gap_days > 1:
+                    evidence = dated_movements(previous_day, day)
+                    identified = sum(row[1] for row in evidence)
+                    if identified <= delta:
+                        for credit_day, points, source, basis in evidence:
+                            add_lot(credit_day, points, source, basis)
+                        residual = delta - identified
+                        if residual:
+                            untracked += residual
+                            if legacy_since is None:
+                                legacy_since = (previous_day + timedelta(days=1)).isoformat()
+                    else:
+                        untracked += delta
+                        errors.append("Dated ledger credits exceed the wallet increase after the latest saved snapshot.")
+                else:
+                    # A same-day balance change without an exact dated credit row
+                    # is retained as undated rather than assigned a fabricated date.
+                    untracked += delta
+                    if legacy_since is None:
+                        legacy_since = day.isoformat()
+            elif delta < 0:
+                reduce_inventory(-delta, day)
+    else:
+        opening = ledger.get("opening_balance_points")
+        try:
+            opening_day = _parse_date(ledger.get("opening_balance_observed_on") or ledger.get("tracking_started_on"))
+        except (TypeError, ValueError):
+            opening_day = day
+        if type(opening) is int and 0 <= opening <= ANNUAL_ACCUMULATION_CAP:
+            untracked = opening
+            legacy_since = opening_day.isoformat() if opening else None
+            if current_balance is not None:
+                delta = current_balance - opening
+                if delta > 0:
+                    evidence = dated_movements(opening_day, day, include_start=True)
+                    identified = sum(row[1] for row in evidence)
+                    if identified <= delta:
+                        for credit_day, points, source, basis in evidence:
+                            add_lot(credit_day, points, source, basis)
+                        residual = delta - identified
+                        if residual:
+                            untracked += residual
+                            if legacy_since is None:
+                                legacy_since = day.isoformat()
+                    else:
+                        untracked = current_balance
+                        errors.append("Dated ledger credits exceed the wallet increase from the opening snapshot.")
+                elif delta < 0:
+                    reduce_inventory(-delta, day)
+        else:
+            untracked = current_balance if current_balance is not None else 0
+            legacy_since = ledger.get("tracking_started_on") if untracked else None
+
+    reconstructed_balance = untracked + sum(int(item["remaining_points"]) for item in lots)
+    target_balance = current_balance
+    matches = target_balance is not None and reconstructed_balance == target_balance and not errors
+    complete = matches and untracked == 0
+    status = (
+        "ESTIMATED_COMPLETE"
+        if complete
+        else "LEGACY_BALANCE_DATE_UNTRACEABLE"
+        if matches and untracked > 0
+        else "BALANCE_HISTORY_INCOMPLETE"
+    )
+    inventory = {
+        "schema_version": 1,
+        "as_of": day.isoformat(),
+        "status": status,
+        "basis": "daily_wallet_balance_history_plus_dated_verified_ledger_movements",
+        "lots": lots,
+        "known_credit_points": sum(int(item["remaining_points"]) for item in lots),
+        "untracked_legacy_points": untracked,
+        "untracked_legacy_since": legacy_since,
+        "reconstructed_balance": reconstructed_balance,
+        "current_wallet_balance": target_balance,
+        "inventory_balance_matches_current": matches,
+        "inventory_complete": complete,
+        "errors": errors,
+    }
+    ledger["estimated_point_lot_inventory"] = inventory
+    if not complete:
+        if status == "LEGACY_BALANCE_DATE_UNTRACEABLE":
+            ledger["point_lot_reconciliation_reason"] = (
+                f"Automatic expiry dates are tracked for {inventory['known_credit_points']} dated points; "
+                f"{untracked} opening/gap points remain without an earning date (since {legacy_since})."
+            )
+        else:
+            ledger["point_lot_reconciliation_reason"] = (
+                "Automatic expiry inventory could not fully match the current wallet; review the saved balance history."
+            )
+    return copy.deepcopy(inventory)
+
 
 
 def record_uncredited_daily_fire_observation(
@@ -613,6 +895,7 @@ def record_verified_daily_fire_credit(
             ledger["point_lot_reconciliation_reason"] = (
                 "Verified point lots did not match the pre-claim wallet balance."
             )
+    refresh_estimated_point_lot_inventory(account_state, as_of=day)
     return {"recorded": True, "event": event}
 
 
@@ -707,6 +990,7 @@ def record_unattributed_balance_change(
     # Positive unknown movements are charged provisionally by the annual
     # credit budget; their balance-validation window is tracked independently.
     # Negative movements never create earning headroom.
+    refresh_estimated_point_lot_inventory(account_state, as_of=day)
 
 
 def reconcile_pending_balance_movement(
@@ -842,6 +1126,9 @@ def reconcile_pending_balance_movement(
                             # upgraded to a verified redemption or expiry.
                             last_drop["balance_movement_reconciled"] = True
             ledger["balance_movement_reconciled"] = True
+            refresh_estimated_point_lot_inventory(
+                account_state, as_of=event_day
+            )
             ledger["point_lots_reconciled"] = False
             ledger["point_lot_reconciliation_reason"] = (
                 "Balance movements are settled; exact point-lot source and expiry inventory remain unverified."
