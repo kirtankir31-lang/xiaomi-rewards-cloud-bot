@@ -93,6 +93,132 @@ def _add_reason(year_state: dict[str, Any], reason: str) -> None:
         reasons.append(reason)
 
 
+def _balance_history_value(account_state: dict[str, Any], observed_on: date) -> int | None:
+    """Find an exact saved wallet snapshot for a legacy adjustment's observation date."""
+    for key in ("balance_history", "points_history"):
+        history = account_state.get(key)
+        if not isinstance(history, list):
+            continue
+        for item in reversed(history):
+            if not isinstance(item, dict):
+                continue
+            try:
+                item_day = _parse_date(item.get("date"))
+            except (TypeError, ValueError):
+                continue
+            points = item.get("points")
+            if item_day == observed_on and type(points) is int and 0 <= points <= 5000:
+                return points
+    return None
+
+
+def _initialize_pending_balance_reconciliation(
+    account_state: dict[str, Any], ledger: dict[str, Any]
+) -> None:
+    """Migrate legacy unknown adjustments into a pending three-day settlement window."""
+    if "pending_balance_reconciliation" in ledger:
+        return
+
+    adjustments = ledger.get("balance_adjustments")
+    if not isinstance(adjustments, list):
+        ledger["pending_balance_reconciliation"] = {
+            "status": "invalid",
+            "reason": "Balance-adjustment history is malformed.",
+            "adjustment_ids": [],
+            "validation_event_ids": [],
+        }
+        return
+
+    legacy_rows: list[tuple[int, dict[str, Any], date]] = []
+    for index, item in enumerate(adjustments):
+        if not isinstance(item, dict) or item.get("settlement_status") == "BALANCE_RECONCILED":
+            continue
+        try:
+            adjusted_on = _parse_date(item.get("observed_on"))
+            delta = item.get("delta_points")
+        except (TypeError, ValueError):
+            continue
+        if type(delta) is not int or delta == 0:
+            continue
+        adjustment_id = item.get("adjustment_id")
+        if not isinstance(adjustment_id, str) or not adjustment_id:
+            adjustment_id = f"balance-adjustment:legacy:{adjusted_on.isoformat()}:{index + 1}"
+            item["adjustment_id"] = adjustment_id
+        item["settlement_status"] = "PENDING"
+        legacy_rows.append((index, item, adjusted_on))
+
+    if not legacy_rows:
+        ledger["pending_balance_reconciliation"] = None
+        return
+
+    latest_index, latest_row, latest_day = max(
+        legacy_rows, key=lambda row: (row[2], row[0])
+    )
+    latest_balance = latest_row.get("balance_after_observation")
+    if type(latest_balance) is not int:
+        latest_balance = _balance_history_value(account_state, latest_day)
+
+    ledger["pending_balance_reconciliation"] = {
+        "reconciliation_id": f"balance-reconciliation:legacy:{latest_day.isoformat()}:{latest_index + 1}",
+        "status": "pending",
+        "started_on": min(row[2] for row in legacy_rows).isoformat(),
+        "last_adjustment_on": latest_day.isoformat(),
+        "adjustment_ids": [row[1]["adjustment_id"] for row in legacy_rows],
+        "balance_after_observation": latest_balance,
+        "validation_event_ids": [],
+        "validation_count": 0,
+        "last_validation_date": None,
+        "settled_on": None,
+        "settlement_basis": None,
+        "migration": "legacy_balance_adjustments_with_saved_wallet_history",
+    }
+    ledger["balance_movement_reconciled"] = False
+
+
+def _annual_unattributed_credit_points(
+    ledger: dict[str, Any],
+    *,
+    year: int,
+    after_date: date,
+    through_date: date,
+    baseline_included_adjustment_ids: set[str] | None = None,
+) -> int | None:
+    """Count settled positive unknown movements conservatively against the annual cap."""
+    adjustments = ledger.get("balance_adjustments")
+    if not isinstance(adjustments, list):
+        return None
+    seen_ids: set[str] = set()
+    included = baseline_included_adjustment_ids or set()
+    total = 0
+    for item in adjustments:
+        if not isinstance(item, dict):
+            return None
+        try:
+            observed_on = _parse_date(item.get("observed_on"))
+            delta = item.get("delta_points")
+        except (TypeError, ValueError):
+            return None
+        adjustment_id = item.get("adjustment_id")
+        if (
+            type(delta) is not int
+            or delta == 0
+            or type(adjustment_id) is not str
+            or not adjustment_id
+            or adjustment_id in seen_ids
+        ):
+            return None
+        seen_ids.add(adjustment_id)
+        if delta <= 0 or observed_on.year != year or observed_on > through_date:
+            continue
+        if item.get("settlement_status") != "BALANCE_RECONCILED":
+            return None
+        if observed_on > after_date or (
+            observed_on == after_date and adjustment_id not in included
+        ):
+            total += delta
+    return total
+
+
 def _annual_event_points(
     ledger: dict[str, Any],
     *,
@@ -176,6 +302,9 @@ def ensure_account_ledger(
             "events": [],
             "uncredited_checkins": [],
             "balance_adjustments": [],
+            "pending_balance_reconciliation": None,
+            "balance_movement_reconciled": False,
+            "balance_reconciliation_history": [],
             "redemptions": [],
             "cancellations": [],
             "expirations": [],
@@ -279,6 +408,7 @@ def ensure_account_ledger(
             "Ledger adjustment or calendar-year history is malformed; reconcile from Xiaomi records."
         )
 
+    _initialize_pending_balance_reconciliation(account_state, ledger)
     return ledger
 
 
@@ -486,35 +616,240 @@ def record_unattributed_balance_change(
     observed_on: str | date,
     delta_points: int,
     reason: str,
+    balance_after_observation: int | None = None,
 ) -> None:
-    """Keep unknown balance movements visible and require manual reconciliation."""
+    """Record an unknown movement and start/reset its two-claim settlement window."""
     delta = int(delta_points)
     if delta == 0:
         return
     day = _parse_date(observed_on)
+    if balance_after_observation is not None and (
+        type(balance_after_observation) is not int
+        or not 0 <= balance_after_observation <= 5000
+    ):
+        raise ValueError("balance_after_observation must be an integer wallet balance from 0 to 5,000.")
+
     ledger = ensure_account_ledger(account_state, day)
-    ledger["balance_adjustments"].append({
+    adjustments = ledger.setdefault("balance_adjustments", [])
+    adjustment_id = f"balance-adjustment:{day.isoformat()}:{len(adjustments) + 1}"
+    adjustment = {
+        "adjustment_id": adjustment_id,
         "observed_on": day.isoformat(),
         "delta_points": delta,
         "reason": str(reason)[:160],
         "attribution": "unknown",
+        "balance_after_observation": balance_after_observation,
+        "settlement_status": "PENDING",
+    }
+    adjustments.append(adjustment)
+
+    pending = ledger.get("pending_balance_reconciliation")
+    if not isinstance(pending, dict) or pending.get("status") == "settled":
+        if isinstance(pending, dict):
+            history = ledger.setdefault("balance_reconciliation_history", [])
+            if isinstance(history, list):
+                history.append(copy.deepcopy(pending))
+        pending = {
+            "reconciliation_id": f"balance-reconciliation:{day.isoformat()}:{len(ledger.get('balance_reconciliation_history', [])) + 1}",
+            "status": "pending",
+            "started_on": day.isoformat(),
+            "adjustment_ids": [],
+            "validation_event_ids": [],
+            "validation_count": 0,
+        }
+
+    ids = pending.get("adjustment_ids")
+    if not isinstance(ids, list):
+        ids = []
+    ids.append(adjustment_id)
+    pending.update({
+        "status": "pending",
+        "last_adjustment_on": day.isoformat(),
+        "adjustment_ids": ids,
+        "balance_after_observation": balance_after_observation,
+        "validation_event_ids": [],
+        "validation_count": 0,
+        "last_validation_date": None,
+        "settled_on": None,
+        "settlement_basis": None,
     })
+    ledger["pending_balance_reconciliation"] = pending
+    ledger["balance_movement_reconciled"] = False
     ledger["point_lots_reconciled"] = False
     ledger["point_lot_reconciliation_reason"] = (
-        "Unattributed balance movement changed the remaining point-lot inventory."
+        "Balance movement is awaiting two subsequent consecutive verified Daily Fire credit observations; "
+        "its source and exact expiry remain unknown."
     )
 
     year_state = ledger["calendar_years"][str(day.year)]
     if delta > 0:
         year_state["reconciliation_required"] = True
-        year_state.setdefault("reconciliation_reasons", []).append(
-            "unattributed_positive_balance_movement"
-        )
-    else:
-        ledger["point_lots_reconciled"] = False
-        ledger["point_lot_reconciliation_reason"] = (
-            "Balance decreased; redemption, expiry, and adjustment cannot be distinguished."
-        )
+        _add_reason(year_state, "unattributed_positive_balance_movement")
+
+
+def reconcile_pending_balance_movement(
+    account_state: dict[str, Any],
+) -> dict[str, Any]:
+    """Settle unknown movements after two consecutive, balance-contiguous verified claim days.
+
+    Settlement explains the wallet movement only. Positive unknown adjustments are
+    conservatively counted against annual credit capacity; unknown sources and exact
+    expiry dates are not invented, so point-lot reconciliation remains separate.
+    """
+    ledger = account_state.get(LEDGER_KEY)
+    if not isinstance(ledger, dict):
+        return {"settled": False, "reason": "LEDGER_NOT_INITIALIZED"}
+    pending = ledger.get("pending_balance_reconciliation")
+    if not isinstance(pending, dict):
+        return {"settled": False, "reason": "NO_PENDING_BALANCE_RECONCILIATION"}
+    if pending.get("status") == "settled":
+        return {
+            "settled": True,
+            "status": "BALANCE_MOVEMENT_SETTLED",
+            "settled_on": pending.get("settled_on"),
+            "validation_event_ids": list(pending.get("validation_event_ids") or []),
+        }
+    if pending.get("status") != "pending":
+        return {"settled": False, "reason": "BALANCE_RECONCILIATION_STATE_INVALID"}
+
+    baseline_balance = pending.get("balance_after_observation")
+    if type(baseline_balance) is not int or not 0 <= baseline_balance <= 5000:
+        pending["last_validation_error"] = "Missing exact wallet snapshot after the latest unexplained movement."
+        return {"settled": False, "reason": "BALANCE_SNAPSHOT_FOR_SETTLEMENT_MISSING"}
+
+    try:
+        last_adjustment_on = _parse_date(pending.get("last_adjustment_on"))
+    except (TypeError, ValueError):
+        pending["last_validation_error"] = "Invalid last-adjustment date."
+        return {"settled": False, "reason": "BALANCE_RECONCILIATION_STATE_INVALID"}
+
+    events = ledger.get("events")
+    if not isinstance(events, list):
+        return {"settled": False, "reason": "DAILY_FIRE_EVENT_HISTORY_INVALID"}
+
+    candidates: list[tuple[date, dict[str, Any]]] = []
+    for event in events:
+        if not isinstance(event, dict):
+            continue
+        try:
+            event_day = _parse_date(event.get("credited_on"))
+        except (TypeError, ValueError):
+            continue
+        if event_day > last_adjustment_on:
+            candidates.append((event_day, event))
+    candidates.sort(key=lambda item: item[0])
+
+    expected_balance = baseline_balance
+    validation_event_ids: list[str] = []
+    last_validation_day: date | None = None
+    last_validation_balance: int | None = None
+    for event_day, event in candidates:
+        event_id = event.get("event_id")
+        before_points = event.get("before_points")
+        after_points = event.get("after_points")
+        points = event.get("points")
+        if (
+            type(event_id) is not str
+            or event_id != f"daily-fire:{event_day.isoformat()}"
+            or type(points) is not int
+            or points not in (10, 110)
+            or type(before_points) is not int
+            or type(after_points) is not int
+            or after_points - before_points != points
+            or event.get("observed_balance_delta") != points
+            or event.get("result") not in VERIFIED_CLAIM_RESULTS
+        ):
+            continue
+
+        if before_points != expected_balance:
+            validation_event_ids = []
+            last_validation_day = None
+            last_validation_balance = None
+            pending["last_validation_error"] = (
+                f"Verified claim started at {before_points}, but the prior observed balance was {expected_balance}."
+            )
+            break
+
+        if (
+            last_validation_day is not None
+            and event_day != last_validation_day + timedelta(days=1)
+        ):
+            # A missed/non-verified day breaks the two-day confirmation streak.
+            validation_event_ids = []
+
+        validation_event_ids.append(event_id)
+        expected_balance = after_points
+        last_validation_day = event_day
+        last_validation_balance = after_points
+        if len(validation_event_ids) >= 2:
+            pending.update({
+                "status": "settled",
+                "validation_event_ids": validation_event_ids,
+                "validation_count": 2,
+                "last_validation_date": event_day.isoformat(),
+                "balance_after_last_validation": after_points,
+                "settled_on": event_day.isoformat(),
+                "settlement_basis": (
+                    "two_consecutive_verified_daily_fire_credit_events_with_contiguous_wallet_balances"
+                ),
+            })
+            adjustment_ids = set(
+                item for item in pending.get("adjustment_ids", []) if isinstance(item, str)
+            )
+            for adjustment in ledger.get("balance_adjustments", []):
+                if (
+                    isinstance(adjustment, dict)
+                    and adjustment.get("adjustment_id") in adjustment_ids
+                ):
+                    adjustment["settlement_status"] = "BALANCE_RECONCILED"
+                    adjustment["settled_on"] = event_day.isoformat()
+                    adjustment["settlement_validation_event_ids"] = list(validation_event_ids)
+            ledger["balance_movement_reconciled"] = True
+            ledger["point_lots_reconciled"] = False
+            ledger["point_lot_reconciliation_reason"] = (
+                "Balance movements are settled; exact point-lot source and expiry inventory remain unverified."
+            )
+            for year_state in ledger.get("calendar_years", {}).values():
+                if not isinstance(year_state, dict):
+                    continue
+                unresolved_positive = any(
+                    isinstance(item, dict)
+                    and type(item.get("delta_points")) is int
+                    and item["delta_points"] > 0
+                    and _parse_date(item.get("observed_on")).year
+                    == _parse_date(pending["last_adjustment_on"]).year
+                    and item.get("settlement_status") != "BALANCE_RECONCILED"
+                    for item in ledger.get("balance_adjustments", [])
+                )
+                reasons = year_state.get("reconciliation_reasons")
+                if not unresolved_positive and isinstance(reasons, list):
+                    year_state["reconciliation_reasons"] = [
+                        reason for reason in reasons
+                        if reason != "unattributed_positive_balance_movement"
+                    ]
+                    year_state["reconciliation_required"] = bool(
+                        year_state["reconciliation_reasons"]
+                    )
+            return {
+                "settled": True,
+                "status": "BALANCE_MOVEMENT_SETTLED",
+                "settled_on": event_day.isoformat(),
+                "validation_event_ids": list(validation_event_ids),
+                "adjustment_ids": sorted(adjustment_ids),
+            }
+
+    pending["validation_event_ids"] = validation_event_ids[-1:]
+    pending["validation_count"] = len(validation_event_ids[-1:])
+    pending["last_validation_date"] = (
+        last_validation_day.isoformat() if last_validation_day else None
+    )
+    pending["balance_after_last_validation"] = last_validation_balance
+    return {
+        "settled": False,
+        "status": "BALANCE_RECONCILIATION_PENDING",
+        "validation_count": pending["validation_count"],
+        "required_validation_count": 2,
+    }
 
 
 def _validate_and_normalize_supplied_lots(
@@ -968,6 +1303,12 @@ def reconcile_calendar_year(
             "Annual baseline cannot exceed 5,000 plus verified net redeemed points in this calendar year."
         )
 
+    pending_balance = ledger.get("pending_balance_reconciliation")
+    if isinstance(pending_balance, dict) and pending_balance.get("status") != "settled":
+        raise ValueError(
+            "Balance movement reconciliation is still pending; complete its two verified follow-up claim observations first."
+        )
+
     year_state = ledger["calendar_years"][str(year)]
     existing_baseline_verified = year_state.get("baseline_verified") is True
     previous_baseline = 0
@@ -1014,7 +1355,26 @@ def reconcile_calendar_year(
             raise ValueError(
                 "Daily Fire event history is invalid; reconcile the source history before setting the annual baseline."
             )
-        minimum_baseline = previous_baseline + newly_observed
+        prior_adjustment_ids_raw = year_state.get("baseline_included_adjustment_ids")
+        prior_adjustment_ids = (
+            set(prior_adjustment_ids_raw)
+            if isinstance(prior_adjustment_ids_raw, list)
+            and all(type(item) is str for item in prior_adjustment_ids_raw)
+            and len(prior_adjustment_ids_raw) == len(set(prior_adjustment_ids_raw))
+            else set()
+        )
+        newly_observed_adjustments = _annual_unattributed_credit_points(
+            ledger,
+            year=year,
+            after_date=previous_through,
+            through_date=day,
+            baseline_included_adjustment_ids=prior_adjustment_ids,
+        )
+        if newly_observed_adjustments is None:
+            raise ValueError(
+                "Unattributed positive balance adjustments must be settled before updating the annual baseline."
+            )
+        minimum_baseline = previous_baseline + newly_observed + newly_observed_adjustments
     else:
         observed_events_total = _annual_event_points(
             ledger,
@@ -1027,7 +1387,18 @@ def reconcile_calendar_year(
             raise ValueError(
                 "Daily Fire event history is invalid; reconcile the source history before setting the annual baseline."
             )
-        minimum_baseline = observed_events_total
+        observed_adjustments_total = _annual_unattributed_credit_points(
+            ledger,
+            year=year,
+            after_date=date(year, 1, 1) - timedelta(days=1),
+            through_date=day,
+            baseline_included_adjustment_ids=set(),
+        )
+        if observed_adjustments_total is None:
+            raise ValueError(
+                "Unattributed positive balance adjustments must be settled before setting the annual baseline."
+            )
+        minimum_baseline = observed_events_total + observed_adjustments_total
 
     if value < minimum_baseline:
         raise ValueError(
@@ -1145,9 +1516,18 @@ def reconcile_calendar_year(
         if _parse_date(item["credited_on"]).year == year
         and _parse_date(item["credited_on"]) <= day
     )
+    included_adjustment_ids = sorted(
+        item["adjustment_id"]
+        for item in ledger.get("balance_adjustments", [])
+        if isinstance(item, dict)
+        and type(item.get("adjustment_id")) is str
+        and _parse_date(item.get("observed_on")).year == year
+        and _parse_date(item.get("observed_on")) <= day
+    )
     ledger["calendar_years"][str(year)].update({
         "baseline_credited_points": value,
         "baseline_included_event_ids": included_event_ids,
+        "baseline_included_adjustment_ids": included_adjustment_ids,
         "baseline_verified": True,
         "baseline_verified_on": day.isoformat(),
         "baseline_source": source_text[:240],
@@ -1235,6 +1615,16 @@ def annual_claim_budget(
     ledger = account_state.get(LEDGER_KEY)
     if not isinstance(ledger, dict):
         return {"allowed": False, "status": "LEDGER_NOT_INITIALIZED"}
+    ledger = ensure_account_ledger(account_state, day)
+
+    pending_balance = ledger.get("pending_balance_reconciliation")
+    if isinstance(pending_balance, dict) and pending_balance.get("status") != "settled":
+        return {
+            "allowed": False,
+            "status": "BALANCE_RECONCILIATION_PENDING",
+            "validation_count": int(pending_balance.get("validation_count") or 0),
+            "required_validation_count": 2,
+        }
 
     year_state = ledger.get("calendar_years", {}).get(str(day.year))
     if not isinstance(year_state, dict) or year_state.get("baseline_verified") is not True:
@@ -1243,44 +1633,45 @@ def annual_claim_budget(
     if year_state.get("reconciliation_required", True):
         return {"allowed": False, "status": "ANNUAL_CREDIT_RECONCILIATION_REQUIRED"}
 
-    if ledger.get("point_lots_reconciled") is not True:
-        return {"allowed": False, "status": "POINT_LOTS_UNRECONCILED"}
+    current_balance = account_state.get("last_known_points")
+    if type(current_balance) is not int or not 0 <= current_balance <= 5000:
+        return {"allowed": False, "status": "WALLET_BALANCE_OUT_OF_RANGE"}
 
-    lots = ledger.get("verified_point_lots")
-    if not isinstance(lots, list):
-        return {"allowed": False, "status": "POINT_LOTS_UNRECONCILED"}
-    try:
-        current_balance = account_state.get("last_known_points")
-        if type(current_balance) is not int or not 0 <= current_balance <= 5000:
-            return {"allowed": False, "status": "WALLET_BALANCE_OUT_OF_RANGE"}
-        if any(
-            type(item) is not dict
-            or type(item.get("remaining_points")) is not int
-            or item.get("remaining_points") <= 0
-            for item in lots
-        ):
+    # Annual earning capacity is independent of expiry-lot reconstruction.
+    # When exact lots are available, retain the existing expiry safety check.
+    if ledger.get("point_lots_reconciled") is True:
+        lots = ledger.get("verified_point_lots")
+        if not isinstance(lots, list):
             return {"allowed": False, "status": "POINT_LOTS_INVALID"}
-        for item in lots:
-            credited_on = _parse_date(item.get("credited_on"))
-            expires_on = _parse_date(item.get("estimated_expires_on"))
-            if credited_on > day or expires_on < credited_on:
+        try:
+            if any(
+                type(item) is not dict
+                or type(item.get("remaining_points")) is not int
+                or item.get("remaining_points") <= 0
+                for item in lots
+            ):
                 return {"allowed": False, "status": "POINT_LOTS_INVALID"}
-        lot_balance = sum(item["remaining_points"] for item in lots)
-        expired_lots = [
-            item for item in lots
-            if _parse_date(item.get("estimated_expires_on")) <= day
-        ]
-    except (AttributeError, TypeError, ValueError):
-        return {"allowed": False, "status": "POINT_LOTS_INVALID"}
-    if lot_balance != current_balance:
-        return {"allowed": False, "status": "POINT_LOTS_UNRECONCILED"}
-    if expired_lots:
-        return {
-            "allowed": False,
-            "status": "POINT_LOT_EXPIRY_RECONCILIATION_REQUIRED",
-            "expired_lot_count": len(expired_lots),
-            "expired_lot_points": sum(int(item["remaining_points"]) for item in expired_lots),
-        }
+            for item in lots:
+                credited_on = _parse_date(item.get("credited_on"))
+                expires_on = _parse_date(item.get("estimated_expires_on"))
+                if credited_on > day or expires_on < credited_on:
+                    return {"allowed": False, "status": "POINT_LOTS_INVALID"}
+            lot_balance = sum(item["remaining_points"] for item in lots)
+            expired_lots = [
+                item for item in lots
+                if _parse_date(item.get("estimated_expires_on")) <= day
+            ]
+        except (AttributeError, TypeError, ValueError):
+            return {"allowed": False, "status": "POINT_LOTS_INVALID"}
+        if lot_balance != current_balance:
+            return {"allowed": False, "status": "POINT_LOTS_UNRECONCILED"}
+        if expired_lots:
+            return {
+                "allowed": False,
+                "status": "POINT_LOT_EXPIRY_RECONCILIATION_REQUIRED",
+                "expired_lot_count": len(expired_lots),
+                "expired_lot_points": sum(int(item["remaining_points"]) for item in expired_lots),
+            }
 
     cycle_movements, movement_err = _verified_year_cycle_movements(
         ledger, year=day.year, through_date=day
@@ -1320,6 +1711,23 @@ def annual_claim_budget(
     if tracked is None:
         return {"allowed": False, "status": "ANNUAL_EVENT_LEDGER_INVALID"}
 
+    included_adjustment_ids_raw = year_state.get("baseline_included_adjustment_ids", [])
+    if (
+        not isinstance(included_adjustment_ids_raw, list)
+        or any(type(item) is not str for item in included_adjustment_ids_raw)
+        or len(included_adjustment_ids_raw) != len(set(included_adjustment_ids_raw))
+    ):
+        return {"allowed": False, "status": "ANNUAL_BASELINE_ADJUSTMENT_SNAPSHOT_INVALID"}
+    tracked_adjustments = _annual_unattributed_credit_points(
+        ledger,
+        year=day.year,
+        after_date=through,
+        through_date=day,
+        baseline_included_adjustment_ids=set(included_adjustment_ids_raw),
+    )
+    if tracked_adjustments is None:
+        return {"allowed": False, "status": "ANNUAL_CREDIT_RECONCILIATION_REQUIRED"}
+
     # A future-dated event in the current calendar year is an integrity error,
     # not a credit that can safely be ignored for today's budget.
     for event in ledger.get("events", []):
@@ -1330,7 +1738,7 @@ def annual_claim_budget(
     # Historical gross verified calendar-year credits stay immutable for audit;
     # owner-verified redemptions reopen same-year earning allowance up to the
     # remaining wallet space below 5,000 points.
-    used = baseline + tracked
+    used = baseline + tracked + tracked_adjustments
     allowance_headroom = effective_year_allowance - used
     remaining_wallet_capacity = max(0, ANNUAL_ACCUMULATION_CAP - current_balance)
     redemption = latest_redemption_summary(account_state, today=day)
@@ -1347,6 +1755,7 @@ def annual_claim_budget(
             "calendar_year": day.year,
             "baseline_credited_points": baseline,
             "tracked_credited_points": tracked,
+            "tracked_unattributed_positive_adjustments": tracked_adjustments,
             "total_accounted_for": used,
             "gross_calendar_year_credits": used,
             "verified_redeemed_points": cycle_movements["gross_redeemed_points"],
@@ -1370,6 +1779,7 @@ def annual_claim_budget(
         "calendar_year": day.year,
         "baseline_credited_points": baseline,
         "tracked_credited_points": tracked,
+        "tracked_unattributed_positive_adjustments": tracked_adjustments,
         "total_accounted_for": used,
         "gross_calendar_year_credits": used,
         "verified_redeemed_points": cycle_movements["gross_redeemed_points"],
