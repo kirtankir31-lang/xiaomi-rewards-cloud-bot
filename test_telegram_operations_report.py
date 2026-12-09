@@ -357,9 +357,9 @@ class TelegramOperationsReportTests(unittest.TestCase):
         self.assertRegex(msg, r"│ KIRTAN A2\s*│\s*0/7 │\s*TARGET_REACHED\s*│\s*Planned")
         self.assertIn("Upcoming fixed assignments", msg)
         self.assertIn("│ 2027-06 │ KIRTAN A2 │ PRIMARY │", msg)
-        self.assertIn("│ 2027-06 │ PANAK A1  │ BACKUP  │", msg)
-        self.assertIn("│ 2027-07 │ MAYUR A3  │ BACKUP  │", msg)
-        self.assertIn("│ 2027-08 │ DEV A4    │ BACKUP  │", msg)
+        self.assertRegex(msg, r"│ 2027-06 │ PANAK A1\s+│ BACKUP\s+│")
+        self.assertRegex(msg, r"│ 2027-07 │ MAYUR A3\s+│ BACKUP\s+│")
+        self.assertRegex(msg, r"│ 2027-08 │ DEV A4\s+│ BACKUP\s+│")
         self.assertNotIn("0/3", msg)
 
     def test_worst_case_nine_account_report_fits_limit_and_splitter_prevents_truncation(self):
@@ -379,10 +379,19 @@ class TelegramOperationsReportTests(unittest.TestCase):
             for aid in manager.ROTATION_ACCOUNT_IDS
         ]
         worst = self.render(state, results)
-        self.assertLessEqual(len(worst), 3900)
+        self.assertGreater(len(worst), 3500)
         self.assertRegex(worst, r"Run errors\s*│\s*0\b")
         self.assertIn("1. FLEET OVERVIEW", worst)
         self.assertIn("6. ALERTS & SYSTEM HEALTH", worst)
+
+        report_chunks = manager.format_manager_telegram_report_chunks(worst, max_chars=3500)
+        self.assertGreaterEqual(len(report_chunks), 2)
+        self.assertTrue(all(len(chunk) <= 3900 for chunk in report_chunks))
+        self.assertTrue(all(chunk.count("<pre>") == chunk.count("</pre>") for chunk in report_chunks))
+        self.assertEqual(
+            "\n".join(manager.split_telegram_message(worst, max_chars=3500)),
+            worst,
+        )
 
         oversized = worst + "\n\n" + "\n".join(f"• Extra notice line {i} — unicode ✓ 🔥" for i in range(80))
         self.assertGreater(len(oversized), 3900)
