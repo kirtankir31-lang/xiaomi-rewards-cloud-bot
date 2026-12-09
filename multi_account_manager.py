@@ -1609,10 +1609,29 @@ def assess_account_readiness(
 
     if not month_balance.get("verified"):
         status_code = str(month_balance.get("status") or "POINT_LOTS_UNRECONCILED")
+        pending_balance = (
+            ledger.get("pending_balance_reconciliation")
+            if isinstance(ledger, dict) else None
+        )
+        if isinstance(pending_balance, dict) and pending_balance.get("status") != "settled":
+            status_code = "BALANCE_RECONCILIATION_PENDING"
+        elif (
+            isinstance(pending_balance, dict)
+            and pending_balance.get("status") == "settled"
+            and status_code == "POINT_LOTS_UNRECONCILED"
+        ):
+            status_code = "POINT_LOT_EXPIRY_RECONCILIATION_REQUIRED"
         if status_code not in blockers:
             blockers.append(status_code)
     elif isinstance(ledger, dict) and ledger.get("point_lots_reconciled") is False:
-        blockers.append("POINT_LOTS_UNRECONCILED")
+        pending_balance = ledger.get("pending_balance_reconciliation")
+        blockers.append(
+            "BALANCE_RECONCILIATION_PENDING"
+            if isinstance(pending_balance, dict) and pending_balance.get("status") != "settled"
+            else "POINT_LOT_EXPIRY_RECONCILIATION_REQUIRED"
+            if isinstance(pending_balance, dict) and pending_balance.get("status") == "settled"
+            else "POINT_LOTS_UNRECONCILED"
+        )
 
     if month_balance.get("verified"):
         proj_start = max(0, int(month_balance.get("projected_valid_points") or 0))
@@ -2605,6 +2624,7 @@ def run_one_account(
                     observed_on=ledger_day,
                     delta_points=observed_balance_delta - run_points_delta,
                     reason="Saved-balance change differed from the verified claim-window delta",
+                    balance_after_observation=known_points,
                 )
         elif (
             str(record.get("result")) == "DAILY_CLAIM_UI_CONFIRMED"
@@ -2633,6 +2653,21 @@ def run_one_account(
             observed_on=ledger_day,
             delta_points=observed_balance_delta,
             reason="Balance changed outside a verified automated Daily Fire credit window",
+            balance_after_observation=known_points,
+        )
+
+    # Only verified +10/+110 claim events after the latest unexplained movement
+    # can advance its two-consecutive-day settlement window. Run this after
+    # recording today's possible adjustment so an unusual same-day delta can
+    # never validate itself.
+    pending_balance_reconciliation = (
+        previous.get(mi_points_ledger.LEDGER_KEY, {}).get("pending_balance_reconciliation")
+        if isinstance(previous.get(mi_points_ledger.LEDGER_KEY), dict)
+        else None
+    )
+    if isinstance(pending_balance_reconciliation, dict):
+        record["balance_reconciliation"] = (
+            mi_points_ledger.reconcile_pending_balance_movement(previous)
         )
 
     if known_points is not None:
