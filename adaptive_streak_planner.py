@@ -20,7 +20,7 @@ import fixed_rotation
 import mi_points_ledger
 import streak_memory
 
-PLANNER_VERSION = 3
+PLANNER_VERSION = 4
 WEEKLY_CYCLE_DAYS = 7
 MIN_CLAIMS_PER_WEEK = 1
 MAX_CLAIMS_PER_WEEK = 7
@@ -385,7 +385,11 @@ def assess_account_weekly_pace(
     account_rate_fn: Callable[[dict[str, Any], date], float | None],
     unattributed_drop_fn: Callable[[dict[str, Any], date], bool],
 ) -> dict[str, Any]:
-    """Calculate one account's weekly earning pace completely independently of all others."""
+    """Classify pace from this account's latest seven-day verified credit total.
+
+    account_rate_fn remains in the signature for backwards-compatible callers;
+    this controller intentionally does not use its legacy rolling-rate output.
+    """
     label = fixed_rotation.account_display_name(account_id)
     operational_ok, operational_blockers = account_operational_fn(account_id, state)
 
