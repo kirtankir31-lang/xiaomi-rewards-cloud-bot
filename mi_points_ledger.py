@@ -1879,15 +1879,49 @@ def reconcile_calendar_year(
 def projected_valid_point_balance(
     account_state: dict[str, Any], *, as_of: str | date
 ) -> dict[str, Any]:
-    """Project only reconciled point lots that remain valid beyond the requested date."""
+    """Project owner-reconciled lots or a complete estimated daily-history inventory."""
     day = _parse_date(as_of)
     ledger = account_state.get(LEDGER_KEY)
-    if not isinstance(ledger, dict) or ledger.get("point_lots_reconciled") is not True:
+    if not isinstance(ledger, dict):
         return {"verified": False, "status": "POINT_LOTS_UNRECONCILED"}
 
-    lots = ledger.get("verified_point_lots")
     current_balance = account_state.get("last_known_points")
-    if not isinstance(lots, list) or type(current_balance) is not int:
+    if type(current_balance) is not int:
+        return {"verified": False, "status": "POINT_LOTS_INVALID"}
+
+    estimated_inventory = False
+    if ledger.get("point_lots_reconciled") is True:
+        lots = ledger.get("verified_point_lots")
+    else:
+        inventory = ledger.get("estimated_point_lot_inventory")
+        if not isinstance(inventory, dict) or inventory.get("inventory_balance_matches_current") is not True:
+            return {"verified": False, "status": "POINT_LOTS_UNRECONCILED"}
+        lots = inventory.get("lots")
+        estimated_inventory = True
+        if inventory.get("inventory_complete") is not True:
+            try:
+                known_valid = 0
+                known_expired = 0
+                for item in lots if isinstance(lots, list) else []:
+                    expiry = _parse_date(item.get("estimated_expires_on"))
+                    points = int(item.get("remaining_points", 0))
+                    if expiry > day:
+                        known_valid += points
+                    else:
+                        known_expired += points
+            except (AttributeError, TypeError, ValueError):
+                return {"verified": False, "status": "POINT_LOTS_INVALID"}
+            return {
+                "verified": False,
+                "status": "LEGACY_POINT_BALANCE_EXPIRY_DATE_UNVERIFIED",
+                "as_of": day.isoformat(),
+                "known_valid_points": known_valid,
+                "known_expired_points": known_expired,
+                "untracked_legacy_points": int(inventory.get("untracked_legacy_points") or 0),
+                "expiry_confidence": "PARTIAL_ESTIMATED",
+            }
+
+    if not isinstance(lots, list):
         return {"verified": False, "status": "POINT_LOTS_INVALID"}
 
     try:
@@ -1923,14 +1957,19 @@ def projected_valid_point_balance(
 
     return {
         "verified": True,
-        "status": "VERIFIED_LOT_PROJECTION",
+        "status": (
+            "ESTIMATED_HISTORY_LOT_PROJECTION"
+            if estimated_inventory else "VERIFIED_LOT_PROJECTION"
+        ),
         "as_of": day.isoformat(),
         "projected_valid_points": valid_points,
         "points_expired_by_date": expiring_points,
         "estimate_based_lot_count": estimated_lot_count,
         "exact_expiry_lot_count": exact_lot_count,
         "expiry_confidence": (
-            "MIXED_EXACT_AND_ESTIMATED"
+            "ESTIMATED"
+            if estimated_inventory
+            else "MIXED_EXACT_AND_ESTIMATED"
             if estimated_lot_count and exact_lot_count
             else "ESTIMATED" if estimated_lot_count
             else "EXACT_OWNER_RECONCILED"
@@ -1968,10 +2007,16 @@ def annual_claim_budget(
     if type(current_balance) is not int or not 0 <= current_balance <= 5000:
         return {"allowed": False, "status": "WALLET_BALANCE_OUT_OF_RANGE"}
 
-    # Annual earning capacity is independent of expiry-lot reconstruction.
-    # When exact lots are available, retain the existing expiry safety check.
+    # Annual earning capacity is independent of legacy dates, but every dated
+    # lot is still checked for a known expiry before more credits are authorized.
+    estimated_inventory = ledger.get("estimated_point_lot_inventory")
     if ledger.get("point_lots_reconciled") is True:
         lots = ledger.get("verified_point_lots")
+    elif isinstance(estimated_inventory, dict) and estimated_inventory.get("inventory_balance_matches_current") is True:
+        lots = estimated_inventory.get("lots")
+    else:
+        lots = None
+    if lots is not None:
         if not isinstance(lots, list):
             return {"allowed": False, "status": "POINT_LOTS_INVALID"}
         try:
