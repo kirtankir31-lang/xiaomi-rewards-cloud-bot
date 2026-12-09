@@ -355,7 +355,8 @@ class TelegramOperationsReportTests(unittest.TestCase):
         self.assertRegex(msg, r"Current slot\s*│\s*2027-06")
         self.assertRegex(msg, r"Active\s*│\s*PANAK \(BACKUP\)")
         self.assertRegex(msg, r"│ KIRTAN A2\s*│\s*0/7 │\s*TARGET_REACHED\s*│\s*Planned")
-        self.assertIn("Slot roles: KIRTAN A2 (2027-06 PRIMARY)", msg)
+        self.assertIn("Upcoming fixed assignments", msg)
+        self.assertIn("│ 2027-06 │ KIRTAN A2 │ PRIMARY │", msg)
         self.assertNotIn("0/3", msg)
 
     def test_worst_case_nine_account_report_fits_limit_and_splitter_prevents_truncation(self):
@@ -641,6 +642,54 @@ class TelegramOperationsReportTests(unittest.TestCase):
         self.assertIn("A4: UNCONF | No result | not confirmed", msg)
         self.assertIn("A5: UNCONF | No result | not confirmed", msg)
         self.assertIn("A6: UNCONF | No result | not confirmed", msg)
+
+
+    def test_html_report_uses_monospace_tables_and_preserves_all_six_sections(self):
+        plain = self.render(self.make_state(), self.make_results())
+        formatted = manager.format_manager_telegram_html_report(plain)
+
+        for heading in (
+            "<b>📊 1. FLEET OVERVIEW</b>",
+            "<b>💰 2. ACCOUNT PROGRESS</b>",
+            "<b>🔄 3. FIXED MONTHLY ROTATION</b>",
+            "<b>🎯 4. INDEPENDENT WEEKLY PACE</b>",
+            "<b>🔐 5. CLAIM RELEASE &amp; CREDIT LEDGER</b>",
+            "<b>🩺 6. ALERTS &amp; SYSTEM HEALTH</b>",
+        ):
+            self.assertIn(heading, formatted)
+
+        self.assertEqual(formatted.count("<pre>"), formatted.count("</pre>"))
+        self.assertGreaterEqual(formatted.count("<pre>"), 6)
+        self.assertIn("Already-claimed checks &amp; claims can overlap; do not add.", formatted)
+        self.assertNotIn("Already-claimed checks & claims can overlap; do not add.", formatted)
+        self.assertLessEqual(len(formatted), 3900)
+
+        hostile = "1. FLEET OVERVIEW\\n┌───────┐\\n│ A&B <tag> │\\n└───────┘"
+        escaped = manager.format_manager_telegram_html_report(hostile)
+        self.assertIn("A&amp;B &lt;tag&gt;", escaped)
+        self.assertNotIn("│ A&B <tag> │", escaped)
+
+    def test_send_telegram_uses_html_parse_mode_only_for_preformatted_reports(self):
+        with patch.dict(
+            manager.os.environ,
+            {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "12345"},
+            clear=False,
+        ):
+            with patch.object(manager.urllib.request, "urlopen") as mocked_urlopen:
+                response = mocked_urlopen.return_value.__enter__.return_value
+                response.status = 200
+                response.read.return_value = b'{"ok": true}'
+
+                self.assertTrue(manager.send_telegram("<pre>│ aligned │</pre>"))
+                request = mocked_urlopen.call_args.args[0]
+                payload = manager.urllib.parse.parse_qs(request.data.decode("utf-8"))
+                self.assertEqual(payload.get("parse_mode"), ["HTML"])
+
+                mocked_urlopen.reset_mock()
+                self.assertTrue(manager.send_telegram("plain notification"))
+                plain_request = mocked_urlopen.call_args.args[0]
+                plain_payload = manager.urllib.parse.parse_qs(plain_request.data.decode("utf-8"))
+                self.assertNotIn("parse_mode", plain_payload)
 
 
 if __name__ == "__main__":
