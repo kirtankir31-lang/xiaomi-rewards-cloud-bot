@@ -2020,7 +2020,7 @@ class MultiAccountManagerTests(unittest.TestCase):
             2, state, today, target_points=5000, target_month=date(2026, 12, 1)
         )
         self.assertFalse(assessment["eligible_for_monthly_slot"])
-        self.assertEqual(assessment["primary_blocker"], "LEGACY_POINT_BALANCE_EXPIRY_DATE_UNVERIFIED")
+        self.assertEqual(assessment["primary_blocker"], "POINT_LOTS_UNRECONCILED")
         self.assertEqual(
             sum(
                 manager.account_is_rotation_eligible(account_id, state)
