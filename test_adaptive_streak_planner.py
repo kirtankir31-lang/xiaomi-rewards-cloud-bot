@@ -628,9 +628,9 @@ class WeeklyPaceControllerTests(unittest.TestCase):
         self.assertEqual(by_id[9]["status"], "AHEAD")
         self.assertEqual(by_id[9]["observed_weekly_rate_points"], 130.0)
         self.assertEqual(by_id[9]["pace_window_verified_earned_points"], 130)
-        self.assertEqual(by_id[1]["pace_window_start_date"], "2027-06-01")
-        self.assertEqual(by_id[1]["pace_window_end_date"], "2027-06-07")
-        self.assertEqual(by_id[1]["applied_claims_per_week"], 6)
+        self.assertEqual(by_id[9]["pace_window_start_date"], "2027-06-01")
+        self.assertEqual(by_id[9]["pace_window_end_date"], "2027-06-07")
+        self.assertEqual(by_id[9]["applied_claims_per_week"], 6)
 
 
 if __name__ == "__main__":
