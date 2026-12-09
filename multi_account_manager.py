@@ -1556,9 +1556,21 @@ def assess_account_readiness(
     balance_is_fresh = observed_on == today and current_balance is not None
 
     ledger = account.get(mi_points_ledger.LEDGER_KEY)
+    estimated_lot_inventory = (
+        ledger.get("estimated_point_lot_inventory")
+        if isinstance(ledger, dict) else None
+    )
+    estimated_lots_complete = (
+        isinstance(estimated_lot_inventory, dict)
+        and estimated_lot_inventory.get("inventory_complete") is True
+        and estimated_lot_inventory.get("inventory_balance_matches_current") is True
+    )
     ledger_reconciled = (
         isinstance(ledger, dict)
-        and ledger.get("point_lots_reconciled") is True
+        and (
+            ledger.get("point_lots_reconciled") is True
+            or estimated_lots_complete
+        )
     )
     redemption = mi_points_ledger.latest_redemption_summary(account, today=today)
     unattributed_drop = mi_points_ledger.has_unattributed_decrease_without_redemption(
@@ -1623,15 +1635,27 @@ def assess_account_readiness(
             status_code = "POINT_LOT_EXPIRY_RECONCILIATION_REQUIRED"
         if status_code not in blockers:
             blockers.append(status_code)
-    elif isinstance(ledger, dict) and ledger.get("point_lots_reconciled") is False:
+    elif (
+        isinstance(ledger, dict)
+        and ledger.get("point_lots_reconciled") is False
+        and not estimated_lots_complete
+    ):
         pending_balance = ledger.get("pending_balance_reconciliation")
-        blockers.append(
+        inventory_status = (
+            estimated_lot_inventory.get("status")
+            if isinstance(estimated_lot_inventory, dict) else None
+        )
+        point_lot_blocker = (
             "BALANCE_RECONCILIATION_PENDING"
             if isinstance(pending_balance, dict) and pending_balance.get("status") != "settled"
+            else "LEGACY_POINT_BALANCE_EXPIRY_DATE_UNVERIFIED"
+            if inventory_status == "LEGACY_BALANCE_DATE_UNTRACEABLE"
             else "POINT_LOT_EXPIRY_RECONCILIATION_REQUIRED"
             if isinstance(pending_balance, dict) and pending_balance.get("status") == "settled"
             else "POINT_LOTS_UNRECONCILED"
         )
+        if point_lot_blocker not in blockers:
+            blockers.append(point_lot_blocker)
 
     if month_balance.get("verified"):
         proj_start = max(0, int(month_balance.get("projected_valid_points") or 0))
@@ -2288,6 +2312,9 @@ def observe_balance_change(
     account_state["points_updated_utc"] = datetime.now(timezone.utc).replace(
         microsecond=0
     ).isoformat().replace("+00:00", "Z")
+    mi_points_ledger.refresh_estimated_point_lot_inventory(
+        account_state, as_of=observation_date
+    )
     return events
 
 
@@ -3021,6 +3048,12 @@ def migrate_manager_state(state: dict[str, Any], today: date) -> dict[str, Any]:
             acc_state = {}
             accounts[str(account_id)] = acc_state
         acc_state["label"] = account_display_name(account_id)
+        # Rebuild dated expiry estimates from retained daily wallet snapshots.
+        # Any opening/gap balance without an observed earning date stays explicitly
+        # untracked and cannot be assigned a fabricated expiry.
+        mi_points_ledger.refresh_estimated_point_lot_inventory(
+            acc_state, as_of=today
+        )
         old_adaptive = acc_state.pop("adaptive_pacing", None)
         if isinstance(old_adaptive, dict):
             try:
