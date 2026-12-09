@@ -574,11 +574,49 @@ def refresh_estimated_point_lot_inventory(
                 ))
         return sorted(rows, key=lambda row: (row[0], row[2]))
 
+    # Carry yesterday's reconstructed inventory forward before replaying only
+    # newer snapshots. This preserves dated lots after the rolling 35-day history
+    # window drops their original wallet observations.
+    carried_forward = False
+    previous_inventory = ledger.get("estimated_point_lot_inventory")
+    if isinstance(previous_inventory, dict) and previous_inventory.get("inventory_balance_matches_current") is True:
+        try:
+            prior_day = _parse_date(previous_inventory.get("as_of"))
+            prior_balance = previous_inventory.get("current_wallet_balance")
+            prior_legacy = previous_inventory.get("untracked_legacy_points")
+            prior_lots = previous_inventory.get("lots")
+            if (
+                prior_day < day
+                and type(prior_balance) is int
+                and type(prior_legacy) is int
+                and prior_legacy >= 0
+                and isinstance(prior_lots, list)
+                and all(
+                    isinstance(item, dict)
+                    and type(item.get("remaining_points")) is int
+                    and item["remaining_points"] > 0
+                    for item in prior_lots
+                )
+            ):
+                lots = copy.deepcopy(prior_lots)
+                untracked = prior_legacy
+                legacy_since = previous_inventory.get("untracked_legacy_since")
+                snapshots = {
+                    snapshot_day: value
+                    for snapshot_day, value in snapshots.items()
+                    if snapshot_day > prior_day
+                }
+                snapshots[prior_day] = (prior_balance, 3)
+                carried_forward = True
+        except (TypeError, ValueError):
+            carried_forward = False
+
     ordered = sorted(snapshots.items(), key=lambda pair: pair[0])
     if ordered:
         first_day, (first_balance, _) = ordered[0]
-        untracked = first_balance
-        legacy_since = first_day.isoformat() if first_balance else None
+        if not carried_forward:
+            untracked = first_balance
+            legacy_since = first_day.isoformat() if first_balance else None
         previous_day = first_day
         previous_balance = first_balance
 
