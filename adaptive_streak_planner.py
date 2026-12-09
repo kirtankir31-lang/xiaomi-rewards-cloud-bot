@@ -426,7 +426,7 @@ def assess_account_weekly_pace(
     # Pace decisions use the most recent seven completed calendar days only.
     # Keep account_rate_fn in the public signature for older call sites, but do
     # not let the legacy 28-35-day estimator influence this weekly controller.
-    pace_window_end = obs_end
+    pace_window_end = today - timedelta(days=1)
     pace_window_start = pace_window_end - timedelta(
         days=PACE_OBSERVATION_WINDOW_DAYS - 1
     )
