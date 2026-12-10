@@ -682,8 +682,17 @@ class TelegramOperationsReportTests(unittest.TestCase):
         self.assertEqual(len(album_parts), 1)
         self.assertEqual(len(album_parts[0]), plain.count("┌"))
         self.assertLessEqual(len(text_parts), 2)
-        self.assertTrue(all(isinstance(payload, bytes) for payload in album_parts[0]))
-        self.assertTrue(all(payload.startswith(b"\x89PNG\r\n\x1a\n") for payload in album_parts[0]))
+        self.assertTrue(all(
+            isinstance(item, tuple)
+            and len(item) == 2
+            and isinstance(item[0], bytes)
+            and isinstance(item[1], str)
+            for item in album_parts[0]
+        ))
+        self.assertTrue(all(item[0].startswith(b"\x89PNG\r\n\x1a\n") for item in album_parts[0]))
+        captions = [item[1] for item in album_parts[0]]
+        self.assertEqual(captions[0], "📊 1. Fleet overview")
+        self.assertIn("Upcoming fixed assignments", captions)
         self.assertTrue(all(isinstance(payload, str) for payload in text_parts))
         self.assertTrue(all("<pre>" not in payload and "<blockquote>" not in payload for payload in text_parts))
         self.assertTrue(all(len(payload) <= 3900 for payload in text_parts))
@@ -706,16 +715,26 @@ class TelegramOperationsReportTests(unittest.TestCase):
         self.assertIn("FLEET OVERVIEW", "\n".join(text_parts))
 
         from PIL import Image
-        for payload in album_parts[0]:
+        for payload, _caption in album_parts[0]:
             with Image.open(io.BytesIO(payload)) as image:
                 self.assertEqual(image.format, "PNG")
                 self.assertGreater(image.width, 300)
                 self.assertGreater(image.height, 100)
                 self.assertEqual(image.mode, "RGB")
 
-    def test_report_image_renderer_rejects_incomplete_tables_and_html_is_escaped_once(self):
+    def test_report_image_renderer_rejects_incomplete_tables_and_enforces_telegram_dimensions(self):
         with self.assertRaises(ValueError):
             manager.render_telegram_table_png(["┌────┐", "│ bad │"])
+        valid_png = manager.render_telegram_table_png([
+            "┌──────────────┐",
+            "│ Sample table │",
+            "└──────────────┘",
+        ])
+        self.assertTrue(manager._telegram_png_dimensions_valid(valid_png))
+        oversized_dimensions = bytearray(valid_png)
+        oversized_dimensions[16:20] = (9000).to_bytes(4, "big")
+        oversized_dimensions[20:24] = (2000).to_bytes(4, "big")
+        self.assertFalse(manager._telegram_png_dimensions_valid(bytes(oversized_dimensions)))
         text = manager.format_manager_telegram_html_report(
             "1. FLEET OVERVIEW\nA&B <tag>"
         )
@@ -726,7 +745,10 @@ class TelegramOperationsReportTests(unittest.TestCase):
     def test_manager_report_delivery_sends_one_text_and_one_album_and_reports_failure(self):
         fake_parts = [
             ("text", "<b>Start</b>\n<b>Section headings</b>"),
-            ("album", [b"\x89PNG\r\n\x1a\nfake-image-1", b"\x89PNG\r\n\x1a\nfake-image-2"]),
+            ("album", [
+                (b"\x89PNG\r\n\x1a\nfake-image-1", "First table"),
+                (b"\x89PNG\r\n\x1a\nfake-image-2", "Second table"),
+            ]),
         ]
         calls = []
         def fake_text(payload):
@@ -744,6 +766,35 @@ class TelegramOperationsReportTests(unittest.TestCase):
             result = manager.send_manager_telegram_report("unused")
         self.assertFalse(result)
         self.assertEqual([kind for kind, _ in calls], ["text", "album"])
+
+    def test_telegram_api_retries_explicit_429_retry_after(self):
+        http_error = manager.urllib.error.HTTPError(
+            "https://api.telegram.org/botTEST/sendMessage",
+            429,
+            "Too Many Requests",
+            {},
+            io.BytesIO(b'{"ok":false,"error_code":429,"parameters":{"retry_after":2}}'),
+        )
+        with patch.dict(
+            manager.os.environ,
+            {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "12345"},
+            clear=False,
+        ):
+            with (
+                patch.object(manager.urllib.request, "urlopen", side_effect=[
+                    http_error,
+                    type("Response", (), {
+                        "status": 200,
+                        "__enter__": lambda self: self,
+                        "__exit__": lambda self, *args: False,
+                        "read": lambda self: b'{"ok": true}',
+                    })(),
+                ]) as mocked_urlopen,
+                patch.object(manager.time, "sleep") as mocked_sleep,
+            ):
+                self.assertTrue(manager.send_telegram("retry test"))
+                self.assertEqual(mocked_urlopen.call_count, 2)
+                mocked_sleep.assert_called_once_with(2)
 
     def test_send_telegram_uses_html_parse_mode_for_bold_reports(self):
         with patch.dict(
@@ -768,9 +819,10 @@ class TelegramOperationsReportTests(unittest.TestCase):
                 self.assertNotIn("parse_mode", plain_payload)
 
     def test_send_telegram_photo_group_uses_send_media_group_multipart_endpoint(self):
+        table_lines = ["┌────────────┐", "│ Test table │", "└────────────┘"]
         pngs = [
-            b"\x89PNG\r\n\x1a\nvalid-test-one",
-            b"\x89PNG\r\n\x1a\nvalid-test-two",
+            manager.render_telegram_table_png(table_lines),
+            manager.render_telegram_table_png(table_lines),
         ]
         with patch.dict(
             manager.os.environ,
@@ -781,18 +833,26 @@ class TelegramOperationsReportTests(unittest.TestCase):
                 response = mocked_urlopen.return_value.__enter__.return_value
                 response.status = 200
                 response.read.return_value = b'{"ok": true, "result": [{}, {}]}'
-                self.assertTrue(manager.send_telegram_photo_group(pngs))
+                self.assertTrue(manager.send_telegram_photo_group(
+                    pngs, captions=["First table", "Second table"]
+                ))
                 request = mocked_urlopen.call_args.args[0]
                 self.assertTrue(request.full_url.endswith("/sendMediaGroup"))
                 self.assertIn("multipart/form-data; boundary=", request.get_header("Content-type"))
                 self.assertIn(b'name="media"', request.data)
                 self.assertIn(b'"media":"attach://photo0"', request.data)
                 self.assertIn(b'"media":"attach://photo1"', request.data)
+                self.assertIn(b'"caption":"First table"', request.data)
+                self.assertIn(b'"caption":"Second table"', request.data)
                 self.assertIn(pngs[0], request.data)
                 self.assertIn(pngs[1], request.data)
 
     def test_send_telegram_photo_uses_multipart_send_photo_endpoint(self):
-        png_bytes = b"\x89PNG\r\n\x1a\nvalid-test-bytes"
+        png_bytes = manager.render_telegram_table_png([
+            "┌────────────┐",
+            "│ Test table │",
+            "└────────────┘",
+        ])
         with patch.dict(
             manager.os.environ,
             {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "12345"},
@@ -802,12 +862,14 @@ class TelegramOperationsReportTests(unittest.TestCase):
                 response = mocked_urlopen.return_value.__enter__.return_value
                 response.status = 200
                 response.read.return_value = b'{"ok": true}'
-                self.assertTrue(manager.send_telegram_photo(png_bytes))
+                self.assertTrue(manager.send_telegram_photo(png_bytes, caption="Test table"))
                 request = mocked_urlopen.call_args.args[0]
                 self.assertTrue(request.full_url.endswith("/sendPhoto"))
                 self.assertIn("multipart/form-data; boundary=", request.get_header("Content-type"))
                 self.assertIn(b'name="chat_id"', request.data)
                 self.assertIn(b'name="photo"; filename="xiaomi-report-table.png"', request.data)
+                self.assertIn(b'name="caption"', request.data)
+                self.assertIn(b"Test table", request.data)
                 self.assertIn(png_bytes, request.data)
 
 

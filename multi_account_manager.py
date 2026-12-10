@@ -21,6 +21,7 @@ import subprocess
 import sys
 import time
 import urllib.parse
+import urllib.error
 import urllib.request
 import uuid
 from datetime import datetime, timedelta, date, timezone, tzinfo
@@ -2924,6 +2925,92 @@ def projected_readiness(points: int | None, target: int, points_per_week: float,
     return f"about {days} days ({(today + timedelta(days=days)).isoformat()})"
 
 
+def _telegram_png_dimensions_valid(photo_png: bytes) -> bool:
+    """Validate PNG header and the Bot API's photo dimension constraints."""
+    if not isinstance(photo_png, bytes) or len(photo_png) < 24:
+        return False
+    if not photo_png.startswith(b"\x89PNG\r\n\x1a\n"):
+        return False
+    width = int.from_bytes(photo_png[16:20], "big")
+    height = int.from_bytes(photo_png[20:24], "big")
+    return (
+        width > 0
+        and height > 0
+        and width + height <= 10_000
+        and max(width, height) <= 20 * min(width, height)
+    )
+
+
+def _telegram_api_request_payload(
+    request: urllib.request.Request,
+    *,
+    timeout: int,
+    max_429_retries: int = 2,
+    max_retry_after_seconds: int = 120,
+) -> dict[str, Any] | None:
+    """Perform one Bot API request, respecting explicit flood-control retry_after."""
+    for attempt in range(max_429_retries + 1):
+        try:
+            with urllib.request.urlopen(request, timeout=timeout) as response:
+                raw = response.read().decode("utf-8", errors="replace")
+                payload = json.loads(raw)
+                if (
+                    200 <= response.status < 300
+                    and isinstance(payload, dict)
+                    and payload.get("ok") is True
+                ):
+                    return payload
+
+                error_code = payload.get("error_code") if isinstance(payload, dict) else None
+                parameters = payload.get("parameters", {}) if isinstance(payload, dict) else {}
+                retry_after = parameters.get("retry_after") if isinstance(parameters, dict) else None
+                if error_code == 429:
+                    wait_seconds = retry_after if type(retry_after) is int else 1
+                    if (
+                        attempt < max_429_retries
+                        and 0 <= wait_seconds <= max_retry_after_seconds
+                    ):
+                        time.sleep(max(1, wait_seconds))
+                        continue
+                description = payload.get("description", "unsuccessful Bot API response") if isinstance(payload, dict) else "invalid Bot API response"
+                print(f"Telegram Bot API warning: HTTP {response.status}; {description}.")
+                return None
+
+        except urllib.error.HTTPError as exc:
+            raw = b""
+            try:
+                raw = exc.read()
+            except Exception:
+                pass
+            try:
+                payload = json.loads(raw.decode("utf-8", errors="replace")) if raw else {}
+            except (TypeError, ValueError):
+                payload = {}
+            parameters = payload.get("parameters", {}) if isinstance(payload, dict) else {}
+            retry_after = parameters.get("retry_after") if isinstance(parameters, dict) else None
+            error_code = payload.get("error_code", exc.code) if isinstance(payload, dict) else exc.code
+            if error_code == 429:
+                wait_seconds = retry_after if type(retry_after) is int else 1
+                if (
+                    attempt < max_429_retries
+                    and 0 <= wait_seconds <= max_retry_after_seconds
+                ):
+                    time.sleep(max(1, wait_seconds))
+                    continue
+            description = payload.get("description", str(exc)) if isinstance(payload, dict) else str(exc)
+            print(f"Telegram Bot API warning: HTTP {exc.code}; {description}.")
+            return None
+        except Exception as exc:
+            # Do not retry ambiguous network failures: Telegram may already have
+            # accepted the message before the connection failed, and retrying can
+            # create a duplicate report.
+            print(f"Telegram Bot API connection warning: {type(exc).__name__}.")
+            return None
+
+    print("Telegram Bot API warning: flood-control retries exhausted.")
+    return None
+
+
 def send_telegram(message: str) -> bool:
     token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
@@ -2936,63 +3023,70 @@ def send_telegram(message: str) -> bool:
         body_values["parse_mode"] = "HTML"
     body = urllib.parse.urlencode(body_values).encode()
     request = urllib.request.Request(url, data=body, method="POST")
-    try:
-        with urllib.request.urlopen(request, timeout=20) as response:
-            payload = json.loads(response.read().decode("utf-8", errors="replace"))
-            return 200 <= response.status < 300 and payload.get("ok") is True
-    except Exception as exc:
-        print(f"Telegram manager summary warning: {type(exc).__name__}.")
-        return False
+    return _telegram_api_request_payload(request, timeout=20) is not None
 
 
-def send_telegram_photo(photo_png: bytes, *, filename: str = "xiaomi-report-table.png") -> bool:
+def send_telegram_photo(
+    photo_png: bytes,
+    *,
+    filename: str = "xiaomi-report-table.png",
+    caption: str | None = None,
+) -> bool:
     """Send a rendered PNG table through Telegram sendPhoto multipart upload."""
     token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
     if not token or not chat_id:
         print("Telegram manager photo skipped: Telegram credentials are not configured.")
         return False
-    if not isinstance(photo_png, bytes) or not photo_png.startswith(b"\x89PNG\r\n\x1a\n"):
-        print("Telegram manager photo warning: invalid PNG payload.")
+    if (
+        not _telegram_png_dimensions_valid(photo_png)
+        or len(photo_png) > 10 * 1024 * 1024
+    ):
+        print("Telegram manager photo warning: invalid PNG, dimensions, or file size.")
         return False
-    if len(photo_png) > 10 * 1024 * 1024:
-        print("Telegram manager photo warning: PNG exceeds Telegram's 10 MB photo limit.")
+    if caption is not None and len(caption) > 1024:
+        print("Telegram manager photo warning: caption exceeds Telegram's 1024-character limit.")
         return False
 
+    safe_filename = os.path.basename(filename).replace('"', "_").replace("\r", "").replace("\n", "")
     boundary = f"----XiaomiRewards{uuid.uuid4().hex}"
     boundary_bytes = boundary.encode("ascii")
     parts = [
         b"--" + boundary_bytes + b"\r\n",
         b'Content-Disposition: form-data; name="chat_id"\r\n\r\n',
         chat_id.encode("utf-8") + b"\r\n",
+    ]
+    if caption:
+        parts.extend([
+            b"--" + boundary_bytes + b"\r\n",
+            b'Content-Disposition: form-data; name="caption"\r\n\r\n',
+            caption.encode("utf-8") + b"\r\n",
+        ])
+    parts.extend([
         b"--" + boundary_bytes + b"\r\n",
         (
-            f'Content-Disposition: form-data; name="photo"; filename="{filename}"\r\n'
+            f'Content-Disposition: form-data; name="photo"; filename="{safe_filename}"\r\n'
             "Content-Type: image/png\r\n\r\n"
         ).encode("utf-8"),
         photo_png,
         b"\r\n--" + boundary_bytes + b"--\r\n",
-    ]
-    body = b"".join(parts)
-    url = f"https://api.telegram.org/bot{token}/sendPhoto"
+    ])
     request = urllib.request.Request(
-        url,
-        data=body,
+        f"https://api.telegram.org/bot{token}/sendPhoto",
+        data=b"".join(parts),
         headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
         method="POST",
     )
-    try:
-        with urllib.request.urlopen(request, timeout=30) as response:
-            payload = json.loads(response.read().decode("utf-8", errors="replace"))
-            return 200 <= response.status < 300 and payload.get("ok") is True
-    except Exception as exc:
-        print(f"Telegram manager photo warning: {type(exc).__name__}.")
-        return False
+    return _telegram_api_request_payload(request, timeout=30) is not None
+
 
 def send_telegram_photo_group(
-    photo_pngs: list[bytes], *, filenames: list[str] | None = None
+    photo_pngs: list[bytes],
+    *,
+    captions: list[str] | None = None,
+    filenames: list[str] | None = None,
 ) -> bool:
-    """Send 2-10 PNG table panels as one Telegram media album."""
+    """Send 2-10 labeled PNG table panels as one Telegram media album."""
     token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
     chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
     if not token or not chat_id:
@@ -3002,12 +3096,19 @@ def send_telegram_photo_group(
         print("Telegram manager album warning: albums require 2-10 photos.")
         return False
     if not all(
-        isinstance(photo, bytes)
-        and photo.startswith(b"\x89PNG\r\n\x1a\n")
+        _telegram_png_dimensions_valid(photo)
         and len(photo) <= 10 * 1024 * 1024
         for photo in photo_pngs
     ):
-        print("Telegram manager album warning: invalid or oversized PNG payload.")
+        print("Telegram manager album warning: invalid PNG, dimensions, or file size.")
+        return False
+
+    if captions is None:
+        captions = [""] * len(photo_pngs)
+    if len(captions) != len(photo_pngs) or any(
+        not isinstance(caption, str) or len(caption) > 1024 for caption in captions
+    ):
+        print("Telegram manager album warning: invalid caption list.")
         return False
 
     safe_names = filenames or [
@@ -3017,10 +3118,13 @@ def send_telegram_photo_group(
         print("Telegram manager album warning: filename count does not match photo count.")
         return False
 
-    media = [
-        {"type": "photo", "media": f"attach://photo{index}"}
-        for index in range(len(photo_pngs))
-    ]
+    media = []
+    for index, caption in enumerate(captions):
+        item = {"type": "photo", "media": f"attach://photo{index}"}
+        if caption:
+            item["caption"] = caption
+        media.append(item)
+
     boundary = f"----XiaomiRewards{uuid.uuid4().hex}"
     boundary_bytes = boundary.encode("ascii")
     body_parts = [
@@ -3032,11 +3136,12 @@ def send_telegram_photo_group(
         json.dumps(media, separators=(",", ":")).encode("utf-8") + b"\r\n",
     ]
     for index, (photo_png, filename) in enumerate(zip(photo_pngs, safe_names)):
+        safe_filename = os.path.basename(filename).replace('"', "_").replace("\r", "").replace("\n", "")
         body_parts.extend([
             b"--" + boundary_bytes + b"\r\n",
             (
                 f'Content-Disposition: form-data; name="photo{index}"; '
-                f'filename="{os.path.basename(filename)}"\r\n'
+                f'filename="{safe_filename}"\r\n'
                 "Content-Type: image/png\r\n\r\n"
             ).encode("utf-8"),
             photo_png,
@@ -3049,20 +3154,9 @@ def send_telegram_photo_group(
         headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
         method="POST",
     )
-    try:
-        with urllib.request.urlopen(request, timeout=60) as response:
-            payload = json.loads(response.read().decode("utf-8", errors="replace"))
-            result = payload.get("result")
-            return (
-                200 <= response.status < 300
-                and payload.get("ok") is True
-                and isinstance(result, list)
-                and len(result) == len(photo_pngs)
-            )
-    except Exception as exc:
-        print(f"Telegram manager album warning: {type(exc).__name__}.")
-        return False
-
+    payload = _telegram_api_request_payload(request, timeout=60)
+    result = payload.get("result") if isinstance(payload, dict) else None
+    return isinstance(result, list) and len(result) == len(photo_pngs)
 
 def _parse_gap_values(raw: str) -> list[int]:
     values: list[int] = []
@@ -4508,8 +4602,15 @@ def render_telegram_table_png(table_lines: list[str]) -> bytes:
     accent_width = 7
     width = max(420, text_width + 2 * padding_x + accent_width)
     height = len(table_lines) * line_height + 2 * padding_y
-    if width > 4096 or height > 8192:
-        raise ValueError(f"Telegram table image dimensions are too large ({width}x{height}).")
+    if (
+        width > 4096
+        or height > 8192
+        or width + height > 10_000
+        or max(width, height) > 20 * min(width, height)
+    ):
+        raise ValueError(
+            f"Telegram table image violates photo dimensions ({width}x{height})."
+        )
 
     image = Image.new("RGB", (width, height), (35, 48, 59))
     draw = ImageDraw.Draw(image)
@@ -4533,16 +4634,29 @@ def render_telegram_table_png(table_lines: list[str]) -> bytes:
 
 def format_manager_telegram_delivery_parts(
     message: str, *, max_chars: int = 3500
-) -> list[tuple[str, str | bytes | list[bytes]]]:
-    """Compact report into text messages plus grouped PNG table panels."""
+) -> list[tuple[str, str | list[tuple[bytes, str]]]]:
+    """Compact report into text messages plus one labeled PNG table album."""
     text_lines: list[str] = []
-    photo_panels: list[bytes] = []
+    photo_panels: list[tuple[bytes, str]] = []
+    current_caption = "Operations report"
+    section_captions = {
+        "1. FLEET OVERVIEW": "📊 1. Fleet overview",
+        "2. ACCOUNT PROGRESS": "💰 2. Account progress",
+        "3. FIXED MONTHLY ROTATION": "🔄 3. Fixed monthly rotation",
+        "4. INDEPENDENT WEEKLY PACE": "🎯 4. Independent weekly pace",
+        "5. CLAIM RELEASE & CREDIT LEDGER": "🔐 5. Claim release & credit ledger",
+        "6. ALERTS & SYSTEM HEALTH": "🩺 6. Alerts & system health",
+    }
     lines = message.splitlines()
     index = 0
     while index < len(lines):
         line = lines[index]
         if not line.startswith("┌"):
             text_lines.append(line)
+            if line in section_captions:
+                current_caption = section_captions[line]
+            elif line == "Upcoming fixed assignments":
+                current_caption = "Upcoming fixed assignments"
             index += 1
             continue
 
@@ -4555,9 +4669,9 @@ def format_manager_telegram_delivery_parts(
                 break
         if not table_lines[-1].startswith("└"):
             raise ValueError("Incomplete report table; refusing to send a broken image panel.")
-        photo_panels.append(render_telegram_table_png(table_lines))
+        photo_panels.append((render_telegram_table_png(table_lines), current_caption))
 
-    parts: list[tuple[str, str | bytes | list[bytes]]] = []
+    parts: list[tuple[str, str | list[tuple[bytes, str]]]] = []
     plain_text = "\n".join(text_lines).strip()
     if plain_text:
         for chunk in split_telegram_message(plain_text, max_chars=max_chars):
@@ -4570,7 +4684,7 @@ def format_manager_telegram_delivery_parts(
 
 
 def send_manager_telegram_report(message: str, *, max_chars: int = 3500) -> bool:
-    """Send compact text chunks followed by grouped PNG table panels."""
+    """Send compact text chunks followed by one grouped PNG table album."""
     all_sent = True
     try:
         parts = format_manager_telegram_delivery_parts(message, max_chars=max_chars)
@@ -4578,28 +4692,46 @@ def send_manager_telegram_report(message: str, *, max_chars: int = 3500) -> bool
         print(f"Telegram manager summary formatting warning: {type(exc).__name__}.")
         return False
 
+    last_delivery_attempt: float | None = None
     for part_type, payload in parts:
+        if last_delivery_attempt is not None:
+            elapsed = time.monotonic() - last_delivery_attempt
+            wait_seconds = 1.1 - elapsed
+            if wait_seconds > 0:
+                time.sleep(wait_seconds)
+
         if part_type == "text" and isinstance(payload, str):
             sent = send_telegram(payload)
         elif part_type == "album" and isinstance(payload, list):
-            photo_payloads = [item for item in payload if isinstance(item, bytes)]
-            if len(photo_payloads) != len(payload):
+            if not all(
+                isinstance(item, tuple)
+                and len(item) == 2
+                and isinstance(item[0], bytes)
+                and isinstance(item[1], str)
+                for item in payload
+            ):
                 sent = False
-            elif len(photo_payloads) == 1:
-                sent = send_telegram_photo(photo_payloads[0])
             else:
+                image_items = payload
                 sent = True
-                for offset in range(0, len(photo_payloads), 10):
-                    batch = photo_payloads[offset:offset + 10]
-                    batch_sent = (
-                        send_telegram_photo(batch[0])
-                        if len(batch) == 1
-                        else send_telegram_photo_group(batch)
-                    )
+                for offset in range(0, len(image_items), 10):
+                    batch = image_items[offset:offset + 10]
+                    photos = [item[0] for item in batch]
+                    captions = [item[1] for item in batch]
+                    if len(photos) == 1:
+                        batch_sent = send_telegram_photo(
+                            photos[0], caption=captions[0] or None
+                        )
+                    else:
+                        batch_sent = send_telegram_photo_group(
+                            photos, captions=captions
+                        )
                     sent = batch_sent and sent
         else:
             print("Telegram manager summary warning: invalid report delivery part.")
             sent = False
+
+        last_delivery_attempt = time.monotonic()
         if not sent:
             all_sent = False
     return all_sent
