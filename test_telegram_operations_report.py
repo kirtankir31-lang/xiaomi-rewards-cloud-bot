@@ -387,12 +387,23 @@ class TelegramOperationsReportTests(unittest.TestCase):
 
         report_parts = manager.format_manager_telegram_delivery_parts(worst, max_chars=3500)
         self.assertTrue(report_parts)
-        self.assertGreaterEqual(sum(kind == "photo" for kind, _ in report_parts), 1)
+        album_parts = [payload for kind, payload in report_parts if kind == "album"]
+        text_parts = [payload for kind, payload in report_parts if kind == "text"]
+        self.assertEqual(len(album_parts), 1)
+        self.assertGreaterEqual(len(album_parts[0]), 2)
+        self.assertLessEqual(len(album_parts[0]), 10)
         self.assertTrue(all(
-            kind == "photo" and isinstance(payload, bytes) and payload.startswith(b"\x89PNG\r\n\x1a\n")
-            or kind == "text" and isinstance(payload, str) and len(payload) <= 3900
-            for kind, payload in report_parts
+            isinstance(photo, bytes) and photo.startswith(b"\x89PNG\r\n\x1a\n")
+            for photo in album_parts[0]
         ))
+        self.assertTrue(all(
+            isinstance(payload, str) and len(payload) <= 3900
+            for payload in text_parts
+        ))
+        self.assertEqual(
+            [kind for kind, _ in report_parts],
+            (["text"] if text_parts else []) + ["album"],
+        )
         self.assertEqual(
             "\n".join(manager.split_telegram_message(worst, max_chars=3500)),
             worst,
