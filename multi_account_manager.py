@@ -4539,20 +4539,10 @@ def format_manager_telegram_delivery_parts(
     photo_panels: list[bytes] = []
     lines = message.splitlines()
     index = 0
-    section_headings = {
-        "1. FLEET OVERVIEW",
-        "2. ACCOUNT PROGRESS",
-        "3. FIXED MONTHLY ROTATION",
-        "4. INDEPENDENT WEEKLY PACE",
-        "5. CLAIM RELEASE & CREDIT LEDGER",
-        "6. ALERTS & SYSTEM HEALTH",
-    }
-
     while index < len(lines):
         line = lines[index]
         if not line.startswith("┌"):
-            if line not in section_headings:
-                text_lines.append(line)
+            text_lines.append(line)
             index += 1
             continue
 
