@@ -381,7 +381,10 @@ def should_send_telegram_notification(result=None, startup_failure=False):
         "DAILY_CLAIM_UI_CONFIRMED",
     }
 
-    if BOT_MODE == "claim" and status not in success_states:
+    if status in success_states:
+        return enabled("TELEGRAM_NOTIFY_SUCCESS")
+
+    if BOT_MODE == "claim":
         return enabled("TELEGRAM_NOTIFY_FAILURES")
 
     return True

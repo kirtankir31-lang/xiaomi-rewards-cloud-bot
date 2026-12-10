@@ -303,6 +303,29 @@ class PacedClaimSafetyTests(unittest.TestCase):
             "ALLOW_UNKNOWN_STREAK_FOR_MAXIMUM_PLAN",
         )
 
+    def test_manager_suppresses_per_account_success_notices_but_keeps_failure_alerts(self):
+        notification_env = {
+            "TELEGRAM_NOTIFY_SUCCESS": "false",
+            "TELEGRAM_NOTIFY_FAILURES": "true",
+            "TELEGRAM_NOTIFY_ALREADY_CLAIMED": "false",
+        }
+        with patch.dict(os.environ, notification_env, clear=False), patch.object(claim, "BOT_MODE", "claim"):
+            self.assertFalse(
+                should_send_telegram_notification("DAILY_CLAIM_VERIFIED_POINTS_INCREASED")
+            )
+            self.assertFalse(
+                should_send_telegram_notification("DAILY_CLAIM_UI_CONFIRMED")
+            )
+            self.assertTrue(should_send_telegram_notification("LOGIN_REQUIRED"))
+            self.assertTrue(should_send_telegram_notification("ERROR"))
+            self.assertFalse(should_send_telegram_notification("ALREADY_CLAIMED_NO_ACTION"))
+            self.assertTrue(should_send_telegram_notification("ERROR", startup_failure=True))
+
+        with patch.dict(os.environ, {"TELEGRAM_NOTIFY_SUCCESS": "true"}, clear=False):
+            self.assertTrue(
+                should_send_telegram_notification("DAILY_CLAIM_VERIFIED_POINTS_INCREASED")
+            )
+
     def test_day_six_budget_hold_is_quiet_and_does_not_spam_telegram(self):
         self.assertFalse(
             should_send_telegram_notification(
