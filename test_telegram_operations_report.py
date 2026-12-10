@@ -393,8 +393,13 @@ class TelegramOperationsReportTests(unittest.TestCase):
         self.assertGreaterEqual(len(album_parts[0]), 2)
         self.assertLessEqual(len(album_parts[0]), 10)
         self.assertTrue(all(
-            isinstance(photo, bytes) and photo.startswith(b"\x89PNG\r\n\x1a\n")
-            for photo in album_parts[0]
+            isinstance(item, tuple)
+            and len(item) == 2
+            and isinstance(item[0], bytes)
+            and item[0].startswith(b"\x89PNG\r\n\x1a\n")
+            and isinstance(item[1], str)
+            and len(item[1]) <= 1024
+            for item in album_parts[0]
         ))
         self.assertTrue(all(
             isinstance(payload, str) and len(payload) <= 3900
