@@ -10,6 +10,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import html
+import io
 import json
 import math
 import os
@@ -21,10 +22,13 @@ import sys
 import time
 import urllib.parse
 import urllib.request
+import uuid
 from datetime import datetime, timedelta, date, timezone, tzinfo
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
+from PIL import Image, ImageDraw, ImageFont
 
 import adaptive_streak_planner as adaptive_planner
 
@@ -2928,10 +2932,7 @@ def send_telegram(message: str) -> bool:
         return False
     url = f"https://api.telegram.org/bot{token}/sendMessage"
     body_values = {"chat_id": chat_id, "text": message, "disable_web_page_preview": "true"}
-    if any(
-        marker in message
-        for marker in ("<b>", "</b>", "<blockquote>", "</blockquote>", "<pre>", "</pre>")
-    ):
+    if any(marker in message for marker in ("<b>", "</b>", "<i>", "</i>")):
         body_values["parse_mode"] = "HTML"
     body = urllib.parse.urlencode(body_values).encode()
     request = urllib.request.Request(url, data=body, method="POST")
@@ -2943,6 +2944,50 @@ def send_telegram(message: str) -> bool:
         print(f"Telegram manager summary warning: {type(exc).__name__}.")
         return False
 
+
+def send_telegram_photo(photo_png: bytes, *, filename: str = "xiaomi-report-table.png") -> bool:
+    """Send a rendered PNG table through Telegram sendPhoto multipart upload."""
+    token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+    chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
+    if not token or not chat_id:
+        print("Telegram manager photo skipped: Telegram credentials are not configured.")
+        return False
+    if not isinstance(photo_png, bytes) or not photo_png.startswith(b"\x89PNG\r\n\x1a\n"):
+        print("Telegram manager photo warning: invalid PNG payload.")
+        return False
+    if len(photo_png) > 10 * 1024 * 1024:
+        print("Telegram manager photo warning: PNG exceeds Telegram's 10 MB photo limit.")
+        return False
+
+    boundary = f"----XiaomiRewards{uuid.uuid4().hex}"
+    boundary_bytes = boundary.encode("ascii")
+    parts = [
+        b"--" + boundary_bytes + b"\r\n",
+        b'Content-Disposition: form-data; name="chat_id"\r\n\r\n',
+        chat_id.encode("utf-8") + b"\r\n",
+        b"--" + boundary_bytes + b"\r\n",
+        (
+            f'Content-Disposition: form-data; name="photo"; filename="{filename}"\r\n'
+            "Content-Type: image/png\r\n\r\n"
+        ).encode("utf-8"),
+        photo_png,
+        b"\r\n--" + boundary_bytes + b"--\r\n",
+    ]
+    body = b"".join(parts)
+    url = f"https://api.telegram.org/bot{token}/sendPhoto"
+    request = urllib.request.Request(
+        url,
+        data=body,
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            payload = json.loads(response.read().decode("utf-8", errors="replace"))
+            return 200 <= response.status < 300 and payload.get("ok") is True
+    except Exception as exc:
+        print(f"Telegram manager photo warning: {type(exc).__name__}.")
+        return False
 
 def _parse_gap_values(raw: str) -> list[int]:
     values: list[int] = []
@@ -4328,13 +4373,7 @@ def format_manager_telegram_summary(
 
 
 def format_manager_telegram_html_report(message: str) -> str:
-    """Render boxed report tables in Telegram quote panels without Copy Code blocks.
-
-    Telegram adds Copy Code controls to <pre> entities. Block quotes avoid those
-    controls, while retaining the original box-drawing table borders and spacing.
-    Telegram does not allow blockquote and inline-code entities to overlap, so the
-    panel uses ordinary text rather than code font. Dynamic values are escaped once.
-    """
+    """Format text-only report sections; boxed tables are delivered as PNG photos."""
     section_headings = {
         "1. FLEET OVERVIEW": "📊 1. FLEET OVERVIEW",
         "2. ACCOUNT PROGRESS": "💰 2. ACCOUNT PROGRESS",
@@ -4343,30 +4382,10 @@ def format_manager_telegram_html_report(message: str) -> str:
         "5. CLAIM RELEASE & CREDIT LEDGER": "🔐 5. CLAIM RELEASE & CREDIT LEDGER",
         "6. ALERTS & SYSTEM HEALTH": "🩺 6. ALERTS & SYSTEM HEALTH",
     }
-
-    def _render_table(table_lines: list[str]) -> str:
-        escaped_lines = [html.escape(line, quote=False) for line in table_lines]
-        return "<blockquote>\n" + "\n".join(escaped_lines) + "\n</blockquote>"
-
-    source_lines = message.splitlines()
     rendered: list[str] = []
-    index = 0
-    while index < len(source_lines):
-        line = source_lines[index]
+    for line in message.splitlines():
         if line.startswith("┌"):
-            table_lines = [line]
-            index += 1
-            while index < len(source_lines):
-                candidate = source_lines[index]
-                if not candidate.startswith(("│", "├", "└")):
-                    break
-                table_lines.append(candidate)
-                index += 1
-                if candidate.startswith("└"):
-                    break
-            rendered.append(_render_table(table_lines))
-            continue
-
+            raise ValueError("Boxed tables must be sent as PNG panels, not Telegram text.")
         heading = section_headings.get(line)
         if heading is not None:
             rendered.append(f"<b>{html.escape(heading, quote=False)}</b>")
@@ -4374,9 +4393,135 @@ def format_manager_telegram_html_report(message: str) -> str:
             rendered.append(f"<b>{html.escape(line, quote=False)}</b>")
         else:
             rendered.append(html.escape(line, quote=False))
+    return "\n".join(rendered)
+
+
+def render_telegram_table_png(table_lines: list[str]) -> bytes:
+    """Render one original box-drawing table as a readable Telegram PNG card."""
+    if (
+        len(table_lines) < 3
+        or not table_lines[0].startswith("┌")
+        or not table_lines[-1].startswith("└")
+        or not all(line.startswith(("┌", "│", "├", "└")) for line in table_lines)
+    ):
+        raise ValueError("A complete box-drawing table is required for PNG rendering.")
+
+    font_candidates = (
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+        "/usr/share/fonts/truetype/liberation2/LiberationMono-Regular.ttf",
+        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf",
+        "C:/Windows/Fonts/consola.ttf",
+        "/System/Library/Fonts/Menlo.ttc",
+    )
+    font = None
+    for font_path in font_candidates:
+        try:
+            font = ImageFont.truetype(font_path, 20)
+            break
+        except OSError:
+            continue
+    if font is None:
+        raise RuntimeError("No supported monospace font is installed for Telegram table rendering.")
+
+    measure_image = Image.new("RGB", (8, 8))
+    measure_draw = ImageDraw.Draw(measure_image)
+    text_width = max(math.ceil(measure_draw.textlength(line, font=font)) for line in table_lines)
+    line_bbox = font.getbbox("Ag│")
+    line_height = max(26, line_bbox[3] - line_bbox[1] + 8)
+    padding_x = 24
+    padding_y = 22
+    accent_width = 7
+    width = max(420, text_width + 2 * padding_x + accent_width)
+    height = len(table_lines) * line_height + 2 * padding_y
+    if width > 4096 or height > 8192:
+        raise ValueError(f"Telegram table image dimensions are too large ({width}x{height}).")
+
+    image = Image.new("RGB", (width, height), (35, 48, 59))
+    draw = ImageDraw.Draw(image)
+    card_box = (0, 0, width - 1, height - 1)
+    draw.rounded_rectangle(card_box, radius=18, fill=(59, 71, 82), outline=(215, 222, 228), width=2)
+    draw.rounded_rectangle((0, 0, accent_width + 2, height - 1), radius=5, fill=(241, 244, 247))
+    text_x = padding_x + accent_width
+    y = padding_y
+    text_color = (247, 249, 251)
+    for line in table_lines:
+        draw.text((text_x, y), line, font=font, fill=text_color)
+        y += line_height
+
+    output = io.BytesIO()
+    image.save(output, format="PNG", optimize=True)
+    photo = output.getvalue()
+    if len(photo) > 10 * 1024 * 1024:
+        raise ValueError("Rendered Telegram table PNG exceeds the 10 MB photo limit.")
+    return photo
+
+
+def format_manager_telegram_delivery_parts(
+    message: str, *, max_chars: int = 3500
+) -> list[tuple[str, str | bytes]]:
+    """Split a report into ordered text messages and PNG table-photo panels."""
+    parts: list[tuple[str, str | bytes]] = []
+    pending_text: list[str] = []
+
+    def flush_text() -> None:
+        if not pending_text:
+            return
+        plain_text = "\n".join(pending_text).strip("\n")
+        pending_text.clear()
+        if not plain_text:
+            return
+        for chunk in split_telegram_message(plain_text, max_chars=max_chars):
+            formatted = format_manager_telegram_html_report(chunk)
+            if formatted:
+                parts.append(("text", formatted))
+
+    lines = message.splitlines()
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        if line.startswith("┌"):
+            flush_text()
+            table_lines = [line]
+            index += 1
+            while index < len(lines) and lines[index].startswith(("│", "├", "└")):
+                table_lines.append(lines[index])
+                index += 1
+                if table_lines[-1].startswith("└"):
+                    break
+            if not table_lines[-1].startswith("└"):
+                raise ValueError("Incomplete report table; refusing to send a broken image panel.")
+            parts.append(("photo", render_telegram_table_png(table_lines)))
+            continue
+
+        pending_text.append(line)
+        if sum(len(item) + 1 for item in pending_text) >= max_chars:
+            flush_text()
         index += 1
 
-    return "\n".join(rendered)
+    flush_text()
+    return parts
+
+
+def send_manager_telegram_report(message: str, *, max_chars: int = 3500) -> bool:
+    """Send the report sequentially, preserving text/table order and reporting failures."""
+    all_sent = True
+    try:
+        parts = format_manager_telegram_delivery_parts(message, max_chars=max_chars)
+    except Exception as exc:
+        print(f"Telegram manager summary formatting warning: {type(exc).__name__}.")
+        return False
+
+    for part_type, payload in parts:
+        if part_type == "photo" and isinstance(payload, bytes):
+            sent = send_telegram_photo(payload)
+        elif part_type == "text" and isinstance(payload, str):
+            sent = send_telegram(payload)
+        else:
+            print("Telegram manager summary warning: invalid report delivery part.")
+            sent = False
+        if not sent:
+            all_sent = False
+    return all_sent
 
 def split_telegram_message(text: str, max_chars: int = 3900) -> list[str]:
     """Split report text without cutting a boxed table across Telegram messages."""
@@ -5228,8 +5373,7 @@ def main() -> int:
 
     telegram_sent = False
     if env_bool("MANAGER_NOTIFY_SUMMARY", True):
-        chunks = format_manager_telegram_report_chunks(summary_message, max_chars=3500)
-        telegram_sent = all(send_telegram(chunk) for chunk in chunks)
+        telegram_sent = send_manager_telegram_report(summary_message, max_chars=3500)
     else:
         print("Daily summary suppressed on this retry slot; new issue alerts remain enabled.")
     if reminder and telegram_sent:

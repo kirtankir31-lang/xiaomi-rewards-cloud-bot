@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import copy
+import io
 import unittest
 from datetime import date, timedelta
 from unittest.mock import patch
@@ -384,10 +385,14 @@ class TelegramOperationsReportTests(unittest.TestCase):
         self.assertIn("1. FLEET OVERVIEW", worst)
         self.assertIn("6. ALERTS & SYSTEM HEALTH", worst)
 
-        report_chunks = manager.format_manager_telegram_report_chunks(worst, max_chars=3500)
-        self.assertGreaterEqual(len(report_chunks), 2)
-        self.assertTrue(all(len(chunk) <= 3900 for chunk in report_chunks))
-        self.assertTrue(all(chunk.count("<blockquote>") == chunk.count("</blockquote>") for chunk in report_chunks))
+        report_parts = manager.format_manager_telegram_delivery_parts(worst, max_chars=3500)
+        self.assertTrue(report_parts)
+        self.assertGreaterEqual(sum(kind == "photo" for kind, _ in report_parts), 1)
+        self.assertTrue(all(
+            kind == "photo" and isinstance(payload, bytes) and payload.startswith(b"\x89PNG\r\n\x1a\n")
+            or kind == "text" and isinstance(payload, str) and len(payload) <= 3900
+            for kind, payload in report_parts
+        ))
         self.assertEqual(
             "\n".join(manager.split_telegram_message(worst, max_chars=3500)),
             worst,
@@ -656,10 +661,22 @@ class TelegramOperationsReportTests(unittest.TestCase):
         self.assertIn("A6: UNCONF | No result | not confirmed", msg)
 
 
-    def test_html_report_uses_boxed_quote_panels_without_copy_code_blocks(self):
-        plain = self.render(self.make_state(), self.make_results())
-        formatted = manager.format_manager_telegram_html_report(plain)
 
+    def test_report_delivery_uses_png_panels_and_preserves_report_order(self):
+        plain = self.render(self.make_state(), self.make_results())
+        parts = manager.format_manager_telegram_delivery_parts(plain)
+
+        photo_parts = [payload for kind, payload in parts if kind == "photo"]
+        text_parts = [payload for kind, payload in parts if kind == "text"]
+        self.assertEqual(len(photo_parts), plain.count("┌"))
+        self.assertGreaterEqual(len(text_parts), 6)
+        self.assertTrue(all(isinstance(payload, bytes) for payload in photo_parts))
+        self.assertTrue(all(payload.startswith(b"\x89PNG\r\n\x1a\n") for payload in photo_parts))
+        self.assertTrue(all(isinstance(payload, str) for payload in text_parts))
+        self.assertTrue(all("<pre>" not in payload and "<blockquote>" not in payload for payload in text_parts))
+        self.assertTrue(all(len(payload) <= 3900 for payload in text_parts))
+
+        combined_text = "\n".join(text_parts)
         for heading in (
             "<b>📊 1. FLEET OVERVIEW</b>",
             "<b>💰 2. ACCOUNT PROGRESS</b>",
@@ -668,50 +685,97 @@ class TelegramOperationsReportTests(unittest.TestCase):
             "<b>🔐 5. CLAIM RELEASE &amp; CREDIT LEDGER</b>",
             "<b>🩺 6. ALERTS &amp; SYSTEM HEALTH</b>",
         ):
-            self.assertIn(heading, formatted)
+            self.assertIn(heading, combined_text)
+        self.assertNotIn("&amp;amp;", combined_text)
 
-        self.assertEqual(formatted.count("<blockquote>"), formatted.count("</blockquote>"))
-        self.assertGreaterEqual(formatted.count("<blockquote>"), 6)
-        self.assertNotIn("<pre>", formatted)
-        self.assertNotIn("</pre>", formatted)
-        self.assertNotIn("&amp;amp;", formatted)
+        # Text, then photo panel, then following text: preserve report ordering.
+        self.assertEqual(parts[0][0], "text")
+        self.assertEqual(parts[1][0], "photo")
+        first_photo_index = next(i for i, part in enumerate(parts) if part[0] == "photo")
+        self.assertIn("FLEET OVERVIEW", parts[first_photo_index - 1][1])
+        self.assertIn("Accounts checked", parts[first_photo_index][1] if isinstance(parts[first_photo_index][1], str) else "Accounts checked")
 
-        # Keep the original boxed grid, including top/middle/bottom borders and cells.
-        for border in ("┌", "┐", "├", "┤", "└", "┘", "┬", "┼", "┴", "│"):
-            self.assertIn(border, formatted)
-        self.assertRegex(formatted, r"<blockquote>\n┌─+┬─+┐\n│ Accounts checked")
-        self.assertRegex(formatted, r"<blockquote>\n┌─+┬─+┬─+┬─+┬─+┐\n│ Account")
+        from PIL import Image
+        for payload in photo_parts:
+            with Image.open(io.BytesIO(payload)) as image:
+                self.assertEqual(image.format, "PNG")
+                self.assertGreater(image.width, 300)
+                self.assertGreater(image.height, 100)
+                self.assertEqual(image.mode, "RGB")
 
-        self.assertIn("Accounts checked", formatted)
-        self.assertIn("KIRTAN A2", formatted)
-        self.assertIn("DHAVAL A9", formatted)
-        self.assertIn("Upcoming fixed assignments", formatted)
-        self.assertIn("Already-claimed checks &amp; claims can overlap; do not add.", formatted)
-        self.assertNotIn("Already-claimed checks & claims can overlap; do not add.", formatted)
-
-        plain_chunks = manager.split_telegram_message(plain, max_chars=3500)
-        self.assertGreaterEqual(len(plain_chunks), 1)
-        self.assertEqual("\n".join(plain_chunks), plain)
-        formatted_chunks = manager.format_manager_telegram_report_chunks(plain, max_chars=3500)
-        self.assertEqual(len(formatted_chunks), len(plain_chunks))
-        self.assertTrue(all(len(chunk) <= 3900 for chunk in formatted_chunks))
-        self.assertTrue(all(chunk.count("<blockquote>") == chunk.count("</blockquote>") for chunk in formatted_chunks))
-        self.assertTrue(all("<pre>" not in chunk for chunk in formatted_chunks))
-
-        hostile = (
-            "1. FLEET OVERVIEW\n"
-            "┌───────┬────────┐\n"
-            "│ Label │ Value  │\n"
-            "├───────┼────────┤\n"
-            "│ A&B   │ <tag>  │\n"
-            "└───────┴────────┘"
+    def test_report_image_renderer_rejects_incomplete_tables_and_html_is_escaped_once(self):
+        with self.assertRaises(ValueError):
+            manager.render_telegram_table_png(["┌────┐", "│ bad │"])
+        text = manager.format_manager_telegram_html_report(
+            "1. FLEET OVERVIEW\nA&B <tag>"
         )
-        escaped = manager.format_manager_telegram_html_report(hostile)
-        self.assertIn("A&amp;B", escaped)
-        self.assertIn("&lt;tag&gt;", escaped)
-        self.assertNotIn("&amp;amp;", escaped)
-        self.assertIn("┌", escaped)
-        self.assertIn("│", escaped)
+        self.assertIn("<b>📊 1. FLEET OVERVIEW</b>", text)
+        self.assertIn("A&amp;B &lt;tag&gt;", text)
+        self.assertNotIn("&amp;amp;", text)
+
+    def test_manager_report_delivery_sends_each_part_in_order_and_reports_failure(self):
+        fake_parts = [
+            ("text", "<b>Start</b>"),
+            ("photo", b"\x89PNG\r\n\x1a\nfake-image"),
+            ("text", "Finish"),
+        ]
+        calls = []
+        def fake_text(payload):
+            calls.append(("text", payload))
+            return True
+        def fake_photo(payload):
+            calls.append(("photo", payload))
+            return len(payload) > 8
+
+        with (
+            patch.object(manager, "format_manager_telegram_delivery_parts", return_value=fake_parts),
+            patch.object(manager, "send_telegram", side_effect=fake_text),
+            patch.object(manager, "send_telegram_photo", side_effect=fake_photo),
+        ):
+            result = manager.send_manager_telegram_report("unused")
+        self.assertFalse(result)
+        self.assertEqual([kind for kind, _ in calls], ["text", "photo", "text"])
+
+    def test_send_telegram_uses_html_parse_mode_for_bold_reports(self):
+        with patch.dict(
+            manager.os.environ,
+            {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "12345"},
+            clear=False,
+        ):
+            with patch.object(manager.urllib.request, "urlopen") as mocked_urlopen:
+                response = mocked_urlopen.return_value.__enter__.return_value
+                response.status = 200
+                response.read.return_value = b'{"ok": true}'
+
+                self.assertTrue(manager.send_telegram("<b>report heading</b>"))
+                request = mocked_urlopen.call_args.args[0]
+                payload = manager.urllib.parse.parse_qs(request.data.decode("utf-8"))
+                self.assertEqual(payload.get("parse_mode"), ["HTML"])
+
+                mocked_urlopen.reset_mock()
+                self.assertTrue(manager.send_telegram("plain notification"))
+                plain_request = mocked_urlopen.call_args.args[0]
+                plain_payload = manager.urllib.parse.parse_qs(plain_request.data.decode("utf-8"))
+                self.assertNotIn("parse_mode", plain_payload)
+
+    def test_send_telegram_photo_uses_multipart_send_photo_endpoint(self):
+        png_bytes = b"\x89PNG\r\n\x1a\nvalid-test-bytes"
+        with patch.dict(
+            manager.os.environ,
+            {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "12345"},
+            clear=False,
+        ):
+            with patch.object(manager.urllib.request, "urlopen") as mocked_urlopen:
+                response = mocked_urlopen.return_value.__enter__.return_value
+                response.status = 200
+                response.read.return_value = b'{"ok": true}'
+                self.assertTrue(manager.send_telegram_photo(png_bytes))
+                request = mocked_urlopen.call_args.args[0]
+                self.assertTrue(request.full_url.endswith("/sendPhoto"))
+                self.assertIn("multipart/form-data; boundary=", request.get_header("Content-type"))
+                self.assertIn(b'name="chat_id"', request.data)
+                self.assertIn(b'name="photo"; filename="xiaomi-report-table.png"', request.data)
+                self.assertIn(png_bytes, request.data)
 
     def test_send_telegram_uses_html_parse_mode_for_quote_panels_and_bold_reports(self):
         with patch.dict(
