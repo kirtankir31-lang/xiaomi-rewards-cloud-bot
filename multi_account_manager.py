@@ -4568,19 +4568,99 @@ def _wrap_report_text(
     return result
 
 
+def expand_manager_report_table_lines(
+    table_lines: list[str], target_total_chars: int
+) -> list[str]:
+    """Expand fixed-width box-table columns to use the available card width."""
+    if (
+        len(table_lines) < 3
+        or not table_lines[0].startswith("┌")
+        or not table_lines[0].endswith("┐")
+        or not table_lines[-1].startswith("└")
+        or not table_lines[-1].endswith("┘")
+    ):
+        raise ValueError("A complete box table is required for width expansion.")
+
+    column_widths = [len(part) for part in table_lines[0][1:-1].split("┬")]
+    if not column_widths or any(width < 2 for width in column_widths):
+        raise ValueError("Invalid box-table column widths.")
+    expected_count = len(column_widths)
+    original_total = len(table_lines[0])
+    extra = max(0, target_total_chars - original_total)
+    if extra:
+        weight_total = sum(column_widths)
+        additions = [
+            (extra * width) // weight_total for width in column_widths
+        ]
+        remainder = extra - sum(additions)
+        order = sorted(
+            range(expected_count),
+            key=lambda index: column_widths[index],
+            reverse=True,
+        )
+        for index in range(remainder):
+            additions[order[index % expected_count]] += 1
+        column_widths = [
+            width + addition
+            for width, addition in zip(column_widths, additions)
+        ]
+
+    expanded: list[str] = []
+    for line in table_lines:
+        if line.startswith("┌") and line.endswith("┐"):
+            expanded.append(
+                "┌" + "┬".join("─" * width for width in column_widths) + "┐"
+            )
+        elif line.startswith("├") and line.endswith("┤"):
+            expanded.append(
+                "├" + "┼".join("─" * width for width in column_widths) + "┤"
+            )
+        elif line.startswith("└") and line.endswith("┘"):
+            expanded.append(
+                "└" + "┴".join("─" * width for width in column_widths) + "┘"
+            )
+        elif line.startswith("│") and line.endswith("│"):
+            cells = line[1:-1].split("│")
+            if len(cells) != expected_count:
+                raise ValueError("Box-table row has a different number of columns.")
+            rendered_cells: list[str] = []
+            for cell, new_width in zip(cells, column_widths):
+                value = cell.strip()
+                leading = len(cell) - len(cell.lstrip(" "))
+                trailing = len(cell) - len(cell.rstrip(" "))
+                if leading > trailing:
+                    alignment = ">"
+                elif trailing > leading:
+                    alignment = "<"
+                else:
+                    alignment = "^"
+                field_width = new_width - 2
+                if len(value) > field_width:
+                    raise ValueError("Expanded table column would truncate a cell.")
+                rendered_cells.append(
+                    " " + format(value, f"{alignment}{field_width}") + " "
+                )
+            expanded.append("│" + "│".join(rendered_cells) + "│")
+        else:
+            raise ValueError("Unsupported line in box-table data.")
+    if len({len(line) for line in expanded}) != 1:
+        raise ValueError("Expanded table rows do not share one aligned width.")
+    return expanded
+
+
 def render_manager_telegram_report_png(message: str) -> bytes:
     """Render the title and all six report sections into one phone-oriented PNG."""
     preamble, sections = parse_manager_telegram_report_sections(message)
 
     width = 1600
-    outer_margin = 42
-    card_padding_x = 34
-    card_padding_y = 26
+    outer_margin = 28
+    card_padding_x = 24
+    card_padding_y = 20
     card_width = width - 2 * outer_margin
     inner_width = card_width - 2 * card_padding_x
-    table_padding_x = 18
-    table_padding_y = 15
-    section_gap = 22
+    table_padding_x = 12
+    table_padding_y = 11
+    section_gap = 16
 
     font_root = "/usr/share/fonts/truetype/dejavu/"
     mono_candidates = (
@@ -4600,19 +4680,19 @@ def render_manager_telegram_report_png(message: str) -> bytes:
         "C:/Windows/Fonts/arialbd.ttf",
     )
 
-    title_font = _load_report_font(sans_candidates, 43)
-    brand_font = _load_report_font(bold_candidates, 29)
-    meta_font = _load_report_font(sans_candidates, 21)
-    section_font = _load_report_font(bold_candidates, 30)
-    body_font = _load_report_font(sans_candidates, 21)
-    body_bold_font = _load_report_font(bold_candidates, 22)
-    table_font_size = 20
+    title_font = _load_report_font(sans_candidates, 48)
+    brand_font = _load_report_font(bold_candidates, 33)
+    meta_font = _load_report_font(sans_candidates, 24)
+    section_font = _load_report_font(bold_candidates, 35)
+    body_font = _load_report_font(sans_candidates, 25)
+    body_bold_font = _load_report_font(bold_candidates, 27)
+    table_font_size = 30
     table_font = _load_report_font(mono_candidates, table_font_size)
 
     measure_image = Image.new("RGB", (8, 8))
     measure_draw = ImageDraw.Draw(measure_image)
     body_bbox = body_font.getbbox("Ag")
-    body_line_height = body_bbox[3] - body_bbox[1] + 9
+    body_line_height = body_bbox[3] - body_bbox[1] + 11
     bold_bbox = body_bold_font.getbbox("Ag")
     bold_line_height = bold_bbox[3] - bold_bbox[1] + 10
     section_bbox = section_font.getbbox("Ag")
@@ -4654,10 +4734,19 @@ def render_manager_telegram_report_png(message: str) -> bytes:
                     )
                 if measured_width > inner_width - 2 * table_padding_x:
                     raise ValueError(f"A table in {heading} is too wide for the single-image layout.")
+                table_content_width = inner_width - 2 * table_padding_x
+                monospace_advance = measure_draw.textlength("M", font=selected_font)
+                target_total_chars = max(
+                    len(table_lines[0]),
+                    int(table_content_width / max(1.0, monospace_advance)),
+                )
+                expanded_table_lines = expand_manager_report_table_lines(
+                    table_lines, target_total_chars
+                )
                 bbox = selected_font.getbbox("Ag│")
-                table_line_height = max(23, bbox[3] - bbox[1] + 8)
-                height = len(table_lines) * table_line_height + 2 * table_padding_y
-                blocks.append(("table", (table_lines, selected_font, table_line_height), height))
+                table_line_height = max(32, bbox[3] - bbox[1] + 10)
+                height = len(expanded_table_lines) * table_line_height + 2 * table_padding_y
+                blocks.append(("table", (expanded_table_lines, selected_font, table_line_height), height))
                 block_height += height + 13
                 continue
 
@@ -4691,7 +4780,7 @@ def render_manager_telegram_report_png(message: str) -> bytes:
         )
         section_layouts.append((heading, blocks, content_height))
 
-    header_height = 166
+    header_height = 178
     total_height = (
         outer_margin
         + header_height
@@ -4733,15 +4822,23 @@ def render_manager_telegram_report_png(message: str) -> bytes:
 
     title_x = outer_margin + 36
     title_y = header_y + 18
-    draw.text((title_x, title_y), "XIAOMI REWARDS", font=brand_font, fill=(229, 190, 133))
-    draw.text((title_x, title_y + 42), "DAILY OPERATIONS REPORT", font=title_font, fill=(249, 251, 253))
+    draw.text((title_x, title_y), "XIAOMI REWARDS", font=brand_font, fill=(255, 222, 170))
+    draw.text((title_x, title_y + 46), "DAILY OPERATIONS REPORT", font=title_font, fill=(255, 255, 255))
     meta_lines = [
         line.replace("📅 ", "").strip()
         for line in preamble
         if line.strip() and line not in {"🔥 XIAOMI REWARDS", "DAILY OPERATIONS REPORT"}
     ]
     meta = meta_lines[0] if meta_lines else "Six-section manager dashboard"
-    draw.text((title_x, title_y + 99), meta, font=meta_font, fill=(213, 222, 229))
+    meta_wrapped = _wrap_report_text(
+        meta, meta_font, draw, width - title_x - outer_margin - 20
+    )
+    meta_y = title_y + 111
+    meta_bbox = meta_font.getbbox("Ag")
+    meta_line_height = meta_bbox[3] - meta_bbox[1] + 5
+    for meta_line in meta_wrapped[:2]:
+        draw.text((title_x, meta_y), meta_line, font=meta_font, fill=(255, 255, 255))
+        meta_y += meta_line_height
 
     y = header_y + header_height + section_gap
     for heading, blocks, card_height in section_layouts:
@@ -4762,7 +4859,7 @@ def render_manager_telegram_report_png(message: str) -> bytes:
         )
         text_x = x0 + card_padding_x
         text_y = y + card_padding_y
-        draw.text((text_x, text_y), heading, font=section_font, fill=(246, 249, 252))
+        draw.text((text_x, text_y), heading, font=section_font, fill=(255, 255, 255))
         text_y += section_line_height + 18
 
         for kind, value, block_height in blocks:
@@ -4784,7 +4881,7 @@ def render_manager_telegram_report_png(message: str) -> bytes:
                         (table_x, line_y),
                         table_line,
                         font=selected_font,
-                        fill=(246, 249, 252),
+                        fill=(255, 255, 255),
                     )
                     line_y += table_line_height
                 text_y += block_height + 13
@@ -4794,7 +4891,7 @@ def render_manager_telegram_report_png(message: str) -> bytes:
                         (text_x, text_y),
                         wrapped_line,
                         font=body_bold_font,
-                        fill=(231, 190, 137),
+                        fill=(255, 224, 178),
                     )
                     text_y += bold_line_height
                 text_y += 8
@@ -4804,7 +4901,7 @@ def render_manager_telegram_report_png(message: str) -> bytes:
                         (text_x, text_y),
                         wrapped_line,
                         font=body_font,
-                        fill=(235, 241, 246),
+                        fill=(255, 255, 255),
                     )
                     text_y += body_line_height
                 text_y += 8

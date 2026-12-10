@@ -703,6 +703,26 @@ class TelegramOperationsReportTests(unittest.TestCase):
         ):
             self.assertIn(required, all_section_text)
 
+    def test_report_tables_expand_to_card_width_without_losing_cell_values(self):
+        table = [
+            "┌────────────┬──────┐",
+            "│ Account    │ Bal  │",
+            "├────────────┼──────┤",
+            "│ KIRTAN A2  │  790 │",
+            "│ PANAK A1   │  420 │",
+            "└────────────┴──────┘",
+        ]
+        expanded = manager.expand_manager_report_table_lines(table, 76)
+        self.assertEqual(len(expanded), len(table))
+        self.assertTrue(all(len(line) == 76 for line in expanded))
+        self.assertEqual(len({len(line) for line in expanded}), 1)
+        self.assertIn("KIRTAN A2", expanded[3])
+        self.assertIn("790", expanded[3])
+        self.assertIn("PANAK A1", expanded[4])
+        self.assertIn("420", expanded[4])
+        self.assertTrue(expanded[0].startswith("┌"))
+        self.assertTrue(expanded[-1].endswith("┘"))
+
     def test_full_report_renderer_rejects_missing_section_or_incomplete_table(self):
         with self.assertRaises(ValueError):
             manager.render_manager_telegram_report_png("DAILY OPERATIONS REPORT\n1. FLEET OVERVIEW")
