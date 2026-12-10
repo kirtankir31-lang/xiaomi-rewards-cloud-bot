@@ -3080,84 +3080,6 @@ def send_telegram_photo(
     return _telegram_api_request_payload(request, timeout=30) is not None
 
 
-def send_telegram_photo_group(
-    photo_pngs: list[bytes],
-    *,
-    captions: list[str] | None = None,
-    filenames: list[str] | None = None,
-) -> bool:
-    """Send 2-10 labeled PNG table panels as one Telegram media album."""
-    token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
-    chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
-    if not token or not chat_id:
-        print("Telegram manager album skipped: Telegram credentials are not configured.")
-        return False
-    if not isinstance(photo_pngs, list) or not 2 <= len(photo_pngs) <= 10:
-        print("Telegram manager album warning: albums require 2-10 photos.")
-        return False
-    if not all(
-        _telegram_png_dimensions_valid(photo)
-        and len(photo) <= 10 * 1024 * 1024
-        for photo in photo_pngs
-    ):
-        print("Telegram manager album warning: invalid PNG, dimensions, or file size.")
-        return False
-
-    if captions is None:
-        captions = [""] * len(photo_pngs)
-    if len(captions) != len(photo_pngs) or any(
-        not isinstance(caption, str) or len(caption) > 1024 for caption in captions
-    ):
-        print("Telegram manager album warning: invalid caption list.")
-        return False
-
-    safe_names = filenames or [
-        f"xiaomi-report-table-{index + 1}.png" for index in range(len(photo_pngs))
-    ]
-    if len(safe_names) != len(photo_pngs):
-        print("Telegram manager album warning: filename count does not match photo count.")
-        return False
-
-    media = []
-    for index, caption in enumerate(captions):
-        item = {"type": "photo", "media": f"attach://photo{index}"}
-        if caption:
-            item["caption"] = caption
-        media.append(item)
-
-    boundary = f"----XiaomiRewards{uuid.uuid4().hex}"
-    boundary_bytes = boundary.encode("ascii")
-    body_parts = [
-        b"--" + boundary_bytes + b"\r\n",
-        b'Content-Disposition: form-data; name="chat_id"\r\n\r\n',
-        chat_id.encode("utf-8") + b"\r\n",
-        b"--" + boundary_bytes + b"\r\n",
-        b'Content-Disposition: form-data; name="media"\r\n\r\n',
-        json.dumps(media, separators=(",", ":")).encode("utf-8") + b"\r\n",
-    ]
-    for index, (photo_png, filename) in enumerate(zip(photo_pngs, safe_names)):
-        safe_filename = os.path.basename(filename).replace('"', "_").replace("\r", "").replace("\n", "")
-        body_parts.extend([
-            b"--" + boundary_bytes + b"\r\n",
-            (
-                f'Content-Disposition: form-data; name="photo{index}"; '
-                f'filename="{safe_filename}"\r\n'
-                "Content-Type: image/png\r\n\r\n"
-            ).encode("utf-8"),
-            photo_png,
-            b"\r\n",
-        ])
-    body_parts.append(b"--" + boundary_bytes + b"--\r\n")
-    request = urllib.request.Request(
-        f"https://api.telegram.org/bot{token}/sendMediaGroup",
-        data=b"".join(body_parts),
-        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
-        method="POST",
-    )
-    payload = _telegram_api_request_payload(request, timeout=60)
-    result = payload.get("result") if isinstance(payload, dict) else None
-    return isinstance(result, list) and len(result) == len(photo_pngs)
-
 def _parse_gap_values(raw: str) -> list[int]:
     values: list[int] = []
     for part in raw.split(","):
@@ -4565,176 +4487,370 @@ def format_manager_telegram_html_report(message: str) -> str:
     return "\n".join(rendered)
 
 
-def render_telegram_table_png(table_lines: list[str]) -> bytes:
-    """Render one original box-drawing table as a readable Telegram PNG card."""
-    if (
-        len(table_lines) < 3
-        or not table_lines[0].startswith("┌")
-        or not table_lines[-1].startswith("└")
-        or not all(line.startswith(("┌", "│", "├", "└")) for line in table_lines)
-    ):
-        raise ValueError("A complete box-drawing table is required for PNG rendering.")
+MANAGER_REPORT_SECTION_HEADINGS = (
+    "1. FLEET OVERVIEW",
+    "2. ACCOUNT PROGRESS",
+    "3. FIXED MONTHLY ROTATION",
+    "4. INDEPENDENT WEEKLY PACE",
+    "5. CLAIM RELEASE & CREDIT LEDGER",
+    "6. ALERTS & SYSTEM HEALTH",
+)
 
-    font_candidates = (
-        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
+
+def parse_manager_telegram_report_sections(
+    message: str,
+) -> tuple[list[str], list[tuple[str, list[str]]]]:
+    """Split the complete report into its preamble and six ordered sections."""
+    if not isinstance(message, str) or not message.strip():
+        raise ValueError("A non-empty operations report is required.")
+
+    preamble: list[str] = []
+    sections: list[tuple[str, list[str]]] = []
+    current_heading: str | None = None
+    current_lines: list[str] = []
+
+    for line in message.splitlines():
+        if line in MANAGER_REPORT_SECTION_HEADINGS:
+            if current_heading is not None:
+                sections.append((current_heading, current_lines))
+            current_heading = line
+            current_lines = []
+        elif current_heading is None:
+            preamble.append(line)
+        else:
+            current_lines.append(line)
+
+    if current_heading is not None:
+        sections.append((current_heading, current_lines))
+
+    actual_headings = tuple(heading for heading, _ in sections)
+    if actual_headings != MANAGER_REPORT_SECTION_HEADINGS:
+        raise ValueError(
+            "The report must contain all six sections exactly once and in order."
+        )
+    if any(not any(line.strip() for line in body) for _, body in sections):
+        raise ValueError("Every report section must contain its full section content.")
+    return preamble, sections
+
+
+def _load_report_font(candidates: tuple[str, ...], size: int) -> ImageFont.FreeTypeFont:
+    for path in candidates:
+        try:
+            return ImageFont.truetype(path, size)
+        except OSError:
+            continue
+    raise RuntimeError("A supported TrueType font is required to render the Telegram report.")
+
+
+def _wrap_report_text(
+    text: str,
+    font: ImageFont.FreeTypeFont,
+    draw: ImageDraw.ImageDraw,
+    max_width: int,
+) -> list[str]:
+    """Wrap prose by measured pixel width without dropping any words."""
+    words = text.split()
+    if not words:
+        return [""]
+    result: list[str] = []
+    current = words[0]
+    for word in words[1:]:
+        candidate = current + " " + word
+        if draw.textlength(candidate, font=font) <= max_width:
+            current = candidate
+        else:
+            result.append(current)
+            current = word
+    result.append(current)
+    for line in result:
+        if draw.textlength(line, font=font) > max_width:
+            raise ValueError("A report word is too wide to fit safely in the dashboard image.")
+    return result
+
+
+def render_manager_telegram_report_png(message: str) -> bytes:
+    """Render the title and all six report sections into one phone-oriented PNG."""
+    preamble, sections = parse_manager_telegram_report_sections(message)
+
+    width = 1600
+    outer_margin = 42
+    card_padding_x = 34
+    card_padding_y = 26
+    card_width = width - 2 * outer_margin
+    inner_width = card_width - 2 * card_padding_x
+    table_padding_x = 18
+    table_padding_y = 15
+    section_gap = 22
+
+    font_root = "/usr/share/fonts/truetype/dejavu/"
+    mono_candidates = (
+        font_root + "DejaVuSansMono.ttf",
         "/usr/share/fonts/truetype/liberation2/LiberationMono-Regular.ttf",
-        "/usr/share/fonts/truetype/dejavu/DejaVuSansMono-Bold.ttf",
         "C:/Windows/Fonts/consola.ttf",
         "/System/Library/Fonts/Menlo.ttc",
     )
-    font = None
-    for font_path in font_candidates:
-        try:
-            font = ImageFont.truetype(font_path, 20)
-            break
-        except OSError:
-            continue
-    if font is None:
-        raise RuntimeError("No supported monospace font is installed for Telegram table rendering.")
+    sans_candidates = (
+        font_root + "DejaVuSans.ttf",
+        "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf",
+        "C:/Windows/Fonts/arial.ttf",
+    )
+    bold_candidates = (
+        font_root + "DejaVuSans-Bold.ttf",
+        "/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf",
+        "C:/Windows/Fonts/arialbd.ttf",
+    )
+
+    title_font = _load_report_font(sans_candidates, 43)
+    brand_font = _load_report_font(bold_candidates, 29)
+    meta_font = _load_report_font(sans_candidates, 21)
+    section_font = _load_report_font(bold_candidates, 30)
+    body_font = _load_report_font(sans_candidates, 21)
+    body_bold_font = _load_report_font(bold_candidates, 22)
+    table_font_size = 20
+    table_font = _load_report_font(mono_candidates, table_font_size)
 
     measure_image = Image.new("RGB", (8, 8))
     measure_draw = ImageDraw.Draw(measure_image)
-    text_width = max(math.ceil(measure_draw.textlength(line, font=font)) for line in table_lines)
-    line_bbox = font.getbbox("Ag│")
-    line_height = max(26, line_bbox[3] - line_bbox[1] + 8)
-    padding_x = 24
-    padding_y = 22
-    accent_width = 7
-    width = max(420, text_width + 2 * padding_x + accent_width)
-    height = len(table_lines) * line_height + 2 * padding_y
+    body_bbox = body_font.getbbox("Ag")
+    body_line_height = body_bbox[3] - body_bbox[1] + 9
+    bold_bbox = body_bold_font.getbbox("Ag")
+    bold_line_height = bold_bbox[3] - bold_bbox[1] + 10
+    section_bbox = section_font.getbbox("Ag")
+    section_line_height = section_bbox[3] - section_bbox[1] + 12
+
+    section_layouts: list[tuple[str, list[tuple[str, Any, int]], int]] = []
+    for heading, body_lines in sections:
+        blocks: list[tuple[str, Any, int]] = []
+        block_height = 0
+        index = 0
+        while index < len(body_lines):
+            line = body_lines[index]
+            if line.startswith("┌"):
+                table_lines = [line]
+                index += 1
+                while index < len(body_lines) and body_lines[index].startswith(("│", "├", "└")):
+                    table_lines.append(body_lines[index])
+                    index += 1
+                    if table_lines[-1].startswith("└"):
+                        break
+                if (
+                    len(table_lines) < 3
+                    or not table_lines[-1].startswith("└")
+                    or not all(item.startswith(("┌", "│", "├", "└")) for item in table_lines)
+                ):
+                    raise ValueError(f"Incomplete table detected inside {heading}.")
+                selected_font = table_font
+                measured_width = max(
+                    measure_draw.textlength(item, font=selected_font)
+                    for item in table_lines
+                )
+                while measured_width > inner_width - 2 * table_padding_x and table_font_size > 13:
+                    table_font_size -= 1
+                    table_font = _load_report_font(mono_candidates, table_font_size)
+                    selected_font = table_font
+                    measured_width = max(
+                        measure_draw.textlength(item, font=selected_font)
+                        for item in table_lines
+                    )
+                if measured_width > inner_width - 2 * table_padding_x:
+                    raise ValueError(f"A table in {heading} is too wide for the single-image layout.")
+                bbox = selected_font.getbbox("Ag│")
+                table_line_height = max(23, bbox[3] - bbox[1] + 8)
+                height = len(table_lines) * table_line_height + 2 * table_padding_y
+                blocks.append(("table", (table_lines, selected_font, table_line_height), height))
+                block_height += height + 13
+                continue
+
+            index += 1
+            if not line.strip():
+                blocks.append(("gap", None, 10))
+                block_height += 10
+                continue
+
+            if line == "Upcoming fixed assignments":
+                wrapped = _wrap_report_text(line, body_bold_font, measure_draw, inner_width - 4)
+                height = len(wrapped) * bold_line_height + 4
+                blocks.append(("subheading", wrapped, height))
+            else:
+                safe_line = (
+                    line.replace("📅 ", "")
+                    .replace("✅ ", "✓ ")
+                    .replace("ℹ️ ", "i ")
+                )
+                wrapped = _wrap_report_text(safe_line, body_font, measure_draw, inner_width - 4)
+                height = len(wrapped) * body_line_height + 3
+                blocks.append(("text", wrapped, height))
+            block_height += height + 8
+
+        content_height = (
+            card_padding_y
+            + section_line_height
+            + 18
+            + block_height
+            + card_padding_y
+        )
+        section_layouts.append((heading, blocks, content_height))
+
+    header_height = 166
+    total_height = (
+        outer_margin
+        + header_height
+        + section_gap
+        + sum(layout[2] for layout in section_layouts)
+        + section_gap * (len(section_layouts) - 1)
+        + outer_margin
+    )
     if (
-        width > 4096
-        or height > 8192
-        or width + height > 10_000
-        or max(width, height) > 20 * min(width, height)
+        width + total_height > 10_000
+        or max(width, total_height) > 20 * min(width, total_height)
     ):
         raise ValueError(
-            f"Telegram table image violates photo dimensions ({width}x{height})."
+            f"The complete six-section dashboard exceeds Telegram photo dimensions ({width}x{total_height})."
         )
 
-    image = Image.new("RGB", (width, height), (35, 48, 59))
+    image = Image.new("RGB", (width, total_height), (31, 44, 57))
     draw = ImageDraw.Draw(image)
-    card_box = (0, 0, width - 1, height - 1)
-    draw.rounded_rectangle(card_box, radius=18, fill=(59, 71, 82), outline=(215, 222, 228), width=2)
-    draw.rounded_rectangle((0, 0, accent_width + 2, height - 1), radius=5, fill=(241, 244, 247))
-    text_x = padding_x + accent_width
-    y = padding_y
-    text_color = (247, 249, 251)
-    for line in table_lines:
-        draw.text((text_x, y), line, font=font, fill=text_color)
-        y += line_height
+
+    header_y = outer_margin
+    header_box = (
+        outer_margin,
+        header_y,
+        width - outer_margin,
+        header_y + header_height,
+    )
+    draw.rounded_rectangle(
+        header_box,
+        radius=24,
+        fill=(53, 68, 82),
+        outline=(213, 222, 229),
+        width=3,
+    )
+    draw.rounded_rectangle(
+        (outer_margin, header_y + 16, outer_margin + 9, header_y + header_height - 16),
+        radius=4,
+        fill=(229, 169, 91),
+    )
+
+    title_x = outer_margin + 36
+    title_y = header_y + 18
+    draw.text((title_x, title_y), "XIAOMI REWARDS", font=brand_font, fill=(229, 190, 133))
+    draw.text((title_x, title_y + 42), "DAILY OPERATIONS REPORT", font=title_font, fill=(249, 251, 253))
+    meta_lines = [
+        line.replace("📅 ", "").strip()
+        for line in preamble
+        if line.strip() and line not in {"🔥 XIAOMI REWARDS", "DAILY OPERATIONS REPORT"}
+    ]
+    meta = meta_lines[0] if meta_lines else "Six-section manager dashboard"
+    draw.text((title_x, title_y + 99), meta, font=meta_font, fill=(213, 222, 229))
+
+    y = header_y + header_height + section_gap
+    for heading, blocks, card_height in section_layouts:
+        x0 = outer_margin
+        x1 = width - outer_margin
+        y1 = y + card_height
+        draw.rounded_rectangle(
+            (x0, y, x1, y1),
+            radius=21,
+            fill=(59, 72, 85),
+            outline=(192, 205, 215),
+            width=2,
+        )
+        draw.rounded_rectangle(
+            (x0, y + 13, x0 + 8, y1 - 13),
+            radius=4,
+            fill=(229, 169, 91),
+        )
+        text_x = x0 + card_padding_x
+        text_y = y + card_padding_y
+        draw.text((text_x, text_y), heading, font=section_font, fill=(246, 249, 252))
+        text_y += section_line_height + 18
+
+        for kind, value, block_height in blocks:
+            if kind == "table":
+                table_lines, selected_font, table_line_height = value
+                table_top = text_y
+                table_bottom = table_top + block_height
+                draw.rounded_rectangle(
+                    (text_x - 10, table_top, x1 - card_padding_x + 10, table_bottom),
+                    radius=12,
+                    fill=(39, 53, 66),
+                    outline=(177, 193, 205),
+                    width=1,
+                )
+                table_x = text_x + table_padding_x - 4
+                line_y = table_top + table_padding_y
+                for table_line in table_lines:
+                    draw.text(
+                        (table_x, line_y),
+                        table_line,
+                        font=selected_font,
+                        fill=(246, 249, 252),
+                    )
+                    line_y += table_line_height
+                text_y += block_height + 13
+            elif kind == "subheading":
+                for wrapped_line in value:
+                    draw.text(
+                        (text_x, text_y),
+                        wrapped_line,
+                        font=body_bold_font,
+                        fill=(231, 190, 137),
+                    )
+                    text_y += bold_line_height
+                text_y += 8
+            elif kind == "text":
+                for wrapped_line in value:
+                    draw.text(
+                        (text_x, text_y),
+                        wrapped_line,
+                        font=body_font,
+                        fill=(235, 241, 246),
+                    )
+                    text_y += body_line_height
+                text_y += 8
+            elif kind == "gap":
+                text_y += block_height
+
+        y = y1 + section_gap
 
     output = io.BytesIO()
     image.save(output, format="PNG", optimize=True)
     photo = output.getvalue()
-    if len(photo) > 10 * 1024 * 1024:
-        raise ValueError("Rendered Telegram table PNG exceeds the 10 MB photo limit.")
+    if len(photo) > 10 * 1024 * 1024 or not _telegram_png_dimensions_valid(photo):
+        raise ValueError(
+            f"The complete report image is not valid for Telegram ({width}x{total_height}, {len(photo)} bytes)."
+        )
     return photo
 
 
 def format_manager_telegram_delivery_parts(
     message: str, *, max_chars: int = 3500
-) -> list[tuple[str, str | list[tuple[bytes, str]]]]:
-    """Compact report into text messages plus one labeled PNG table album."""
-    text_lines: list[str] = []
-    photo_panels: list[tuple[bytes, str]] = []
-    current_caption = "Operations report"
-    section_captions = {
-        "1. FLEET OVERVIEW": "📊 1. Fleet overview",
-        "2. ACCOUNT PROGRESS": "💰 2. Account progress",
-        "3. FIXED MONTHLY ROTATION": "🔄 3. Fixed monthly rotation",
-        "4. INDEPENDENT WEEKLY PACE": "🎯 4. Independent weekly pace",
-        "5. CLAIM RELEASE & CREDIT LEDGER": "🔐 5. Claim release & credit ledger",
-        "6. ALERTS & SYSTEM HEALTH": "🩺 6. Alerts & system health",
-    }
-    lines = message.splitlines()
-    index = 0
-    while index < len(lines):
-        line = lines[index]
-        if not line.startswith("┌"):
-            text_lines.append(line)
-            if line in section_captions:
-                current_caption = section_captions[line]
-            elif line == "Upcoming fixed assignments":
-                current_caption = "Upcoming fixed assignments"
-            index += 1
-            continue
-
-        table_lines = [line]
-        index += 1
-        while index < len(lines) and lines[index].startswith(("│", "├", "└")):
-            table_lines.append(lines[index])
-            index += 1
-            if table_lines[-1].startswith("└"):
-                break
-        if not table_lines[-1].startswith("└"):
-            raise ValueError("Incomplete report table; refusing to send a broken image panel.")
-        photo_panels.append((render_telegram_table_png(table_lines), current_caption))
-
-    parts: list[tuple[str, str | list[tuple[bytes, str]]]] = []
-    plain_text = "\n".join(text_lines).strip()
-    if plain_text:
-        for chunk in split_telegram_message(plain_text, max_chars=max_chars):
-            formatted = format_manager_telegram_html_report(chunk)
-            if formatted:
-                parts.append(("text", formatted))
-    if photo_panels:
-        parts.append(("album", photo_panels))
-    return parts
+) -> list[tuple[str, bytes]]:
+    """Return exactly one PNG containing the report title and all six sections."""
+    return [("photo", render_manager_telegram_report_png(message))]
 
 
 def send_manager_telegram_report(message: str, *, max_chars: int = 3500) -> bool:
-    """Send compact text chunks followed by one grouped PNG table album."""
-    all_sent = True
+    """Send the complete six-section report as one Telegram photo message."""
     try:
         parts = format_manager_telegram_delivery_parts(message, max_chars=max_chars)
     except Exception as exc:
         print(f"Telegram manager summary formatting warning: {type(exc).__name__}.")
         return False
 
-    last_delivery_attempt: float | None = None
-    for part_type, payload in parts:
-        if last_delivery_attempt is not None:
-            elapsed = time.monotonic() - last_delivery_attempt
-            wait_seconds = 1.1 - elapsed
-            if wait_seconds > 0:
-                time.sleep(wait_seconds)
+    if len(parts) != 1 or parts[0][0] != "photo":
+        print("Telegram manager summary warning: expected exactly one report image.")
+        return False
+    photo_png = parts[0][1]
+    if not isinstance(photo_png, bytes):
+        print("Telegram manager summary warning: report image payload is invalid.")
+        return False
+    return send_telegram_photo(
+        photo_png,
+        filename="xiaomi-six-section-daily-report.png",
+        caption="Xiaomi Rewards · Six-section Daily Operations Report",
+    )
 
-        if part_type == "text" and isinstance(payload, str):
-            sent = send_telegram(payload)
-        elif part_type == "album" and isinstance(payload, list):
-            if not all(
-                isinstance(item, tuple)
-                and len(item) == 2
-                and isinstance(item[0], bytes)
-                and isinstance(item[1], str)
-                for item in payload
-            ):
-                sent = False
-            else:
-                image_items = payload
-                sent = True
-                for offset in range(0, len(image_items), 10):
-                    batch = image_items[offset:offset + 10]
-                    photos = [item[0] for item in batch]
-                    captions = [item[1] for item in batch]
-                    if len(photos) == 1:
-                        batch_sent = send_telegram_photo(
-                            photos[0], caption=captions[0] or None
-                        )
-                    else:
-                        batch_sent = send_telegram_photo_group(
-                            photos, captions=captions
-                        )
-                    sent = batch_sent and sent
-        else:
-            print("Telegram manager summary warning: invalid report delivery part.")
-            sent = False
-
-        last_delivery_attempt = time.monotonic()
-        if not sent:
-            all_sent = False
-    return all_sent
 
 
 def split_telegram_message(text: str, max_chars: int = 3900) -> list[str]:
