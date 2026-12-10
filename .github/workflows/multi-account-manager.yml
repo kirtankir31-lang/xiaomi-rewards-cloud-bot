@@ -64,6 +64,7 @@ jobs:
           MANAGER_NOTIFY_SUMMARY: ${{ github.event_name != 'schedule' || github.event.schedule == '9 1 * * *' }}
           TELEGRAM_NOTIFY_FAILURES: "true"
           TELEGRAM_NOTIFY_SUCCESS: "false"
+          TELEGRAM_NOTIFY_DIAGNOSTIC: "false"
           TELEGRAM_NOTIFY_ALREADY_CLAIMED: "false"
           MANAGER_GAP_SECONDS: "10,11,12,13,14,15"
           ACCOUNT_RUN_TIMEOUT_SECONDS: "540"

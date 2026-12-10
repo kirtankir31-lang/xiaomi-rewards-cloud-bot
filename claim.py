@@ -384,6 +384,9 @@ def should_send_telegram_notification(result=None, startup_failure=False):
     if status in success_states:
         return enabled("TELEGRAM_NOTIFY_SUCCESS")
 
+    if status == "DIAGNOSTIC_ONLY":
+        return enabled("TELEGRAM_NOTIFY_DIAGNOSTIC")
+
     if BOT_MODE == "claim":
         return enabled("TELEGRAM_NOTIFY_FAILURES")
 

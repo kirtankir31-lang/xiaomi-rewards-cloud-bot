@@ -326,6 +326,11 @@ class PacedClaimSafetyTests(unittest.TestCase):
                 should_send_telegram_notification("DAILY_CLAIM_VERIFIED_POINTS_INCREASED")
             )
 
+        with patch.dict(os.environ, {"TELEGRAM_NOTIFY_DIAGNOSTIC": "false"}, clear=False), patch.object(claim, "BOT_MODE", "diagnostic"):
+            self.assertFalse(should_send_telegram_notification("DIAGNOSTIC_ONLY"))
+        with patch.dict(os.environ, {"TELEGRAM_NOTIFY_DIAGNOSTIC": "true"}, clear=False), patch.object(claim, "BOT_MODE", "diagnostic"):
+            self.assertTrue(should_send_telegram_notification("DIAGNOSTIC_ONLY"))
+
     def test_day_six_budget_hold_is_quiet_and_does_not_spam_telegram(self):
         self.assertFalse(
             should_send_telegram_notification(
