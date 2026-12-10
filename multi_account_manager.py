@@ -3080,6 +3080,64 @@ def send_telegram_photo(
     return _telegram_api_request_payload(request, timeout=30) is not None
 
 
+
+def send_telegram_document(
+    document_png: bytes,
+    *,
+    filename: str = "xiaomi-six-section-daily-report-HD.png",
+    caption: str | None = None,
+) -> bool:
+    """Send the original lossless HD report PNG as a Telegram document."""
+    token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+    chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
+    if not token or not chat_id:
+        print("Telegram manager HD document skipped: Telegram credentials are not configured.")
+        return False
+    if (
+        not isinstance(document_png, bytes)
+        or len(document_png) < 24
+        or not document_png.startswith(b"\x89PNG\r\n\x1a\n")
+        or len(document_png) > 49_000_000
+        or int.from_bytes(document_png[16:20], "big") <= 0
+        or int.from_bytes(document_png[20:24], "big") <= 0
+    ):
+        print("Telegram manager HD document warning: invalid PNG or file size (maximum 49 MB).")
+        return False
+    if caption is not None and len(caption) > 1024:
+        print("Telegram manager HD document warning: caption exceeds Telegram's 1024-character limit.")
+        return False
+
+    safe_filename = os.path.basename(filename).replace('"', "_").replace("\r", "").replace("\n", "")
+    boundary = f"----XiaomiRewards{uuid.uuid4().hex}"
+    boundary_bytes = boundary.encode("ascii")
+    parts = [
+        b"--" + boundary_bytes + b"\r\n",
+        b'Content-Disposition: form-data; name="chat_id"\r\n\r\n',
+        chat_id.encode("utf-8") + b"\r\n",
+    ]
+    if caption:
+        parts.extend([
+            b"--" + boundary_bytes + b"\r\n",
+            b'Content-Disposition: form-data; name="caption"\r\n\r\n',
+            caption.encode("utf-8") + b"\r\n",
+        ])
+    parts.extend([
+        b"--" + boundary_bytes + b"\r\n",
+        (
+            f'Content-Disposition: form-data; name="document"; filename="{safe_filename}"\r\n'
+            "Content-Type: image/png\r\n\r\n"
+        ).encode("utf-8"),
+        document_png,
+        b"\r\n--" + boundary_bytes + b"--\r\n",
+    ])
+    request = urllib.request.Request(
+        f"https://api.telegram.org/bot{token}/sendDocument",
+        data=b"".join(parts),
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+        method="POST",
+    )
+    return _telegram_api_request_payload(request, timeout=60) is not None
+
 def _parse_gap_values(raw: str) -> list[int]:
     values: list[int] = []
     for part in raw.split(","):
@@ -4648,19 +4706,21 @@ def expand_manager_report_table_lines(
     return expanded
 
 
-def render_manager_telegram_report_png(message: str) -> bytes:
-    """Render the title and all six report sections into one phone-oriented PNG."""
+def render_manager_telegram_report_png(message: str, *, scale: int = 2) -> bytes:
+    """Render all six report sections at native scale for lossless Telegram delivery."""
+    if type(scale) is not int or scale not in (1, 2):
+        raise ValueError("Report render scale must be 1 or 2.")
     preamble, sections = parse_manager_telegram_report_sections(message)
 
-    width = 1600
-    outer_margin = 28
-    card_padding_x = 24
-    card_padding_y = 20
+    width = 1600 * scale
+    outer_margin = 28 * scale
+    card_padding_x = 24 * scale
+    card_padding_y = 20 * scale
     card_width = width - 2 * outer_margin
     inner_width = card_width - 2 * card_padding_x
-    table_padding_x = 12
-    table_padding_y = 11
-    section_gap = 16
+    table_padding_x = 12 * scale
+    table_padding_y = 11 * scale
+    section_gap = 16 * scale
 
     font_root = "/usr/share/fonts/truetype/dejavu/"
     mono_candidates = (
@@ -4680,23 +4740,23 @@ def render_manager_telegram_report_png(message: str) -> bytes:
         "C:/Windows/Fonts/arialbd.ttf",
     )
 
-    title_font = _load_report_font(sans_candidates, 48)
-    brand_font = _load_report_font(bold_candidates, 33)
-    meta_font = _load_report_font(sans_candidates, 24)
-    section_font = _load_report_font(bold_candidates, 35)
-    body_font = _load_report_font(sans_candidates, 25)
-    body_bold_font = _load_report_font(bold_candidates, 27)
-    table_font_size = 30
+    title_font = _load_report_font(sans_candidates, 48 * scale)
+    brand_font = _load_report_font(bold_candidates, 33 * scale)
+    meta_font = _load_report_font(sans_candidates, 24 * scale)
+    section_font = _load_report_font(bold_candidates, 35 * scale)
+    body_font = _load_report_font(sans_candidates, 25 * scale)
+    body_bold_font = _load_report_font(bold_candidates, 27 * scale)
+    table_font_size = 30 * scale
     table_font = _load_report_font(mono_candidates, table_font_size)
 
-    measure_image = Image.new("RGB", (8, 8))
+    measure_image = Image.new("RGB", (8 * scale, 8 * scale))
     measure_draw = ImageDraw.Draw(measure_image)
     body_bbox = body_font.getbbox("Ag")
-    body_line_height = body_bbox[3] - body_bbox[1] + 11
+    body_line_height = body_bbox[3] - body_bbox[1] + 11 * scale
     bold_bbox = body_bold_font.getbbox("Ag")
-    bold_line_height = bold_bbox[3] - bold_bbox[1] + 10
+    bold_line_height = bold_bbox[3] - bold_bbox[1] + 10 * scale
     section_bbox = section_font.getbbox("Ag")
-    section_line_height = section_bbox[3] - section_bbox[1] + 12
+    section_line_height = section_bbox[3] - section_bbox[1] + 12 * scale
 
     section_layouts: list[tuple[str, list[tuple[str, Any, int]], int]] = []
     for heading, body_lines in sections:
@@ -4724,8 +4784,8 @@ def render_manager_telegram_report_png(message: str) -> bytes:
                     measure_draw.textlength(item, font=selected_font)
                     for item in table_lines
                 )
-                while measured_width > inner_width - 2 * table_padding_x and table_font_size > 13:
-                    table_font_size -= 1
+                while measured_width > inner_width - 2 * table_padding_x and table_font_size > 13 * scale:
+                    table_font_size -= scale
                     table_font = _load_report_font(mono_candidates, table_font_size)
                     selected_font = table_font
                     measured_width = max(
@@ -4744,21 +4804,21 @@ def render_manager_telegram_report_png(message: str) -> bytes:
                     table_lines, target_total_chars
                 )
                 bbox = selected_font.getbbox("Ag│")
-                table_line_height = max(32, bbox[3] - bbox[1] + 10)
+                table_line_height = max(32 * scale, bbox[3] - bbox[1] + 10 * scale)
                 height = len(expanded_table_lines) * table_line_height + 2 * table_padding_y
                 blocks.append(("table", (expanded_table_lines, selected_font, table_line_height), height))
-                block_height += height + 13
+                block_height += height + 13 * scale
                 continue
 
             index += 1
             if not line.strip():
-                blocks.append(("gap", None, 10))
-                block_height += 10
+                blocks.append(("gap", None, 10 * scale))
+                block_height += 10 * scale
                 continue
 
             if line == "Upcoming fixed assignments":
                 wrapped = _wrap_report_text(line, body_bold_font, measure_draw, inner_width - 4)
-                height = len(wrapped) * bold_line_height + 4
+                height = len(wrapped) * bold_line_height + 4 * scale
                 blocks.append(("subheading", wrapped, height))
             else:
                 safe_line = (
@@ -4767,20 +4827,20 @@ def render_manager_telegram_report_png(message: str) -> bytes:
                     .replace("ℹ️ ", "i ")
                 )
                 wrapped = _wrap_report_text(safe_line, body_font, measure_draw, inner_width - 4)
-                height = len(wrapped) * body_line_height + 3
+                height = len(wrapped) * body_line_height + 3 * scale
                 blocks.append(("text", wrapped, height))
-            block_height += height + 8
+            block_height += height + 8 * scale
 
         content_height = (
             card_padding_y
             + section_line_height
-            + 18
+            + 18 * scale
             + block_height
             + card_padding_y
         )
         section_layouts.append((heading, blocks, content_height))
 
-    header_height = 178
+    header_height = 178 * scale
     total_height = (
         outer_margin
         + header_height
@@ -4789,12 +4849,9 @@ def render_manager_telegram_report_png(message: str) -> bytes:
         + section_gap * (len(section_layouts) - 1)
         + outer_margin
     )
-    if (
-        width + total_height > 10_000
-        or max(width, total_height) > 20 * min(width, total_height)
-    ):
+    if width * total_height > 40_000_000:
         raise ValueError(
-            f"The complete six-section dashboard exceeds Telegram photo dimensions ({width}x{total_height})."
+            f"The complete six-section HD dashboard is too large to render safely ({width}x{total_height})."
         )
 
     image = Image.new("RGB", (width, total_height), (31, 44, 57))
@@ -4809,21 +4866,21 @@ def render_manager_telegram_report_png(message: str) -> bytes:
     )
     draw.rounded_rectangle(
         header_box,
-        radius=24,
+        radius=24 * scale,
         fill=(53, 68, 82),
         outline=(213, 222, 229),
-        width=3,
+        width=3 * scale,
     )
     draw.rounded_rectangle(
-        (outer_margin, header_y + 16, outer_margin + 9, header_y + header_height - 16),
-        radius=4,
+        (outer_margin, header_y + 16 * scale, outer_margin + 9 * scale, header_y + header_height - 16 * scale),
+        radius=4 * scale,
         fill=(229, 169, 91),
     )
 
-    title_x = outer_margin + 36
-    title_y = header_y + 18
+    title_x = outer_margin + 36 * scale
+    title_y = header_y + 18 * scale
     draw.text((title_x, title_y), "XIAOMI REWARDS", font=brand_font, fill=(255, 222, 170))
-    draw.text((title_x, title_y + 46), "DAILY OPERATIONS REPORT", font=title_font, fill=(255, 255, 255))
+    draw.text((title_x, title_y + 46 * scale), "DAILY OPERATIONS REPORT", font=title_font, fill=(255, 255, 255))
     meta_lines = [
         line.replace("📅 ", "").strip()
         for line in preamble
@@ -4831,11 +4888,11 @@ def render_manager_telegram_report_png(message: str) -> bytes:
     ]
     meta = meta_lines[0] if meta_lines else "Six-section manager dashboard"
     meta_wrapped = _wrap_report_text(
-        meta, meta_font, draw, width - title_x - outer_margin - 20
+        meta, meta_font, draw, width - title_x - outer_margin - 20 * scale
     )
-    meta_y = title_y + 111
+    meta_y = title_y + 111 * scale
     meta_bbox = meta_font.getbbox("Ag")
-    meta_line_height = meta_bbox[3] - meta_bbox[1] + 5
+    meta_line_height = meta_bbox[3] - meta_bbox[1] + 5 * scale
     for meta_line in meta_wrapped[:2]:
         draw.text((title_x, meta_y), meta_line, font=meta_font, fill=(255, 255, 255))
         meta_y += meta_line_height
@@ -4847,20 +4904,20 @@ def render_manager_telegram_report_png(message: str) -> bytes:
         y1 = y + card_height
         draw.rounded_rectangle(
             (x0, y, x1, y1),
-            radius=21,
+            radius=21 * scale,
             fill=(59, 72, 85),
             outline=(192, 205, 215),
-            width=2,
+            width=2 * scale,
         )
         draw.rounded_rectangle(
-            (x0, y + 13, x0 + 8, y1 - 13),
-            radius=4,
+            (x0, y + 13 * scale, x0 + 8 * scale, y1 - 13 * scale),
+            radius=4 * scale,
             fill=(229, 169, 91),
         )
         text_x = x0 + card_padding_x
         text_y = y + card_padding_y
         draw.text((text_x, text_y), heading, font=section_font, fill=(255, 255, 255))
-        text_y += section_line_height + 18
+        text_y += section_line_height + 18 * scale
 
         for kind, value, block_height in blocks:
             if kind == "table":
@@ -4868,13 +4925,13 @@ def render_manager_telegram_report_png(message: str) -> bytes:
                 table_top = text_y
                 table_bottom = table_top + block_height
                 draw.rounded_rectangle(
-                    (text_x - 10, table_top, x1 - card_padding_x + 10, table_bottom),
-                    radius=12,
+                    (text_x - 10 * scale, table_top, x1 - card_padding_x + 10 * scale, table_bottom),
+                    radius=12 * scale,
                     fill=(39, 53, 66),
                     outline=(177, 193, 205),
-                    width=1,
+                    width=1 * scale
                 )
-                table_x = text_x + table_padding_x - 4
+                table_x = text_x + table_padding_x - 4 * scale
                 line_y = table_top + table_padding_y
                 for table_line in table_lines:
                     draw.text(
@@ -4884,7 +4941,7 @@ def render_manager_telegram_report_png(message: str) -> bytes:
                         fill=(255, 255, 255),
                     )
                     line_y += table_line_height
-                text_y += block_height + 13
+                text_y += block_height + 13 * scale
             elif kind == "subheading":
                 for wrapped_line in value:
                     draw.text(
@@ -4894,7 +4951,7 @@ def render_manager_telegram_report_png(message: str) -> bytes:
                         fill=(255, 224, 178),
                     )
                     text_y += bold_line_height
-                text_y += 8
+                text_y += 8 * scale
             elif kind == "text":
                 for wrapped_line in value:
                     draw.text(
@@ -4904,7 +4961,7 @@ def render_manager_telegram_report_png(message: str) -> bytes:
                         fill=(255, 255, 255),
                     )
                     text_y += body_line_height
-                text_y += 8
+                text_y += 8 * scale
             elif kind == "gap":
                 text_y += block_height
 
@@ -4913,40 +4970,89 @@ def render_manager_telegram_report_png(message: str) -> bytes:
     output = io.BytesIO()
     image.save(output, format="PNG", optimize=True)
     photo = output.getvalue()
-    if len(photo) > 10 * 1024 * 1024 or not _telegram_png_dimensions_valid(photo):
+    if len(photo) > 49_000_000 or width * total_height > 40_000_000:
         raise ValueError(
-            f"The complete report image is not valid for Telegram ({width}x{total_height}, {len(photo)} bytes)."
+            f"The complete HD report PNG is invalid or oversized ({width}x{total_height}, {len(photo)} bytes)."
         )
     return photo
 
 
+
+def make_manager_telegram_photo_preview(full_resolution_png: bytes) -> bytes:
+    """Create a Telegram-compliant photo preview without changing the HD original."""
+    if not isinstance(full_resolution_png, bytes) or not full_resolution_png.startswith(b"\x89PNG\r\n\x1a\n"):
+        raise ValueError("The full-resolution report must be a PNG image.")
+    with Image.open(io.BytesIO(full_resolution_png)) as source:
+        if source.format != "PNG":
+            raise ValueError("The full-resolution report must be a PNG image.")
+        preview = source.convert("RGB")
+
+    width, height = preview.size
+    dimension_scale = min(
+        1.0,
+        9_999 / max(1, width + height),
+        (20 * min(width, height)) / max(width, height),
+    )
+    if dimension_scale < 1.0:
+        preview = preview.resize(
+            (max(1, int(width * dimension_scale)), max(1, int(height * dimension_scale))),
+            resample=Image.Resampling.LANCZOS,
+        )
+
+    for attempt in range(5):
+        output = io.BytesIO()
+        preview.save(output, format="PNG", optimize=True, compress_level=9)
+        payload = output.getvalue()
+        if len(payload) <= 10_000_000 and _telegram_png_dimensions_valid(payload):
+            return payload
+        if attempt < 4:
+            next_size = (max(1, int(preview.width * 0.85)), max(1, int(preview.height * 0.85)))
+            preview = preview.resize(next_size, resample=Image.Resampling.LANCZOS)
+
+    raise ValueError("The Telegram photo preview could not be reduced below its upload limits.")
+
 def format_manager_telegram_delivery_parts(
     message: str, *, max_chars: int = 3500
 ) -> list[tuple[str, bytes]]:
-    """Return exactly one PNG containing the report title and all six sections."""
-    return [("photo", render_manager_telegram_report_png(message))]
+    """Return a Telegram preview plus the original 2x HD PNG attachment."""
+    full_resolution_png = render_manager_telegram_report_png(message, scale=2)
+    preview_png = make_manager_telegram_photo_preview(full_resolution_png)
+    return [("photo", preview_png), ("document", full_resolution_png)]
 
 
 def send_manager_telegram_report(message: str, *, max_chars: int = 3500) -> bool:
-    """Send the complete six-section report as one Telegram photo message."""
+    """Send the readable preview and lossless 2x HD PNG through the existing bot."""
     try:
         parts = format_manager_telegram_delivery_parts(message, max_chars=max_chars)
     except Exception as exc:
         print(f"Telegram manager summary formatting warning: {type(exc).__name__}.")
         return False
 
-    if len(parts) != 1 or parts[0][0] != "photo":
-        print("Telegram manager summary warning: expected exactly one report image.")
+    if (
+        len(parts) != 2
+        or parts[0][0] != "photo"
+        or parts[1][0] != "document"
+        or not isinstance(parts[0][1], bytes)
+        or not isinstance(parts[1][1], bytes)
+    ):
+        print("Telegram manager summary warning: expected one photo preview and one HD PNG document.")
         return False
-    photo_png = parts[0][1]
-    if not isinstance(photo_png, bytes):
-        print("Telegram manager summary warning: report image payload is invalid.")
-        return False
-    return send_telegram_photo(
-        photo_png,
-        filename="xiaomi-six-section-daily-report.png",
-        caption="Xiaomi Rewards · Six-section Daily Operations Report",
+
+    photo_sent = send_telegram_photo(
+        parts[0][1],
+        filename="xiaomi-six-section-daily-report-preview.png",
+        caption="Xiaomi Rewards · Daily Operations Report (preview)",
     )
+    document_sent = send_telegram_document(
+        parts[1][1],
+        filename="xiaomi-six-section-daily-report-HD-2x.png",
+        caption="HD original · 2x resolution · lossless PNG · open/download for full detail",
+    )
+    if not photo_sent:
+        print("Telegram report preview was not delivered; HD original delivery was attempted separately.")
+    if not document_sent:
+        print("Telegram HD original was not delivered; preview delivery was attempted separately.")
+    return document_sent
 
 
 

@@ -386,12 +386,19 @@ class TelegramOperationsReportTests(unittest.TestCase):
         self.assertIn("6. ALERTS & SYSTEM HEALTH", worst)
 
         report_parts = manager.format_manager_telegram_delivery_parts(worst, max_chars=3500)
-        self.assertEqual(len(report_parts), 1)
-        self.assertEqual(report_parts[0][0], "photo")
-        self.assertIsInstance(report_parts[0][1], bytes)
-        self.assertTrue(report_parts[0][1].startswith(b"\x89PNG\r\n\x1a\n"))
-        self.assertLessEqual(len(report_parts[0][1]), 10 * 1024 * 1024)
-        self.assertTrue(manager._telegram_png_dimensions_valid(report_parts[0][1]))
+        self.assertEqual([kind for kind, _ in report_parts], ["photo", "document"])
+        preview_png, hd_png = report_parts[0][1], report_parts[1][1]
+        self.assertIsInstance(preview_png, bytes)
+        self.assertIsInstance(hd_png, bytes)
+        self.assertTrue(preview_png.startswith(b"\x89PNG\r\n\x1a\n"))
+        self.assertTrue(hd_png.startswith(b"\x89PNG\r\n\x1a\n"))
+        self.assertLessEqual(len(preview_png), 10_000_000)
+        self.assertLessEqual(len(hd_png), 49_000_000)
+        self.assertTrue(manager._telegram_png_dimensions_valid(preview_png))
+        from PIL import Image
+        with Image.open(io.BytesIO(hd_png)) as hd_image:
+            self.assertEqual(hd_image.width, 3200)
+            self.assertGreater(hd_image.height, 2000)
         self.assertEqual(
             "\n".join(manager.split_telegram_message(worst, max_chars=3500)),
             worst,
@@ -672,21 +679,26 @@ class TelegramOperationsReportTests(unittest.TestCase):
         self.assertTrue(all(any(line.startswith("┌") for line in body) for _, body in sections))
 
         parts = manager.format_manager_telegram_delivery_parts(plain)
-        self.assertEqual(len(parts), 1)
-        self.assertEqual(parts[0][0], "photo")
-        png_bytes = parts[0][1]
-        self.assertIsInstance(png_bytes, bytes)
-        self.assertTrue(png_bytes.startswith(b"\x89PNG\r\n\x1a\n"))
-        self.assertLessEqual(len(png_bytes), 10 * 1024 * 1024)
+        self.assertEqual([kind for kind, _ in parts], ["photo", "document"])
+        preview_png, hd_png = parts[0][1], parts[1][1]
+        self.assertIsInstance(preview_png, bytes)
+        self.assertIsInstance(hd_png, bytes)
+        self.assertTrue(preview_png.startswith(b"\x89PNG\r\n\x1a\n"))
+        self.assertTrue(hd_png.startswith(b"\x89PNG\r\n\x1a\n"))
+        self.assertLessEqual(len(preview_png), 10_000_000)
+        self.assertLessEqual(len(hd_png), 49_000_000)
+        self.assertTrue(manager._telegram_png_dimensions_valid(preview_png))
 
         from PIL import Image
-        with Image.open(io.BytesIO(png_bytes)) as image:
+        with Image.open(io.BytesIO(preview_png)) as preview:
+            self.assertEqual(preview.format, "PNG")
+            self.assertEqual(preview.mode, "RGB")
+        with Image.open(io.BytesIO(hd_png)) as image:
             self.assertEqual(image.format, "PNG")
             self.assertEqual(image.mode, "RGB")
-            self.assertEqual(image.width, 1600)
-            self.assertGreater(image.height, 1000)
-            self.assertLessEqual(image.width + image.height, 10_000)
-            self.assertLessEqual(max(image.width, image.height), 20 * min(image.width, image.height))
+            self.assertEqual(image.width, 3200)
+            self.assertGreater(image.height, 2000)
+            self.assertLess(image.width * image.height, 40_000_000)
 
         all_section_text = "\n".join(
             heading + "\n" + "\n".join(body)
@@ -734,26 +746,32 @@ class TelegramOperationsReportTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             manager.render_manager_telegram_report_png(malformed)
 
-    def test_manager_report_delivery_sends_exactly_one_photo_and_no_text_or_album(self):
-        fake_png = b"\x89PNG\r\n\x1a\ncomplete-report"
+    def test_manager_report_delivery_sends_preview_and_lossless_hd_document(self):
+        fake_preview = b"\x89PNG\r\n\x1a\npreview"
+        fake_hd_png = b"\x89PNG\r\n\x1a\nfull-hd-report"
         calls = []
         def fake_photo(payload, **kwargs):
             calls.append(("photo", payload, kwargs))
+            return True
+        def fake_document(payload, **kwargs):
+            calls.append(("document", payload, kwargs))
             return True
         with (
             patch.object(
                 manager,
                 "format_manager_telegram_delivery_parts",
-                return_value=[("photo", fake_png)],
+                return_value=[("photo", fake_preview), ("document", fake_hd_png)],
             ),
             patch.object(manager, "send_telegram_photo", side_effect=fake_photo),
+            patch.object(manager, "send_telegram_document", side_effect=fake_document),
             patch.object(manager, "send_telegram") as text_sender,
         ):
             self.assertTrue(manager.send_manager_telegram_report("unused"))
-        self.assertEqual(len(calls), 1)
-        self.assertEqual(calls[0][0], "photo")
-        self.assertEqual(calls[0][1], fake_png)
-        self.assertEqual(calls[0][2]["filename"], "xiaomi-six-section-daily-report.png")
+        self.assertEqual([call[0] for call in calls], ["photo", "document"])
+        self.assertEqual(calls[0][1], fake_preview)
+        self.assertEqual(calls[0][2]["filename"], "xiaomi-six-section-daily-report-preview.png")
+        self.assertEqual(calls[1][1], fake_hd_png)
+        self.assertEqual(calls[1][2]["filename"], "xiaomi-six-section-daily-report-HD-2x.png")
         text_sender.assert_not_called()
 
     def test_send_telegram_photo_uses_multipart_send_photo_endpoint(self):
@@ -779,6 +797,33 @@ class TelegramOperationsReportTests(unittest.TestCase):
                 self.assertIn("multipart/form-data; boundary=", request.get_header("Content-type"))
                 self.assertIn(b'name="chat_id"', request.data)
                 self.assertIn(b'name="photo"; filename="xiaomi-six-section-daily-report.png"', request.data)
+                self.assertIn(b'name="caption"', request.data)
+                self.assertIn(png_bytes, request.data)
+
+
+    def test_send_telegram_document_uses_multipart_send_document_endpoint(self):
+        png_bytes = manager.render_manager_telegram_report_png(
+            self.render(self.make_state(), self.make_results()), scale=2
+        )
+        with patch.dict(
+            manager.os.environ,
+            {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "12345"},
+            clear=False,
+        ):
+            with patch.object(manager.urllib.request, "urlopen") as mocked_urlopen:
+                response = mocked_urlopen.return_value.__enter__.return_value
+                response.status = 200
+                response.read.return_value = b'{"ok": true}'
+                self.assertTrue(manager.send_telegram_document(
+                    png_bytes,
+                    filename="xiaomi-six-section-daily-report-HD-2x.png",
+                    caption="HD original · 2x resolution · lossless PNG",
+                ))
+                request = mocked_urlopen.call_args.args[0]
+                self.assertTrue(request.full_url.endswith("/sendDocument"))
+                self.assertIn("multipart/form-data; boundary=", request.get_header("Content-type"))
+                self.assertIn(b'name="chat_id"', request.data)
+                self.assertIn(b'name="document"; filename="xiaomi-six-section-daily-report-HD-2x.png"', request.data)
                 self.assertIn(b'name="caption"', request.data)
                 self.assertIn(png_bytes, request.data)
 
