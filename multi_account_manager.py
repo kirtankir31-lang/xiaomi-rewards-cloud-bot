@@ -4328,53 +4328,25 @@ def format_manager_telegram_summary(
 
 
 def format_manager_telegram_html_report(message: str) -> str:
-    """Render the report with Telegram quote panels instead of copyable code blocks.
+    """Render boxed report tables in Telegram quote panels without Copy Code blocks.
 
-    Telegram automatically adds a Copy Code control to preformatted <pre> blocks.
-    A blockquote keeps each dashboard table visually grouped without that control.
-    The source report retains its box-table representation for tests and diagnostics.
+    Telegram adds Copy Code controls to <pre> entities. Block quotes avoid those
+    controls, while retaining the original box-drawing table borders and spacing.
+    Telegram does not allow blockquote and inline-code entities to overlap, so the
+    panel uses ordinary text rather than code font. Dynamic values are escaped once.
     """
     section_headings = {
         "1. FLEET OVERVIEW": "📊 1. FLEET OVERVIEW",
         "2. ACCOUNT PROGRESS": "💰 2. ACCOUNT PROGRESS",
         "3. FIXED MONTHLY ROTATION": "🔄 3. FIXED MONTHLY ROTATION",
         "4. INDEPENDENT WEEKLY PACE": "🎯 4. INDEPENDENT WEEKLY PACE",
-        "5. CLAIM RELEASE & CREDIT LEDGER": "🔐 5. CLAIM RELEASE &amp; CREDIT LEDGER",
-        "6. ALERTS & SYSTEM HEALTH": "🩺 6. ALERTS &amp; SYSTEM HEALTH",
+        "5. CLAIM RELEASE & CREDIT LEDGER": "🔐 5. CLAIM RELEASE & CREDIT LEDGER",
+        "6. ALERTS & SYSTEM HEALTH": "🩺 6. ALERTS & SYSTEM HEALTH",
     }
 
-    def _cells(line: str) -> list[str] | None:
-        if not line.startswith("│") or not line.endswith("│"):
-            return None
-        return [cell.strip() for cell in line[1:-1].split("│")]
-
     def _render_table(table_lines: list[str]) -> str:
-        row_lines = [line for line in table_lines if line.startswith("│")]
-        rows = [_cells(line) for line in row_lines]
-        if not rows or any(row is None for row in rows):
-            cleaned = [line.strip("┌┐├┤└┘─┬┼┴│ ") for line in table_lines]
-            safe_lines = [html.escape(line, quote=False) for line in cleaned if line]
-            return "<blockquote>\n" + "\n".join(safe_lines) + "\n</blockquote>"
-
-        parsed_rows = [row for row in rows if row is not None]
-        has_header = any(line.startswith("├") for line in table_lines)
-        if has_header:
-            headers = parsed_rows[0]
-            data_rows = parsed_rows[1:]
-        else:
-            headers = ["Metric", "Result"]
-            data_rows = parsed_rows
-
-        column_count = len(headers)
-        if column_count < 2 or any(len(row) != column_count for row in data_rows):
-            cleaned = [line.strip("┌┐├┤└┘─┬┼┴│ ") for line in table_lines]
-            safe_lines = [html.escape(line, quote=False) for line in cleaned if line]
-            return "<blockquote>\n" + "\n".join(safe_lines) + "\n</blockquote>"
-
-        rendered_rows = ["  •  ".join(headers)]
-        rendered_rows.extend("  |  ".join(row) for row in data_rows)
-        escaped_rows = [html.escape(line, quote=False) for line in rendered_rows]
-        return "<blockquote>\n" + "\n".join(escaped_rows) + "\n</blockquote>"
+        escaped_lines = [html.escape(line, quote=False) for line in table_lines]
+        return "<blockquote>\n" + "\n".join(escaped_lines) + "\n</blockquote>"
 
     source_lines = message.splitlines()
     rendered: list[str] = []

@@ -656,7 +656,7 @@ class TelegramOperationsReportTests(unittest.TestCase):
         self.assertIn("A6: UNCONF | No result | not confirmed", msg)
 
 
-    def test_html_report_uses_clean_aligned_tables_and_preserves_all_six_sections(self):
+    def test_html_report_uses_boxed_quote_panels_without_copy_code_blocks(self):
         plain = self.render(self.make_state(), self.make_results())
         formatted = manager.format_manager_telegram_html_report(plain)
 
@@ -671,22 +671,24 @@ class TelegramOperationsReportTests(unittest.TestCase):
             self.assertIn(heading, formatted)
 
         self.assertEqual(formatted.count("<blockquote>"), formatted.count("</blockquote>"))
+        self.assertGreaterEqual(formatted.count("<blockquote>"), 6)
         self.assertNotIn("<pre>", formatted)
         self.assertNotIn("</pre>", formatted)
-        self.assertGreaterEqual(formatted.count("<blockquote>"), 6)
-        self.assertRegex(formatted, r"<blockquote>\nMetric\s+•\s+Result\n")
-        self.assertRegex(formatted, r"<blockquote>\nAccount\s+•\s+Bal\s+•\s+Prog\s+•\s+Left\s+•\s+Δ\n")
+        self.assertNotIn("&amp;amp;", formatted)
+
+        # Keep the original boxed grid, including top/middle/bottom borders and cells.
+        for border in ("┌", "┐", "├", "┤", "└", "┘", "┬", "┼", "┴", "│"):
+            self.assertIn(border, formatted)
+        self.assertRegex(formatted, r"<blockquote>\n┌─+┬─+┐\n│ Metric")
+        self.assertRegex(formatted, r"<blockquote>\n┌─+┬─+┬─+┬─+┬─+┐\n│ Account")
+
         self.assertIn("Accounts checked", formatted)
         self.assertIn("KIRTAN A2", formatted)
         self.assertIn("DHAVAL A9", formatted)
         self.assertIn("Upcoming fixed assignments", formatted)
-
-        # Telegram output uses quote panels and table separators, never preformatted code blocks.
-        for border in ("┌", "┐", "├", "┤", "└", "┘", "┬", "┼", "┴", "│"):
-            self.assertNotIn(border, formatted)
-
         self.assertIn("Already-claimed checks &amp; claims can overlap; do not add.", formatted)
         self.assertNotIn("Already-claimed checks & claims can overlap; do not add.", formatted)
+
         plain_chunks = manager.split_telegram_message(plain, max_chars=3500)
         self.assertGreaterEqual(len(plain_chunks), 1)
         self.assertEqual("\n".join(plain_chunks), plain)
@@ -694,6 +696,7 @@ class TelegramOperationsReportTests(unittest.TestCase):
         self.assertEqual(len(formatted_chunks), len(plain_chunks))
         self.assertTrue(all(len(chunk) <= 3900 for chunk in formatted_chunks))
         self.assertTrue(all(chunk.count("<blockquote>") == chunk.count("</blockquote>") for chunk in formatted_chunks))
+        self.assertTrue(all("<pre>" not in chunk for chunk in formatted_chunks))
 
         hostile = (
             "1. FLEET OVERVIEW\n"
@@ -706,8 +709,9 @@ class TelegramOperationsReportTests(unittest.TestCase):
         escaped = manager.format_manager_telegram_html_report(hostile)
         self.assertIn("A&amp;B", escaped)
         self.assertIn("&lt;tag&gt;", escaped)
-        self.assertNotIn("┌", escaped)
-        self.assertNotIn("│", escaped)
+        self.assertNotIn("&amp;amp;", escaped)
+        self.assertIn("┌", escaped)
+        self.assertIn("│", escaped)
 
     def test_send_telegram_uses_html_parse_mode_for_quote_panels_and_bold_reports(self):
         with patch.dict(
