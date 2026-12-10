@@ -387,7 +387,7 @@ class TelegramOperationsReportTests(unittest.TestCase):
         report_chunks = manager.format_manager_telegram_report_chunks(worst, max_chars=3500)
         self.assertGreaterEqual(len(report_chunks), 2)
         self.assertTrue(all(len(chunk) <= 3900 for chunk in report_chunks))
-        self.assertTrue(all(chunk.count("<pre>") == chunk.count("</pre>") for chunk in report_chunks))
+        self.assertTrue(all(chunk.count("<blockquote>") == chunk.count("</blockquote>") for chunk in report_chunks))
         self.assertEqual(
             "\n".join(manager.split_telegram_message(worst, max_chars=3500)),
             worst,
@@ -670,16 +670,18 @@ class TelegramOperationsReportTests(unittest.TestCase):
         ):
             self.assertIn(heading, formatted)
 
-        self.assertEqual(formatted.count("<pre>"), formatted.count("</pre>"))
-        self.assertGreaterEqual(formatted.count("<pre>"), 6)
-        self.assertRegex(formatted, r"<pre>\nMetric\s+Result\n─+")
-        self.assertRegex(formatted, r"<pre>\nAccount\s+Bal\s+Prog\s+Left\s+Δ\n")
+        self.assertEqual(formatted.count("<blockquote>"), formatted.count("</blockquote>"))
+        self.assertNotIn("<pre>", formatted)
+        self.assertNotIn("</pre>", formatted)
+        self.assertGreaterEqual(formatted.count("<blockquote>"), 6)
+        self.assertRegex(formatted, r"<blockquote>\nMetric\s+•\s+Result\n")
+        self.assertRegex(formatted, r"<blockquote>\nAccount\s+•\s+Bal\s+•\s+Prog\s+•\s+Left\s+•\s+Δ\n")
         self.assertIn("Accounts checked", formatted)
         self.assertIn("KIRTAN A2", formatted)
         self.assertIn("DHAVAL A9", formatted)
         self.assertIn("Upcoming fixed assignments", formatted)
 
-        # Telegram output should be aligned monospace tables, not the old heavy grid.
+        # Telegram output uses quote panels and table separators, never preformatted code blocks.
         for border in ("┌", "┐", "├", "┤", "└", "┘", "┬", "┼", "┴", "│"):
             self.assertNotIn(border, formatted)
 
@@ -691,7 +693,7 @@ class TelegramOperationsReportTests(unittest.TestCase):
         formatted_chunks = manager.format_manager_telegram_report_chunks(plain, max_chars=3500)
         self.assertEqual(len(formatted_chunks), len(plain_chunks))
         self.assertTrue(all(len(chunk) <= 3900 for chunk in formatted_chunks))
-        self.assertTrue(all(chunk.count("<pre>") == chunk.count("</pre>") for chunk in formatted_chunks))
+        self.assertTrue(all(chunk.count("<blockquote>") == chunk.count("</blockquote>") for chunk in formatted_chunks))
 
         hostile = (
             "1. FLEET OVERVIEW\n"
@@ -707,7 +709,7 @@ class TelegramOperationsReportTests(unittest.TestCase):
         self.assertNotIn("┌", escaped)
         self.assertNotIn("│", escaped)
 
-    def test_send_telegram_uses_html_parse_mode_only_for_preformatted_reports(self):
+    def test_send_telegram_uses_html_parse_mode_for_quote_panels_and_bold_reports(self):
         with patch.dict(
             manager.os.environ,
             {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "12345"},
@@ -718,7 +720,7 @@ class TelegramOperationsReportTests(unittest.TestCase):
                 response.status = 200
                 response.read.return_value = b'{"ok": true}'
 
-                self.assertTrue(manager.send_telegram("<pre>│ aligned │</pre>"))
+                self.assertTrue(manager.send_telegram("<blockquote>aligned table</blockquote>"))
                 request = mocked_urlopen.call_args.args[0]
                 payload = manager.urllib.parse.parse_qs(request.data.decode("utf-8"))
                 self.assertEqual(payload.get("parse_mode"), ["HTML"])

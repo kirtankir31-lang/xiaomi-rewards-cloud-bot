@@ -2928,7 +2928,10 @@ def send_telegram(message: str) -> bool:
         return False
     url = f"https://api.telegram.org/bot{token}/sendMessage"
     body_values = {"chat_id": chat_id, "text": message, "disable_web_page_preview": "true"}
-    if "<pre>" in message and "</pre>" in message:
+    if any(
+        marker in message
+        for marker in ("<b>", "</b>", "<blockquote>", "</blockquote>", "<pre>", "</pre>")
+    ):
         body_values["parse_mode"] = "HTML"
     body = urllib.parse.urlencode(body_values).encode()
     request = urllib.request.Request(url, data=body, method="POST")
@@ -4325,22 +4328,20 @@ def format_manager_telegram_summary(
 
 
 def format_manager_telegram_html_report(message: str) -> str:
-    """Render the operations report with clean, mobile-friendly monospace tables.
+    """Render the report with Telegram quote panels instead of copyable code blocks.
 
-    The source report keeps its existing box-table representation for tests and
-    diagnostics. Telegram receives the same data as lightweight aligned tables:
-    a clear header, one horizontal rule, and whitespace-separated columns.
-    Dynamic cell and prose values are HTML-escaped before formatting.
+    Telegram automatically adds a Copy Code control to preformatted <pre> blocks.
+    A blockquote keeps each dashboard table visually grouped without that control.
+    The source report retains its box-table representation for tests and diagnostics.
     """
     section_headings = {
         "1. FLEET OVERVIEW": "📊 1. FLEET OVERVIEW",
         "2. ACCOUNT PROGRESS": "💰 2. ACCOUNT PROGRESS",
         "3. FIXED MONTHLY ROTATION": "🔄 3. FIXED MONTHLY ROTATION",
         "4. INDEPENDENT WEEKLY PACE": "🎯 4. INDEPENDENT WEEKLY PACE",
-        "5. CLAIM RELEASE & CREDIT LEDGER": "🔐 5. CLAIM RELEASE & CREDIT LEDGER",
-        "6. ALERTS & SYSTEM HEALTH": "🩺 6. ALERTS & SYSTEM HEALTH",
+        "5. CLAIM RELEASE & CREDIT LEDGER": "🔐 5. CLAIM RELEASE &amp; CREDIT LEDGER",
+        "6. ALERTS & SYSTEM HEALTH": "🩺 6. ALERTS &amp; SYSTEM HEALTH",
     }
-    right_aligned_headers = {"Bal", "Prog", "Left", "Δ", "Clm"}
 
     def _cells(line: str) -> list[str] | None:
         if not line.startswith("│") or not line.endswith("│"):
@@ -4351,9 +4352,9 @@ def format_manager_telegram_html_report(message: str) -> str:
         row_lines = [line for line in table_lines if line.startswith("│")]
         rows = [_cells(line) for line in row_lines]
         if not rows or any(row is None for row in rows):
-            return "<pre>" + "\n".join(
-                html.escape(line, quote=False) for line in table_lines
-            ) + "</pre>"
+            cleaned = [line.strip("┌┐├┤└┘─┬┼┴│ ") for line in table_lines]
+            safe_lines = [html.escape(line, quote=False) for line in cleaned if line]
+            return "<blockquote>\n" + "\n".join(safe_lines) + "\n</blockquote>"
 
         parsed_rows = [row for row in rows if row is not None]
         has_header = any(line.startswith("├") for line in table_lines)
@@ -4366,30 +4367,14 @@ def format_manager_telegram_html_report(message: str) -> str:
 
         column_count = len(headers)
         if column_count < 2 or any(len(row) != column_count for row in data_rows):
-            return "<pre>" + "\n".join(
-                html.escape(line, quote=False) for line in table_lines
-            ) + "</pre>"
+            cleaned = [line.strip("┌┐├┤└┘─┬┼┴│ ") for line in table_lines]
+            safe_lines = [html.escape(line, quote=False) for line in cleaned if line]
+            return "<blockquote>\n" + "\n".join(safe_lines) + "\n</blockquote>"
 
-        widths = [
-            max(len(headers[i]), *(len(row[i]) for row in data_rows))
-            for i in range(column_count)
-        ]
-
-        def _format_row(row: list[str], *, header: bool = False) -> str:
-            formatted: list[str] = []
-            for index, value in enumerate(row):
-                align_right = not header and headers[index] in right_aligned_headers
-                formatted.append(
-                    value.rjust(widths[index]) if align_right
-                    else value.ljust(widths[index])
-                )
-            return "  ".join(formatted).rstrip()
-
-        rendered_rows = [_format_row(headers, header=True)]
-        rendered_rows.append("  ".join("─" * width for width in widths))
-        rendered_rows.extend(_format_row(row) for row in data_rows)
+        rendered_rows = ["  •  ".join(headers)]
+        rendered_rows.extend("  |  ".join(row) for row in data_rows)
         escaped_rows = [html.escape(line, quote=False) for line in rendered_rows]
-        return "<pre>\n" + "\n".join(escaped_rows) + "\n</pre>"
+        return "<blockquote>\n" + "\n".join(escaped_rows) + "\n</blockquote>"
 
     source_lines = message.splitlines()
     rendered: list[str] = []
