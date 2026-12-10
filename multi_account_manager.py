@@ -4706,7 +4706,7 @@ def expand_manager_report_table_lines(
     return expanded
 
 
-def render_manager_telegram_report_png(message: str, *, scale: int = 2) -> bytes:
+def render_manager_telegram_report_png(message: str, *, scale: int = 1) -> bytes:
     """Render all six report sections at native scale for lossless Telegram delivery."""
     if type(scale) is not int or scale not in (1, 2):
         raise ValueError("Report render scale must be 1 or 2.")
