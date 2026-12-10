@@ -4579,15 +4579,6 @@ def split_telegram_message(text: str, max_chars: int = 3900) -> list[str]:
     return chunks or [text[:max_chars]]
 
 
-def format_manager_telegram_report_chunks(
-    message: str, *, max_chars: int = 3500
-) -> list[str]:
-    """Split visible report text first, then safely format each Telegram HTML chunk."""
-    return [
-        format_manager_telegram_html_report(chunk)
-        for chunk in split_telegram_message(message, max_chars=max_chars)
-    ]
-
 
 def automation_runtime_authorized() -> bool:
     """Require explicit operator release and Xiaomi terms clearance before any child run."""
