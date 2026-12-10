@@ -695,7 +695,7 @@ class TelegramOperationsReportTests(unittest.TestCase):
         self.assertIn("FLEET OVERVIEW", "\n".join(text_parts))
 
         from PIL import Image
-        for payload in photo_parts:
+        for payload in album_parts[0]:
             with Image.open(io.BytesIO(payload)) as image:
                 self.assertEqual(image.format, "PNG")
                 self.assertGreater(image.width, 300)
