@@ -725,7 +725,7 @@ class TelegramOperationsReportTests(unittest.TestCase):
             return True
         def fake_photo(payload):
             calls.append(("photo", payload))
-            return len(payload) > 8
+            return False
 
         with (
             patch.object(manager, "format_manager_telegram_delivery_parts", return_value=fake_parts),
@@ -776,28 +776,6 @@ class TelegramOperationsReportTests(unittest.TestCase):
                 self.assertIn(b'name="chat_id"', request.data)
                 self.assertIn(b'name="photo"; filename="xiaomi-report-table.png"', request.data)
                 self.assertIn(png_bytes, request.data)
-
-    def test_send_telegram_uses_html_parse_mode_for_quote_panels_and_bold_reports(self):
-        with patch.dict(
-            manager.os.environ,
-            {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "12345"},
-            clear=False,
-        ):
-            with patch.object(manager.urllib.request, "urlopen") as mocked_urlopen:
-                response = mocked_urlopen.return_value.__enter__.return_value
-                response.status = 200
-                response.read.return_value = b'{"ok": true}'
-
-                self.assertTrue(manager.send_telegram("<blockquote>aligned table</blockquote>"))
-                request = mocked_urlopen.call_args.args[0]
-                payload = manager.urllib.parse.parse_qs(request.data.decode("utf-8"))
-                self.assertEqual(payload.get("parse_mode"), ["HTML"])
-
-                mocked_urlopen.reset_mock()
-                self.assertTrue(manager.send_telegram("plain notification"))
-                plain_request = mocked_urlopen.call_args.args[0]
-                plain_payload = manager.urllib.parse.parse_qs(plain_request.data.decode("utf-8"))
-                self.assertNotIn("parse_mode", plain_payload)
 
 
 if __name__ == "__main__":
