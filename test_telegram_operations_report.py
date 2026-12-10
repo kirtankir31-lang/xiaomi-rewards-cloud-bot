@@ -754,8 +754,8 @@ class TelegramOperationsReportTests(unittest.TestCase):
         def fake_text(payload):
             calls.append(("text", payload))
             return True
-        def fake_album(payload):
-            calls.append(("album", payload))
+        def fake_album(payload, *, captions=None):
+            calls.append(("album", (payload, captions)))
             return False
 
         with (
