@@ -666,12 +666,13 @@ class TelegramOperationsReportTests(unittest.TestCase):
         plain = self.render(self.make_state(), self.make_results())
         parts = manager.format_manager_telegram_delivery_parts(plain)
 
-        photo_parts = [payload for kind, payload in parts if kind == "photo"]
+        album_parts = [payload for kind, payload in parts if kind == "album"]
         text_parts = [payload for kind, payload in parts if kind == "text"]
-        self.assertEqual(len(photo_parts), plain.count("┌"))
-        self.assertGreaterEqual(len(text_parts), 6)
-        self.assertTrue(all(isinstance(payload, bytes) for payload in photo_parts))
-        self.assertTrue(all(payload.startswith(b"\x89PNG\r\n\x1a\n") for payload in photo_parts))
+        self.assertEqual(len(album_parts), 1)
+        self.assertEqual(len(album_parts[0]), plain.count("┌"))
+        self.assertLessEqual(len(text_parts), 2)
+        self.assertTrue(all(isinstance(payload, bytes) for payload in album_parts[0]))
+        self.assertTrue(all(payload.startswith(b"\x89PNG\r\n\x1a\n") for payload in album_parts[0]))
         self.assertTrue(all(isinstance(payload, str) for payload in text_parts))
         self.assertTrue(all("<pre>" not in payload and "<blockquote>" not in payload for payload in text_parts))
         self.assertTrue(all(len(payload) <= 3900 for payload in text_parts))
@@ -688,12 +689,10 @@ class TelegramOperationsReportTests(unittest.TestCase):
             self.assertIn(heading, combined_text)
         self.assertNotIn("&amp;amp;", combined_text)
 
-        # Text, then photo panel, then following text: preserve report ordering.
-        self.assertEqual(parts[0][0], "text")
-        self.assertEqual(parts[1][0], "photo")
-        first_photo_index = next(i for i, part in enumerate(parts) if part[0] == "photo")
-        self.assertIn("FLEET OVERVIEW", parts[first_photo_index - 1][1])
-        self.assertIn("Accounts checked", parts[first_photo_index][1] if isinstance(parts[first_photo_index][1], str) else "Accounts checked")
+        # Compact layout: headings and prose are in text; all panels are grouped after.
+        self.assertEqual(parts[-1][0], "album")
+        self.assertIn("XIAOMI REWARDS", "\n".join(text_parts))
+        self.assertIn("FLEET OVERVIEW", "\n".join(text_parts))
 
         from PIL import Image
         for payload in photo_parts:
@@ -713,28 +712,27 @@ class TelegramOperationsReportTests(unittest.TestCase):
         self.assertIn("A&amp;B &lt;tag&gt;", text)
         self.assertNotIn("&amp;amp;", text)
 
-    def test_manager_report_delivery_sends_each_part_in_order_and_reports_failure(self):
+    def test_manager_report_delivery_sends_one_text_and_one_album_and_reports_failure(self):
         fake_parts = [
-            ("text", "<b>Start</b>"),
-            ("photo", b"\x89PNG\r\n\x1a\nfake-image"),
-            ("text", "Finish"),
+            ("text", "<b>Start</b>\n<b>Section headings</b>"),
+            ("album", [b"\x89PNG\r\n\x1a\nfake-image-1", b"\x89PNG\r\n\x1a\nfake-image-2"]),
         ]
         calls = []
         def fake_text(payload):
             calls.append(("text", payload))
             return True
-        def fake_photo(payload):
-            calls.append(("photo", payload))
+        def fake_album(payload):
+            calls.append(("album", payload))
             return False
 
         with (
             patch.object(manager, "format_manager_telegram_delivery_parts", return_value=fake_parts),
             patch.object(manager, "send_telegram", side_effect=fake_text),
-            patch.object(manager, "send_telegram_photo", side_effect=fake_photo),
+            patch.object(manager, "send_telegram_photo_group", side_effect=fake_album),
         ):
             result = manager.send_manager_telegram_report("unused")
         self.assertFalse(result)
-        self.assertEqual([kind for kind, _ in calls], ["text", "photo", "text"])
+        self.assertEqual([kind for kind, _ in calls], ["text", "album"])
 
     def test_send_telegram_uses_html_parse_mode_for_bold_reports(self):
         with patch.dict(
@@ -757,6 +755,30 @@ class TelegramOperationsReportTests(unittest.TestCase):
                 plain_request = mocked_urlopen.call_args.args[0]
                 plain_payload = manager.urllib.parse.parse_qs(plain_request.data.decode("utf-8"))
                 self.assertNotIn("parse_mode", plain_payload)
+
+    def test_send_telegram_photo_group_uses_send_media_group_multipart_endpoint(self):
+        pngs = [
+            b"\x89PNG\r\n\x1a\nvalid-test-one",
+            b"\x89PNG\r\n\x1a\nvalid-test-two",
+        ]
+        with patch.dict(
+            manager.os.environ,
+            {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "12345"},
+            clear=False,
+        ):
+            with patch.object(manager.urllib.request, "urlopen") as mocked_urlopen:
+                response = mocked_urlopen.return_value.__enter__.return_value
+                response.status = 200
+                response.read.return_value = b'{"ok": true, "result": [{}, {}]}'
+                self.assertTrue(manager.send_telegram_photo_group(pngs))
+                request = mocked_urlopen.call_args.args[0]
+                self.assertTrue(request.full_url.endswith("/sendMediaGroup"))
+                self.assertIn("multipart/form-data; boundary=", request.get_header("Content-type"))
+                self.assertIn(b'name="media"', request.data)
+                self.assertIn(b'"media":"attach://photo0"', request.data)
+                self.assertIn(b'"media":"attach://photo1"', request.data)
+                self.assertIn(pngs[0], request.data)
+                self.assertIn(pngs[1], request.data)
 
     def test_send_telegram_photo_uses_multipart_send_photo_endpoint(self):
         png_bytes = b"\x89PNG\r\n\x1a\nvalid-test-bytes"

@@ -2989,6 +2989,81 @@ def send_telegram_photo(photo_png: bytes, *, filename: str = "xiaomi-report-tabl
         print(f"Telegram manager photo warning: {type(exc).__name__}.")
         return False
 
+def send_telegram_photo_group(
+    photo_pngs: list[bytes], *, filenames: list[str] | None = None
+) -> bool:
+    """Send 2-10 PNG table panels as one Telegram media album."""
+    token = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+    chat_id = os.getenv("TELEGRAM_CHAT_ID", "").strip()
+    if not token or not chat_id:
+        print("Telegram manager album skipped: Telegram credentials are not configured.")
+        return False
+    if not isinstance(photo_pngs, list) or not 2 <= len(photo_pngs) <= 10:
+        print("Telegram manager album warning: albums require 2-10 photos.")
+        return False
+    if not all(
+        isinstance(photo, bytes)
+        and photo.startswith(b"\x89PNG\r\n\x1a\n")
+        and len(photo) <= 10 * 1024 * 1024
+        for photo in photo_pngs
+    ):
+        print("Telegram manager album warning: invalid or oversized PNG payload.")
+        return False
+
+    safe_names = filenames or [
+        f"xiaomi-report-table-{index + 1}.png" for index in range(len(photo_pngs))
+    ]
+    if len(safe_names) != len(photo_pngs):
+        print("Telegram manager album warning: filename count does not match photo count.")
+        return False
+
+    media = [
+        {"type": "photo", "media": f"attach://photo{index}"}
+        for index in range(len(photo_pngs))
+    ]
+    boundary = f"----XiaomiRewards{uuid.uuid4().hex}"
+    boundary_bytes = boundary.encode("ascii")
+    body_parts = [
+        b"--" + boundary_bytes + b"\r\n",
+        b'Content-Disposition: form-data; name="chat_id"\r\n\r\n',
+        chat_id.encode("utf-8") + b"\r\n",
+        b"--" + boundary_bytes + b"\r\n",
+        b'Content-Disposition: form-data; name="media"\r\n\r\n',
+        json.dumps(media, separators=(",", ":")).encode("utf-8") + b"\r\n",
+    ]
+    for index, (photo_png, filename) in enumerate(zip(photo_pngs, safe_names)):
+        body_parts.extend([
+            b"--" + boundary_bytes + b"\r\n",
+            (
+                f'Content-Disposition: form-data; name="photo{index}"; '
+                f'filename="{os.path.basename(filename)}"\r\n'
+                "Content-Type: image/png\r\n\r\n"
+            ).encode("utf-8"),
+            photo_png,
+            b"\r\n",
+        ])
+    body_parts.append(b"--" + boundary_bytes + b"--\r\n")
+    request = urllib.request.Request(
+        f"https://api.telegram.org/bot{token}/sendMediaGroup",
+        data=b"".join(body_parts),
+        headers={"Content-Type": f"multipart/form-data; boundary={boundary}"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=60) as response:
+            payload = json.loads(response.read().decode("utf-8", errors="replace"))
+            result = payload.get("result")
+            return (
+                200 <= response.status < 300
+                and payload.get("ok") is True
+                and isinstance(result, list)
+                and len(result) == len(photo_pngs)
+            )
+    except Exception as exc:
+        print(f"Telegram manager album warning: {type(exc).__name__}.")
+        return False
+
+
 def _parse_gap_values(raw: str) -> list[int]:
     values: list[int] = []
     for part in raw.split(","):
@@ -4458,52 +4533,54 @@ def render_telegram_table_png(table_lines: list[str]) -> bytes:
 
 def format_manager_telegram_delivery_parts(
     message: str, *, max_chars: int = 3500
-) -> list[tuple[str, str | bytes]]:
-    """Split a report into ordered text messages and PNG table-photo panels."""
-    parts: list[tuple[str, str | bytes]] = []
-    pending_text: list[str] = []
+) -> list[tuple[str, str | bytes | list[bytes]]]:
+    """Compact report into text messages plus grouped PNG table panels."""
+    text_lines: list[str] = []
+    photo_panels: list[bytes] = []
+    lines = message.splitlines()
+    index = 0
+    section_headings = {
+        "1. FLEET OVERVIEW",
+        "2. ACCOUNT PROGRESS",
+        "3. FIXED MONTHLY ROTATION",
+        "4. INDEPENDENT WEEKLY PACE",
+        "5. CLAIM RELEASE & CREDIT LEDGER",
+        "6. ALERTS & SYSTEM HEALTH",
+    }
 
-    def flush_text() -> None:
-        if not pending_text:
-            return
-        plain_text = "\n".join(pending_text).strip("\n")
-        pending_text.clear()
-        if not plain_text:
-            return
+    while index < len(lines):
+        line = lines[index]
+        if not line.startswith("┌"):
+            if line not in section_headings:
+                text_lines.append(line)
+            index += 1
+            continue
+
+        table_lines = [line]
+        index += 1
+        while index < len(lines) and lines[index].startswith(("│", "├", "└")):
+            table_lines.append(lines[index])
+            index += 1
+            if table_lines[-1].startswith("└"):
+                break
+        if not table_lines[-1].startswith("└"):
+            raise ValueError("Incomplete report table; refusing to send a broken image panel.")
+        photo_panels.append(render_telegram_table_png(table_lines))
+
+    parts: list[tuple[str, str | bytes | list[bytes]]] = []
+    plain_text = "\n".join(text_lines).strip()
+    if plain_text:
         for chunk in split_telegram_message(plain_text, max_chars=max_chars):
             formatted = format_manager_telegram_html_report(chunk)
             if formatted:
                 parts.append(("text", formatted))
-
-    lines = message.splitlines()
-    index = 0
-    while index < len(lines):
-        line = lines[index]
-        if line.startswith("┌"):
-            flush_text()
-            table_lines = [line]
-            index += 1
-            while index < len(lines) and lines[index].startswith(("│", "├", "└")):
-                table_lines.append(lines[index])
-                index += 1
-                if table_lines[-1].startswith("└"):
-                    break
-            if not table_lines[-1].startswith("└"):
-                raise ValueError("Incomplete report table; refusing to send a broken image panel.")
-            parts.append(("photo", render_telegram_table_png(table_lines)))
-            continue
-
-        pending_text.append(line)
-        if sum(len(item) + 1 for item in pending_text) >= max_chars:
-            flush_text()
-        index += 1
-
-    flush_text()
+    if photo_panels:
+        parts.append(("album", photo_panels))
     return parts
 
 
 def send_manager_telegram_report(message: str, *, max_chars: int = 3500) -> bool:
-    """Send the report sequentially, preserving text/table order and reporting failures."""
+    """Send compact text chunks followed by grouped PNG table panels."""
     all_sent = True
     try:
         parts = format_manager_telegram_delivery_parts(message, max_chars=max_chars)
@@ -4512,16 +4589,31 @@ def send_manager_telegram_report(message: str, *, max_chars: int = 3500) -> bool
         return False
 
     for part_type, payload in parts:
-        if part_type == "photo" and isinstance(payload, bytes):
-            sent = send_telegram_photo(payload)
-        elif part_type == "text" and isinstance(payload, str):
+        if part_type == "text" and isinstance(payload, str):
             sent = send_telegram(payload)
+        elif part_type == "album" and isinstance(payload, list):
+            photo_payloads = [item for item in payload if isinstance(item, bytes)]
+            if len(photo_payloads) != len(payload):
+                sent = False
+            elif len(photo_payloads) == 1:
+                sent = send_telegram_photo(photo_payloads[0])
+            else:
+                sent = True
+                for offset in range(0, len(photo_payloads), 10):
+                    batch = photo_payloads[offset:offset + 10]
+                    batch_sent = (
+                        send_telegram_photo(batch[0])
+                        if len(batch) == 1
+                        else send_telegram_photo_group(batch)
+                    )
+                    sent = batch_sent and sent
         else:
             print("Telegram manager summary warning: invalid report delivery part.")
             sent = False
         if not sent:
             all_sent = False
     return all_sent
+
 
 def split_telegram_message(text: str, max_chars: int = 3900) -> list[str]:
     """Split report text without cutting a boxed table across Telegram messages."""
