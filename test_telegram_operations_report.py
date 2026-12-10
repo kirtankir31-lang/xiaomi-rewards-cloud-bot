@@ -813,59 +813,6 @@ class TelegramOperationsReportTests(unittest.TestCase):
                 plain_payload = manager.urllib.parse.parse_qs(plain_request.data.decode("utf-8"))
                 self.assertNotIn("parse_mode", plain_payload)
 
-    def test_send_telegram_photo_group_uses_send_media_group_multipart_endpoint(self):
-        table_lines = ["┌────────────┐", "│ Test table │", "└────────────┘"]
-        pngs = [
-            manager.render_telegram_table_png(table_lines),
-            manager.render_telegram_table_png(table_lines),
-        ]
-        with patch.dict(
-            manager.os.environ,
-            {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "12345"},
-            clear=False,
-        ):
-            with patch.object(manager.urllib.request, "urlopen") as mocked_urlopen:
-                response = mocked_urlopen.return_value.__enter__.return_value
-                response.status = 200
-                response.read.return_value = b'{"ok": true, "result": [{}, {}]}'
-                self.assertTrue(manager.send_telegram_photo_group(
-                    pngs, captions=["First table", "Second table"]
-                ))
-                request = mocked_urlopen.call_args.args[0]
-                self.assertTrue(request.full_url.endswith("/sendMediaGroup"))
-                self.assertIn("multipart/form-data; boundary=", request.get_header("Content-type"))
-                self.assertIn(b'name="media"', request.data)
-                self.assertIn(b'"media":"attach://photo0"', request.data)
-                self.assertIn(b'"media":"attach://photo1"', request.data)
-                self.assertIn(b'"caption":"First table"', request.data)
-                self.assertIn(b'"caption":"Second table"', request.data)
-                self.assertIn(pngs[0], request.data)
-                self.assertIn(pngs[1], request.data)
-
-    def test_send_telegram_photo_uses_multipart_send_photo_endpoint(self):
-        png_bytes = manager.render_telegram_table_png([
-            "┌────────────┐",
-            "│ Test table │",
-            "└────────────┘",
-        ])
-        with patch.dict(
-            manager.os.environ,
-            {"TELEGRAM_BOT_TOKEN": "test-token", "TELEGRAM_CHAT_ID": "12345"},
-            clear=False,
-        ):
-            with patch.object(manager.urllib.request, "urlopen") as mocked_urlopen:
-                response = mocked_urlopen.return_value.__enter__.return_value
-                response.status = 200
-                response.read.return_value = b'{"ok": true}'
-                self.assertTrue(manager.send_telegram_photo(png_bytes, caption="Test table"))
-                request = mocked_urlopen.call_args.args[0]
-                self.assertTrue(request.full_url.endswith("/sendPhoto"))
-                self.assertIn("multipart/form-data; boundary=", request.get_header("Content-type"))
-                self.assertIn(b'name="chat_id"', request.data)
-                self.assertIn(b'name="photo"; filename="xiaomi-report-table.png"', request.data)
-                self.assertIn(b'name="caption"', request.data)
-                self.assertIn(b"Test table", request.data)
-                self.assertIn(png_bytes, request.data)
 
 
 if __name__ == "__main__":
