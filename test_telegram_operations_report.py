@@ -679,7 +679,7 @@ class TelegramOperationsReportTests(unittest.TestCase):
         # Keep the original boxed grid, including top/middle/bottom borders and cells.
         for border in ("┌", "┐", "├", "┤", "└", "┘", "┬", "┼", "┴", "│"):
             self.assertIn(border, formatted)
-        self.assertRegex(formatted, r"<blockquote>\n┌─+┬─+┐\n│ Metric")
+        self.assertRegex(formatted, r"<blockquote>\n┌─+┬─+┐\n│ Accounts checked")
         self.assertRegex(formatted, r"<blockquote>\n┌─+┬─+┬─+┬─+┬─+┐\n│ Account")
 
         self.assertIn("Accounts checked", formatted)
