@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from html import escape as html_escape
 from typing import Any, Callable
 
 import fixed_rotation
@@ -556,67 +557,200 @@ def format_weekly_pace_review_report(
     *,
     current_slot_execution: dict[str, Any] | None = None,
 ) -> str:
-    """Format the consolidated eighth-day nine-account Telegram review message."""
-    lines = [
-        "NINE-ACCOUNT WEEKLY PACE REVIEW",
-        (
-            f"Period: {review_record['period_start']} to {review_record['period_end']} "
-            f"({review_record['days_elapsed']}d observed, Asia/Kolkata)"
-        ),
-        f"Next review: {review_record['next_review_date']}",
+    """Format a clear, phone-readable nine-account Telegram pace review."""
+    def safe(value: Any, fallback: str = "Not available") -> str:
+        if value is None or value == "":
+            return fallback
+        return html_escape(str(value), quote=False)
+
+    def display_date(value: Any) -> str:
+        parsed = _parse_iso_date(value)
+        return parsed.strftime("%d %b %Y") if parsed is not None else safe(value)
+
+    def display_month(value: Any) -> str:
+        if value is None or value == "":
+            return "Not available"
+        try:
+            return datetime.strptime(str(value), "%Y-%m").strftime("%B %Y")
+        except ValueError:
+            return safe(value)
+
+    def display_points(value: Any) -> str:
+        if value is None:
+            return "Not available"
+        if type(value) is int:
+            return f"{value:,}"
+        return safe(value)
+
+    def display_rate(value: Any) -> str:
+        if isinstance(value, (int, float)) and not isinstance(value, bool):
+            return f"{value:,.1f} points/week"
+        return "Not available"
+
+    status_style = {
+        "TARGET_REACHED": ("🏁", "TARGET REACHED", "Target reached"),
+        "AHEAD": ("🔵", "AHEAD", "Ahead"),
+        "ON_TRACK": ("🟢", "ON TRACK", "On track"),
+        "BEHIND": ("🟠", "BEHIND", "Behind"),
+        "AT_RISK": ("🔴", "AT RISK", "At risk"),
+        "UNMEASURED": ("⚪", "UNMEASURED", "Unmeasured"),
+        "STALE_DATA": ("🟡", "STALE DATA", "Stale data"),
+        "BLOCKED": ("⛔", "BLOCKED", "Blocked"),
+    }
+
+    accounts = [
+        item for item in review_record.get("accounts", []) if isinstance(item, dict)
     ]
+    days_observed = review_record.get("days_elapsed", 0)
+    day_word = "day" if days_observed == 1 else "days"
+    lines = [
+        "📊 <b>NINE-ACCOUNT WEEKLY PACE REVIEW</b>",
+        (
+            f"Observation: {display_date(review_record.get('period_start'))} – "
+            f"{display_date(review_record.get('period_end'))} · "
+            f"{safe(days_observed)} {day_word} observed · IST"
+        ),
+        f"Reviewed: {display_date(review_record.get('reviewed_on'))}",
+        f"Next review: {display_date(review_record.get('next_review_date'))}",
+    ]
+
     if review_record.get("missed_review_catchup"):
-        lines.append(
-            f"Note: Catch-up review completed on {review_record['reviewed_on']} "
-            f"(scheduled {review_record['scheduled_review_date']}); no lost periods fabricated."
-        )
+        lines.extend([
+            "",
+            (
+                "⚠️ <b>Catch-up review:</b> Completed "
+                f"{display_date(review_record.get('reviewed_on'))}; "
+                "scheduled "
+                f"{display_date(review_record.get('scheduled_review_date'))}. "
+                "No missing periods were fabricated."
+            ),
+        ])
 
     if isinstance(current_slot_execution, dict):
+        lines.extend(["", "🔄 <b>FIXED ROTATION</b>"])
         if current_slot_execution.get("rotation_started"):
-            active_role = current_slot_execution.get("active_role") or "NONE"
-            slot_line = (
-                f"Fixed rotation {current_slot_execution['month']}: "
-                f"Primary={current_slot_execution['primary_label']} "
-                f"Backup={current_slot_execution['backup_label']} "
-                f"[{current_slot_execution['slot_status']} / active={active_role}]"
+            lines.append(
+                f"Active month: {display_month(current_slot_execution.get('month'))}"
+            )
+            lines.append(
+                f"Primary: {safe(current_slot_execution.get('primary_label'))} · "
+                f"Backup: {safe(current_slot_execution.get('backup_label'))}"
+            )
+            lines.append(
+                f"Slot status: {safe(current_slot_execution.get('slot_status'))} · "
+                f"Active role: {safe(current_slot_execution.get('active_role'))}"
             )
         else:
-            nxt = current_slot_execution.get("next_scheduled_assignment") or {}
-            slot_line = (
-                f"Fixed rotation {current_slot_execution.get('month')}: NOT_STARTED "
-                f"(begins {nxt.get('month', '2027-06')}: "
-                f"Primary={nxt.get('primary_label', 'KIRTAN')}, "
-                f"Backup={nxt.get('backup_label', 'PANAK')})"
+            next_assignment = current_slot_execution.get("next_scheduled_assignment")
+            next_assignment = next_assignment if isinstance(next_assignment, dict) else {}
+            lines.append("Status: Not started")
+            lines.append(
+                f"Begins: {display_month(next_assignment.get('month'))}"
             )
-        lines.append(slot_line)
+            lines.append(
+                f"Primary: {safe(next_assignment.get('primary_label'))} · "
+                f"Backup: {safe(next_assignment.get('backup_label'))}"
+            )
 
-    lines.append("━━━━━━━━━━━━━━━━━━")
-    for item in review_record.get("accounts", []):
-        bal_text = f"{item['latest_balance']:,}" if item.get("latest_balance") is not None else "?"
-        rem_text = (
-            f"{item['remaining_points']:,}"
-            if item.get("remaining_points") is not None
-            else "?"
+    status_counts: dict[str, int] = {}
+    for item in accounts:
+        status = str(item.get("status") or "UNMEASURED").upper()
+        status_counts[status] = status_counts.get(status, 0) + 1
+
+    summary_order = (
+        "ON_TRACK", "BEHIND", "AHEAD", "AT_RISK", "TARGET_REACHED",
+        "UNMEASURED", "STALE_DATA", "BLOCKED",
+    )
+    summary_parts = []
+    for status in summary_order:
+        count = status_counts.get(status, 0)
+        if count:
+            icon, _, summary_label = status_style[status]
+            summary_parts.append(f"{icon} {count} {summary_label}")
+    for status, count in status_counts.items():
+        if status not in status_style and count:
+            summary_parts.append(f"⚪ {count} {safe(status.replace('_', ' ').title())}")
+
+    if summary_parts:
+        lines.extend([
+            "",
+            "📌 <b>STATUS SUMMARY</b>",
+            " · ".join(summary_parts),
+        ])
+
+    lines.extend(["", "━━━━━━━━━━━━━━━━━━━━"])
+    target_points = fixed_rotation.TARGET_POINTS
+    for index, item in enumerate(accounts):
+        status = str(item.get("status") or "UNMEASURED").upper()
+        icon, status_label, _ = status_style.get(
+            status, ("⚪", status.replace("_", " "), status.replace("_", " ").title())
         )
-        old_c = item.get("previous_claims_per_week", item.get("current_claims_per_week"))
-        new_c = item.get("applied_claims_per_week", item.get("recommended_claims_per_week"))
-        cadence_str = f"{old_c}->{new_c}d/wk" if old_c != new_c else f"{new_c}d/wk"
+        status_label = safe(status_label)
+        account_label = safe(item.get("label"), "Account")
+        account_id = safe(item.get("account_id"))
+
+        old_cadence = item.get(
+            "previous_claims_per_week", item.get("current_claims_per_week")
+        )
+        new_cadence = item.get(
+            "applied_claims_per_week", item.get("recommended_claims_per_week")
+        )
+        if new_cadence is None:
+            cadence_text = "Not available"
+        elif old_cadence is not None and old_cadence != new_cadence:
+            cadence_text = f"{safe(old_cadence)} → {safe(new_cadence)} claims/week"
+        else:
+            cadence_text = f"{safe(new_cadence)} claims/week"
         if item.get("at_maximum_cadence"):
-            cadence_str += " (MAX)"
-        earned_val = item.get(
+            cadence_text += " (maximum)"
+
+        earned_value = item.get(
             "pace_window_verified_earned_points",
             item.get("period_verified_earned_points"),
         )
-        earned_str = f"+{earned_val}" if earned_val is not None else "n/a"
-        lines.append(
-            f"• {item['label']} (A{item['account_id']}) [{item['status']}] "
-            f"bal={bal_text} rem={rem_text} | "
-            f"obs={_fmt_rate(item.get('observed_weekly_rate_points'))} "
-            f"aim={_fmt_rate(item.get('required_weekly_rate_to_aim'))} | "
-            f"claims={item.get('period_claim_days', 0)}d last7d={earned_str} | "
-            f"cadence={cadence_str} | "
-            f"slot={item.get('responsibility_month')}({item.get('responsibility_role')})"
-        )
+        if isinstance(earned_value, (int, float)) and not isinstance(earned_value, bool):
+            earned_text = f"+{earned_value:,} points"
+        else:
+            earned_text = "Not available"
+
+        claim_days = item.get("period_claim_days")
+        claim_days_text = safe(claim_days) if claim_days is not None else "Not available"
+        responsibility_month = item.get("responsibility_month")
+        responsibility_role = item.get("responsibility_role")
+        if responsibility_month and responsibility_role:
+            assignment_text = (
+                f"{display_month(responsibility_month)} · "
+                f"{safe(str(responsibility_role).replace('_', ' ').title())}"
+            )
+        elif responsibility_month:
+            assignment_text = display_month(responsibility_month)
+        elif responsibility_role:
+            assignment_text = safe(str(responsibility_role).replace("_", " ").title())
+        else:
+            assignment_text = "Not assigned"
+
+        lines.extend([
+            "",
+            f"{icon} <b>{account_label} · A{account_id} — {status_label}</b>",
+            (
+                f"Balance: {display_points(item.get('latest_balance'))} / "
+                f"{target_points:,} points · Remaining: "
+                f"{display_points(item.get('remaining_points'))} points"
+            ),
+            (
+                f"Verified 7-day earnings: {earned_text} · "
+                f"Observed pace: {display_rate(item.get('observed_weekly_rate_points'))}"
+            ),
+            (
+                f"Claim days in period: {claim_days_text} · "
+                f"Aim pace: {display_rate(item.get('required_weekly_rate_to_aim'))}"
+            ),
+            f"Cadence: {cadence_text}",
+            f"Assignment: {assignment_text}",
+        ])
+        if index < len(accounts) - 1:
+            lines.append("──────────────")
+
     return "\n".join(lines)
 
 

@@ -496,7 +496,7 @@ class WeeklyPaceControllerTests(unittest.TestCase):
         self.assertEqual(by_id[5]["applied_claims_per_week"], 7)  # AT_RISK at 7 -> 7 (MAX)
         self.assertTrue(by_id[5]["at_maximum_cadence"])
         self.assertIn("cannot accelerate cadence further", by_id[5]["adjustment_rule"])
-        self.assertIn("7d/wk (MAX)", res["report_text"])
+        self.assertIn("7 claims/week (maximum)", res["report_text"])
         self.assertEqual(by_id[6]["applied_claims_per_week"], 7)  # UNMEASURED hold 7 -> 7
         self.assertEqual(by_id[7]["applied_claims_per_week"], 7)  # STALE_DATA hold 7 -> 7
         self.assertEqual(by_id[8]["applied_claims_per_week"], 7)  # BLOCKED hold 7 -> 7
@@ -795,6 +795,77 @@ class WeeklyPaceControllerTests(unittest.TestCase):
         self.assertEqual(by_id[9]["pace_window_start_date"], "2027-06-01")
         self.assertEqual(by_id[9]["pace_window_end_date"], "2027-06-07")
         self.assertEqual(by_id[9]["applied_claims_per_week"], 6)
+
+
+    def test_weekly_pace_telegram_report_has_clean_layout_and_preserves_account_data(self):
+        rows = [
+            (2, "KIRTAN & TEAM", "ON_TRACK", 940, 170, 162.4, 7, 7, 7, "2027-06", "PRIMARY", False),
+            (1, "PANAK", "BEHIND", 620, 170, 175.2, 7, 7, 7, "2027-06", "BACKUP", True),
+            (3, "MAYUR", "ON_TRACK", 460, 170, 155.0, 7, 7, 7, "2027-07", "BACKUP", False),
+            (4, "DEV", "AHEAD", 550, 160, 132.0, 7, 7, 6, "2027-08", "BACKUP", False),
+            (5, "MAHENDRA", "AHEAD", 450, 170, 119.3, 7, 7, 6, "2027-09", "BACKUP", False),
+            (6, "HIRAL", "AHEAD", 300, 170, 110.8, 7, 7, 6, "2027-10", "BACKUP", False),
+            (7, "VIMAL", "AHEAD", 320, 170, 99.9, 7, 7, 6, "2027-11", "BACKUP", False),
+            (8, "VIKAS", "AHEAD", 320, 170, 91.5, 7, 7, 6, "2027-12", "BACKUP", False),
+            (9, "DHAVAL", "AHEAD", 320, 170, 84.2, 7, 7, 6, "2028-01", "BACKUP", False),
+        ]
+        accounts = []
+        for (
+            account_id, label, status, balance, earned, aim, claim_days,
+            old_cadence, new_cadence, month, role, at_maximum,
+        ) in rows:
+            accounts.append({
+                "account_id": account_id,
+                "label": label,
+                "status": status,
+                "latest_balance": balance,
+                "remaining_points": 5000 - balance,
+                "previous_claims_per_week": old_cadence,
+                "applied_claims_per_week": new_cadence,
+                "at_maximum_cadence": at_maximum,
+                "pace_window_verified_earned_points": earned,
+                "observed_weekly_rate_points": float(earned),
+                "required_weekly_rate_to_aim": aim,
+                "period_claim_days": claim_days,
+                "responsibility_month": month,
+                "responsibility_role": role,
+            })
+
+        report = planner.format_weekly_pace_review_report(
+            {
+                "period_start": "2026-12-08",
+                "period_end": "2026-12-14",
+                "days_elapsed": 7,
+                "reviewed_on": "2026-12-15",
+                "next_review_date": "2026-12-22",
+                "accounts": accounts,
+            },
+            current_slot_execution={
+                "rotation_started": False,
+                "next_scheduled_assignment": {
+                    "month": "2027-06",
+                    "primary_label": "KIRTAN",
+                    "backup_label": "PANAK",
+                },
+            },
+        )
+
+        self.assertIn("<b>NINE-ACCOUNT WEEKLY PACE REVIEW</b>", report)
+        self.assertIn("08 Dec 2026 – 14 Dec 2026", report)
+        self.assertIn("Begins: June 2027", report)
+        self.assertIn("🟢 2 On track · 🟠 1 Behind · 🔵 6 Ahead", report)
+        self.assertIn("KIRTAN &amp; TEAM · A2 — ON TRACK", report)
+        self.assertIn("Balance: 940 / 5,000 points · Remaining: 4,060 points", report)
+        self.assertIn("Verified 7-day earnings: +170 points", report)
+        self.assertIn("170.0 points/week", report)
+        self.assertIn("7 → 6 claims/week", report)
+        self.assertIn("7 claims/week (maximum)", report)
+        self.assertNotIn("bal=", report)
+        self.assertNotIn("obs=", report)
+        self.assertNotIn("last7d=", report)
+        for account_id in range(1, 10):
+            self.assertEqual(report.count(f"· A{account_id} —"), 1)
+        self.assertLessEqual(len(report), 3900)
 
 
 if __name__ == "__main__":
