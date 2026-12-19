@@ -3546,7 +3546,7 @@ class MultiAccountManagerTests(unittest.TestCase):
         )
         self.assertFalse(day7["conflict"])
         record = acct["streak_memory"]["daily_records"]["2026-12-19"]
-        self.assertEqual(record["source"], "rewardcenter_api")
+        self.assertIn("rewardcenter_api", record["sources"])
         self.assertTrue(record["weekly_bonus_verified"])
         self.assertEqual(record["weekly_bonus_source"], "rewardcenter_api_day_seven")
         self.assertEqual(record["weekly_bonus_events"], ["api-day7:2026-12-19"])
@@ -3590,7 +3590,7 @@ class MultiAccountManagerTests(unittest.TestCase):
         )
         self.assertFalse(recon["conflict"])
         record = acct["streak_memory"]["daily_records"]["2026-12-19"]
-        self.assertEqual(record["source"], "rewardcenter_api")
+        self.assertIn("rewardcenter_api", record["sources"])
         self.assertTrue(record["weekly_bonus_verified"])
         self.assertEqual(record["weekly_bonus_source"], "rewardcenter_api_day_seven")
 
