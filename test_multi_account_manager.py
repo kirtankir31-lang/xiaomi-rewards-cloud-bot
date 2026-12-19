@@ -3627,6 +3627,110 @@ class MultiAccountManagerTests(unittest.TestCase):
             for item in acct["streak_memory"]["daily_records"].values()
         ))
 
+    def test_streak_memory_reconciliation_rolls_back_partial_day7_writes(self):
+        sm = manager.streak_memory
+        acct = {
+            "xiaomi_streak_source": "rewardcenter_api",
+            "xiaomi_has_signed_today": True,
+            "xiaomi_streak_days": 7,
+            "xiaomi_streak_observed_at": "2026-12-19T09:00:00+05:30",
+            "xiaomi_streak_observed_date": "2026-12-19",
+        }
+        before = manager.copy.deepcopy(acct)
+        with patch.object(
+            sm, "record_verified_weekly_bonus",
+            side_effect=ValueError("simulated seventh-day validation failure"),
+        ):
+            with self.assertRaisesRegex(ValueError, "simulated seventh-day validation failure"):
+                sm.reconcile_live_streak_observation(
+                    acct,
+                    has_signed_today=True,
+                    streak_days=7,
+                    observed_at="2026-12-19T09:00:00+05:30",
+                )
+        # The raw observation supplied before reconciliation survives, while
+        # no partial API anchor / daily claim / weekly-bonus marker is left behind.
+        self.assertEqual(acct, before)
+        self.assertNotIn("streak_memory", acct)
+
+    def test_streak_reconciliation_error_is_isolated_and_holds_only_that_account(self):
+        acct = {
+            "xiaomi_streak_source": "rewardcenter_api",
+            "xiaomi_has_signed_today": True,
+            "xiaomi_streak_days": 7,
+            "xiaomi_streak_observed_at": "2026-12-19T09:00:00+05:30",
+            "xiaomi_streak_observed_date": "2026-12-19",
+        }
+        record = {
+            "account_id": 4,
+            "label": "DEV",
+            "mode": "diagnostic",
+            "result": "ALREADY_CLAIMED_NO_ACTION",
+            "exit_code": 0,
+        }
+        with patch.object(
+            manager.streak_memory,
+            "reconcile_live_streak_observation",
+            side_effect=ValueError("manual Day-7 history needs review"),
+        ):
+            recon = manager._reconcile_live_streak_observation_safely(
+                acct,
+                record,
+                has_signed_today=True,
+                streak_days=7,
+                observed_at="2026-12-19T09:00:00+05:30",
+            )
+
+        self.assertTrue(recon["reconciliation_needs_review"])
+        self.assertEqual(acct["streak_reconciliation_status"], "NEEDS_REVIEW")
+        self.assertEqual(
+            acct["streak_reconciliation_pending"]["streak_days"], 7
+        )
+        self.assertEqual(
+            acct["streak_reconciliation_pending"]["has_signed_today"], True
+        )
+        # Preserve the real Xiaomi result; never rewrite a manual completion
+        # as a bot click or as an account execution failure.
+        self.assertEqual(record["result"], "ALREADY_CLAIMED_NO_ACTION")
+        self.assertTrue(record["streak_reconciliation_needs_review"])
+        self.assertEqual(
+            manager.adaptive_daily_claim_decision(acct, date(2026, 12, 19)),
+            (False, "STREAK_RECONCILIATION_NEEDS_REVIEW_HOLD", None),
+        )
+
+    def test_post_claim_bonus_validation_error_does_not_escape_account_handler(self):
+        acct = {
+            "xiaomi_streak_source": "rewardcenter_api",
+            "xiaomi_has_signed_today": True,
+            "xiaomi_streak_days": 7,
+            "xiaomi_streak_observed_at": "2026-12-19T09:00:00+05:30",
+        }
+        record = {
+            "account_id": 4,
+            "label": "DEV",
+            "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+        }
+        with patch.object(
+            manager.streak_memory,
+            "record_verified_weekly_bonus",
+            side_effect=ValueError("weekly bonus requires review"),
+        ):
+            result = manager._record_weekly_bonus_safely(
+                acct,
+                record,
+                credited_at="2026-12-19T09:00:00+05:30",
+                bonus_points=100,
+                credited_points=110,
+                expected_credit_points=110,
+                source="daily_fire_seventh_day_claim",
+            )
+        self.assertTrue(result["reconciliation_needs_review"])
+        self.assertEqual(acct["streak_reconciliation_status"], "NEEDS_REVIEW")
+        self.assertEqual(
+            record["result"], "DAILY_CLAIM_VERIFIED_POINTS_INCREASED"
+        )
+        self.assertTrue(record["streak_reconciliation_needs_review"])
+
     def test_streak_memory_live_conflict_override_preserves_discrepancy_and_fails_safely(self):
         sm = manager.streak_memory
         acct = {
