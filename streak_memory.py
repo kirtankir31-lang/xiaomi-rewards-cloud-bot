@@ -9,6 +9,7 @@ live observations.
 """
 from __future__ import annotations
 
+import copy
 from datetime import date, datetime, timedelta, timezone
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -1190,7 +1191,7 @@ def _pending_anchor_matches_live(
     ))
 
 
-def reconcile_live_streak_observation(
+def _reconcile_live_streak_observation(
     account_state: dict[str, Any],
     *,
     has_signed_today: bool,
@@ -1423,6 +1424,34 @@ def reconcile_live_streak_observation(
         "live_has_signed_today": has_signed_today,
         "observed_on": today_iso,
     }
+
+
+def reconcile_live_streak_observation(
+    account_state: dict[str, Any],
+    *,
+    has_signed_today: bool,
+    streak_days: int,
+    observed_at: str | datetime,
+) -> dict[str, Any]:
+    """Apply a live API observation atomically.
+
+    If any validation fails after intermediate memory writes, restore the exact
+    input account state and re-raise. Callers can then retain the raw API
+    observation separately as pending evidence without leaving half a Day-7
+    record behind.
+    """
+    snapshot = copy.deepcopy(account_state)
+    try:
+        return _reconcile_live_streak_observation(
+            account_state,
+            has_signed_today=has_signed_today,
+            streak_days=streak_days,
+            observed_at=observed_at,
+        )
+    except Exception:
+        account_state.clear()
+        account_state.update(snapshot)
+        raise
 
 
 def resolve_effective_streak_state(
