@@ -530,6 +530,14 @@ def fresh_diagnostic_claim_decision(
     """
     if record.get("result") != "DIAGNOSTIC_ONLY":
         return None
+    # A raw live API observation must never bypass a failed streak-memory
+    # reconciliation in this same-run preflight path. Only a later clean
+    # reconciliation may clear the hold and make a click eligible.
+    if (
+        record.get("streak_reconciliation_needs_review") is True
+        or record.get("streak_reconciliation_status") == "NEEDS_REVIEW"
+    ):
+        return None
     balance_verified = False
     for balance_key in ("before_points", "after_points"):
         try:

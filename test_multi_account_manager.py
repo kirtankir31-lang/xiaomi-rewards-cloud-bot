@@ -3653,6 +3653,39 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertEqual(acct, before)
         self.assertNotIn("streak_memory", acct)
 
+    def test_fresh_diagnostic_preflight_cannot_bypass_streak_review_hold(self):
+        # Regression for a subtle same-run bypass: the API says Day 6 and
+        # unsigned today, so the generic preflight would normally force a
+        # Day-7 claim even though memory reconciliation failed.
+        record = {
+            "result": "DIAGNOSTIC_ONLY",
+            "before_points": 690,
+            "xiaomi_streak_source": "rewardcenter_api",
+            "xiaomi_streak_observed_at": "2026-12-19T09:00:00+05:30",
+            "xiaomi_has_signed_today": False,
+            "xiaomi_streak_days": 6,
+            "streak_reconciliation_status": "NEEDS_REVIEW",
+            "streak_reconciliation_needs_review": True,
+        }
+        self.assertIsNone(
+            manager.fresh_diagnostic_claim_decision(
+                record,
+                date(2026, 12, 19),
+                scheduled_claim=False,
+                target_claims_per_week=3,
+            )
+        )
+        # The protection also holds if only the compact boolean marker exists.
+        record.pop("streak_reconciliation_status")
+        self.assertIsNone(
+            manager.fresh_diagnostic_claim_decision(
+                record,
+                date(2026, 12, 19),
+                scheduled_claim=True,
+                target_claims_per_week=7,
+            )
+        )
+
     def test_streak_reconciliation_error_is_isolated_and_holds_only_that_account(self):
         acct = {
             "xiaomi_streak_source": "rewardcenter_api",
