@@ -367,6 +367,31 @@ def record_verified_weekly_bonus(
     if isinstance(existing, dict) and existing.get("status") == "missed":
         raise ValueError(f"Cannot attach weekly bonus to confirmed missed date {day_iso}.")
 
+    # Idempotency is checked before reconstructing history. A previously verified bonus
+    # must not be re-rejected merely because the older daily history is still incomplete.
+    existing_bonus_events = (
+        existing.get("weekly_bonus_events", [])
+        if isinstance(existing, dict) else []
+    )
+    if not isinstance(existing_bonus_events, list):
+        existing_bonus_events = []
+    if (
+        isinstance(existing, dict)
+        and (
+            existing.get("weekly_bonus_verified") is True
+            or b_id in existing_bonus_events
+        )
+    ):
+        if b_id not in existing_bonus_events:
+            existing_bonus_events.append(b_id)
+        existing["weekly_bonus_events"] = existing_bonus_events
+        return {
+            "recorded": False,
+            "reason": "duplicate_weekly_bonus",
+            "date": day_iso,
+            "record": dict(existing),
+        }
+
     # Inspect prior-day reconstructed streak when available so day 1..5 can never be marked Day 7,
     # unless a verified conflict-resolution anchor for day_iso has already superseded stale history.
     anchor_today = _anchor_map(memory).get(day_iso)
@@ -376,13 +401,59 @@ def record_verified_weekly_bonus(
         and anchor_today.get("streak_days") == 7
         and source_text in VALID_WEEKLY_BONUS_SOURCES
     )
+
+    resolved_api_streak = api_streak_days
+    if source_text == "rewardcenter_api_day_seven" and resolved_api_streak is None:
+        obs_raw = account_state.get("xiaomi_streak_observed_at") or account_state.get("xiaomi_streak_observed_date")
+        try:
+            obs_date = parse_ist_date(obs_raw) if obs_raw else None
+        except ValueError:
+            obs_date = None
+        if (
+            account_state.get("xiaomi_streak_source") == "rewardcenter_api"
+            and obs_date == day
+            and account_state.get("xiaomi_has_signed_today") is True
+            and type(account_state.get("xiaomi_streak_days")) is int
+        ):
+            resolved_api_streak = account_state["xiaomi_streak_days"]
+    if source_text == "rewardcenter_api_day_seven":
+        if type(resolved_api_streak) is not int or resolved_api_streak != 7:
+            raise ValueError(
+                "rewardcenter_api_day_seven requires verified api_streak_days == 7."
+            )
+
+    # A same-day API Day-7 observation is direct Xiaomi evidence, even when the
+    # local daily ledger is stale or has an incomplete gap. It may supersede that
+    # incomplete reconstruction only when the exact observation that created the
+    # anchor is being applied and no confirmed missed day / prior Day-7 rollover
+    # contradicts the seven-day live window.
+    live_api_day7_override = (
+        source_text == "rewardcenter_api_day_seven"
+        and resolved_api_streak == 7
+        and isinstance(anchor_today, dict)
+        and anchor_today.get("anchor_date") == day_iso
+        and anchor_today.get("source") == "rewardcenter_api"
+        and anchor_today.get("anchor_kind") == "live_api_anchor"
+        and anchor_today.get("has_signed_today_at_observation") is True
+        and anchor_today.get("observed_date") == day_iso
+        and anchor_today.get("observed_at") == ts_iso
+        and anchor_today.get("streak_days") == 7
+        and _history_contradicts_live_window(
+            records,
+            today=day,
+            has_signed_today=True,
+            streak_days=7,
+        ) is None
+    )
+    history_override = resolved_day7_override or live_api_day7_override
+
     prior_before_day = reconstruct_streak_from_history(
         account_state,
         as_of_date=day - timedelta(days=1),
         respect_conflict=False,
     )
     if (
-        not resolved_day7_override
+        not history_override
         and prior_before_day.get("status") == "KNOWN"
         and type(prior_before_day.get("streak_days")) is int
         and prior_before_day["streak_days"] != 6
@@ -391,6 +462,15 @@ def record_verified_weekly_bonus(
             f"Cannot anchor seventh-day weekly bonus on {day_iso}: "
             f"reconstructed streak through {(day - timedelta(days=1)).isoformat()} "
             f"is {prior_before_day['streak_days']}, not 6."
+        )
+    if (
+        source_text == "rewardcenter_api_day_seven"
+        and prior_before_day.get("status") != "KNOWN"
+        and not history_override
+    ):
+        raise ValueError(
+            "rewardcenter_api_day_seven requires a known six-day history or "
+            "a fresh same-day live Xiaomi API Day-7 anchor."
         )
 
     if source_text == "daily_fire_seventh_day_claim":
@@ -407,26 +487,6 @@ def record_verified_weekly_bonus(
             raise ValueError(
                 "daily_fire_seventh_day_claim requires credited_points == 110 when prior 6-day history is not established."
             )
-    elif source_text == "rewardcenter_api_day_seven":
-        resolved_api_streak = api_streak_days
-        if resolved_api_streak is None:
-            obs_raw = account_state.get("xiaomi_streak_observed_at") or account_state.get("xiaomi_streak_observed_date")
-            try:
-                obs_date = parse_ist_date(obs_raw) if obs_raw else None
-            except ValueError:
-                obs_date = None
-            if (
-                account_state.get("xiaomi_streak_source") == "rewardcenter_api"
-                and obs_date == day
-                and account_state.get("xiaomi_has_signed_today") is True
-                and type(account_state.get("xiaomi_streak_days")) is int
-            ):
-                resolved_api_streak = account_state["xiaomi_streak_days"]
-        if type(resolved_api_streak) is not int or resolved_api_streak != 7:
-            raise ValueError(
-                "rewardcenter_api_day_seven requires verified api_streak_days == 7."
-            )
-
     if not isinstance(existing, dict) or existing.get("status") != "claimed":
         record_verified_daily_claim(
             account_state,
@@ -545,6 +605,34 @@ def _compute_reconstructed_run(
     include_today = isinstance(today_rec, dict) and today_rec.get("status") == "claimed"
     anchor_end = today if include_today else (today - timedelta(days=1))
     signed_today: bool | None = True if include_today else None
+
+    # A pre-claim API observation on D+1 with has_signed_today=False anchors the
+    # completed streak through D. Honour that exact as-of-date anchor rather than
+    # rebuilding D from older daily records and silently losing the live observation.
+    next_day_preclaim_anchor = anchors.get(today_iso)
+    if (
+        not include_today
+        and not isinstance(today_rec, dict)
+        and isinstance(next_day_preclaim_anchor, dict)
+        and next_day_preclaim_anchor.get("anchor_date") == today_iso
+        and next_day_preclaim_anchor.get("source") == "rewardcenter_api"
+        and next_day_preclaim_anchor.get("anchor_kind") == "live_api_anchor"
+        and next_day_preclaim_anchor.get("has_signed_today_at_observation") is False
+        and next_day_preclaim_anchor.get("observed_date")
+        == (today + timedelta(days=1)).isoformat()
+        and type(next_day_preclaim_anchor.get("streak_days")) is int
+        and 0 <= next_day_preclaim_anchor["streak_days"] <= 7
+    ):
+        anchored_streak = next_day_preclaim_anchor["streak_days"]
+        return {
+            "status": "KNOWN",
+            "streak_days": anchored_streak,
+            "signed_today": anchored_streak > 0,
+            "cycle_completed_today": anchored_streak == 7,
+            "cycle_completed_before_today": False,
+            "reset_detected": anchored_streak == 0,
+            "boundary": "next_day_preclaim_api_anchor",
+        }
 
     if not include_today:
         prev_iso = anchor_end.isoformat()
