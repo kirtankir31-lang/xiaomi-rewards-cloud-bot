@@ -3507,6 +3507,126 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertTrue(day7_acct["streak_memory"]["daily_records"]["2026-12-08"]["weekly_bonus_verified"])
         self.assertEqual(sm.reconstruct_streak_from_history(day7_acct, as_of_date="2026-12-09")["streak_days"], 0)
 
+    def test_streak_memory_manual_day7_claim_reconciles_from_next_day_preclaim_api_anchor(self):
+        sm = manager.streak_memory
+        acct = {}
+        sm.record_confirmed_missed_day(acct, missed_on="2026-12-12")
+        for day_num in range(13, 18):
+            sm.record_verified_daily_claim(
+                acct, claimed_at=f"2026-12-{day_num:02d}T00:15:00+05:30"
+            )
+        sm.record_api_streak_anchor(
+            acct,
+            observed_at="2026-12-17T23:00:00+05:30",
+            has_signed_today=True,
+            streak_days=5,
+        )
+
+        # This is the incident's pre-click observation: the phone has not yet
+        # claimed Dec 19, but Xiaomi reports six completed days through Dec 18.
+        preclaim = sm.reconcile_live_streak_observation(
+            acct,
+            has_signed_today=False,
+            streak_days=6,
+            observed_at="2026-12-19T00:57:04+05:30",
+        )
+        self.assertFalse(preclaim["conflict"])
+        dec18 = sm.reconstruct_streak_from_history(acct, as_of_date="2026-12-18")
+        self.assertEqual(dec18["status"], "KNOWN")
+        self.assertEqual(dec18["streak_days"], 6)
+        self.assertEqual(dec18["boundary"], "next_day_preclaim_api_anchor")
+
+        # The user manually completes Day 7 on the phone. The API observation,
+        # not an automated click or a balance delta, records that external action.
+        day7 = sm.reconcile_live_streak_observation(
+            acct,
+            has_signed_today=True,
+            streak_days=7,
+            observed_at="2026-12-19T01:00:00+05:30",
+        )
+        self.assertFalse(day7["conflict"])
+        record = acct["streak_memory"]["daily_records"]["2026-12-19"]
+        self.assertEqual(record["source"], "rewardcenter_api")
+        self.assertTrue(record["weekly_bonus_verified"])
+        self.assertEqual(record["weekly_bonus_source"], "rewardcenter_api_day_seven")
+        self.assertEqual(record["weekly_bonus_events"], ["api-day7:2026-12-19"])
+
+        # A repeated API observation is idempotent and cannot duplicate the bonus.
+        repeated = sm.reconcile_live_streak_observation(
+            acct,
+            has_signed_today=True,
+            streak_days=7,
+            observed_at="2026-12-19T01:00:00+05:30",
+        )
+        self.assertFalse(repeated["conflict"])
+        self.assertEqual(
+            acct["streak_memory"]["daily_records"]["2026-12-19"]["weekly_bonus_events"],
+            ["api-day7:2026-12-19"],
+        )
+
+    def test_streak_memory_manual_day7_api_anchor_overrides_only_stale_noncontradictory_history(self):
+        sm = manager.streak_memory
+        acct = {}
+        sm.record_confirmed_missed_day(acct, missed_on="2026-12-12")
+        for day_num in range(13, 18):
+            sm.record_verified_daily_claim(
+                acct, claimed_at=f"2026-12-{day_num:02d}T00:15:00+05:30"
+            )
+        sm.record_api_streak_anchor(
+            acct,
+            observed_at="2026-12-17T23:00:00+05:30",
+            has_signed_today=True,
+            streak_days=5,
+        )
+
+        # No Dec 18 local record or next-day pre-click observation survived.
+        # Fresh same-day Xiaomi API Day 7 is authoritative unless retained
+        # history contains a confirmed miss or previous Day-7 rollover.
+        recon = sm.reconcile_live_streak_observation(
+            acct,
+            has_signed_today=True,
+            streak_days=7,
+            observed_at="2026-12-19T09:00:00+05:30",
+        )
+        self.assertFalse(recon["conflict"])
+        record = acct["streak_memory"]["daily_records"]["2026-12-19"]
+        self.assertEqual(record["source"], "rewardcenter_api")
+        self.assertTrue(record["weekly_bonus_verified"])
+        self.assertEqual(record["weekly_bonus_source"], "rewardcenter_api_day_seven")
+
+        # API Day 7 without a matching same-day live anchor is not enough to
+        # bypass unknown/incomplete history when called directly.
+        unanchored = {}
+        with self.assertRaisesRegex(ValueError, "fresh same-day live Xiaomi API Day-7 anchor"):
+            sm.record_verified_weekly_bonus(
+                unanchored,
+                credited_at="2026-12-19T09:00:00+05:30",
+                bonus_points=100,
+                source="rewardcenter_api_day_seven",
+                api_streak_days=7,
+            )
+
+    def test_streak_memory_manual_day7_api_anchor_does_not_override_confirmed_missed_day(self):
+        sm = manager.streak_memory
+        acct = {}
+        for day_num in (13, 14, 16, 17):
+            sm.record_verified_daily_claim(
+                acct, claimed_at=f"2026-12-{day_num:02d}T00:15:00+05:30"
+            )
+        sm.record_confirmed_missed_day(acct, missed_on="2026-12-15")
+        recon = sm.reconcile_live_streak_observation(
+            acct,
+            has_signed_today=True,
+            streak_days=7,
+            observed_at="2026-12-19T09:30:00+05:30",
+        )
+        self.assertTrue(recon["conflict"])
+        self.assertNotIn("2026-12-19", acct["streak_memory"]["daily_records"])
+        self.assertFalse(any(
+            item.get("date") == "2026-12-19" and item.get("weekly_bonus_verified")
+            for item in acct["streak_memory"]["daily_records"].values()
+        ))
+
     def test_streak_memory_live_conflict_override_preserves_discrepancy_and_fails_safely(self):
         sm = manager.streak_memory
         acct = {
