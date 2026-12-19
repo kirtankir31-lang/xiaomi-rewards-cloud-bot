@@ -673,6 +673,9 @@ def adaptive_daily_claim_decision(
     account_state: dict[str, Any], today: date
 ) -> tuple[bool, str, int | None]:
     """Return today's scheduled click decision `(claim_today, reason, claims_per_week)`."""
+    if account_state.get("streak_reconciliation_status") == "NEEDS_REVIEW":
+        return False, "STREAK_RECONCILIATION_NEEDS_REVIEW_HOLD", None
+
     target_points = positive_int_env("TARGET_POINTS", 5000)
     try:
         current_balance = max(0, int(account_state.get("last_known_points") or 0))
@@ -945,6 +948,7 @@ def should_skip_repeat_account_run(
         and not needs_reauth
         and not is_degraded
         and not account_requires_initial_diagnostic(account_state)
+        and account_state.get("streak_reconciliation_status") != "NEEDS_REVIEW"
     )
 
 
@@ -2373,6 +2377,103 @@ def successful_claim_requires_adaptive_replan(
     return False
 
 
+def _mark_streak_reconciliation_needs_review(
+    account_state: dict[str, Any],
+    record: dict[str, Any],
+    *,
+    stage: str,
+    error: ValueError,
+    has_signed_today: bool | None,
+    streak_days: int | None,
+    observed_at: str | None,
+) -> dict[str, Any]:
+    """Preserve raw Xiaomi evidence and hold this account after a streak validator error."""
+    pending = {
+        "status": "NEEDS_REVIEW",
+        "stage": stage,
+        "source": "rewardcenter_api",
+        "has_signed_today": has_signed_today,
+        "streak_days": streak_days,
+        "observed_at": observed_at,
+        "error_type": type(error).__name__,
+        "error": str(error)[:500],
+    }
+    account_state["streak_reconciliation_status"] = "NEEDS_REVIEW"
+    account_state["streak_reconciliation_pending"] = dict(pending)
+    record["streak_reconciliation_status"] = "NEEDS_REVIEW"
+    record["streak_reconciliation_pending"] = dict(pending)
+    record["streak_reconciliation_needs_review"] = True
+    print(
+        f"[{record.get('label', 'Account')}] WARNING: streak reconciliation needs review "
+        f"at {stage}; raw Xiaomi evidence is retained and future claims are held. "
+        f"{type(error).__name__}: {error}"
+    )
+    return {
+        "conflict": False,
+        "conflict_resolved": False,
+        "reconciliation_needs_review": True,
+        "pending_observation": dict(pending),
+    }
+
+
+def _reconcile_live_streak_observation_safely(
+    account_state: dict[str, Any],
+    record: dict[str, Any],
+    *,
+    has_signed_today: bool,
+    streak_days: int,
+    observed_at: str,
+) -> dict[str, Any]:
+    """Keep a validator ValueError local to one account and retain its raw API evidence."""
+    try:
+        result = streak_memory.reconcile_live_streak_observation(
+            account_state,
+            has_signed_today=has_signed_today,
+            streak_days=streak_days,
+            observed_at=observed_at,
+        )
+    except ValueError as exc:
+        return _mark_streak_reconciliation_needs_review(
+            account_state,
+            record,
+            stage="live_api_observation",
+            error=exc,
+            has_signed_today=has_signed_today,
+            streak_days=streak_days,
+            observed_at=observed_at,
+        )
+    if not result.get("conflict"):
+        account_state.pop("streak_reconciliation_status", None)
+        account_state.pop("streak_reconciliation_pending", None)
+        record.pop("streak_reconciliation_status", None)
+        record.pop("streak_reconciliation_pending", None)
+        record.pop("streak_reconciliation_needs_review", None)
+    return result
+
+
+def _record_weekly_bonus_safely(
+    account_state: dict[str, Any],
+    record: dict[str, Any],
+    **bonus_args: Any,
+) -> dict[str, Any] | None:
+    """Do not let a weekly-bonus validation error abort the remaining accounts."""
+    try:
+        return streak_memory.record_verified_weekly_bonus(account_state, **bonus_args)
+    except ValueError as exc:
+        return _mark_streak_reconciliation_needs_review(
+            account_state,
+            record,
+            stage="post_claim_weekly_bonus",
+            error=exc,
+            has_signed_today=account_state.get("xiaomi_has_signed_today"),
+            streak_days=account_state.get("xiaomi_streak_days"),
+            observed_at=(
+                str(account_state.get("xiaomi_streak_observed_at"))
+                if account_state.get("xiaomi_streak_observed_at") else None
+            ),
+        )
+
+
 def run_one_account(
     account_id: int,
     state: dict[str, Any],
@@ -2571,8 +2672,9 @@ def run_one_account(
             )
         ):
             streak_memory.migrate_legacy_signed_dates(previous)
-        recon = streak_memory.reconcile_live_streak_observation(
+        recon = _reconcile_live_streak_observation_safely(
             previous,
+            record,
             has_signed_today=api_has_signed,
             streak_days=api_streak,
             observed_at=api_observed_at,
@@ -2823,8 +2925,9 @@ def run_one_account(
             and run_points_delta == 110
             and record.get("expected_daily_fire_credit_points") == 110
         ):
-            streak_memory.record_verified_weekly_bonus(
+            _record_weekly_bonus_safely(
                 previous,
+                record,
                 credited_at=claim_confirmed_ist,
                 bonus_points=100,
                 credited_points=run_points_delta,
