@@ -1905,6 +1905,11 @@ def update_account_session_health(
         account_state["last_points_balance_unavailable_at"] = observed_at
         return
 
+    if result_name == "CDN_ACCESS_DENIED_403":
+        # An edge deny says nothing about the validity of the stored session.
+        account_state["last_cdn_block_at"] = observed_at
+        return
+
     if result_name in FAILURE_RESULTS or str(result_name).startswith("ERROR"):
         failures = int(account_state.get("consecutive_failures", 0)) + 1
         account_state["consecutive_failures"] = failures
@@ -3700,6 +3705,7 @@ FAILURE_RESULTS = {
     "ERROR_DIAGNOSTIC_NOT_CREATED",
     "LIVE_STREAK_STATUS_UNAVAILABLE_HOLD",
     "BALANCE_UNAVAILABLE_HOLD",
+    "CDN_ACCESS_DENIED_403",
 }
 
 
@@ -3795,6 +3801,9 @@ def collect_manager_issues(
                 "wallet balance, but the point-lot/annual ledger is held until you "
                 "reconcile Xiaomi's actual credit, redemption and expiry history."
             )
+        elif result_name == "CDN_ACCESS_DENIED_403":
+            title = "Xiaomi edge blocked the request (Akamai 403)"
+            action = "Xiaomi edge blocked the request (Akamai 403). Session is fine; nothing was clicked."
         elif is_failure_record(record):
             title = "Claim or session check failed"
             if result_name == "ERROR_ACCOUNT_TIMEOUT":
