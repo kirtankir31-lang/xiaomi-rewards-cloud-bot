@@ -2,13 +2,12 @@ name: Xiaomi Nine-Account Active Manager
 
 on:
   schedule:
-    # Night: 00:07 IST (18:37 UTC on the previous day). Early attempt, and the only
-    # run left that still sees the overnight refusal pattern.
+    # Night: 00:07 IST (18:37 UTC on the previous day).
     - cron: "37 18 * * *"
-    # Morning: 07:03 IST (01:33 UTC).
-    - cron: "33 1 * * *"
-    # Last: 11:55 IST (06:25 UTC). Also the run that sends the daily summary.
-    - cron: "25 6 * * *"
+    # Morning: 06:55 IST (01:25 UTC).
+    - cron: "25 1 * * *"
+    # Last: 11:03 IST (05:33 UTC). Also the run that sends the daily summary.
+    - cron: "33 5 * * *"
   workflow_dispatch:
     inputs:
       mode:
@@ -62,7 +61,7 @@ jobs:
           XIAOMI_AUTOMATION_TERMS_CONFIRMED: "true"
           XIAOMI_ADAPTIVE_CLAIMS_RELEASED: "true"
           MANAGER_MODE: ${{ inputs.mode || 'claim' }}
-          MANAGER_NOTIFY_SUMMARY: ${{ github.event_name != 'schedule' || github.event.schedule == '25 6 * * *' }}
+          MANAGER_NOTIFY_SUMMARY: ${{ github.event_name != 'schedule' || github.event.schedule == '33 5 * * *' }}
           TELEGRAM_NOTIFY_FAILURES: "true"
           TELEGRAM_NOTIFY_SUCCESS: "false"
           TELEGRAM_NOTIFY_DIAGNOSTIC: "false"
