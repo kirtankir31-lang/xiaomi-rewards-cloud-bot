@@ -1,0 +1,323 @@
+import asyncio
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import claim
+import multi_account_manager as mam
+
+
+class FakeResponse:
+    def __init__(self, status: int):
+        self.status = status
+
+
+class FakeLocator:
+    def __init__(self, text: str = "", count_val: int = 0):
+        self._text = text
+        self._count = count_val
+
+    async def count(self):
+        return self._count
+
+    @property
+    def first(self):
+        return self
+
+    async def inner_text(self, timeout=None):
+        return self._text
+
+
+class FakePage:
+    def __init__(self, responses, body_texts, events_log, url=claim.TARGET_URL):
+        self._responses = responses
+        self._body_texts = body_texts
+        self._events = events_log
+        self.url = url
+        self._listeners = {}
+        self.goto_calls = 0
+
+    def on(self, event, callback):
+        self._listeners.setdefault(event, []).append(callback)
+
+    async def goto(self, url, wait_until=None, timeout=None):
+        idx = self._events["goto_count"]
+        self._events["goto_count"] += 1
+        self._events["timeline"].append(f"goto:{idx + 1}")
+        self.goto_calls += 1
+        status = self._responses[min(idx, len(self._responses) - 1)]
+        if isinstance(status, Exception):
+            raise status
+        self._events["current_body"] = self._body_texts[min(idx, len(self._body_texts) - 1)]
+        return FakeResponse(status)
+
+    async def wait_for_load_state(self, state, timeout=None):
+        return None
+
+    async def wait_for_timeout(self, ms):
+        return None
+
+    async def evaluate(self, expression, *args, **kwargs):
+        if "navigator.userAgent" in expression:
+            return "Mozilla/5.0 Pixel 7 Mock"
+        if "innerWidth" in expression:
+            return {"width": 412, "height": 839, "dpr": 2.625}
+        if "ontouchstart" in expression:
+            return True
+        if "maxTouchPoints" in expression:
+            return 1
+        return None
+
+    async def screenshot(self, path=None, full_page=False):
+        return None
+
+    def locator(self, selector):
+        if selector == "body":
+            return FakeLocator(text=self._events.get("current_body", ""), count_val=1)
+        return FakeLocator(text="", count_val=0)
+
+
+class FakeContext:
+    def __init__(self, idx, state_ref, page, events_log):
+        self.idx = idx
+        self.state_ref = state_ref
+        self._page = page
+        self._events = events_log
+        self.closed = False
+
+    async def new_page(self):
+        return self._page
+
+    async def close(self):
+        self.closed = True
+        self._events["timeline"].append(f"close_context:{self.idx}")
+
+
+class FakeBrowser:
+    def __init__(self, responses, body_texts, events_log):
+        self._responses = responses
+        self._body_texts = body_texts
+        self._events = events_log
+        self.contexts = []
+
+    async def new_context(self, **kwargs):
+        idx = len(self.contexts) + 1
+        self._events["context_states"].append(kwargs.get("storage_state"))
+        page = FakePage(self._responses, self._body_texts, self._events)
+        ctx = FakeContext(idx, kwargs.get("storage_state"), page, self._events)
+        self.contexts.append(ctx)
+        self._events["timeline"].append(f"new_context:{idx}")
+        return ctx
+
+    async def close(self):
+        return None
+
+
+class FakeChromium:
+    def __init__(self, browser):
+        self._browser = browser
+
+    async def launch(self, headless=True):
+        return self._browser
+
+
+class FakePlaywright:
+    def __init__(self, browser):
+        self.chromium = FakeChromium(browser)
+        self.devices = {"Pixel 7": {"viewport": {"width": 412, "height": 839}}}
+
+    async def start(self):
+        return self
+
+    async def stop(self):
+        return None
+
+
+class FakeAsyncPlaywright:
+    def __init__(self, pw):
+        self._pw = pw
+
+    async def start(self):
+        return self._pw
+
+
+def _run_claim_main(responses, body_texts, balance="500", post_balance="510", claim_state="AVAILABLE", inspect_error=None):
+    events = {"goto_count": 0, "timeline": [], "context_states": [], "current_body": ""}
+    state_obj = {"cookies": [{"name": "c", "value": "v", "domain": ".mi.com", "path": "/"}]}
+    browser = FakeBrowser(responses, body_texts, events)
+    pw = FakePlaywright(browser)
+
+    call_state = {"bal_calls": 0}
+
+    async def fake_balance(_page):
+        call_state["bal_calls"] += 1
+        if responses[min(events["goto_count"] - 1, len(responses) - 1)] == 403:
+            return None
+        return balance if call_state["bal_calls"] == 1 else post_balance
+
+    async def fake_inspect(_page):
+        if inspect_error is not None:
+            raise inspect_error
+        if responses[min(events["goto_count"] - 1, len(responses) - 1)] == 403:
+            return "UNKNOWN", None, "Widget missing"
+        return claim_state, object(), "Daily fire ready"
+
+    async def fake_dispatch(*args, **kwargs):
+        if kwargs.get("claim_state") == "UNKNOWN":
+            return "BALANCE_UNAVAILABLE_HOLD", ["Mock hold: balance unavailable."], None
+        return "CLICK_DISPATCHED", ["Mock click dispatched."], claim.VERIFIED_DAILY_FIRE_SELECTOR
+
+    async def fake_api(_page, refresh=False):
+        return None
+
+    async def fake_sleep(_seconds):
+        events["timeline"].append("sleep")
+
+    async def fake_send_tg(_msg):
+        return True
+
+    with tempfile.TemporaryDirectory() as tmpdir:
+        artifacts = Path(tmpdir)
+        with (
+            mock.patch.object(claim, "ARTIFACTS", artifacts),
+            mock.patch.object(claim, "BOT_MODE", "claim"),
+            mock.patch.object(claim, "ENABLE_DAILY_CLAIM", True),
+            mock.patch.object(claim, "automation_runtime_authorized", return_value=True),
+            mock.patch.object(claim, "adaptive_controller_enabled", return_value=False),
+            mock.patch.object(claim, "load_storage_state", return_value=state_obj),
+            mock.patch.object(claim, "async_playwright", return_value=FakeAsyncPlaywright(pw)),
+            mock.patch.object(claim, "get_points_balance", side_effect=fake_balance),
+            mock.patch.object(claim, "inspect_daily_fire_state", side_effect=fake_inspect),
+            mock.patch.object(claim, "dispatch_claim_gate", side_effect=fake_dispatch),
+            mock.patch.object(claim, "fetch_rewardcenter_api_status", side_effect=fake_api),
+            mock.patch.object(claim, "install_rewardcenter_api_capture", return_value=None),
+            mock.patch.object(claim, "should_send_telegram_notification", return_value=False),
+            mock.patch.object(claim, "send_telegram", side_effect=fake_send_tg),
+            mock.patch.object(claim.asyncio, "sleep", side_effect=fake_sleep),
+            mock.patch.dict(os.environ, {}, clear=False),
+        ):
+            exit_code = asyncio.run(claim.main(exit_on_finish=False))
+        diag = (artifacts / "diagnostic.txt").read_text(encoding="utf-8")
+    return exit_code, diag, events, state_obj, browser
+
+
+class TestCdn403Retry(unittest.TestCase):
+    def test_attempt1_200_single_goto_unchanged_details(self):
+        exit_code, diag, events, _, _ = _run_claim_main([200], ["Mi Points 500"])
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(events["goto_count"], 1)
+        self.assertIn("result=DAILY_CLAIM_VERIFIED_POINTS_INCREASED", diag)
+        self.assertIn("HTTP status: 200", diag)
+        self.assertNotIn("attempt 1", diag)
+        self.assertNotIn("attempt 2", diag)
+
+    def test_attempt1_403_attempt2_200_succeeds_in_fresh_context(self):
+        exit_code, diag, events, state_obj, browser = _run_claim_main(
+            [403, 200],
+            ["Access Denied Reference #18.9d40b17.1797967808.1cb710a1", "Mi Points 500"],
+        )
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(events["goto_count"], 2)
+        self.assertIn("HTTP status (attempt 1): 403", diag)
+        self.assertIn("HTTP status (attempt 2): 200", diag)
+        self.assertIn("result=DAILY_CLAIM_VERIFIED_POINTS_INCREASED", diag)
+        self.assertNotIn("CDN_ACCESS_DENIED_403", diag)
+
+        # Second context rebuilt from original state AFTER first context closed
+        self.assertEqual(len(events["context_states"]), 2)
+        self.assertIs(events["context_states"][0], state_obj)
+        self.assertIs(events["context_states"][1], state_obj)
+        self.assertTrue(browser.contexts[0].closed)
+        self.assertLess(
+            events["timeline"].index("close_context:1"),
+            events["timeline"].index("goto:2"),
+        )
+
+    def test_403_then_403_with_reference_records_cdn_access_denied(self):
+        ref = "Reference #18.486d3e17.1798077684.372508c"
+        exit_code, diag, events, _, _ = _run_claim_main(
+            [403, 403],
+            [f"Access Denied\n{ref}", f"Access Denied\n{ref}"],
+        )
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(events["goto_count"], 2)
+        self.assertIn("result=CDN_ACCESS_DENIED_403", diag)
+        self.assertIn(ref, diag)
+
+    def test_403_then_403_without_reference_still_cdn_access_denied(self):
+        exit_code, diag, events, _, _ = _run_claim_main(
+            [403, 403],
+            ["Access Denied", "Access Denied"],
+        )
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(events["goto_count"], 2)
+        self.assertIn("result=CDN_ACCESS_DENIED_403", diag)
+        self.assertNotIn("Akamai block reference: None", diag)
+
+    def test_200_page_with_access_denied_text_not_converted(self):
+        exit_code, diag, events, _, _ = _run_claim_main(
+            [200],
+            ["Access Denied Reference #18.486d3e17.1798077684.372508c"],
+            balance=None,
+            claim_state="UNKNOWN",
+        )
+        self.assertEqual(events["goto_count"], 1)
+        self.assertNotIn("result=CDN_ACCESS_DENIED_403", diag)
+
+    def test_manager_session_health_and_issue_alert_for_cdn_403(self):
+        account_state = {
+            "session_health": "healthy",
+            "consecutive_failures": 1,
+        }
+        mam.update_account_session_health(
+            account_state, "CDN_ACCESS_DENIED_403", "2026-12-24T10:00:00+05:30"
+        )
+        self.assertEqual(account_state["last_cdn_block_at"], "2026-12-24T10:00:00+05:30")
+        self.assertEqual(account_state["consecutive_failures"], 1)
+        self.assertEqual(account_state["session_health"], "healthy")
+        self.assertIn("CDN_ACCESS_DENIED_403", mam.FAILURE_RESULTS)
+
+        issues = mam.collect_manager_issues(
+            [{"account_id": 3, "configured": True, "result": "CDN_ACCESS_DENIED_403"}],
+            {"accounts": {"3": account_state}},
+        )
+        self.assertEqual(len(issues), 1)
+        self.assertIn("Akamai 403", issues[0]["action"])
+        self.assertNotIn("balance unavailable", issues[0]["action"].lower())
+
+    def test_403_then_second_goto_timeout_records_cdn_access_denied_and_preserves_health(self):
+        exit_code, diag, events, _, _ = _run_claim_main(
+            [403, TimeoutError("second goto timed out")],
+            ["Access Denied", ""],
+        )
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(events["goto_count"], 2)
+        self.assertIn("result=CDN_ACCESS_DENIED_403", diag)
+        self.assertNotIn("result=ERROR", diag)
+
+        account_state = {
+            "session_health": "healthy",
+            "consecutive_failures": 2,
+        }
+        mam.update_account_session_health(
+            account_state, "CDN_ACCESS_DENIED_403", "2026-12-24T10:30:00+05:30"
+        )
+        self.assertEqual(account_state["consecutive_failures"], 2)
+        self.assertEqual(account_state["session_health"], "healthy")
+
+    def test_403_then_200_then_unrelated_crash_stays_error(self):
+        exit_code, diag, events, _, _ = _run_claim_main(
+            [403, 200],
+            ["Access Denied", "Mi Points 500"],
+            inspect_error=RuntimeError("unrelated post-load crash"),
+        )
+        self.assertEqual(exit_code, 1)
+        self.assertEqual(events["goto_count"], 2)
+        self.assertIn("result=ERROR", diag)
+        self.assertNotIn("result=CDN_ACCESS_DENIED_403", diag)
+
+
+if __name__ == "__main__":
+    unittest.main()

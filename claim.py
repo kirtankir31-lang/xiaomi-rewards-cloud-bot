@@ -14,6 +14,7 @@ import urllib.request
 from playwright.async_api import async_playwright, TimeoutError as PlaywrightTimeoutError
 
 TARGET_URL = "https://m.store.mi.com/in/user/points-center"
+CDN_403_RETRY_DELAY_SECONDS = 75
 ARTIFACTS = Path("artifacts")
 ARTIFACTS.mkdir(exist_ok=True)
 
@@ -1276,6 +1277,8 @@ async def main(exit_on_finish=True):
     claim_confirmed_at = None
     xiaomi_has_signed_today = None
     xiaomi_streak_days = None
+    cdn_403_blocked = False
+    cdn_reference = None
     xiaomi_streak_source = "unavailable"
     xiaomi_streak_observation_stage = "unavailable"
     xiaomi_streak_observed_at = None
@@ -1318,6 +1321,27 @@ async def main(exit_on_finish=True):
 
         # 3. Page navigation and interaction
         response = await page.goto(TARGET_URL, wait_until="domcontentloaded", timeout=60000)
+        if response is not None and response.status == 403:
+            cdn_403_blocked = True
+            details.append("HTTP status (attempt 1): 403")
+            await asyncio.sleep(CDN_403_RETRY_DELAY_SECONDS)
+            try:
+                await context.close()
+            except Exception:
+                pass
+            context = await browser.new_context(
+                **device,
+                storage_state=state,
+                locale="en-IN",
+                timezone_id="Asia/Kolkata",
+            )
+            page = await context.new_page()
+            install_rewardcenter_api_capture(page)
+            response = await page.goto(TARGET_URL, wait_until="domcontentloaded", timeout=60000)
+            details.append(
+                f"HTTP status (attempt 2): {response.status if response is not None else 'none'}"
+            )
+            cdn_403_blocked = response is not None and response.status == 403
         if response:
             details.append(f"HTTP status: {response.status}")
         try:
@@ -1328,6 +1352,14 @@ async def main(exit_on_finish=True):
 
         page_location = sanitize_url(page.url)
         page_text = await page.locator("body").inner_text(timeout=15000)
+        if response is not None and response.status == 403:
+            cdn_403_blocked = True
+            match = re.search(
+                r"Reference #\d+\.[0-9a-fA-F]+\.[0-9]+\.[0-9a-fA-F]+", page_text or ""
+            )
+            if match:
+                cdn_reference = match.group(0)
+                details.append(f"Akamai block reference: {cdn_reference}")
 
         # 3.1 Points balance detection from dedicated wallet DOM element
         before_points = await get_points_balance(page)
@@ -1628,6 +1660,12 @@ async def main(exit_on_finish=True):
                 pass
 
     finally:
+        if cdn_403_blocked and result in {
+            "BALANCE_UNAVAILABLE_HOLD",
+            "UNKNOWN",
+            "ERROR",
+        }:
+            result = "CDN_ACCESS_DENIED_403"
         # Diagnostics exclude cookies, tokens and credentials
         report = [
             f"result={result}",
