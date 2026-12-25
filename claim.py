@@ -13,8 +13,11 @@ import urllib.request
 
 from playwright.async_api import async_playwright, TimeoutError as PlaywrightTimeoutError
 
-TARGET_URL = "https://m.store.mi.com/in/user/points-center"
-CDN_403_RETRY_DELAY_SECONDS = 75
+# The www host serves the points page over https directly. The m.store host can
+# bounce a stale session through a plain-http hop that Akamai refuses with a 403,
+# so it is kept only as the second attempt.
+TARGET_URL = "https://www.mi.com/in/user/points-center"
+CDN_403_FALLBACK_URL = "https://m.store.mi.com/in/user/points-center"
 ARTIFACTS = Path("artifacts")
 ARTIFACTS.mkdir(exist_ok=True)
 
@@ -1324,7 +1327,6 @@ async def main(exit_on_finish=True):
         if response is not None and response.status == 403:
             cdn_403_blocked = True
             details.append("HTTP status (attempt 1): 403")
-            await asyncio.sleep(CDN_403_RETRY_DELAY_SECONDS)
             try:
                 await context.close()
             except Exception:
@@ -1337,7 +1339,9 @@ async def main(exit_on_finish=True):
             )
             page = await context.new_page()
             install_rewardcenter_api_capture(page)
-            response = await page.goto(TARGET_URL, wait_until="domcontentloaded", timeout=60000)
+            response = await page.goto(
+                CDN_403_FALLBACK_URL, wait_until="domcontentloaded", timeout=60000
+            )
             details.append(
                 f"HTTP status (attempt 2): {response.status if response is not None else 'none'}"
             )

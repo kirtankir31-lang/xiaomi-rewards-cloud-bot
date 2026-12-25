@@ -2,12 +2,16 @@ name: Xiaomi Nine-Account Active Manager
 
 on:
   schedule:
-    # Night: 00:07 IST (18:37 UTC on the previous day).
+    # 00:07 IST (18:37 UTC on the previous day).
     - cron: "37 18 * * *"
-    # Morning: 06:55 IST (01:25 UTC).
-    - cron: "25 1 * * *"
-    # Last: 11:03 IST (05:33 UTC). Also the run that sends the daily summary.
-    - cron: "33 5 * * *"
+    # 02:07 IST (20:37 UTC on the previous day).
+    - cron: "37 20 * * *"
+    # 04:07 IST (22:37 UTC on the previous day).
+    - cron: "37 22 * * *"
+    # 06:07 IST (00:37 UTC).
+    - cron: "37 0 * * *"
+    # 08:07 IST (02:37 UTC). Also the run that sends the daily summary.
+    - cron: "37 2 * * *"
   workflow_dispatch:
     inputs:
       mode:
@@ -61,7 +65,7 @@ jobs:
           XIAOMI_AUTOMATION_TERMS_CONFIRMED: "true"
           XIAOMI_ADAPTIVE_CLAIMS_RELEASED: "true"
           MANAGER_MODE: ${{ inputs.mode || 'claim' }}
-          MANAGER_NOTIFY_SUMMARY: ${{ github.event_name != 'schedule' || github.event.schedule == '33 5 * * *' }}
+          MANAGER_NOTIFY_SUMMARY: ${{ github.event_name != 'schedule' || github.event.schedule == '37 2 * * *' }}
           TELEGRAM_NOTIFY_FAILURES: "true"
           TELEGRAM_NOTIFY_SUCCESS: "false"
           TELEGRAM_NOTIFY_DIAGNOSTIC: "false"

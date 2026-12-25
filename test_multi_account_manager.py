@@ -926,7 +926,7 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertIn("runs-on: ubuntu-24.04", tests_workflow)
         self.assertNotIn("runs-on: ubuntu-22.04", tests_workflow)
 
-        for cron in ('"37 18 * * *"', '"47 20 * * *"', '"9 1 * * *"'):
+        for cron in ('"37 18 * * *"', '"37 20 * * *"', '"37 22 * * *"'):
             self.assertIn(cron, workflow)
         self.assertIn("default: diagnostic", workflow)
         self.assertIn("XIAOMI_AUTOMATION_ENABLED: \"true\"", workflow)
@@ -4163,10 +4163,10 @@ class MultiAccountManagerTests(unittest.TestCase):
         # Concurrency group serializes runs without cancelling active executions.
         self.assertIn("group: xiaomi-daily-fire-checkin", prod_wf)
         self.assertIn("cancel-in-progress: false", prod_wf)
-        # Verify 00:07, 02:17, 06:39 IST crons, 10-15s gap, two-job GITHUB_TOKEN isolation, diagnostic manual default.
-        for cron in ('"37 18 * * *"', '"47 20 * * *"', '"9 1 * * *"'):
+        # Verify the five 2-hourly IST crons, 10-15s gap, two-job GITHUB_TOKEN isolation, diagnostic manual default.
+        for cron in ('"37 18 * * *"', '"37 20 * * *"', '"37 22 * * *"'):
             self.assertIn(cron, prod_wf)
-        self.assertIn("github.event.schedule == '9 1 * * *'", prod_wf)
+        self.assertIn("github.event.schedule == '37 2 * * *'", prod_wf)
         self.assertIn('MANAGER_GAP_SECONDS: "10,11,12,13,14,15"', prod_wf)
         self.assertIn("persist-credentials: false", prod_wf)
         self.assertIn("MANAGER_GIT_PUSH_TOKEN: ${{ github.token }}", prod_wf)
