@@ -3846,7 +3846,14 @@ def collect_manager_issues(
                 ),
                 "fingerprint": f"{snapshot_gate}|Live wallet differs from the reconciled balance snapshot",
             })
-        elif snapshot_gate == "BALANCE_UNAVAILABLE_HOLD" and result_name != "BALANCE_UNAVAILABLE_HOLD":
+        elif (
+            snapshot_gate == "BALANCE_UNAVAILABLE_HOLD"
+            and result_name != "BALANCE_UNAVAILABLE_HOLD"
+            and not title
+        ):
+            # Only report the unreadable balance when nothing harder was already
+            # raised for this account. A 403 also blinds the balance read, and
+            # reporting it twice doubles the apparent severity of one fault.
             issues.append({
                 "account_id": account_id,
                 "label": account_display_name(account_id),
@@ -3914,10 +3921,19 @@ def collect_manager_issues(
 
 def format_manager_issue_alert(issues: list[dict[str, Any]]) -> str:
     """Format one compact alert containing only new actionable account issues."""
-    count = len(issues)
+    # One account can raise more than one issue: a 403 also blinds the balance read.
+    # Count the accounts behind the alert, never the issue rows.
+    raw_ids = {str(issue.get("account_id", "0")) for issue in issues}
+    count = len(raw_ids - {"0"})
+    if count:
+        summary = f"{count} account{'s' if count != 1 else ''} need{'s' if count == 1 else ''} attention"
+        if "0" in raw_ids:
+            summary += " · fleet alert"
+    else:
+        summary = "Fleet alert"
     lines = [
         "⚠️ XIAOMI ACCOUNT ALERT",
-        f"{count} account{'s' if count != 1 else ''} need{'s' if count == 1 else ''} attention",
+        summary,
         "",
     ]
     for issue in issues:
@@ -3941,13 +3957,20 @@ def manager_run_url() -> str:
     return ""
 
 
-def telegram_issue_state_key(issue: dict[str, Any]) -> str:
-    """Return a stable key for each distinct fleet or account issue."""
+def telegram_issue_state_key(issue: dict[str, Any], alert_day: str | None = None) -> str:
+    """Return a stable key for each distinct fleet or account issue.
+
+    Passing the IST day scopes the key to that day. Without it a problem that
+    survives overnight keeps its fingerprint, is treated as already notified,
+    and is silenced until it happens to clear.
+    """
     account_id = str(issue.get("account_id", "0"))
     fingerprint = str(issue.get("fingerprint", "UNKNOWN"))
     if account_id == "0":
-        return f"fleet:{fingerprint}"
-    return f"account:{account_id}:{fingerprint}"
+        key = f"fleet:{fingerprint}"
+    else:
+        key = f"account:{account_id}:{fingerprint}"
+    return f"{key}@{alert_day}" if alert_day else key
 
 
 def send_manager_issue_alerts(
@@ -3958,9 +3981,10 @@ def send_manager_issue_alerts(
     if not isinstance(previous, dict):
         previous = {}
     previous = dict(previous)
+    alert_day = datetime.now(IST).date().isoformat()
     current_issues = collect_manager_issues(results, state)
     current = {
-        telegram_issue_state_key(issue): issue["fingerprint"]
+        telegram_issue_state_key(issue, alert_day): issue["fingerprint"]
         for issue in current_issues
     }
 
@@ -3980,11 +4004,11 @@ def send_manager_issue_alerts(
             None,
         )
         if matching_issue is not None:
-            previous[telegram_issue_state_key(matching_issue)] = legacy_fingerprint
+            previous[telegram_issue_state_key(matching_issue, alert_day)] = legacy_fingerprint
 
     new_issues = [
         issue for issue in current_issues
-        if previous.get(telegram_issue_state_key(issue)) != issue["fingerprint"]
+        if previous.get(telegram_issue_state_key(issue, alert_day)) != issue["fingerprint"]
     ]
 
     if not new_issues:
