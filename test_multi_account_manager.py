@@ -1,9 +1,10 @@
 import hashlib
 import os
+import re
 import subprocess
 import tempfile
 import unittest
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -25,6 +26,37 @@ def sample_checkout_evidence(
         "checkout_evidence_reference": f"Private checkout receipt {order_ref}",
         "checkout_evidence_sha256": hashlib.sha256(order_ref.encode("utf-8")).hexdigest(),
     }
+
+
+def assert_production_schedule(testcase, workflow_text: str) -> list[str]:
+    """Check the run schedule by behaviour, never by pinned cron strings.
+
+    Pinning literals means any deliberate schedule change turns CI red and hides
+    the real question: are there enough runs, spread widely enough, at a fixed
+    minute that GitHub's scheduler actually honours?
+    """
+    crons = re.findall(r'- cron: "([^"]+)"', workflow_text)
+    testcase.assertGreaterEqual(len(crons), 4, f"at least four daily runs are required: {crons}")
+    testcase.assertEqual(len(crons), len(set(crons)), f"cron slots must be distinct: {crons}")
+
+    minutes = set()
+    for cron in crons:
+        fields = cron.split()
+        testcase.assertEqual(len(fields), 5, f"not a five-field cron: {cron}")
+        minute, hour = fields[0], fields[1]
+        testcase.assertTrue(minute.isdigit(), f"a fixed minute is required: {cron}")
+        testcase.assertNotEqual(int(minute), 0, f"minute 0 is the most congested slot: {cron}")
+        testcase.assertTrue(hour.isdigit(), f"a fixed hour is required: {cron}")
+        minutes.add(int(minute))
+    testcase.assertEqual(len(minutes), 1, f"all runs share one minute so gaps stay even: {crons}")
+    hours = {int(cron.split()[1]) for cron in crons}
+    testcase.assertEqual(len(hours), len(crons), f"each run needs its own hour: {crons}")
+
+    slots = sorted(int(c.split()[1]) * 60 + int(c.split()[0]) for c in crons)
+    gaps = [later - earlier for earlier, later in zip(slots, slots[1:])]
+    gaps.append(slots[0] + 24 * 60 - slots[-1])
+    testcase.assertGreaterEqual(min(gaps), 30, f"runs must be at least 30 minutes apart: {crons} to {gaps}")
+    return crons
 
 
 class MultiAccountManagerTests(unittest.TestCase):
@@ -926,8 +958,7 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertIn("runs-on: ubuntu-24.04", tests_workflow)
         self.assertNotIn("runs-on: ubuntu-22.04", tests_workflow)
 
-        for cron in ('"37 18 * * *"', '"37 20 * * *"', '"37 22 * * *"'):
-            self.assertIn(cron, workflow)
+        assert_production_schedule(self, workflow)
         self.assertIn("default: diagnostic", workflow)
         self.assertIn("XIAOMI_AUTOMATION_ENABLED: \"true\"", workflow)
         self.assertIn("XIAOMI_AUTOMATION_TERMS_CONFIRMED: \"true\"", workflow)
@@ -2580,7 +2611,11 @@ class MultiAccountManagerTests(unittest.TestCase):
             self.assertTrue(manager.send_manager_issue_alerts(results, state))
             self.assertFalse(manager.send_manager_issue_alerts(results, state))
             send.assert_called_once()
-        self.assertIn("account:7:LOGIN_REQUIRED|Session logged out", state["telegram_issue_state"])
+        dedupe_keys = list(state["telegram_issue_state"])
+        self.assertEqual(len(dedupe_keys), 1)
+        self.assertTrue(
+            dedupe_keys[0].startswith("account:7:LOGIN_REQUIRED|Session logged out@"), dedupe_keys
+        )
         state["accounts"]["7"]["manual_reauth_required"] = False
         state["accounts"]["7"]["session_health"] = "healthy"
         recovered = [{"account_id": 7, "configured": True, "enabled": True, "result": "DIAGNOSTIC_ONLY"}]
@@ -2641,10 +2676,65 @@ class MultiAccountManagerTests(unittest.TestCase):
         with patch.object(manager, "send_telegram", return_value=True) as send:
             self.assertFalse(manager.send_manager_issue_alerts([], state))
             send.assert_not_called()
+        self.assertEqual(len(state["telegram_issue_state"]), 1)
+        migrated_key, migrated_value = next(iter(state["telegram_issue_state"].items()))
+        self.assertTrue(migrated_key.startswith(f"fleet:{fingerprint}@"), migrated_key)
+        self.assertEqual(migrated_value, fingerprint)
+
+    def test_issue_alert_counts_accounts_not_issue_rows(self):
+        # Four blocked accounts are four accounts, however many issue rows they raise.
+        results = [
+            {"account_id": account_id, "configured": True, "enabled": True, "result": "CDN_ACCESS_DENIED_403"}
+            for account_id in (2, 4, 7, 9)
+        ]
+        issues = manager.collect_manager_issues(results, {"accounts": {}})
+        self.assertEqual(len(issues), 4, [issue["title"] for issue in issues])
+        message = manager.format_manager_issue_alert(issues)
+        self.assertIn("4 accounts need attention", message)
+        self.assertNotIn("8 accounts", message)
+
+    def test_blocked_account_raises_one_issue_not_two(self):
+        blocked = [{
+            "account_id": 2,
+            "configured": True,
+            "enabled": True,
+            "result": "CDN_ACCESS_DENIED_403",
+            "balance_snapshot_gate": "BALANCE_UNAVAILABLE_HOLD",
+        }]
         self.assertEqual(
-            state["telegram_issue_state"],
-            {f"fleet:{fingerprint}": fingerprint},
+            [issue["title"] for issue in manager.collect_manager_issues(blocked, {"accounts": {}})],
+            ["Xiaomi edge blocked the request (Akamai 403)"],
         )
+        # A healthy account whose balance read failed must still be reported.
+        unreadable_balance = [{
+            "account_id": 2,
+            "configured": True,
+            "enabled": True,
+            "result": "ALREADY_CLAIMED_NO_ACTION",
+            "balance_snapshot_gate": "BALANCE_UNAVAILABLE_HOLD",
+        }]
+        self.assertEqual(
+            [issue["title"] for issue in manager.collect_manager_issues(unreadable_balance, {"accounts": {}})],
+            ["Live wallet balance could not be verified"],
+        )
+
+    def test_persistent_issue_repeats_on_the_next_ist_day(self):
+        results = [{"account_id": 7, "configured": True, "enabled": True, "result": "LOGIN_REQUIRED"}]
+        state = {"accounts": {"7": {"manual_reauth_required": True}}}
+
+        class Tomorrow(datetime):
+            @classmethod
+            def now(cls, tz=None):
+                return datetime.now(tz) + timedelta(days=1)
+
+        with patch.object(manager, "send_telegram", return_value=True) as send:
+            self.assertTrue(manager.send_manager_issue_alerts(results, state))
+            self.assertFalse(manager.send_manager_issue_alerts(results, state))
+            self.assertEqual(send.call_count, 1)
+            # Same failure, next day: silenced for ever would be a silent outage.
+            with patch.object(manager, "datetime", Tomorrow):
+                self.assertTrue(manager.send_manager_issue_alerts(results, state))
+            self.assertEqual(send.call_count, 2)
 
     def test_balance_milestone_alerts_escalate_once_and_reset_after_redemption(self):
         account = {}
@@ -4164,9 +4254,10 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertIn("group: xiaomi-daily-fire-checkin", prod_wf)
         self.assertIn("cancel-in-progress: false", prod_wf)
         # Verify the five 2-hourly IST crons, 10-15s gap, two-job GITHUB_TOKEN isolation, diagnostic manual default.
-        for cron in ('"37 18 * * *"', '"37 20 * * *"', '"37 22 * * *"'):
-            self.assertIn(cron, prod_wf)
-        self.assertIn("github.event.schedule == '37 2 * * *'", prod_wf)
+        crons = assert_production_schedule(self, prod_wf)
+        # The summary must ride on the LAST scheduled run. Deriving it from the
+        # file means a schedule change can never silently kill the summary again.
+        self.assertIn(f"github.event.schedule == '{crons[-1]}'", prod_wf)
         self.assertIn('MANAGER_GAP_SECONDS: "10,11,12,13,14,15"', prod_wf)
         self.assertIn("persist-credentials: false", prod_wf)
         self.assertIn("MANAGER_GIT_PUSH_TOKEN: ${{ github.token }}", prod_wf)

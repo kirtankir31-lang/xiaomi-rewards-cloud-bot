@@ -14,7 +14,7 @@ from pathlib import Path
 
 from playwright.sync_api import sync_playwright
 
-TARGET_URL = "https://m.store.mi.com/in/user/points-center"
+TARGET_URL = "https://www.mi.com/in/user/points-center"
 
 # Keep this operator-facing map aligned with the production workflow's secret
 # and variable aliases. PANAK and KIRTAN support named secrets plus legacy
