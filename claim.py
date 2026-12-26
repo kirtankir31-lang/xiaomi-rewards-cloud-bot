@@ -40,6 +40,14 @@ CLAIM_BUTTON_SELECTOR = os.getenv("CLAIM_BUTTON_SELECTOR", "").strip()
 BOT_MODE = os.getenv("BOT_MODE", "diagnostic").strip().lower()
 ACCOUNT_LABEL = os.getenv("ACCOUNT_LABEL", "Xiaomi Account").strip() or "Xiaomi Account"
 
+# The edge refuses some browser launches while serving others from the same
+# address seconds later, so the client itself is what is being scored. The
+# experiment is to drive a real installed Chrome instead of Playwright's bundled
+# Chromium. Empty or "bundled" keeps the current build, so the switch is
+# reversible from a repository variable without editing code.
+BROWSER_CHANNEL_ENV = "XIAOMI_BROWSER_CHANNEL"
+SUPPORTED_BROWSER_CHANNELS = frozenset({"chrome"})
+
 
 def automation_runtime_authorized() -> bool:
     """Deny all Xiaomi page access unless both explicit release flags are true.
@@ -320,6 +328,46 @@ def sanitize_storage_state(encoded_state):
     return sanitized, dropped
 
 
+def resolve_browser_channel():
+    """Return the browser channel to launch, or None for the bundled build.
+
+    Only names this build can actually start are accepted; anything else is
+    ignored, so a mistyped variable cannot fail every run.
+    """
+    raw = os.getenv(BROWSER_CHANNEL_ENV, "").strip().lower()
+    if raw in SUPPORTED_BROWSER_CHANNELS:
+        return raw
+    return None
+
+
+async def launch_browser(playwright, details):
+    """Launch the browser, driving a real installed Chrome when one is asked for.
+
+    A refused launch is bound to the client rather than the account, so the
+    client is the thing under test. A runner without the asked-for browser must
+    never fail on the experiment: the launch falls back to the bundled build and
+    records that, so every run states which client it actually used.
+
+    Returns the browser and the channel that actually ran, so the caller can
+    report it somewhere a machine can read.
+    """
+    channel = resolve_browser_channel()
+    if channel:
+        try:
+            browser = await playwright.chromium.launch(channel=channel, headless=True)
+        except Exception as exc:
+            details.append(
+                f"Browser channel {channel} unavailable "
+                f"({type(exc).__name__}); using the bundled Chromium."
+            )
+        else:
+            details.append(f"Browser channel: {channel} (installed browser)")
+            return browser, channel
+    browser = await playwright.chromium.launch(headless=True)
+    details.append("Browser channel: bundled Chromium")
+    return browser, "bundled"
+
+
 async def warm_up_edge_ticket(page, details):
     """Load the storefront home page so the edge issues a ticket for this client.
 
@@ -449,9 +497,12 @@ async def probe_edge_without_cookies(browser, device, details):
             "account's stored cookies are what the edge refuses."
         )
     elif status in {403, 429}:
+        # Refused without cookies, but neighbouring launches are served from
+        # the same address, so this says nothing about the address as a whole.
         details.append(
-            "Cookie-less verdict: the edge refuses this runner's address even "
-            "with no cookies, so the block is not caused by the session."
+            "Cookie-less verdict: the page is refused even with no cookies, so "
+            "the stored session is not the cause; the refusal belongs to this "
+            "browser launch, not to the account."
         )
     return status
 
@@ -1478,6 +1529,7 @@ async def main(exit_on_finish=True):
     has_touch = False
     touch_points = 0
     android_restriction_detected = False
+    browser_channel_used = "unknown"
 
     playwright = None
     browser = None
@@ -1495,7 +1547,7 @@ async def main(exit_on_finish=True):
 
         # 2. Browser & Context initialization
         playwright = await async_playwright().start()
-        browser = await playwright.chromium.launch(headless=True)
+        browser, browser_channel_used = await launch_browser(playwright, details)
         device = playwright.devices["Pixel 7"]
         context = await browser.new_context(
             **device,
@@ -1883,6 +1935,7 @@ async def main(exit_on_finish=True):
             "emulated_device=Pixel 7",
             f"client_user_agent={client_ua}",
             f"client_viewport={client_viewport.get('width', 'unknown')}x{client_viewport.get('height', 'unknown')}",
+            f"browser_channel={browser_channel_used}",
             f"touchscreen_enabled={'yes' if has_touch else 'no'} (points={touch_points})",
             f"android_restriction_detected={'yes' if android_restriction_detected else 'no'}",
             f"daily_fire_control_present={'yes' if (control is not None) else 'no'}",

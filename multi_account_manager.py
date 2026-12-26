@@ -2631,6 +2631,7 @@ def run_one_account(
         record["expected_daily_fire_credit_points"] = parse_diagnostic_int(
             diagnostic.get("expected_daily_fire_credit_points")
         )
+        record["browser_channel"] = diagnostic.get("browser_channel")
         record["diagnostic_artifact"] = str(copied_diag.relative_to(ROOT)).replace("\\", "/")
     elif record["result"] == "SKIPPED":
         record["result"] = "ERROR_DIAGNOSTIC_NOT_CREATED"
@@ -2645,6 +2646,7 @@ def run_one_account(
     previous["label"] = label
     previous["last_attempt_utc"] = record["started_utc"]
     previous["last_result"] = record["result"]
+    previous["browser_channel"] = record.get("browser_channel")
     previous["last_exit_code"] = record["exit_code"]
     previous["claims_enabled"] = enabled
     health_observed_at = datetime.now(IST).isoformat(timespec="seconds")

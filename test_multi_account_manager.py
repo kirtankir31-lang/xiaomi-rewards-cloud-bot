@@ -4510,5 +4510,38 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertEqual(saved["last_claim_confirmed_at"], "2026-12-06T00:15:10+05:30")
         self.assertEqual(saved["xiaomi_post_click_api_observation"]["streak_days"], 6)
 
+class TestBrowserChannelIsReadableFromTheState(unittest.TestCase):
+    """The client that ran must be readable without downloading any artifact."""
+
+    def test_client_that_ran_is_kept_in_the_account_state(self):
+        diag = {
+            "result": "CDN_ACCESS_DENIED_403",
+            "before_points": None,
+            "after_points": None,
+            "browser_channel": "chrome",
+        }
+        state = {"accounts": {"2": {"session_health": "healthy"}}}
+        mock_diag_path = manager.ROOT / "diag.txt"
+        with patch.object(manager, "account_configuration", return_value=("b64-secret", True)), \
+             patch.object(manager.subprocess, "run", return_value=SimpleNamespace(returncode=1)), \
+             patch.object(manager, "copy_run_artifacts", return_value=mock_diag_path), \
+             patch.object(manager, "parse_diagnostic", return_value=diag):
+            record = manager.run_one_account(2, state, "diagnostic", timeout_seconds=60)
+
+        self.assertEqual(record["browser_channel"], "chrome")
+        self.assertEqual(state["accounts"]["2"]["browser_channel"], "chrome")
+        self.assertEqual(state["accounts"]["2"]["last_result"], "CDN_ACCESS_DENIED_403")
+
+    def test_parse_diagnostic_reads_the_channel_line(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "diagnostic.txt"
+            path.write_text(
+                "result=ALREADY_CLAIMED_NO_ACTION\nbrowser_channel=bundled\n",
+                encoding="utf-8",
+            )
+            parsed = manager.parse_diagnostic(path)
+        self.assertEqual(parsed["browser_channel"], "bundled")
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

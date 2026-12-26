@@ -145,8 +145,14 @@ class FakeBrowser:
 class FakeChromium:
     def __init__(self, browser):
         self._browser = browser
+        self.calls = []
 
-    async def launch(self, headless=True):
+    async def launch(self, headless=True, **kwargs):
+        self.calls.append((headless, kwargs.get("channel")))
+        # A runner can be missing the requested browser; that must fall back.
+        error = getattr(self._browser, "channel_error", None)
+        if kwargs.get("channel") and error is not None:
+            raise error
         return self._browser
 
 
@@ -565,7 +571,7 @@ class TestEdgeDenyProbe(unittest.TestCase):
         )
         self.assertEqual(events["probe_count"], 1)
         self.assertIn("Cookie-less edge probe (no cookies sent): 403", diag)
-        self.assertIn("block is not caused by the session", diag)
+        self.assertIn("the stored session is not the cause", diag)
         self.assertIn("result=CDN_ACCESS_DENIED_403", diag)
 
     def test_probe_carries_no_cookies(self):
@@ -588,6 +594,77 @@ class TestEdgeDenyProbe(unittest.TestCase):
         exit_code, diag, events, _, _ = _run_claim_main([200], ["Mi Points 500"])
         self.assertEqual(events.get("probe_count", 0), 0)
         self.assertNotIn("Cookie-less edge probe", diag)
+
+
+class TestBrowserChannel(unittest.TestCase):
+    """The client is under test, so the run must say which client it used."""
+
+    @staticmethod
+    def _env(value):
+        env = {k: v for k, v in os.environ.items() if k != claim.BROWSER_CHANNEL_ENV}
+        if value is not None:
+            env[claim.BROWSER_CHANNEL_ENV] = value
+        return env
+
+    def test_chrome_is_resolved(self):
+        with mock.patch.dict(os.environ, self._env("chrome"), clear=True):
+            self.assertEqual(claim.resolve_browser_channel(), "chrome")
+
+    def test_case_and_padding_are_tolerated(self):
+        with mock.patch.dict(os.environ, self._env("  CHROME "), clear=True):
+            self.assertEqual(claim.resolve_browser_channel(), "chrome")
+
+    def test_bundled_and_unknown_values_keep_the_bundled_build(self):
+        for value in ("bundled", "chromium", "firefox", "", "   "):
+            with mock.patch.dict(os.environ, self._env(value), clear=True):
+                self.assertIsNone(claim.resolve_browser_channel(), value)
+
+    def test_missing_variable_keeps_the_bundled_build(self):
+        with mock.patch.dict(os.environ, self._env(None), clear=True):
+            self.assertIsNone(claim.resolve_browser_channel())
+
+    def _launch(self, value, channel_error=None):
+        events = {"goto_count": 0, "timeline": [], "context_states": [], "current_body": ""}
+        browser = FakeBrowser([200], ["Mi Points 500"], events)
+        browser.channel_error = channel_error
+        pw = FakePlaywright(browser)
+        details = []
+        with mock.patch.dict(os.environ, self._env(value), clear=True):
+            got = asyncio.run(claim.launch_browser(pw, details))
+        return got, details, pw.chromium.calls
+
+    def test_requested_chrome_is_launched(self):
+        (got, channel), details, calls = self._launch("chrome")
+        self.assertIsNotNone(got)
+        self.assertEqual(channel, "chrome")
+        self.assertEqual(calls, [(True, "chrome")])
+        self.assertEqual(details, ["Browser channel: chrome (installed browser)"])
+
+    def test_missing_chrome_falls_back_instead_of_failing(self):
+        (got, channel), details, calls = self._launch(
+            "chrome", channel_error=RuntimeError("no chrome")
+        )
+        self.assertIsNotNone(got)
+        self.assertEqual(channel, "bundled")
+        self.assertEqual(calls, [(True, "chrome"), (True, None)])
+        self.assertIn("Browser channel chrome unavailable (RuntimeError)", details[0])
+        self.assertEqual(details[-1], "Browser channel: bundled Chromium")
+
+    def test_no_request_launches_the_bundled_build(self):
+        (got, channel), details, calls = self._launch(None)
+        self.assertIsNotNone(got)
+        self.assertEqual(channel, "bundled")
+        self.assertEqual(calls, [(True, None)])
+        self.assertEqual(details, ["Browser channel: bundled Chromium"])
+
+    def test_diagnostic_records_which_browser_ran(self):
+        # The artifact cannot be read from every machine, so the client that ran
+        # is also a machine-readable field the manager keeps in the state file.
+        for value, expected in (("", "bundled"), ("chrome", "chrome")):
+            with mock.patch.dict(os.environ, {claim.BROWSER_CHANNEL_ENV: value}):
+                exit_code, diag, events, _, _ = _run_claim_main([200], ["Mi Points 500"])
+            self.assertIn(f"browser_channel={expected}", diag)
+            self.assertIn("Browser channel:", diag)
 
 
 if __name__ == "__main__":
