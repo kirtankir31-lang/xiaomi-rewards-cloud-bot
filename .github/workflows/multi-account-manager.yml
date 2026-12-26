@@ -22,6 +22,15 @@ on:
           - diagnostic
           - claim
         default: diagnostic
+      browser_channel:
+        description: "Client: auto = repository variable or chrome; chrome = installed Chrome; bundled = Playwright Chromium"
+        required: false
+        type: choice
+        options:
+          - auto
+          - chrome
+          - bundled
+        default: auto
 
 permissions:
   contents: read
@@ -74,9 +83,10 @@ jobs:
           ACCOUNT_RUN_TIMEOUT_SECONDS: "540"
           TARGET_POINTS: "5000"
           CLAIM_BUTTON_SELECTOR: ${{ vars.CLAIM_BUTTON_SELECTOR }}
-          # Real Chrome instead of the bundled Chromium. Set the repository
-          # variable to "bundled" to switch back without editing code.
-          XIAOMI_BROWSER_CHANNEL: ${{ vars.XIAOMI_BROWSER_CHANNEL || 'chrome' }}
+          # Real Chrome instead of the bundled Chromium. A dispatch can pick the
+          # client for one run ("bundled" is the reversal test); otherwise the
+          # repository variable decides, and chrome is the default.
+          XIAOMI_BROWSER_CHANNEL: ${{ inputs.browser_channel != 'auto' && inputs.browser_channel || vars.XIAOMI_BROWSER_CHANNEL || 'chrome' }}
           TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
 
