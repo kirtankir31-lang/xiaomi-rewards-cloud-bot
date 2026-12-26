@@ -6,16 +6,16 @@
     "1": {
       "label": "PANAK",
       "last_known_points": 830,
-      "last_attempt_utc": "2026-12-26T19:40:41Z",
+      "last_attempt_utc": "2026-12-26T20:47:28Z",
       "last_result": "CLICK_NOT_VERIFIED",
       "last_exit_code": 1,
       "claims_enabled": true,
       "claim_started_on": "2026-11-28",
-      "points_updated_utc": "2026-12-26T19:42:37Z",
-      "session_health": "healthy",
+      "points_updated_utc": "2026-12-26T20:49:32Z",
+      "session_health": "degraded",
       "manual_reauth_required": false,
       "login_required_since": null,
-      "consecutive_failures": 2,
+      "consecutive_failures": 3,
       "last_session_verified_at": "2026-12-26T12:46:56+05:30",
       "balance_history": [
         {
@@ -1068,7 +1068,7 @@
         ]
       },
       "xiaomi_has_signed_today": false,
-      "xiaomi_streak_observed_at": "2026-12-27T01:11:00+05:30",
+      "xiaomi_streak_observed_at": "2026-12-27T02:17:55+05:30",
       "xiaomi_streak_source": "rewardcenter_api",
       "xiaomi_streak_observed_date": "2026-12-27",
       "last_rewardcenter_api_unavailable_at": "2026-12-07T04:09:40+05:30",
@@ -1645,7 +1645,7 @@
             "streak_days": 5,
             "has_signed_today_at_observation": false,
             "observed_date": "2026-12-27",
-            "observed_at": "2026-12-27T01:11:00+05:30",
+            "observed_at": "2026-12-27T02:17:55+05:30",
             "source": "rewardcenter_api",
             "anchor_kind": "live_api_anchor"
           }
@@ -1688,8 +1688,8 @@
         "aim_date": "2027-06-07",
         "window_end": "2027-06-14",
         "forced_seventh_day_overrides": 3,
-        "status": "AT_RISK",
-        "status_reason": "Observed pace 170.0/wk is below Day-14 deadline pace 171.7/wk.",
+        "status": "BLOCKED",
+        "status_reason": "Operational blocker(s): SESSION_DEGRADED.",
         "latest_balance": 830,
         "remaining_points": 4170,
         "observed_weekly_rate_points": 170.0,
@@ -1701,7 +1701,7 @@
         "overdue_past_deadline": false,
         "period_claim_days": 5,
         "period_verified_earned_points": 50,
-        "at_maximum_cadence": true,
+        "at_maximum_cadence": false,
         "updated_on": "2026-12-27",
         "pace_window_start_date": "2026-12-20",
         "pace_window_end_date": "2026-12-26",
@@ -1727,16 +1727,16 @@
     "2": {
       "label": "KIRTAN",
       "last_known_points": 1250,
-      "last_attempt_utc": "2026-12-26T19:38:23Z",
-      "last_result": "CLICK_NOT_VERIFIED",
-      "last_exit_code": 1,
+      "last_attempt_utc": "2026-12-26T20:38:16Z",
+      "last_result": "ERROR_ACCOUNT_TIMEOUT",
+      "last_exit_code": 124,
       "claims_enabled": true,
       "claim_started_on": "2026-11-28",
       "points_updated_utc": "2026-12-26T19:40:30Z",
-      "session_health": "healthy",
+      "session_health": "degraded",
       "manual_reauth_required": false,
       "login_required_since": null,
-      "consecutive_failures": 2,
+      "consecutive_failures": 3,
       "last_session_verified_at": "2026-12-26T12:46:13+05:30",
       "balance_history": [
         {
@@ -2052,7 +2052,7 @@
           "2026-12-27"
         ],
         "verified_on": "2026-12-06",
-        "last_result": "CLICK_NOT_VERIFIED"
+        "last_result": "ERROR_ACCOUNT_TIMEOUT"
       },
       "mi_points_ledger": {
         "schema_version": 1,
@@ -3364,8 +3364,8 @@
         ],
         "aim_date": "2027-06-07",
         "window_end": "2027-06-14",
-        "status": "AT_RISK",
-        "status_reason": "Observed pace 50.0/wk is below Day-14 deadline pace 154.4/wk.",
+        "status": "BLOCKED",
+        "status_reason": "Operational blocker(s): SESSION_DEGRADED.",
         "latest_balance": 1250,
         "remaining_points": 3750,
         "observed_weekly_rate_points": 50.0,
@@ -3377,7 +3377,7 @@
         "overdue_past_deadline": false,
         "period_claim_days": 4,
         "period_verified_earned_points": 30,
-        "at_maximum_cadence": true,
+        "at_maximum_cadence": false,
         "updated_on": "2026-12-27",
         "pace_window_start_date": "2026-12-20",
         "pace_window_end_date": "2026-12-26",
@@ -3400,20 +3400,20 @@
         "source": "rewardcenter_api"
       },
       "xiaomi_streak_days": 1,
-      "browser_channel": "chrome"
+      "browser_channel": null
     },
     "3": {
       "label": "MAYUR",
       "last_known_points": 660,
-      "last_attempt_utc": "2026-12-26T19:42:51Z",
+      "last_attempt_utc": "2026-12-26T20:49:43Z",
       "last_result": "CLICK_NOT_VERIFIED",
       "last_exit_code": 1,
       "claims_enabled": true,
-      "points_updated_utc": "2026-12-26T19:43:22Z",
-      "session_health": "healthy",
+      "points_updated_utc": "2026-12-26T20:50:23Z",
+      "session_health": "degraded",
       "manual_reauth_required": false,
       "login_required_since": null,
-      "consecutive_failures": 2,
+      "consecutive_failures": 3,
       "last_session_verified_at": "2026-12-26T12:47:38+05:30",
       "balance_history": [
         {
@@ -4359,7 +4359,7 @@
       },
       "xiaomi_has_signed_today": false,
       "xiaomi_streak_days": 2,
-      "xiaomi_streak_observed_at": "2026-12-27T01:13:22+05:30",
+      "xiaomi_streak_observed_at": "2026-12-27T02:20:22+05:30",
       "xiaomi_streak_source": "rewardcenter_api",
       "xiaomi_streak_observed_date": "2026-12-27",
       "streak_memory": {
@@ -4889,7 +4889,7 @@
             "streak_days": 2,
             "has_signed_today_at_observation": false,
             "observed_date": "2026-12-27",
-            "observed_at": "2026-12-27T01:13:22+05:30",
+            "observed_at": "2026-12-27T02:20:22+05:30",
             "source": "rewardcenter_api",
             "anchor_kind": "live_api_anchor"
           }
@@ -4924,8 +4924,8 @@
         ],
         "aim_date": "2027-07-07",
         "window_end": "2027-07-14",
-        "status": "ON_TRACK",
-        "status_reason": "Observed pace 160.0/wk meets Day-7 aim pace 157.4/wk.",
+        "status": "BLOCKED",
+        "status_reason": "Operational blocker(s): SESSION_DEGRADED.",
         "latest_balance": 660,
         "remaining_points": 4340,
         "observed_weekly_rate_points": 160.0,
@@ -4984,14 +4984,14 @@
     "4": {
       "label": "DEV",
       "last_known_points": 860,
-      "last_attempt_utc": "2026-12-26T19:43:34Z",
+      "last_attempt_utc": "2026-12-26T20:50:38Z",
       "last_result": "CLICK_NOT_VERIFIED",
       "last_exit_code": 1,
       "claims_enabled": true,
-      "session_health": "healthy",
+      "session_health": "degraded",
       "manual_reauth_required": false,
       "login_required_since": null,
-      "consecutive_failures": 2,
+      "consecutive_failures": 3,
       "last_session_verified_at": "2026-12-26T12:48:11+05:30",
       "balance_history": [
         {
@@ -5115,7 +5115,7 @@
           "points": 860
         }
       ],
-      "points_updated_utc": "2026-12-26T19:43:57Z",
+      "points_updated_utc": "2026-12-26T20:51:15Z",
       "session_fingerprint": "4e50a7adf65cfa42570bba634b5dddb22064f4d83fa027a526a831a6b15f4132",
       "claim_probation": {
         "session_fingerprint": "4e50a7adf65cfa42570bba634b5dddb22064f4d83fa027a526a831a6b15f4132",
@@ -5996,7 +5996,7 @@
         ]
       },
       "xiaomi_has_signed_today": false,
-      "xiaomi_streak_observed_at": "2026-12-27T01:13:57+05:30",
+      "xiaomi_streak_observed_at": "2026-12-27T02:21:14+05:30",
       "xiaomi_streak_source": "rewardcenter_api",
       "xiaomi_streak_observed_date": "2026-12-27",
       "xiaomi_signed_dates": [
@@ -6527,7 +6527,7 @@
             "streak_days": 7,
             "has_signed_today_at_observation": false,
             "observed_date": "2026-12-27",
-            "observed_at": "2026-12-27T01:13:57+05:30",
+            "observed_at": "2026-12-27T02:21:14+05:30",
             "source": "rewardcenter_api",
             "anchor_kind": "live_api_anchor"
           }
@@ -6561,8 +6561,8 @@
         ],
         "aim_date": "2027-08-07",
         "window_end": "2027-08-14",
-        "status": "AHEAD",
-        "status_reason": "Observed pace 160.0/wk comfortably exceeds Day-7 aim pace 129.4/wk.",
+        "status": "BLOCKED",
+        "status_reason": "Operational blocker(s): SESSION_DEGRADED.",
         "latest_balance": 860,
         "remaining_points": 4140,
         "observed_weekly_rate_points": 160.0,
@@ -6609,14 +6609,14 @@
     "5": {
       "label": "MAHENDRA",
       "last_known_points": 650,
-      "last_attempt_utc": "2026-12-26T19:44:09Z",
+      "last_attempt_utc": "2026-12-26T20:51:27Z",
       "last_result": "CLICK_NOT_VERIFIED",
       "last_exit_code": 1,
       "claims_enabled": true,
-      "session_health": "healthy",
+      "session_health": "degraded",
       "manual_reauth_required": false,
       "login_required_since": null,
-      "consecutive_failures": 2,
+      "consecutive_failures": 3,
       "session_fingerprint": "c31830667227fa609b2e2006e352f6fbbc66050382b0561893813ef668a210a2",
       "claim_probation": {
         "session_fingerprint": "c31830667227fa609b2e2006e352f6fbbc66050382b0561893813ef668a210a2",
@@ -6931,7 +6931,7 @@
           "points": 650
         }
       ],
-      "points_updated_utc": "2026-12-26T19:44:33Z",
+      "points_updated_utc": "2026-12-26T20:52:01Z",
       "claim_started_on": "2026-11-30",
       "mi_points_ledger": {
         "schema_version": 1,
@@ -7517,7 +7517,7 @@
       },
       "xiaomi_has_signed_today": false,
       "xiaomi_streak_days": 1,
-      "xiaomi_streak_observed_at": "2026-12-27T01:14:32+05:30",
+      "xiaomi_streak_observed_at": "2026-12-27T02:22:01+05:30",
       "xiaomi_streak_source": "rewardcenter_api",
       "xiaomi_streak_observed_date": "2026-12-27",
       "streak_memory": {
@@ -8058,7 +8058,7 @@
             "streak_days": 1,
             "has_signed_today_at_observation": false,
             "observed_date": "2026-12-27",
-            "observed_at": "2026-12-27T01:14:32+05:30",
+            "observed_at": "2026-12-27T02:22:01+05:30",
             "source": "rewardcenter_api",
             "anchor_kind": "live_api_anchor"
           }
@@ -8093,8 +8093,8 @@
         ],
         "aim_date": "2027-09-07",
         "window_end": "2027-09-14",
-        "status": "AHEAD",
-        "status_reason": "Observed pace 170.0/wk comfortably exceeds Day-7 aim pace 119.4/wk.",
+        "status": "BLOCKED",
+        "status_reason": "Operational blocker(s): SESSION_DEGRADED.",
         "latest_balance": 650,
         "remaining_points": 4350,
         "observed_weekly_rate_points": 170.0,
@@ -8231,14 +8231,14 @@
         "verified_on": "2026-12-13",
         "last_result": "CLICK_NOT_VERIFIED"
       },
-      "last_attempt_utc": "2026-12-26T19:44:45Z",
+      "last_attempt_utc": "2026-12-26T20:52:16Z",
       "last_result": "CLICK_NOT_VERIFIED",
       "last_exit_code": 1,
       "claims_enabled": true,
-      "session_health": "healthy",
+      "session_health": "degraded",
       "manual_reauth_required": false,
       "login_required_since": null,
-      "consecutive_failures": 2,
+      "consecutive_failures": 3,
       "last_session_verified_at": "2026-12-26T12:49:27+05:30",
       "balance_history": [
         {
@@ -8330,7 +8330,7 @@
           "points": 500
         }
       ],
-      "points_updated_utc": "2026-12-26T19:45:07Z",
+      "points_updated_utc": "2026-12-26T20:52:50Z",
       "claim_started_on": "2026-12-06",
       "points_history": [
         {
@@ -8963,7 +8963,7 @@
         "pending_balance_reconciliation": null
       },
       "xiaomi_has_signed_today": false,
-      "xiaomi_streak_observed_at": "2026-12-27T01:15:07+05:30",
+      "xiaomi_streak_observed_at": "2026-12-27T02:22:49+05:30",
       "xiaomi_streak_source": "rewardcenter_api",
       "xiaomi_streak_observed_date": "2026-12-27",
       "xiaomi_signed_dates": [
@@ -9523,7 +9523,7 @@
             "streak_days": 1,
             "has_signed_today_at_observation": false,
             "observed_date": "2026-12-27",
-            "observed_at": "2026-12-27T01:15:07+05:30",
+            "observed_at": "2026-12-27T02:22:49+05:30",
             "source": "rewardcenter_api",
             "anchor_kind": "live_api_anchor"
           }
@@ -9565,8 +9565,8 @@
         ],
         "aim_date": "2027-10-07",
         "window_end": "2027-10-14",
-        "status": "AHEAD",
-        "status_reason": "Observed pace 170.0/wk comfortably exceeds Day-7 aim pace 110.5/wk.",
+        "status": "BLOCKED",
+        "status_reason": "Operational blocker(s): SESSION_DEGRADED.",
         "latest_balance": 500,
         "remaining_points": 4500,
         "observed_weekly_rate_points": 170.0,
@@ -9692,14 +9692,14 @@
         "verified_on": "2026-12-11",
         "last_result": "CLICK_NOT_VERIFIED"
       },
-      "last_attempt_utc": "2026-12-26T19:45:18Z",
+      "last_attempt_utc": "2026-12-26T20:53:01Z",
       "last_result": "CLICK_NOT_VERIFIED",
       "last_exit_code": 1,
       "claims_enabled": true,
-      "session_health": "healthy",
+      "session_health": "degraded",
       "manual_reauth_required": false,
       "login_required_since": null,
-      "consecutive_failures": 2,
+      "consecutive_failures": 3,
       "last_session_verified_at": "2026-12-26T12:50:01+05:30",
       "balance_history": [
         {
@@ -9803,7 +9803,7 @@
           "points": 520
         }
       ],
-      "points_updated_utc": "2026-12-26T19:45:39Z",
+      "points_updated_utc": "2026-12-26T20:53:35Z",
       "claim_started_on": "2026-12-04",
       "points_history": [
         {
@@ -10444,7 +10444,7 @@
         "pending_balance_reconciliation": null
       },
       "xiaomi_has_signed_today": false,
-      "xiaomi_streak_observed_at": "2026-12-27T01:15:39+05:30",
+      "xiaomi_streak_observed_at": "2026-12-27T02:23:35+05:30",
       "xiaomi_streak_source": "rewardcenter_api",
       "xiaomi_streak_observed_date": "2026-12-27",
       "streak_memory": {
@@ -10982,7 +10982,7 @@
             "streak_days": 1,
             "has_signed_today_at_observation": false,
             "observed_date": "2026-12-27",
-            "observed_at": "2026-12-27T01:15:39+05:30",
+            "observed_at": "2026-12-27T02:23:35+05:30",
             "source": "rewardcenter_api",
             "anchor_kind": "live_api_anchor"
           }
@@ -11017,8 +11017,8 @@
         ],
         "aim_date": "2027-11-07",
         "window_end": "2027-11-14",
-        "status": "AHEAD",
-        "status_reason": "Observed pace 170.0/wk comfortably exceeds Day-7 aim pace 99.2/wk.",
+        "status": "BLOCKED",
+        "status_reason": "Operational blocker(s): SESSION_DEGRADED.",
         "latest_balance": 520,
         "remaining_points": 4480,
         "observed_weekly_rate_points": 170.0,
@@ -11171,14 +11171,14 @@
         "verified_on": "2026-12-11",
         "last_result": "CLICK_NOT_VERIFIED"
       },
-      "last_attempt_utc": "2026-12-26T19:45:49Z",
+      "last_attempt_utc": "2026-12-26T20:53:47Z",
       "last_result": "CLICK_NOT_VERIFIED",
       "last_exit_code": 1,
       "claims_enabled": true,
-      "session_health": "healthy",
+      "session_health": "degraded",
       "manual_reauth_required": false,
       "login_required_since": null,
-      "consecutive_failures": 2,
+      "consecutive_failures": 3,
       "last_session_verified_at": "2026-12-26T12:50:37+05:30",
       "balance_history": [
         {
@@ -11282,7 +11282,7 @@
           "points": 520
         }
       ],
-      "points_updated_utc": "2026-12-26T19:46:11Z",
+      "points_updated_utc": "2026-12-26T20:54:21Z",
       "claim_started_on": "2026-12-04",
       "points_history": [
         {
@@ -11923,7 +11923,7 @@
         "pending_balance_reconciliation": null
       },
       "xiaomi_has_signed_today": false,
-      "xiaomi_streak_observed_at": "2026-12-27T01:16:10+05:30",
+      "xiaomi_streak_observed_at": "2026-12-27T02:24:21+05:30",
       "xiaomi_streak_source": "rewardcenter_api",
       "xiaomi_streak_observed_date": "2026-12-27",
       "streak_memory": {
@@ -12452,7 +12452,7 @@
             "streak_days": 1,
             "has_signed_today_at_observation": false,
             "observed_date": "2026-12-27",
-            "observed_at": "2026-12-27T01:16:10+05:30",
+            "observed_at": "2026-12-27T02:24:21+05:30",
             "source": "rewardcenter_api",
             "anchor_kind": "live_api_anchor"
           }
@@ -12487,8 +12487,8 @@
         ],
         "aim_date": "2027-12-07",
         "window_end": "2027-12-14",
-        "status": "AHEAD",
-        "status_reason": "Observed pace 170.0/wk comfortably exceeds Day-7 aim pace 90.6/wk.",
+        "status": "BLOCKED",
+        "status_reason": "Operational blocker(s): SESSION_DEGRADED.",
         "latest_balance": 520,
         "remaining_points": 4480,
         "observed_weekly_rate_points": 170.0,
@@ -12641,14 +12641,14 @@
         "verified_on": "2026-12-11",
         "last_result": "CLICK_NOT_VERIFIED"
       },
-      "last_attempt_utc": "2026-12-26T19:46:26Z",
+      "last_attempt_utc": "2026-12-26T20:54:33Z",
       "last_result": "CLICK_NOT_VERIFIED",
       "last_exit_code": 1,
       "claims_enabled": true,
-      "session_health": "healthy",
+      "session_health": "degraded",
       "manual_reauth_required": false,
       "login_required_since": null,
-      "consecutive_failures": 2,
+      "consecutive_failures": 3,
       "last_session_verified_at": "2026-12-26T12:51:12+05:30",
       "balance_history": [
         {
@@ -12752,7 +12752,7 @@
           "points": 520
         }
       ],
-      "points_updated_utc": "2026-12-26T19:46:48Z",
+      "points_updated_utc": "2026-12-26T20:55:10Z",
       "claim_started_on": "2026-12-04",
       "points_history": [
         {
@@ -13394,7 +13394,7 @@
       },
       "xiaomi_has_signed_today": false,
       "xiaomi_streak_days": 1,
-      "xiaomi_streak_observed_at": "2026-12-27T01:16:48+05:30",
+      "xiaomi_streak_observed_at": "2026-12-27T02:25:09+05:30",
       "xiaomi_streak_source": "rewardcenter_api",
       "xiaomi_streak_observed_date": "2026-12-27",
       "streak_memory": {
@@ -13935,7 +13935,7 @@
             "streak_days": 1,
             "has_signed_today_at_observation": false,
             "observed_date": "2026-12-27",
-            "observed_at": "2026-12-27T01:16:48+05:30",
+            "observed_at": "2026-12-27T02:25:09+05:30",
             "source": "rewardcenter_api",
             "anchor_kind": "live_api_anchor"
           }
@@ -13970,8 +13970,8 @@
         ],
         "aim_date": "2028-01-07",
         "window_end": "2028-01-14",
-        "status": "AHEAD",
-        "status_reason": "Observed pace 170.0/wk comfortably exceeds Day-7 aim pace 83.2/wk.",
+        "status": "BLOCKED",
+        "status_reason": "Operational blocker(s): SESSION_DEGRADED.",
         "latest_balance": 520,
         "remaining_points": 4480,
         "observed_weekly_rate_points": 170.0,
@@ -14148,7 +14148,7 @@
       "capacity_status": "UNMEASURED"
     }
   },
-  "last_manager_run_ist": "2026-12-27T01:08:23.170240+05:30",
+  "last_manager_run_ist": "2026-12-27T02:08:16.817037+05:30",
   "last_mode": "claim",
   "last_run_summary": {
     "date_ist": "2026-12-27",
@@ -14198,55 +14198,55 @@
     "weekly_pace": {
       "2": {
         "target_claims_per_week": 7,
-        "status": "AT_RISK",
+        "status": "BLOCKED",
         "today_claim_scheduled": true,
         "responsibility_month": "2027-06"
       },
       "1": {
         "target_claims_per_week": 7,
-        "status": "AT_RISK",
+        "status": "BLOCKED",
         "today_claim_scheduled": true,
         "responsibility_month": "2027-06"
       },
       "3": {
         "target_claims_per_week": 7,
-        "status": "ON_TRACK",
+        "status": "BLOCKED",
         "today_claim_scheduled": true,
         "responsibility_month": "2027-07"
       },
       "4": {
         "target_claims_per_week": 7,
-        "status": "AHEAD",
+        "status": "BLOCKED",
         "today_claim_scheduled": true,
         "responsibility_month": "2027-08"
       },
       "5": {
         "target_claims_per_week": 7,
-        "status": "AHEAD",
+        "status": "BLOCKED",
         "today_claim_scheduled": true,
         "responsibility_month": "2027-09"
       },
       "6": {
         "target_claims_per_week": 7,
-        "status": "AHEAD",
+        "status": "BLOCKED",
         "today_claim_scheduled": true,
         "responsibility_month": "2027-10"
       },
       "7": {
         "target_claims_per_week": 7,
-        "status": "AHEAD",
+        "status": "BLOCKED",
         "today_claim_scheduled": true,
         "responsibility_month": "2027-11"
       },
       "8": {
         "target_claims_per_week": 7,
-        "status": "AHEAD",
+        "status": "BLOCKED",
         "today_claim_scheduled": true,
         "responsibility_month": "2027-12"
       },
       "9": {
         "target_claims_per_week": 7,
-        "status": "AHEAD",
+        "status": "BLOCKED",
         "today_claim_scheduled": true,
         "responsibility_month": "2028-01"
       }
@@ -14274,24 +14274,26 @@
       "aim_date": "2027-06-07",
       "window_start": "2027-06-01",
       "window_end": "2027-06-14",
-      "slot_status": "PRIMARY_ACTIVE",
-      "slot_execution_readiness": "PRIMARY_OPERATIONAL_BUILDING_OR_UNVERIFIED",
-      "active_account_id": 2,
-      "active_label": "KIRTAN",
-      "active_role": "PRIMARY",
+      "slot_status": "BLOCKED",
+      "slot_execution_readiness": "BLOCKED",
+      "active_account_id": null,
+      "active_label": null,
+      "active_role": null,
       "active_has_verified_target_balance": false,
       "backup_activated": false,
       "backup_activation_reason": null,
       "backup_has_verified_target_balance": false,
-      "blocked_reason": null,
+      "blocked_reason": "PRIMARY_AND_BACKUP_OPERATIONALLY_BLOCKED",
       "primary_assessment": {
         "account_id": 2,
         "label": "KIRTAN",
         "role": "PRIMARY",
-        "operationally_usable": true,
-        "operational_blockers": [],
-        "session_verified": true,
-        "session_verification_status": "VERIFIED",
+        "operationally_usable": false,
+        "operational_blockers": [
+          "SESSION_DEGRADED"
+        ],
+        "session_verified": false,
+        "session_verification_status": "SESSION_DEGRADED",
         "observed_balance": 1250,
         "verified_actual_balance": 1250,
         "balance_observed_on": "2026-12-27",
@@ -14308,10 +14310,12 @@
         "account_id": 1,
         "label": "PANAK",
         "role": "BACKUP",
-        "operationally_usable": true,
-        "operational_blockers": [],
-        "session_verified": true,
-        "session_verification_status": "VERIFIED",
+        "operationally_usable": false,
+        "operational_blockers": [
+          "SESSION_DEGRADED"
+        ],
+        "session_verified": false,
+        "session_verification_status": "SESSION_DEGRADED",
         "observed_balance": 830,
         "verified_actual_balance": 830,
         "balance_observed_on": "2026-12-27",
@@ -14344,24 +14348,26 @@
       "aim_date": "2027-07-07",
       "window_start": "2027-07-01",
       "window_end": "2027-07-14",
-      "slot_status": "PRIMARY_ACTIVE",
-      "slot_execution_readiness": "PRIMARY_OPERATIONAL_BUILDING_OR_UNVERIFIED",
-      "active_account_id": 1,
-      "active_label": "PANAK",
-      "active_role": "PRIMARY",
+      "slot_status": "BLOCKED",
+      "slot_execution_readiness": "BLOCKED",
+      "active_account_id": null,
+      "active_label": null,
+      "active_role": null,
       "active_has_verified_target_balance": false,
       "backup_activated": false,
       "backup_activation_reason": null,
       "backup_has_verified_target_balance": false,
-      "blocked_reason": null,
+      "blocked_reason": "PRIMARY_AND_BACKUP_OPERATIONALLY_BLOCKED",
       "primary_assessment": {
         "account_id": 1,
         "label": "PANAK",
         "role": "PRIMARY",
-        "operationally_usable": true,
-        "operational_blockers": [],
-        "session_verified": true,
-        "session_verification_status": "VERIFIED",
+        "operationally_usable": false,
+        "operational_blockers": [
+          "SESSION_DEGRADED"
+        ],
+        "session_verified": false,
+        "session_verification_status": "SESSION_DEGRADED",
         "observed_balance": 830,
         "verified_actual_balance": 830,
         "balance_observed_on": "2026-12-27",
@@ -14378,10 +14384,12 @@
         "account_id": 3,
         "label": "MAYUR",
         "role": "BACKUP",
-        "operationally_usable": true,
-        "operational_blockers": [],
-        "session_verified": true,
-        "session_verification_status": "VERIFIED",
+        "operationally_usable": false,
+        "operational_blockers": [
+          "SESSION_DEGRADED"
+        ],
+        "session_verified": false,
+        "session_verification_status": "SESSION_DEGRADED",
         "observed_balance": 660,
         "verified_actual_balance": 660,
         "balance_observed_on": "2026-12-27",
@@ -14414,24 +14422,26 @@
       "aim_date": "2027-08-07",
       "window_start": "2027-08-01",
       "window_end": "2027-08-14",
-      "slot_status": "PRIMARY_ACTIVE",
-      "slot_execution_readiness": "PRIMARY_OPERATIONAL_BUILDING_OR_UNVERIFIED",
-      "active_account_id": 3,
-      "active_label": "MAYUR",
-      "active_role": "PRIMARY",
+      "slot_status": "BLOCKED",
+      "slot_execution_readiness": "BLOCKED",
+      "active_account_id": null,
+      "active_label": null,
+      "active_role": null,
       "active_has_verified_target_balance": false,
       "backup_activated": false,
       "backup_activation_reason": null,
       "backup_has_verified_target_balance": false,
-      "blocked_reason": null,
+      "blocked_reason": "PRIMARY_AND_BACKUP_OPERATIONALLY_BLOCKED",
       "primary_assessment": {
         "account_id": 3,
         "label": "MAYUR",
         "role": "PRIMARY",
-        "operationally_usable": true,
-        "operational_blockers": [],
-        "session_verified": true,
-        "session_verification_status": "VERIFIED",
+        "operationally_usable": false,
+        "operational_blockers": [
+          "SESSION_DEGRADED"
+        ],
+        "session_verified": false,
+        "session_verification_status": "SESSION_DEGRADED",
         "observed_balance": 660,
         "verified_actual_balance": 660,
         "balance_observed_on": "2026-12-27",
@@ -14448,10 +14458,12 @@
         "account_id": 4,
         "label": "DEV",
         "role": "BACKUP",
-        "operationally_usable": true,
-        "operational_blockers": [],
-        "session_verified": true,
-        "session_verification_status": "VERIFIED",
+        "operationally_usable": false,
+        "operational_blockers": [
+          "SESSION_DEGRADED"
+        ],
+        "session_verified": false,
+        "session_verification_status": "SESSION_DEGRADED",
         "observed_balance": 860,
         "verified_actual_balance": 860,
         "balance_observed_on": "2026-12-27",
@@ -14484,24 +14496,26 @@
       "aim_date": "2027-09-07",
       "window_start": "2027-09-01",
       "window_end": "2027-09-14",
-      "slot_status": "PRIMARY_ACTIVE",
-      "slot_execution_readiness": "PRIMARY_OPERATIONAL_BUILDING_OR_UNVERIFIED",
-      "active_account_id": 4,
-      "active_label": "DEV",
-      "active_role": "PRIMARY",
+      "slot_status": "BLOCKED",
+      "slot_execution_readiness": "BLOCKED",
+      "active_account_id": null,
+      "active_label": null,
+      "active_role": null,
       "active_has_verified_target_balance": false,
       "backup_activated": false,
       "backup_activation_reason": null,
       "backup_has_verified_target_balance": false,
-      "blocked_reason": null,
+      "blocked_reason": "PRIMARY_AND_BACKUP_OPERATIONALLY_BLOCKED",
       "primary_assessment": {
         "account_id": 4,
         "label": "DEV",
         "role": "PRIMARY",
-        "operationally_usable": true,
-        "operational_blockers": [],
-        "session_verified": true,
-        "session_verification_status": "VERIFIED",
+        "operationally_usable": false,
+        "operational_blockers": [
+          "SESSION_DEGRADED"
+        ],
+        "session_verified": false,
+        "session_verification_status": "SESSION_DEGRADED",
         "observed_balance": 860,
         "verified_actual_balance": 860,
         "balance_observed_on": "2026-12-27",
@@ -14518,10 +14532,12 @@
         "account_id": 5,
         "label": "MAHENDRA",
         "role": "BACKUP",
-        "operationally_usable": true,
-        "operational_blockers": [],
-        "session_verified": true,
-        "session_verification_status": "VERIFIED",
+        "operationally_usable": false,
+        "operational_blockers": [
+          "SESSION_DEGRADED"
+        ],
+        "session_verified": false,
+        "session_verification_status": "SESSION_DEGRADED",
         "observed_balance": 650,
         "verified_actual_balance": 650,
         "balance_observed_on": "2026-12-27",
@@ -14554,24 +14570,26 @@
       "aim_date": "2027-10-07",
       "window_start": "2027-10-01",
       "window_end": "2027-10-14",
-      "slot_status": "PRIMARY_ACTIVE",
-      "slot_execution_readiness": "PRIMARY_OPERATIONAL_BUILDING_OR_UNVERIFIED",
-      "active_account_id": 5,
-      "active_label": "MAHENDRA",
-      "active_role": "PRIMARY",
+      "slot_status": "BLOCKED",
+      "slot_execution_readiness": "BLOCKED",
+      "active_account_id": null,
+      "active_label": null,
+      "active_role": null,
       "active_has_verified_target_balance": false,
       "backup_activated": false,
       "backup_activation_reason": null,
       "backup_has_verified_target_balance": false,
-      "blocked_reason": null,
+      "blocked_reason": "PRIMARY_AND_BACKUP_OPERATIONALLY_BLOCKED",
       "primary_assessment": {
         "account_id": 5,
         "label": "MAHENDRA",
         "role": "PRIMARY",
-        "operationally_usable": true,
-        "operational_blockers": [],
-        "session_verified": true,
-        "session_verification_status": "VERIFIED",
+        "operationally_usable": false,
+        "operational_blockers": [
+          "SESSION_DEGRADED"
+        ],
+        "session_verified": false,
+        "session_verification_status": "SESSION_DEGRADED",
         "observed_balance": 650,
         "verified_actual_balance": 650,
         "balance_observed_on": "2026-12-27",
@@ -14588,10 +14606,12 @@
         "account_id": 6,
         "label": "HIRAL",
         "role": "BACKUP",
-        "operationally_usable": true,
-        "operational_blockers": [],
-        "session_verified": true,
-        "session_verification_status": "VERIFIED",
+        "operationally_usable": false,
+        "operational_blockers": [
+          "SESSION_DEGRADED"
+        ],
+        "session_verified": false,
+        "session_verification_status": "SESSION_DEGRADED",
         "observed_balance": 500,
         "verified_actual_balance": 500,
         "balance_observed_on": "2026-12-27",
@@ -14624,24 +14644,26 @@
       "aim_date": "2027-11-07",
       "window_start": "2027-11-01",
       "window_end": "2027-11-14",
-      "slot_status": "PRIMARY_ACTIVE",
-      "slot_execution_readiness": "PRIMARY_OPERATIONAL_BUILDING_OR_UNVERIFIED",
-      "active_account_id": 6,
-      "active_label": "HIRAL",
-      "active_role": "PRIMARY",
+      "slot_status": "BLOCKED",
+      "slot_execution_readiness": "BLOCKED",
+      "active_account_id": null,
+      "active_label": null,
+      "active_role": null,
       "active_has_verified_target_balance": false,
       "backup_activated": false,
       "backup_activation_reason": null,
       "backup_has_verified_target_balance": false,
-      "blocked_reason": null,
+      "blocked_reason": "PRIMARY_AND_BACKUP_OPERATIONALLY_BLOCKED",
       "primary_assessment": {
         "account_id": 6,
         "label": "HIRAL",
         "role": "PRIMARY",
-        "operationally_usable": true,
-        "operational_blockers": [],
-        "session_verified": true,
-        "session_verification_status": "VERIFIED",
+        "operationally_usable": false,
+        "operational_blockers": [
+          "SESSION_DEGRADED"
+        ],
+        "session_verified": false,
+        "session_verification_status": "SESSION_DEGRADED",
         "observed_balance": 500,
         "verified_actual_balance": 500,
         "balance_observed_on": "2026-12-27",
@@ -14658,10 +14680,12 @@
         "account_id": 7,
         "label": "VIMAL",
         "role": "BACKUP",
-        "operationally_usable": true,
-        "operational_blockers": [],
-        "session_verified": true,
-        "session_verification_status": "VERIFIED",
+        "operationally_usable": false,
+        "operational_blockers": [
+          "SESSION_DEGRADED"
+        ],
+        "session_verified": false,
+        "session_verification_status": "SESSION_DEGRADED",
         "observed_balance": 520,
         "verified_actual_balance": 520,
         "balance_observed_on": "2026-12-27",
@@ -14694,24 +14718,26 @@
       "aim_date": "2027-12-07",
       "window_start": "2027-12-01",
       "window_end": "2027-12-14",
-      "slot_status": "PRIMARY_ACTIVE",
-      "slot_execution_readiness": "PRIMARY_OPERATIONAL_BUILDING_OR_UNVERIFIED",
-      "active_account_id": 7,
-      "active_label": "VIMAL",
-      "active_role": "PRIMARY",
+      "slot_status": "BLOCKED",
+      "slot_execution_readiness": "BLOCKED",
+      "active_account_id": null,
+      "active_label": null,
+      "active_role": null,
       "active_has_verified_target_balance": false,
       "backup_activated": false,
       "backup_activation_reason": null,
       "backup_has_verified_target_balance": false,
-      "blocked_reason": null,
+      "blocked_reason": "PRIMARY_AND_BACKUP_OPERATIONALLY_BLOCKED",
       "primary_assessment": {
         "account_id": 7,
         "label": "VIMAL",
         "role": "PRIMARY",
-        "operationally_usable": true,
-        "operational_blockers": [],
-        "session_verified": true,
-        "session_verification_status": "VERIFIED",
+        "operationally_usable": false,
+        "operational_blockers": [
+          "SESSION_DEGRADED"
+        ],
+        "session_verified": false,
+        "session_verification_status": "SESSION_DEGRADED",
         "observed_balance": 520,
         "verified_actual_balance": 520,
         "balance_observed_on": "2026-12-27",
@@ -14728,10 +14754,12 @@
         "account_id": 8,
         "label": "VIKAS",
         "role": "BACKUP",
-        "operationally_usable": true,
-        "operational_blockers": [],
-        "session_verified": true,
-        "session_verification_status": "VERIFIED",
+        "operationally_usable": false,
+        "operational_blockers": [
+          "SESSION_DEGRADED"
+        ],
+        "session_verified": false,
+        "session_verification_status": "SESSION_DEGRADED",
         "observed_balance": 520,
         "verified_actual_balance": 520,
         "balance_observed_on": "2026-12-27",
@@ -14764,24 +14792,26 @@
       "aim_date": "2028-01-07",
       "window_start": "2028-01-01",
       "window_end": "2028-01-14",
-      "slot_status": "PRIMARY_ACTIVE",
-      "slot_execution_readiness": "PRIMARY_OPERATIONAL_BUILDING_OR_UNVERIFIED",
-      "active_account_id": 8,
-      "active_label": "VIKAS",
-      "active_role": "PRIMARY",
+      "slot_status": "BLOCKED",
+      "slot_execution_readiness": "BLOCKED",
+      "active_account_id": null,
+      "active_label": null,
+      "active_role": null,
       "active_has_verified_target_balance": false,
       "backup_activated": false,
       "backup_activation_reason": null,
       "backup_has_verified_target_balance": false,
-      "blocked_reason": null,
+      "blocked_reason": "PRIMARY_AND_BACKUP_OPERATIONALLY_BLOCKED",
       "primary_assessment": {
         "account_id": 8,
         "label": "VIKAS",
         "role": "PRIMARY",
-        "operationally_usable": true,
-        "operational_blockers": [],
-        "session_verified": true,
-        "session_verification_status": "VERIFIED",
+        "operationally_usable": false,
+        "operational_blockers": [
+          "SESSION_DEGRADED"
+        ],
+        "session_verified": false,
+        "session_verification_status": "SESSION_DEGRADED",
         "observed_balance": 520,
         "verified_actual_balance": 520,
         "balance_observed_on": "2026-12-27",
@@ -14798,10 +14828,12 @@
         "account_id": 9,
         "label": "DHAVAL",
         "role": "BACKUP",
-        "operationally_usable": true,
-        "operational_blockers": [],
-        "session_verified": true,
-        "session_verification_status": "VERIFIED",
+        "operationally_usable": false,
+        "operational_blockers": [
+          "SESSION_DEGRADED"
+        ],
+        "session_verified": false,
+        "session_verification_status": "SESSION_DEGRADED",
         "observed_balance": 520,
         "verified_actual_balance": 520,
         "balance_observed_on": "2026-12-27",
@@ -14834,24 +14866,26 @@
       "aim_date": "2028-02-07",
       "window_start": "2028-02-01",
       "window_end": "2028-02-14",
-      "slot_status": "PRIMARY_ACTIVE",
-      "slot_execution_readiness": "PRIMARY_OPERATIONAL_BUILDING_OR_UNVERIFIED",
-      "active_account_id": 9,
-      "active_label": "DHAVAL",
-      "active_role": "PRIMARY",
+      "slot_status": "BLOCKED",
+      "slot_execution_readiness": "BLOCKED",
+      "active_account_id": null,
+      "active_label": null,
+      "active_role": null,
       "active_has_verified_target_balance": false,
       "backup_activated": false,
       "backup_activation_reason": null,
       "backup_has_verified_target_balance": false,
-      "blocked_reason": null,
+      "blocked_reason": "PRIMARY_AND_BACKUP_OPERATIONALLY_BLOCKED",
       "primary_assessment": {
         "account_id": 9,
         "label": "DHAVAL",
         "role": "PRIMARY",
-        "operationally_usable": true,
-        "operational_blockers": [],
-        "session_verified": true,
-        "session_verification_status": "VERIFIED",
+        "operationally_usable": false,
+        "operational_blockers": [
+          "SESSION_DEGRADED"
+        ],
+        "session_verified": false,
+        "session_verification_status": "SESSION_DEGRADED",
         "observed_balance": 520,
         "verified_actual_balance": 520,
         "balance_observed_on": "2026-12-27",
@@ -14868,10 +14902,12 @@
         "account_id": 2,
         "label": "KIRTAN",
         "role": "BACKUP",
-        "operationally_usable": true,
-        "operational_blockers": [],
-        "session_verified": true,
-        "session_verification_status": "VERIFIED",
+        "operationally_usable": false,
+        "operational_blockers": [
+          "SESSION_DEGRADED"
+        ],
+        "session_verified": false,
+        "session_verification_status": "SESSION_DEGRADED",
         "observed_balance": 1250,
         "verified_actual_balance": 1250,
         "balance_observed_on": "2026-12-27",
@@ -14904,24 +14940,26 @@
       "aim_date": "2028-03-07",
       "window_start": "2028-03-01",
       "window_end": "2028-03-14",
-      "slot_status": "PRIMARY_ACTIVE",
-      "slot_execution_readiness": "PRIMARY_OPERATIONAL_BUILDING_OR_UNVERIFIED",
-      "active_account_id": 2,
-      "active_label": "KIRTAN",
-      "active_role": "PRIMARY",
+      "slot_status": "BLOCKED",
+      "slot_execution_readiness": "BLOCKED",
+      "active_account_id": null,
+      "active_label": null,
+      "active_role": null,
       "active_has_verified_target_balance": false,
       "backup_activated": false,
       "backup_activation_reason": null,
       "backup_has_verified_target_balance": false,
-      "blocked_reason": null,
+      "blocked_reason": "PRIMARY_AND_BACKUP_OPERATIONALLY_BLOCKED",
       "primary_assessment": {
         "account_id": 2,
         "label": "KIRTAN",
         "role": "PRIMARY",
-        "operationally_usable": true,
-        "operational_blockers": [],
-        "session_verified": true,
-        "session_verification_status": "VERIFIED",
+        "operationally_usable": false,
+        "operational_blockers": [
+          "SESSION_DEGRADED"
+        ],
+        "session_verified": false,
+        "session_verification_status": "SESSION_DEGRADED",
         "observed_balance": 1250,
         "verified_actual_balance": 1250,
         "balance_observed_on": "2026-12-27",
@@ -14938,10 +14976,12 @@
         "account_id": 1,
         "label": "PANAK",
         "role": "BACKUP",
-        "operationally_usable": true,
-        "operational_blockers": [],
-        "session_verified": true,
-        "session_verification_status": "VERIFIED",
+        "operationally_usable": false,
+        "operational_blockers": [
+          "SESSION_DEGRADED"
+        ],
+        "session_verified": false,
+        "session_verification_status": "SESSION_DEGRADED",
         "observed_balance": 830,
         "verified_actual_balance": 830,
         "balance_observed_on": "2026-12-27",
@@ -14974,24 +15014,26 @@
       "aim_date": "2028-04-07",
       "window_start": "2028-04-01",
       "window_end": "2028-04-14",
-      "slot_status": "PRIMARY_ACTIVE",
-      "slot_execution_readiness": "PRIMARY_OPERATIONAL_BUILDING_OR_UNVERIFIED",
-      "active_account_id": 1,
-      "active_label": "PANAK",
-      "active_role": "PRIMARY",
+      "slot_status": "BLOCKED",
+      "slot_execution_readiness": "BLOCKED",
+      "active_account_id": null,
+      "active_label": null,
+      "active_role": null,
       "active_has_verified_target_balance": false,
       "backup_activated": false,
       "backup_activation_reason": null,
       "backup_has_verified_target_balance": false,
-      "blocked_reason": null,
+      "blocked_reason": "PRIMARY_AND_BACKUP_OPERATIONALLY_BLOCKED",
       "primary_assessment": {
         "account_id": 1,
         "label": "PANAK",
         "role": "PRIMARY",
-        "operationally_usable": true,
-        "operational_blockers": [],
-        "session_verified": true,
-        "session_verification_status": "VERIFIED",
+        "operationally_usable": false,
+        "operational_blockers": [
+          "SESSION_DEGRADED"
+        ],
+        "session_verified": false,
+        "session_verification_status": "SESSION_DEGRADED",
         "observed_balance": 830,
         "verified_actual_balance": 830,
         "balance_observed_on": "2026-12-27",
@@ -15008,10 +15050,12 @@
         "account_id": 3,
         "label": "MAYUR",
         "role": "BACKUP",
-        "operationally_usable": true,
-        "operational_blockers": [],
-        "session_verified": true,
-        "session_verification_status": "VERIFIED",
+        "operationally_usable": false,
+        "operational_blockers": [
+          "SESSION_DEGRADED"
+        ],
+        "session_verified": false,
+        "session_verification_status": "SESSION_DEGRADED",
         "observed_balance": 660,
         "verified_actual_balance": 660,
         "balance_observed_on": "2026-12-27",
@@ -15044,24 +15088,26 @@
       "aim_date": "2028-05-07",
       "window_start": "2028-05-01",
       "window_end": "2028-05-14",
-      "slot_status": "PRIMARY_ACTIVE",
-      "slot_execution_readiness": "PRIMARY_OPERATIONAL_BUILDING_OR_UNVERIFIED",
-      "active_account_id": 3,
-      "active_label": "MAYUR",
-      "active_role": "PRIMARY",
+      "slot_status": "BLOCKED",
+      "slot_execution_readiness": "BLOCKED",
+      "active_account_id": null,
+      "active_label": null,
+      "active_role": null,
       "active_has_verified_target_balance": false,
       "backup_activated": false,
       "backup_activation_reason": null,
       "backup_has_verified_target_balance": false,
-      "blocked_reason": null,
+      "blocked_reason": "PRIMARY_AND_BACKUP_OPERATIONALLY_BLOCKED",
       "primary_assessment": {
         "account_id": 3,
         "label": "MAYUR",
         "role": "PRIMARY",
-        "operationally_usable": true,
-        "operational_blockers": [],
-        "session_verified": true,
-        "session_verification_status": "VERIFIED",
+        "operationally_usable": false,
+        "operational_blockers": [
+          "SESSION_DEGRADED"
+        ],
+        "session_verified": false,
+        "session_verification_status": "SESSION_DEGRADED",
         "observed_balance": 660,
         "verified_actual_balance": 660,
         "balance_observed_on": "2026-12-27",
@@ -15078,10 +15124,12 @@
         "account_id": 4,
         "label": "DEV",
         "role": "BACKUP",
-        "operationally_usable": true,
-        "operational_blockers": [],
-        "session_verified": true,
-        "session_verification_status": "VERIFIED",
+        "operationally_usable": false,
+        "operational_blockers": [
+          "SESSION_DEGRADED"
+        ],
+        "session_verified": false,
+        "session_verification_status": "SESSION_DEGRADED",
         "observed_balance": 860,
         "verified_actual_balance": 860,
         "balance_observed_on": "2026-12-27",
@@ -15097,7 +15145,7 @@
     }
   ],
   "telegram_issue_state": {
-    "account:2:CLICK_NOT_VERIFIED|Claim or session check failed@2026-12-27": "CLICK_NOT_VERIFIED|Claim or session check failed",
+    "account:2:ERROR_ACCOUNT_TIMEOUT|Claim or session check failed@2026-12-27": "ERROR_ACCOUNT_TIMEOUT|Claim or session check failed",
     "account:1:CLICK_NOT_VERIFIED|Claim or session check failed@2026-12-27": "CLICK_NOT_VERIFIED|Claim or session check failed",
     "account:3:CLICK_NOT_VERIFIED|Claim or session check failed@2026-12-27": "CLICK_NOT_VERIFIED|Claim or session check failed",
     "account:4:CLICK_NOT_VERIFIED|Claim or session check failed@2026-12-27": "CLICK_NOT_VERIFIED|Claim or session check failed",
@@ -15200,7 +15248,7 @@
           "label": "KIRTAN",
           "configured": true,
           "enabled": true,
-          "previous_result": "CLICK_NOT_VERIFIED",
+          "previous_result": "ERROR_ACCOUNT_TIMEOUT",
           "previous_run_utc": null,
           "claimed_today_confirmed": false,
           "xiaomi_has_signed_today": false,
@@ -15208,28 +15256,29 @@
           "xiaomi_streak_source": "rewardcenter_api",
           "saved_expected_balance": 1250,
           "persisted_observed_balance": 1250,
-          "fresh_child_observed_balance": 1250,
-          "fresh_child_after_balance": 1250,
-          "balance_observation_provenance": "fresh_child_browser_observation",
-          "observed_balance": 1250,
-          "balance_fresh": true,
+          "fresh_child_observed_balance": null,
+          "fresh_child_after_balance": null,
+          "balance_observation_provenance": "fresh_child_observation_missing",
+          "observed_balance": null,
+          "balance_fresh": false,
           "wallet_delta_assessment": {
-            "status": "UNCHANGED",
-            "delta": 0,
+            "status": "LIVE_BALANCE_MISSING_OR_INVALID",
+            "delta": null,
             "likely_manual_claim": false,
             "proof_of_daily_claim": false,
-            "hold_unclaimed_action": false,
-            "summary": "Wallet matches saved snapshot; continue through live & weekly checks."
+            "hold_unclaimed_action": true,
+            "summary": "Live wallet balance is unavailable; fail closed."
           },
           "probation_complete": true,
           "redemption_present": false,
           "readiness_blockers": [],
           "verified_facts": [
-            "Session verified",
-            "Fresh child-browser live wallet 1250 pts observed on 2026-12-27",
             "Today's Xiaomi claim status verified: unclaimed"
           ],
           "unverified_or_missing": [
+            "Fresh diagnostic session verification missing",
+            "Session marked degraded after repeated failures",
+            "Child browser run did not detect a live wallet balance",
             "Point lots unreconciled",
             "Annual ledger hold: ANNUAL_BASELINE_UNVERIFIED"
           ]
@@ -15241,7 +15290,7 @@
           "measured_weekly_rate": 50.0,
           "required_weekly_rate_to_aim": 161.0,
           "required_weekly_rate_to_deadline": 154.4,
-          "pace_status": "AT_RISK",
+          "pace_status": "BLOCKED",
           "target_claims_per_week": 7,
           "remaining_weekly_claim_dates": [
             "2026-12-27",
@@ -15302,7 +15351,7 @@
           "label": "KIRTAN",
           "configured": true,
           "enabled": true,
-          "previous_result": "CLICK_NOT_VERIFIED",
+          "previous_result": "ERROR_ACCOUNT_TIMEOUT",
           "previous_run_utc": null,
           "claimed_today_confirmed": false,
           "xiaomi_has_signed_today": false,
@@ -15310,28 +15359,29 @@
           "xiaomi_streak_source": "rewardcenter_api",
           "saved_expected_balance": 1250,
           "persisted_observed_balance": 1250,
-          "fresh_child_observed_balance": 1250,
-          "fresh_child_after_balance": 1250,
-          "balance_observation_provenance": "fresh_child_browser_observation",
-          "observed_balance": 1250,
-          "balance_fresh": true,
+          "fresh_child_observed_balance": null,
+          "fresh_child_after_balance": null,
+          "balance_observation_provenance": "fresh_child_observation_missing",
+          "observed_balance": null,
+          "balance_fresh": false,
           "wallet_delta_assessment": {
-            "status": "UNCHANGED",
-            "delta": 0,
+            "status": "LIVE_BALANCE_MISSING_OR_INVALID",
+            "delta": null,
             "likely_manual_claim": false,
             "proof_of_daily_claim": false,
-            "hold_unclaimed_action": false,
-            "summary": "Wallet matches saved snapshot; continue through live & weekly checks."
+            "hold_unclaimed_action": true,
+            "summary": "Live wallet balance is unavailable; fail closed."
           },
           "probation_complete": true,
           "redemption_present": false,
           "readiness_blockers": [],
           "verified_facts": [
-            "Session verified",
-            "Fresh child-browser live wallet 1250 pts observed on 2026-12-27",
             "Today's Xiaomi claim status verified: unclaimed"
           ],
           "unverified_or_missing": [
+            "Fresh diagnostic session verification missing",
+            "Session marked degraded after repeated failures",
+            "Child browser run did not detect a live wallet balance",
             "Point lots unreconciled",
             "Annual ledger hold: ANNUAL_BASELINE_UNVERIFIED"
           ]
@@ -15343,7 +15393,7 @@
           "measured_weekly_rate": 50.0,
           "required_weekly_rate_to_aim": 161.0,
           "required_weekly_rate_to_deadline": 154.4,
-          "pace_status": "AT_RISK",
+          "pace_status": "BLOCKED",
           "target_claims_per_week": 7,
           "remaining_weekly_claim_dates": [
             "2026-12-27",
@@ -15371,21 +15421,21 @@
           "pre_action_safety_passed": true,
           "blocking_gates": [],
           "executed_mode": "claim",
-          "result": "CLICK_NOT_VERIFIED",
-          "before_points": 1250,
-          "after_points": 1250,
-          "expected_daily_credit": 10,
-          "observed_run_delta": 0,
-          "xiaomi_has_signed_today": false,
-          "xiaomi_streak_days": 1,
-          "xiaomi_streak_source": "rewardcenter_api",
+          "result": "ERROR_ACCOUNT_TIMEOUT",
+          "before_points": null,
+          "after_points": null,
+          "expected_daily_credit": null,
+          "observed_run_delta": null,
+          "xiaomi_has_signed_today": null,
+          "xiaomi_streak_days": null,
+          "xiaomi_streak_source": null,
           "replan_scheduled": true
         },
         "weekly_pace_report": {
           "planned_claim_today": true,
           "planned_claim_reason": "WEEKLY_PACE_DAILY_CLAIM",
           "target_claims_per_week": 7,
-          "pace_status": "AT_RISK",
+          "pace_status": "BLOCKED",
           "responsibility_month": "2027-06",
           "responsibility_role": "PRIMARY",
           "next_scheduled_claim_date": null
@@ -15490,11 +15540,12 @@
           "redemption_present": false,
           "readiness_blockers": [],
           "verified_facts": [
-            "Session verified",
             "Fresh child-browser live wallet 830 pts observed on 2026-12-27",
             "Today's Xiaomi claim status verified: unclaimed"
           ],
           "unverified_or_missing": [
+            "Fresh diagnostic session verification missing",
+            "Session marked degraded after repeated failures",
             "Point lots unreconciled",
             "Annual ledger hold: ANNUAL_BASELINE_UNVERIFIED"
           ]
@@ -15506,7 +15557,7 @@
           "measured_weekly_rate": 170.0,
           "required_weekly_rate_to_aim": 179.1,
           "required_weekly_rate_to_deadline": 171.7,
-          "pace_status": "AT_RISK",
+          "pace_status": "BLOCKED",
           "target_claims_per_week": 7,
           "remaining_weekly_claim_dates": [
             "2026-12-27",
@@ -15592,11 +15643,12 @@
           "redemption_present": false,
           "readiness_blockers": [],
           "verified_facts": [
-            "Session verified",
             "Fresh child-browser live wallet 830 pts observed on 2026-12-27",
             "Today's Xiaomi claim status verified: unclaimed"
           ],
           "unverified_or_missing": [
+            "Fresh diagnostic session verification missing",
+            "Session marked degraded after repeated failures",
             "Point lots unreconciled",
             "Annual ledger hold: ANNUAL_BASELINE_UNVERIFIED"
           ]
@@ -15608,7 +15660,7 @@
           "measured_weekly_rate": 170.0,
           "required_weekly_rate_to_aim": 179.1,
           "required_weekly_rate_to_deadline": 171.7,
-          "pace_status": "AT_RISK",
+          "pace_status": "BLOCKED",
           "target_claims_per_week": 7,
           "remaining_weekly_claim_dates": [
             "2026-12-27",
@@ -15650,7 +15702,7 @@
           "planned_claim_today": true,
           "planned_claim_reason": "SIXTH_DAY_CLAIM_COMMIT_TO_SEVENTH_DAY",
           "target_claims_per_week": 7,
-          "pace_status": "AT_RISK",
+          "pace_status": "BLOCKED",
           "responsibility_month": "2027-06",
           "responsibility_role": "BACKUP",
           "next_scheduled_claim_date": null
@@ -15755,11 +15807,12 @@
           "redemption_present": false,
           "readiness_blockers": [],
           "verified_facts": [
-            "Session verified",
             "Fresh child-browser live wallet 660 pts observed on 2026-12-27",
             "Today's Xiaomi claim status verified: unclaimed"
           ],
           "unverified_or_missing": [
+            "Fresh diagnostic session verification missing",
+            "Session marked degraded after repeated failures",
             "Point lots unreconciled",
             "Annual ledger hold: ANNUAL_BASELINE_UNVERIFIED"
           ]
@@ -15771,7 +15824,7 @@
           "measured_weekly_rate": 160.0,
           "required_weekly_rate_to_aim": 157.4,
           "required_weekly_rate_to_deadline": 151.9,
-          "pace_status": "ON_TRACK",
+          "pace_status": "BLOCKED",
           "target_claims_per_week": 7,
           "remaining_weekly_claim_dates": [
             "2026-12-27",
@@ -15857,11 +15910,12 @@
           "redemption_present": false,
           "readiness_blockers": [],
           "verified_facts": [
-            "Session verified",
             "Fresh child-browser live wallet 660 pts observed on 2026-12-27",
             "Today's Xiaomi claim status verified: unclaimed"
           ],
           "unverified_or_missing": [
+            "Fresh diagnostic session verification missing",
+            "Session marked degraded after repeated failures",
             "Point lots unreconciled",
             "Annual ledger hold: ANNUAL_BASELINE_UNVERIFIED"
           ]
@@ -15873,7 +15927,7 @@
           "measured_weekly_rate": 160.0,
           "required_weekly_rate_to_aim": 157.4,
           "required_weekly_rate_to_deadline": 151.9,
-          "pace_status": "ON_TRACK",
+          "pace_status": "BLOCKED",
           "target_claims_per_week": 7,
           "remaining_weekly_claim_dates": [
             "2026-12-27",
@@ -15915,7 +15969,7 @@
           "planned_claim_today": true,
           "planned_claim_reason": "WEEKLY_PACE_DAILY_CLAIM",
           "target_claims_per_week": 7,
-          "pace_status": "ON_TRACK",
+          "pace_status": "BLOCKED",
           "responsibility_month": "2027-07",
           "responsibility_role": "BACKUP",
           "next_scheduled_claim_date": null
@@ -16020,11 +16074,12 @@
           "redemption_present": false,
           "readiness_blockers": [],
           "verified_facts": [
-            "Session verified",
             "Fresh child-browser live wallet 860 pts observed on 2026-12-27",
             "Today's Xiaomi claim status verified: unclaimed"
           ],
           "unverified_or_missing": [
+            "Fresh diagnostic session verification missing",
+            "Session marked degraded after repeated failures",
             "Point lots unreconciled",
             "Annual ledger hold: ANNUAL_BASELINE_UNVERIFIED"
           ]
@@ -16036,7 +16091,7 @@
           "measured_weekly_rate": 160.0,
           "required_weekly_rate_to_aim": 129.4,
           "required_weekly_rate_to_deadline": 125.5,
-          "pace_status": "AHEAD",
+          "pace_status": "BLOCKED",
           "target_claims_per_week": 7,
           "remaining_weekly_claim_dates": [
             "2026-12-27",
@@ -16122,11 +16177,12 @@
           "redemption_present": false,
           "readiness_blockers": [],
           "verified_facts": [
-            "Session verified",
             "Fresh child-browser live wallet 860 pts observed on 2026-12-27",
             "Today's Xiaomi claim status verified: unclaimed"
           ],
           "unverified_or_missing": [
+            "Fresh diagnostic session verification missing",
+            "Session marked degraded after repeated failures",
             "Point lots unreconciled",
             "Annual ledger hold: ANNUAL_BASELINE_UNVERIFIED"
           ]
@@ -16138,7 +16194,7 @@
           "measured_weekly_rate": 160.0,
           "required_weekly_rate_to_aim": 129.4,
           "required_weekly_rate_to_deadline": 125.5,
-          "pace_status": "AHEAD",
+          "pace_status": "BLOCKED",
           "target_claims_per_week": 7,
           "remaining_weekly_claim_dates": [
             "2026-12-27",
@@ -16180,7 +16236,7 @@
           "planned_claim_today": true,
           "planned_claim_reason": "WEEKLY_PACE_DAILY_CLAIM",
           "target_claims_per_week": 7,
-          "pace_status": "AHEAD",
+          "pace_status": "BLOCKED",
           "responsibility_month": "2027-08",
           "responsibility_role": "BACKUP",
           "next_scheduled_claim_date": null
@@ -16285,11 +16341,12 @@
           "redemption_present": false,
           "readiness_blockers": [],
           "verified_facts": [
-            "Session verified",
             "Fresh child-browser live wallet 650 pts observed on 2026-12-27",
             "Today's Xiaomi claim status verified: unclaimed"
           ],
           "unverified_or_missing": [
+            "Fresh diagnostic session verification missing",
+            "Session marked degraded after repeated failures",
             "Point lots unreconciled",
             "Annual ledger hold: ANNUAL_BASELINE_UNVERIFIED"
           ]
@@ -16301,7 +16358,7 @@
           "measured_weekly_rate": 170.0,
           "required_weekly_rate_to_aim": 119.4,
           "required_weekly_rate_to_deadline": 116.2,
-          "pace_status": "AHEAD",
+          "pace_status": "BLOCKED",
           "target_claims_per_week": 7,
           "remaining_weekly_claim_dates": [
             "2026-12-27",
@@ -16387,11 +16444,12 @@
           "redemption_present": false,
           "readiness_blockers": [],
           "verified_facts": [
-            "Session verified",
             "Fresh child-browser live wallet 650 pts observed on 2026-12-27",
             "Today's Xiaomi claim status verified: unclaimed"
           ],
           "unverified_or_missing": [
+            "Fresh diagnostic session verification missing",
+            "Session marked degraded after repeated failures",
             "Point lots unreconciled",
             "Annual ledger hold: ANNUAL_BASELINE_UNVERIFIED"
           ]
@@ -16403,7 +16461,7 @@
           "measured_weekly_rate": 170.0,
           "required_weekly_rate_to_aim": 119.4,
           "required_weekly_rate_to_deadline": 116.2,
-          "pace_status": "AHEAD",
+          "pace_status": "BLOCKED",
           "target_claims_per_week": 7,
           "remaining_weekly_claim_dates": [
             "2026-12-27",
@@ -16445,7 +16503,7 @@
           "planned_claim_today": true,
           "planned_claim_reason": "WEEKLY_PACE_DAILY_CLAIM",
           "target_claims_per_week": 7,
-          "pace_status": "AHEAD",
+          "pace_status": "BLOCKED",
           "responsibility_month": "2027-09",
           "responsibility_role": "BACKUP",
           "next_scheduled_claim_date": null
@@ -16550,11 +16608,12 @@
           "redemption_present": false,
           "readiness_blockers": [],
           "verified_facts": [
-            "Session verified",
             "Fresh child-browser live wallet 500 pts observed on 2026-12-27",
             "Today's Xiaomi claim status verified: unclaimed"
           ],
           "unverified_or_missing": [
+            "Fresh diagnostic session verification missing",
+            "Session marked degraded after repeated failures",
             "Point lots unreconciled",
             "Annual ledger hold: ANNUAL_BASELINE_UNVERIFIED"
           ]
@@ -16566,7 +16625,7 @@
           "measured_weekly_rate": 170.0,
           "required_weekly_rate_to_aim": 110.5,
           "required_weekly_rate_to_deadline": 107.9,
-          "pace_status": "AHEAD",
+          "pace_status": "BLOCKED",
           "target_claims_per_week": 7,
           "remaining_weekly_claim_dates": [
             "2026-12-27",
@@ -16652,11 +16711,12 @@
           "redemption_present": false,
           "readiness_blockers": [],
           "verified_facts": [
-            "Session verified",
             "Fresh child-browser live wallet 500 pts observed on 2026-12-27",
             "Today's Xiaomi claim status verified: unclaimed"
           ],
           "unverified_or_missing": [
+            "Fresh diagnostic session verification missing",
+            "Session marked degraded after repeated failures",
             "Point lots unreconciled",
             "Annual ledger hold: ANNUAL_BASELINE_UNVERIFIED"
           ]
@@ -16668,7 +16728,7 @@
           "measured_weekly_rate": 170.0,
           "required_weekly_rate_to_aim": 110.5,
           "required_weekly_rate_to_deadline": 107.9,
-          "pace_status": "AHEAD",
+          "pace_status": "BLOCKED",
           "target_claims_per_week": 7,
           "remaining_weekly_claim_dates": [
             "2026-12-27",
@@ -16710,7 +16770,7 @@
           "planned_claim_today": true,
           "planned_claim_reason": "WEEKLY_PACE_DAILY_CLAIM",
           "target_claims_per_week": 7,
-          "pace_status": "AHEAD",
+          "pace_status": "BLOCKED",
           "responsibility_month": "2027-10",
           "responsibility_role": "BACKUP",
           "next_scheduled_claim_date": null
@@ -16815,11 +16875,12 @@
           "redemption_present": false,
           "readiness_blockers": [],
           "verified_facts": [
-            "Session verified",
             "Fresh child-browser live wallet 520 pts observed on 2026-12-27",
             "Today's Xiaomi claim status verified: unclaimed"
           ],
           "unverified_or_missing": [
+            "Fresh diagnostic session verification missing",
+            "Session marked degraded after repeated failures",
             "Point lots unreconciled",
             "Annual ledger hold: ANNUAL_BASELINE_UNVERIFIED"
           ]
@@ -16831,7 +16892,7 @@
           "measured_weekly_rate": 170.0,
           "required_weekly_rate_to_aim": 99.2,
           "required_weekly_rate_to_deadline": 97.1,
-          "pace_status": "AHEAD",
+          "pace_status": "BLOCKED",
           "target_claims_per_week": 7,
           "remaining_weekly_claim_dates": [
             "2026-12-27",
@@ -16917,11 +16978,12 @@
           "redemption_present": false,
           "readiness_blockers": [],
           "verified_facts": [
-            "Session verified",
             "Fresh child-browser live wallet 520 pts observed on 2026-12-27",
             "Today's Xiaomi claim status verified: unclaimed"
           ],
           "unverified_or_missing": [
+            "Fresh diagnostic session verification missing",
+            "Session marked degraded after repeated failures",
             "Point lots unreconciled",
             "Annual ledger hold: ANNUAL_BASELINE_UNVERIFIED"
           ]
@@ -16933,7 +16995,7 @@
           "measured_weekly_rate": 170.0,
           "required_weekly_rate_to_aim": 99.2,
           "required_weekly_rate_to_deadline": 97.1,
-          "pace_status": "AHEAD",
+          "pace_status": "BLOCKED",
           "target_claims_per_week": 7,
           "remaining_weekly_claim_dates": [
             "2026-12-27",
@@ -16975,7 +17037,7 @@
           "planned_claim_today": true,
           "planned_claim_reason": "WEEKLY_PACE_DAILY_CLAIM",
           "target_claims_per_week": 7,
-          "pace_status": "AHEAD",
+          "pace_status": "BLOCKED",
           "responsibility_month": "2027-11",
           "responsibility_role": "BACKUP",
           "next_scheduled_claim_date": null
@@ -17080,11 +17142,12 @@
           "redemption_present": false,
           "readiness_blockers": [],
           "verified_facts": [
-            "Session verified",
             "Fresh child-browser live wallet 520 pts observed on 2026-12-27",
             "Today's Xiaomi claim status verified: unclaimed"
           ],
           "unverified_or_missing": [
+            "Fresh diagnostic session verification missing",
+            "Session marked degraded after repeated failures",
             "Point lots unreconciled",
             "Annual ledger hold: ANNUAL_BASELINE_UNVERIFIED"
           ]
@@ -17096,7 +17159,7 @@
           "measured_weekly_rate": 170.0,
           "required_weekly_rate_to_aim": 90.6,
           "required_weekly_rate_to_deadline": 88.8,
-          "pace_status": "AHEAD",
+          "pace_status": "BLOCKED",
           "target_claims_per_week": 7,
           "remaining_weekly_claim_dates": [
             "2026-12-27",
@@ -17182,11 +17245,12 @@
           "redemption_present": false,
           "readiness_blockers": [],
           "verified_facts": [
-            "Session verified",
             "Fresh child-browser live wallet 520 pts observed on 2026-12-27",
             "Today's Xiaomi claim status verified: unclaimed"
           ],
           "unverified_or_missing": [
+            "Fresh diagnostic session verification missing",
+            "Session marked degraded after repeated failures",
             "Point lots unreconciled",
             "Annual ledger hold: ANNUAL_BASELINE_UNVERIFIED"
           ]
@@ -17198,7 +17262,7 @@
           "measured_weekly_rate": 170.0,
           "required_weekly_rate_to_aim": 90.6,
           "required_weekly_rate_to_deadline": 88.8,
-          "pace_status": "AHEAD",
+          "pace_status": "BLOCKED",
           "target_claims_per_week": 7,
           "remaining_weekly_claim_dates": [
             "2026-12-27",
@@ -17240,7 +17304,7 @@
           "planned_claim_today": true,
           "planned_claim_reason": "WEEKLY_PACE_DAILY_CLAIM",
           "target_claims_per_week": 7,
-          "pace_status": "AHEAD",
+          "pace_status": "BLOCKED",
           "responsibility_month": "2027-12",
           "responsibility_role": "BACKUP",
           "next_scheduled_claim_date": null
@@ -17345,11 +17409,12 @@
           "redemption_present": false,
           "readiness_blockers": [],
           "verified_facts": [
-            "Session verified",
             "Fresh child-browser live wallet 520 pts observed on 2026-12-27",
             "Today's Xiaomi claim status verified: unclaimed"
           ],
           "unverified_or_missing": [
+            "Fresh diagnostic session verification missing",
+            "Session marked degraded after repeated failures",
             "Point lots unreconciled",
             "Annual ledger hold: ANNUAL_BASELINE_UNVERIFIED"
           ]
@@ -17361,7 +17426,7 @@
           "measured_weekly_rate": 170.0,
           "required_weekly_rate_to_aim": 83.2,
           "required_weekly_rate_to_deadline": 81.7,
-          "pace_status": "AHEAD",
+          "pace_status": "BLOCKED",
           "target_claims_per_week": 7,
           "remaining_weekly_claim_dates": [
             "2026-12-27",
@@ -17447,11 +17512,12 @@
           "redemption_present": false,
           "readiness_blockers": [],
           "verified_facts": [
-            "Session verified",
             "Fresh child-browser live wallet 520 pts observed on 2026-12-27",
             "Today's Xiaomi claim status verified: unclaimed"
           ],
           "unverified_or_missing": [
+            "Fresh diagnostic session verification missing",
+            "Session marked degraded after repeated failures",
             "Point lots unreconciled",
             "Annual ledger hold: ANNUAL_BASELINE_UNVERIFIED"
           ]
@@ -17463,7 +17529,7 @@
           "measured_weekly_rate": 170.0,
           "required_weekly_rate_to_aim": 83.2,
           "required_weekly_rate_to_deadline": 81.7,
-          "pace_status": "AHEAD",
+          "pace_status": "BLOCKED",
           "target_claims_per_week": 7,
           "remaining_weekly_claim_dates": [
             "2026-12-27",
@@ -17505,7 +17571,7 @@
           "planned_claim_today": true,
           "planned_claim_reason": "WEEKLY_PACE_DAILY_CLAIM",
           "target_claims_per_week": 7,
-          "pace_status": "AHEAD",
+          "pace_status": "BLOCKED",
           "responsibility_month": "2028-01",
           "responsibility_role": "BACKUP",
           "next_scheduled_claim_date": null
@@ -17639,24 +17705,26 @@
       "aim_date": "2027-06-07",
       "window_start": "2027-06-01",
       "window_end": "2027-06-14",
-      "slot_status": "PRIMARY_ACTIVE",
-      "slot_execution_readiness": "PRIMARY_OPERATIONAL_BUILDING_OR_UNVERIFIED",
-      "active_account_id": 2,
-      "active_label": "KIRTAN",
-      "active_role": "PRIMARY",
+      "slot_status": "BLOCKED",
+      "slot_execution_readiness": "BLOCKED",
+      "active_account_id": null,
+      "active_label": null,
+      "active_role": null,
       "active_has_verified_target_balance": false,
       "backup_activated": false,
       "backup_activation_reason": null,
       "backup_has_verified_target_balance": false,
-      "blocked_reason": null,
+      "blocked_reason": "PRIMARY_AND_BACKUP_OPERATIONALLY_BLOCKED",
       "primary_assessment": {
         "account_id": 2,
         "label": "KIRTAN",
         "role": "PRIMARY",
-        "operationally_usable": true,
-        "operational_blockers": [],
-        "session_verified": true,
-        "session_verification_status": "VERIFIED",
+        "operationally_usable": false,
+        "operational_blockers": [
+          "SESSION_DEGRADED"
+        ],
+        "session_verified": false,
+        "session_verification_status": "SESSION_DEGRADED",
         "observed_balance": 1250,
         "verified_actual_balance": 1250,
         "balance_observed_on": "2026-12-27",
@@ -17673,10 +17741,12 @@
         "account_id": 1,
         "label": "PANAK",
         "role": "BACKUP",
-        "operationally_usable": true,
-        "operational_blockers": [],
-        "session_verified": true,
-        "session_verification_status": "VERIFIED",
+        "operationally_usable": false,
+        "operational_blockers": [
+          "SESSION_DEGRADED"
+        ],
+        "session_verified": false,
+        "session_verification_status": "SESSION_DEGRADED",
         "observed_balance": 830,
         "verified_actual_balance": 830,
         "balance_observed_on": "2026-12-27",
@@ -17709,24 +17779,26 @@
       "aim_date": "2027-07-07",
       "window_start": "2027-07-01",
       "window_end": "2027-07-14",
-      "slot_status": "PRIMARY_ACTIVE",
-      "slot_execution_readiness": "PRIMARY_OPERATIONAL_BUILDING_OR_UNVERIFIED",
-      "active_account_id": 1,
-      "active_label": "PANAK",
-      "active_role": "PRIMARY",
+      "slot_status": "BLOCKED",
+      "slot_execution_readiness": "BLOCKED",
+      "active_account_id": null,
+      "active_label": null,
+      "active_role": null,
       "active_has_verified_target_balance": false,
       "backup_activated": false,
       "backup_activation_reason": null,
       "backup_has_verified_target_balance": false,
-      "blocked_reason": null,
+      "blocked_reason": "PRIMARY_AND_BACKUP_OPERATIONALLY_BLOCKED",
       "primary_assessment": {
         "account_id": 1,
         "label": "PANAK",
         "role": "PRIMARY",
-        "operationally_usable": true,
-        "operational_blockers": [],
-        "session_verified": true,
-        "session_verification_status": "VERIFIED",
+        "operationally_usable": false,
+        "operational_blockers": [
+          "SESSION_DEGRADED"
+        ],
+        "session_verified": false,
+        "session_verification_status": "SESSION_DEGRADED",
         "observed_balance": 830,
         "verified_actual_balance": 830,
         "balance_observed_on": "2026-12-27",
@@ -17743,10 +17815,12 @@
         "account_id": 3,
         "label": "MAYUR",
         "role": "BACKUP",
-        "operationally_usable": true,
-        "operational_blockers": [],
-        "session_verified": true,
-        "session_verification_status": "VERIFIED",
+        "operationally_usable": false,
+        "operational_blockers": [
+          "SESSION_DEGRADED"
+        ],
+        "session_verified": false,
+        "session_verification_status": "SESSION_DEGRADED",
         "observed_balance": 660,
         "verified_actual_balance": 660,
         "balance_observed_on": "2026-12-27",
@@ -17779,24 +17853,26 @@
       "aim_date": "2027-08-07",
       "window_start": "2027-08-01",
       "window_end": "2027-08-14",
-      "slot_status": "PRIMARY_ACTIVE",
-      "slot_execution_readiness": "PRIMARY_OPERATIONAL_BUILDING_OR_UNVERIFIED",
-      "active_account_id": 3,
-      "active_label": "MAYUR",
-      "active_role": "PRIMARY",
+      "slot_status": "BLOCKED",
+      "slot_execution_readiness": "BLOCKED",
+      "active_account_id": null,
+      "active_label": null,
+      "active_role": null,
       "active_has_verified_target_balance": false,
       "backup_activated": false,
       "backup_activation_reason": null,
       "backup_has_verified_target_balance": false,
-      "blocked_reason": null,
+      "blocked_reason": "PRIMARY_AND_BACKUP_OPERATIONALLY_BLOCKED",
       "primary_assessment": {
         "account_id": 3,
         "label": "MAYUR",
         "role": "PRIMARY",
-        "operationally_usable": true,
-        "operational_blockers": [],
-        "session_verified": true,
-        "session_verification_status": "VERIFIED",
+        "operationally_usable": false,
+        "operational_blockers": [
+          "SESSION_DEGRADED"
+        ],
+        "session_verified": false,
+        "session_verification_status": "SESSION_DEGRADED",
         "observed_balance": 660,
         "verified_actual_balance": 660,
         "balance_observed_on": "2026-12-27",
@@ -17813,10 +17889,12 @@
         "account_id": 4,
         "label": "DEV",
         "role": "BACKUP",
-        "operationally_usable": true,
-        "operational_blockers": [],
-        "session_verified": true,
-        "session_verification_status": "VERIFIED",
+        "operationally_usable": false,
+        "operational_blockers": [
+          "SESSION_DEGRADED"
+        ],
+        "session_verified": false,
+        "session_verification_status": "SESSION_DEGRADED",
         "observed_balance": 860,
         "verified_actual_balance": 860,
         "balance_observed_on": "2026-12-27",
@@ -17849,24 +17927,26 @@
       "aim_date": "2027-09-07",
       "window_start": "2027-09-01",
       "window_end": "2027-09-14",
-      "slot_status": "PRIMARY_ACTIVE",
-      "slot_execution_readiness": "PRIMARY_OPERATIONAL_BUILDING_OR_UNVERIFIED",
-      "active_account_id": 4,
-      "active_label": "DEV",
-      "active_role": "PRIMARY",
+      "slot_status": "BLOCKED",
+      "slot_execution_readiness": "BLOCKED",
+      "active_account_id": null,
+      "active_label": null,
+      "active_role": null,
       "active_has_verified_target_balance": false,
       "backup_activated": false,
       "backup_activation_reason": null,
       "backup_has_verified_target_balance": false,
-      "blocked_reason": null,
+      "blocked_reason": "PRIMARY_AND_BACKUP_OPERATIONALLY_BLOCKED",
       "primary_assessment": {
         "account_id": 4,
         "label": "DEV",
         "role": "PRIMARY",
-        "operationally_usable": true,
-        "operational_blockers": [],
-        "session_verified": true,
-        "session_verification_status": "VERIFIED",
+        "operationally_usable": false,
+        "operational_blockers": [
+          "SESSION_DEGRADED"
+        ],
+        "session_verified": false,
+        "session_verification_status": "SESSION_DEGRADED",
         "observed_balance": 860,
         "verified_actual_balance": 860,
         "balance_observed_on": "2026-12-27",
@@ -17883,10 +17963,12 @@
         "account_id": 5,
         "label": "MAHENDRA",
         "role": "BACKUP",
-        "operationally_usable": true,
-        "operational_blockers": [],
-        "session_verified": true,
-        "session_verification_status": "VERIFIED",
+        "operationally_usable": false,
+        "operational_blockers": [
+          "SESSION_DEGRADED"
+        ],
+        "session_verified": false,
+        "session_verification_status": "SESSION_DEGRADED",
         "observed_balance": 650,
         "verified_actual_balance": 650,
         "balance_observed_on": "2026-12-27",
@@ -17919,24 +18001,26 @@
       "aim_date": "2027-10-07",
       "window_start": "2027-10-01",
       "window_end": "2027-10-14",
-      "slot_status": "PRIMARY_ACTIVE",
-      "slot_execution_readiness": "PRIMARY_OPERATIONAL_BUILDING_OR_UNVERIFIED",
-      "active_account_id": 5,
-      "active_label": "MAHENDRA",
-      "active_role": "PRIMARY",
+      "slot_status": "BLOCKED",
+      "slot_execution_readiness": "BLOCKED",
+      "active_account_id": null,
+      "active_label": null,
+      "active_role": null,
       "active_has_verified_target_balance": false,
       "backup_activated": false,
       "backup_activation_reason": null,
       "backup_has_verified_target_balance": false,
-      "blocked_reason": null,
+      "blocked_reason": "PRIMARY_AND_BACKUP_OPERATIONALLY_BLOCKED",
       "primary_assessment": {
         "account_id": 5,
         "label": "MAHENDRA",
         "role": "PRIMARY",
-        "operationally_usable": true,
-        "operational_blockers": [],
-        "session_verified": true,
-        "session_verification_status": "VERIFIED",
+        "operationally_usable": false,
+        "operational_blockers": [
+          "SESSION_DEGRADED"
+        ],
+        "session_verified": false,
+        "session_verification_status": "SESSION_DEGRADED",
         "observed_balance": 650,
         "verified_actual_balance": 650,
         "balance_observed_on": "2026-12-27",
@@ -17953,10 +18037,12 @@
         "account_id": 6,
         "label": "HIRAL",
         "role": "BACKUP",
-        "operationally_usable": true,
-        "operational_blockers": [],
-        "session_verified": true,
-        "session_verification_status": "VERIFIED",
+        "operationally_usable": false,
+        "operational_blockers": [
+          "SESSION_DEGRADED"
+        ],
+        "session_verified": false,
+        "session_verification_status": "SESSION_DEGRADED",
         "observed_balance": 500,
         "verified_actual_balance": 500,
         "balance_observed_on": "2026-12-27",
@@ -17989,24 +18075,26 @@
       "aim_date": "2027-11-07",
       "window_start": "2027-11-01",
       "window_end": "2027-11-14",
-      "slot_status": "PRIMARY_ACTIVE",
-      "slot_execution_readiness": "PRIMARY_OPERATIONAL_BUILDING_OR_UNVERIFIED",
-      "active_account_id": 6,
-      "active_label": "HIRAL",
-      "active_role": "PRIMARY",
+      "slot_status": "BLOCKED",
+      "slot_execution_readiness": "BLOCKED",
+      "active_account_id": null,
+      "active_label": null,
+      "active_role": null,
       "active_has_verified_target_balance": false,
       "backup_activated": false,
       "backup_activation_reason": null,
       "backup_has_verified_target_balance": false,
-      "blocked_reason": null,
+      "blocked_reason": "PRIMARY_AND_BACKUP_OPERATIONALLY_BLOCKED",
       "primary_assessment": {
         "account_id": 6,
         "label": "HIRAL",
         "role": "PRIMARY",
-        "operationally_usable": true,
-        "operational_blockers": [],
-        "session_verified": true,
-        "session_verification_status": "VERIFIED",
+        "operationally_usable": false,
+        "operational_blockers": [
+          "SESSION_DEGRADED"
+        ],
+        "session_verified": false,
+        "session_verification_status": "SESSION_DEGRADED",
         "observed_balance": 500,
         "verified_actual_balance": 500,
         "balance_observed_on": "2026-12-27",
@@ -18023,10 +18111,12 @@
         "account_id": 7,
         "label": "VIMAL",
         "role": "BACKUP",
-        "operationally_usable": true,
-        "operational_blockers": [],
-        "session_verified": true,
-        "session_verification_status": "VERIFIED",
+        "operationally_usable": false,
+        "operational_blockers": [
+          "SESSION_DEGRADED"
+        ],
+        "session_verified": false,
+        "session_verification_status": "SESSION_DEGRADED",
         "observed_balance": 520,
         "verified_actual_balance": 520,
         "balance_observed_on": "2026-12-27",
@@ -18059,24 +18149,26 @@
       "aim_date": "2027-12-07",
       "window_start": "2027-12-01",
       "window_end": "2027-12-14",
-      "slot_status": "PRIMARY_ACTIVE",
-      "slot_execution_readiness": "PRIMARY_OPERATIONAL_BUILDING_OR_UNVERIFIED",
-      "active_account_id": 7,
-      "active_label": "VIMAL",
-      "active_role": "PRIMARY",
+      "slot_status": "BLOCKED",
+      "slot_execution_readiness": "BLOCKED",
+      "active_account_id": null,
+      "active_label": null,
+      "active_role": null,
       "active_has_verified_target_balance": false,
       "backup_activated": false,
       "backup_activation_reason": null,
       "backup_has_verified_target_balance": false,
-      "blocked_reason": null,
+      "blocked_reason": "PRIMARY_AND_BACKUP_OPERATIONALLY_BLOCKED",
       "primary_assessment": {
         "account_id": 7,
         "label": "VIMAL",
         "role": "PRIMARY",
-        "operationally_usable": true,
-        "operational_blockers": [],
-        "session_verified": true,
-        "session_verification_status": "VERIFIED",
+        "operationally_usable": false,
+        "operational_blockers": [
+          "SESSION_DEGRADED"
+        ],
+        "session_verified": false,
+        "session_verification_status": "SESSION_DEGRADED",
         "observed_balance": 520,
         "verified_actual_balance": 520,
         "balance_observed_on": "2026-12-27",
@@ -18093,10 +18185,12 @@
         "account_id": 8,
         "label": "VIKAS",
         "role": "BACKUP",
-        "operationally_usable": true,
-        "operational_blockers": [],
-        "session_verified": true,
-        "session_verification_status": "VERIFIED",
+        "operationally_usable": false,
+        "operational_blockers": [
+          "SESSION_DEGRADED"
+        ],
+        "session_verified": false,
+        "session_verification_status": "SESSION_DEGRADED",
         "observed_balance": 520,
         "verified_actual_balance": 520,
         "balance_observed_on": "2026-12-27",
@@ -18129,24 +18223,26 @@
       "aim_date": "2028-01-07",
       "window_start": "2028-01-01",
       "window_end": "2028-01-14",
-      "slot_status": "PRIMARY_ACTIVE",
-      "slot_execution_readiness": "PRIMARY_OPERATIONAL_BUILDING_OR_UNVERIFIED",
-      "active_account_id": 8,
-      "active_label": "VIKAS",
-      "active_role": "PRIMARY",
+      "slot_status": "BLOCKED",
+      "slot_execution_readiness": "BLOCKED",
+      "active_account_id": null,
+      "active_label": null,
+      "active_role": null,
       "active_has_verified_target_balance": false,
       "backup_activated": false,
       "backup_activation_reason": null,
       "backup_has_verified_target_balance": false,
-      "blocked_reason": null,
+      "blocked_reason": "PRIMARY_AND_BACKUP_OPERATIONALLY_BLOCKED",
       "primary_assessment": {
         "account_id": 8,
         "label": "VIKAS",
         "role": "PRIMARY",
-        "operationally_usable": true,
-        "operational_blockers": [],
-        "session_verified": true,
-        "session_verification_status": "VERIFIED",
+        "operationally_usable": false,
+        "operational_blockers": [
+          "SESSION_DEGRADED"
+        ],
+        "session_verified": false,
+        "session_verification_status": "SESSION_DEGRADED",
         "observed_balance": 520,
         "verified_actual_balance": 520,
         "balance_observed_on": "2026-12-27",
@@ -18163,10 +18259,12 @@
         "account_id": 9,
         "label": "DHAVAL",
         "role": "BACKUP",
-        "operationally_usable": true,
-        "operational_blockers": [],
-        "session_verified": true,
-        "session_verification_status": "VERIFIED",
+        "operationally_usable": false,
+        "operational_blockers": [
+          "SESSION_DEGRADED"
+        ],
+        "session_verified": false,
+        "session_verification_status": "SESSION_DEGRADED",
         "observed_balance": 520,
         "verified_actual_balance": 520,
         "balance_observed_on": "2026-12-27",
@@ -18199,24 +18297,26 @@
       "aim_date": "2028-02-07",
       "window_start": "2028-02-01",
       "window_end": "2028-02-14",
-      "slot_status": "PRIMARY_ACTIVE",
-      "slot_execution_readiness": "PRIMARY_OPERATIONAL_BUILDING_OR_UNVERIFIED",
-      "active_account_id": 9,
-      "active_label": "DHAVAL",
-      "active_role": "PRIMARY",
+      "slot_status": "BLOCKED",
+      "slot_execution_readiness": "BLOCKED",
+      "active_account_id": null,
+      "active_label": null,
+      "active_role": null,
       "active_has_verified_target_balance": false,
       "backup_activated": false,
       "backup_activation_reason": null,
       "backup_has_verified_target_balance": false,
-      "blocked_reason": null,
+      "blocked_reason": "PRIMARY_AND_BACKUP_OPERATIONALLY_BLOCKED",
       "primary_assessment": {
         "account_id": 9,
         "label": "DHAVAL",
         "role": "PRIMARY",
-        "operationally_usable": true,
-        "operational_blockers": [],
-        "session_verified": true,
-        "session_verification_status": "VERIFIED",
+        "operationally_usable": false,
+        "operational_blockers": [
+          "SESSION_DEGRADED"
+        ],
+        "session_verified": false,
+        "session_verification_status": "SESSION_DEGRADED",
         "observed_balance": 520,
         "verified_actual_balance": 520,
         "balance_observed_on": "2026-12-27",
@@ -18233,10 +18333,12 @@
         "account_id": 2,
         "label": "KIRTAN",
         "role": "BACKUP",
-        "operationally_usable": true,
-        "operational_blockers": [],
-        "session_verified": true,
-        "session_verification_status": "VERIFIED",
+        "operationally_usable": false,
+        "operational_blockers": [
+          "SESSION_DEGRADED"
+        ],
+        "session_verified": false,
+        "session_verification_status": "SESSION_DEGRADED",
         "observed_balance": 1250,
         "verified_actual_balance": 1250,
         "balance_observed_on": "2026-12-27",
@@ -18269,24 +18371,26 @@
       "aim_date": "2028-03-07",
       "window_start": "2028-03-01",
       "window_end": "2028-03-14",
-      "slot_status": "PRIMARY_ACTIVE",
-      "slot_execution_readiness": "PRIMARY_OPERATIONAL_BUILDING_OR_UNVERIFIED",
-      "active_account_id": 2,
-      "active_label": "KIRTAN",
-      "active_role": "PRIMARY",
+      "slot_status": "BLOCKED",
+      "slot_execution_readiness": "BLOCKED",
+      "active_account_id": null,
+      "active_label": null,
+      "active_role": null,
       "active_has_verified_target_balance": false,
       "backup_activated": false,
       "backup_activation_reason": null,
       "backup_has_verified_target_balance": false,
-      "blocked_reason": null,
+      "blocked_reason": "PRIMARY_AND_BACKUP_OPERATIONALLY_BLOCKED",
       "primary_assessment": {
         "account_id": 2,
         "label": "KIRTAN",
         "role": "PRIMARY",
-        "operationally_usable": true,
-        "operational_blockers": [],
-        "session_verified": true,
-        "session_verification_status": "VERIFIED",
+        "operationally_usable": false,
+        "operational_blockers": [
+          "SESSION_DEGRADED"
+        ],
+        "session_verified": false,
+        "session_verification_status": "SESSION_DEGRADED",
         "observed_balance": 1250,
         "verified_actual_balance": 1250,
         "balance_observed_on": "2026-12-27",
@@ -18303,10 +18407,12 @@
         "account_id": 1,
         "label": "PANAK",
         "role": "BACKUP",
-        "operationally_usable": true,
-        "operational_blockers": [],
-        "session_verified": true,
-        "session_verification_status": "VERIFIED",
+        "operationally_usable": false,
+        "operational_blockers": [
+          "SESSION_DEGRADED"
+        ],
+        "session_verified": false,
+        "session_verification_status": "SESSION_DEGRADED",
         "observed_balance": 830,
         "verified_actual_balance": 830,
         "balance_observed_on": "2026-12-27",
@@ -18339,24 +18445,26 @@
       "aim_date": "2028-04-07",
       "window_start": "2028-04-01",
       "window_end": "2028-04-14",
-      "slot_status": "PRIMARY_ACTIVE",
-      "slot_execution_readiness": "PRIMARY_OPERATIONAL_BUILDING_OR_UNVERIFIED",
-      "active_account_id": 1,
-      "active_label": "PANAK",
-      "active_role": "PRIMARY",
+      "slot_status": "BLOCKED",
+      "slot_execution_readiness": "BLOCKED",
+      "active_account_id": null,
+      "active_label": null,
+      "active_role": null,
       "active_has_verified_target_balance": false,
       "backup_activated": false,
       "backup_activation_reason": null,
       "backup_has_verified_target_balance": false,
-      "blocked_reason": null,
+      "blocked_reason": "PRIMARY_AND_BACKUP_OPERATIONALLY_BLOCKED",
       "primary_assessment": {
         "account_id": 1,
         "label": "PANAK",
         "role": "PRIMARY",
-        "operationally_usable": true,
-        "operational_blockers": [],
-        "session_verified": true,
-        "session_verification_status": "VERIFIED",
+        "operationally_usable": false,
+        "operational_blockers": [
+          "SESSION_DEGRADED"
+        ],
+        "session_verified": false,
+        "session_verification_status": "SESSION_DEGRADED",
         "observed_balance": 830,
         "verified_actual_balance": 830,
         "balance_observed_on": "2026-12-27",
@@ -18373,10 +18481,12 @@
         "account_id": 3,
         "label": "MAYUR",
         "role": "BACKUP",
-        "operationally_usable": true,
-        "operational_blockers": [],
-        "session_verified": true,
-        "session_verification_status": "VERIFIED",
+        "operationally_usable": false,
+        "operational_blockers": [
+          "SESSION_DEGRADED"
+        ],
+        "session_verified": false,
+        "session_verification_status": "SESSION_DEGRADED",
         "observed_balance": 660,
         "verified_actual_balance": 660,
         "balance_observed_on": "2026-12-27",
@@ -18409,24 +18519,26 @@
       "aim_date": "2028-05-07",
       "window_start": "2028-05-01",
       "window_end": "2028-05-14",
-      "slot_status": "PRIMARY_ACTIVE",
-      "slot_execution_readiness": "PRIMARY_OPERATIONAL_BUILDING_OR_UNVERIFIED",
-      "active_account_id": 3,
-      "active_label": "MAYUR",
-      "active_role": "PRIMARY",
+      "slot_status": "BLOCKED",
+      "slot_execution_readiness": "BLOCKED",
+      "active_account_id": null,
+      "active_label": null,
+      "active_role": null,
       "active_has_verified_target_balance": false,
       "backup_activated": false,
       "backup_activation_reason": null,
       "backup_has_verified_target_balance": false,
-      "blocked_reason": null,
+      "blocked_reason": "PRIMARY_AND_BACKUP_OPERATIONALLY_BLOCKED",
       "primary_assessment": {
         "account_id": 3,
         "label": "MAYUR",
         "role": "PRIMARY",
-        "operationally_usable": true,
-        "operational_blockers": [],
-        "session_verified": true,
-        "session_verification_status": "VERIFIED",
+        "operationally_usable": false,
+        "operational_blockers": [
+          "SESSION_DEGRADED"
+        ],
+        "session_verified": false,
+        "session_verification_status": "SESSION_DEGRADED",
         "observed_balance": 660,
         "verified_actual_balance": 660,
         "balance_observed_on": "2026-12-27",
@@ -18443,10 +18555,12 @@
         "account_id": 4,
         "label": "DEV",
         "role": "BACKUP",
-        "operationally_usable": true,
-        "operational_blockers": [],
-        "session_verified": true,
-        "session_verification_status": "VERIFIED",
+        "operationally_usable": false,
+        "operational_blockers": [
+          "SESSION_DEGRADED"
+        ],
+        "session_verified": false,
+        "session_verification_status": "SESSION_DEGRADED",
         "observed_balance": 860,
         "verified_actual_balance": 860,
         "balance_observed_on": "2026-12-27",
