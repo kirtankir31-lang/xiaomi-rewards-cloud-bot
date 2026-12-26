@@ -402,6 +402,60 @@ async def upgrade_plain_http_landing(page, response, details):
         return response
 
 
+async def probe_edge_without_cookies(browser, device, details):
+    """Ask the edge for the home page once with an empty cookie jar.
+
+    When the same session is refused twice, the open question is *who* is being
+    refused: this account's cookies, or the runner's address. Six other accounts
+    are served from the same address in the same run, so one request carrying no
+    cookies at all separates the two cases.
+
+    A 2xx/3xx means the page is served without cookies, so the refusal travels
+    with the stored cookies. A 403/429 means the address itself is refused and
+    the session is not the cause. One request only, never retried; it loads a
+    public page in a throwaway context and changes no state.
+    """
+    context = None
+    status = None
+    try:
+        context = await browser.new_context(
+            **device,
+            locale="en-IN",
+            timezone_id="Asia/Kolkata",
+        )
+        page = await context.new_page()
+        response = await page.goto(
+            AKAMAI_WARMUP_URL, wait_until="domcontentloaded", timeout=60000
+        )
+        status = response.status if response is not None else None
+    except Exception as exc:
+        details.append(f"Cookie-less edge probe failed: {type(exc).__name__}")
+        return None
+    finally:
+        if context is not None:
+            try:
+                await context.close()
+            except Exception:
+                pass
+
+    if status is None:
+        details.append("Cookie-less edge probe: no response")
+        return None
+
+    details.append(f"Cookie-less edge probe (no cookies sent): {status}")
+    if 200 <= status < 400:
+        details.append(
+            "Cookie-less verdict: the page is served without cookies, so this "
+            "account's stored cookies are what the edge refuses."
+        )
+    elif status in {403, 429}:
+        details.append(
+            "Cookie-less verdict: the edge refuses this runner's address even "
+            "with no cookies, so the block is not caused by the session."
+        )
+    return status
+
+
 async def get_points_balance(page):
     """
     Extract the user's primary Mi Points balance from the dedicated wallet DOM locator
@@ -1482,6 +1536,11 @@ async def main(exit_on_finish=True):
                 f"HTTP status (attempt 2): {response.status if response is not None else 'none'}"
             )
             cdn_403_blocked = response is not None and response.status == 403
+            if cdn_403_blocked:
+                # Two refusals in a row: ask once, without cookies, so the run
+                # itself says whether the session or the runner's address is
+                # being refused.
+                await probe_edge_without_cookies(browser, device, details)
         if response:
             details.append(f"HTTP status: {response.status}")
         try:
@@ -1804,6 +1863,10 @@ async def main(exit_on_finish=True):
             "BALANCE_UNAVAILABLE_HOLD",
             "UNKNOWN",
             "ERROR",
+            # A denied page has no sign-in widget, so the claim gate refuses to
+            # click and reports uncertainty. The edge deny is the real cause and
+            # it must be named, or the block is recorded as a selector problem.
+            "CLAIM_STATE_UNCERTAIN",
         }:
             result = "CDN_ACCESS_DENIED_403"
         # Diagnostics exclude cookies, tokens and credentials

@@ -54,6 +54,9 @@ class FakePage:
             # Warm-up navigations are recorded separately; they never consume a
             # scripted target response.
             self._events.setdefault("warmups", []).append(url)
+            if getattr(self, "is_cookie_less_probe", False):
+                self._events["probe_count"] = self._events.get("probe_count", 0) + 1
+                return FakeResponse(self._events.get("probe_status", 200))
             warmup_error = self._events.get("warmup_error")
             if warmup_error is not None:
                 raise warmup_error
@@ -129,6 +132,7 @@ class FakeBrowser:
         idx = len(self.contexts) + 1
         self._events["context_states"].append(kwargs.get("storage_state"))
         page = FakePage(self._responses, self._body_texts, self._events)
+        page.is_cookie_less_probe = kwargs.get("storage_state") is None
         ctx = FakeContext(idx, kwargs.get("storage_state"), page, self._events)
         self.contexts.append(ctx)
         self._events["timeline"].append(f"new_context:{idx}")
@@ -177,8 +181,12 @@ def _run_claim_main(
     warmup_error=None,
     chains=None,
     landed=None,
+    probe_status=None,
+    dispatch_result=None,
 ):
     events = {"goto_count": 0, "timeline": [], "context_states": [], "current_body": ""}
+    if probe_status is not None:
+        events["probe_status"] = probe_status
     if state_obj is None:
         state_obj = {"cookies": [{"name": "c", "value": "v", "domain": ".mi.com", "path": "/"}]}
     if warmup_error is not None:
@@ -206,6 +214,8 @@ def _run_claim_main(
         return claim_state, object(), "Daily fire ready"
 
     async def fake_dispatch(*args, **kwargs):
+        if dispatch_result is not None:
+            return dispatch_result, ["Mock gate result."], None
         if kwargs.get("claim_state") == "UNKNOWN":
             return "BALANCE_UNAVAILABLE_HOLD", ["Mock hold: balance unavailable."], None
         return "CLICK_DISPATCHED", ["Mock click dispatched."], claim.VERIFIED_DAILY_FIRE_SELECTOR
@@ -508,6 +518,76 @@ class TestLandingChain(unittest.TestCase):
         )
         self.assertIn("Plain-http upgrade failed: TimeoutError", diag)
         self.assertIn("result=CDN_ACCESS_DENIED_403", diag)
+
+
+class TestEdgeDenyProbe(unittest.TestCase):
+    """A denied page must be named as a deny, and probed once to find the cause."""
+
+    def test_uncertain_gate_on_a_403_is_reported_as_edge_block(self):
+        # The denied page has no sign-in widget, so the gate reports
+        # CLAIM_STATE_UNCERTAIN. That label hid three real 403s in run #118.
+        exit_code, diag, events, _, _ = _run_claim_main(
+            [403, 403],
+            ["Access Denied Reference #18.4d6d3e17.1798263091.3f169cd"] * 2,
+            dispatch_result="CLAIM_STATE_UNCERTAIN",
+        )
+        self.assertIn("result=CDN_ACCESS_DENIED_403", diag)
+        self.assertNotIn("result=CLAIM_STATE_UNCERTAIN", diag)
+
+    def test_uncertain_gate_on_a_served_page_is_left_alone(self):
+        # No 403 was observed, so uncertainty keeps its own name.
+        exit_code, diag, events, _, _ = _run_claim_main(
+            [200],
+            ["Mi Points 500"],
+            claim_state="UNKNOWN",
+            dispatch_result="CLAIM_STATE_UNCERTAIN",
+        )
+        self.assertIn("result=CLAIM_STATE_UNCERTAIN", diag)
+        self.assertNotIn("CDN_ACCESS_DENIED_403", diag)
+
+    def test_probe_runs_once_after_two_refusals(self):
+        exit_code, diag, events, _, _ = _run_claim_main(
+            [403, 403],
+            ["Access Denied"] * 2,
+            probe_status=200,
+        )
+        self.assertEqual(events["probe_count"], 1)
+        self.assertIn("Cookie-less edge probe (no cookies sent): 200", diag)
+        self.assertIn("stored cookies are what the edge refuses", diag)
+        # The probe is a third request, but it never becomes a third claim attempt.
+        self.assertEqual(events["goto_count"], 2)
+
+    def test_probe_says_the_address_is_refused_when_it_is_also_denied(self):
+        exit_code, diag, events, _, _ = _run_claim_main(
+            [403, 403],
+            ["Access Denied"] * 2,
+            probe_status=403,
+        )
+        self.assertEqual(events["probe_count"], 1)
+        self.assertIn("Cookie-less edge probe (no cookies sent): 403", diag)
+        self.assertIn("block is not caused by the session", diag)
+        self.assertIn("result=CDN_ACCESS_DENIED_403", diag)
+
+    def test_probe_carries_no_cookies(self):
+        exit_code, diag, events, _, _ = _run_claim_main(
+            [403, 403],
+            ["Access Denied"] * 2,
+            probe_status=200,
+        )
+        self.assertIsNone(events["context_states"][-1])
+
+    def test_no_probe_when_the_second_attempt_succeeds(self):
+        exit_code, diag, events, _, _ = _run_claim_main(
+            [403, 200],
+            ["Access Denied", "Mi Points 500"],
+        )
+        self.assertEqual(events.get("probe_count", 0), 0)
+        self.assertNotIn("Cookie-less edge probe", diag)
+
+    def test_no_probe_on_a_first_attempt_success(self):
+        exit_code, diag, events, _, _ = _run_claim_main([200], ["Mi Points 500"])
+        self.assertEqual(events.get("probe_count", 0), 0)
+        self.assertNotIn("Cookie-less edge probe", diag)
 
 
 if __name__ == "__main__":
