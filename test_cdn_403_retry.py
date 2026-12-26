@@ -43,6 +43,14 @@ class FakePage:
         self._listeners.setdefault(event, []).append(callback)
 
     async def goto(self, url, wait_until=None, timeout=None):
+        if url == claim.AKAMAI_WARMUP_URL:
+            # Warm-up navigations are recorded separately; they never consume a
+            # scripted target response.
+            self._events.setdefault("warmups", []).append(url)
+            warmup_error = self._events.get("warmup_error")
+            if warmup_error is not None:
+                raise warmup_error
+            return FakeResponse(self._events.get("warmup_status", 200))
         idx = self._events["goto_count"]
         self._events["goto_count"] += 1
         self._events["timeline"].append(f"goto:{idx + 1}")
@@ -143,9 +151,21 @@ class FakeAsyncPlaywright:
         return self._pw
 
 
-def _run_claim_main(responses, body_texts, balance="500", post_balance="510", claim_state="AVAILABLE", inspect_error=None):
+def _run_claim_main(
+    responses,
+    body_texts,
+    balance="500",
+    post_balance="510",
+    claim_state="AVAILABLE",
+    inspect_error=None,
+    state_obj=None,
+    warmup_error=None,
+):
     events = {"goto_count": 0, "timeline": [], "context_states": [], "current_body": ""}
-    state_obj = {"cookies": [{"name": "c", "value": "v", "domain": ".mi.com", "path": "/"}]}
+    if state_obj is None:
+        state_obj = {"cookies": [{"name": "c", "value": "v", "domain": ".mi.com", "path": "/"}]}
+    if warmup_error is not None:
+        events["warmup_error"] = warmup_error
     browser = FakeBrowser(responses, body_texts, events)
     pw = FakePlaywright(browser)
 
@@ -317,6 +337,81 @@ class TestCdn403Retry(unittest.TestCase):
         self.assertEqual(events["goto_count"], 2)
         self.assertIn("result=ERROR", diag)
         self.assertNotIn("result=CDN_ACCESS_DENIED_403", diag)
+
+
+class TestAkamaiTicketCookies(unittest.TestCase):
+    def test_drops_only_akamai_ticket_cookies(self):
+        state = {
+            "cookies": [
+                {"name": "cUserId", "value": "keep", "domain": ".mi.com", "path": "/"},
+                {"name": "_abck", "value": "stale", "domain": ".mi.com", "path": "/"},
+                {"name": "bm_sz", "value": "stale", "domain": ".mi.com", "path": "/"},
+                {"name": "ak_bmsc", "value": "stale", "domain": "m.store.mi.com", "path": "/"},
+                {"name": "serviceToken", "value": "keep", "domain": ".mi.com", "path": "/"},
+            ],
+            "origins": [],
+        }
+        sanitized, dropped = claim.sanitize_storage_state(state)
+        self.assertEqual(dropped, ["_abck", "bm_sz", "ak_bmsc"])
+        self.assertEqual([c["name"] for c in sanitized["cookies"]], ["cUserId", "serviceToken"])
+        self.assertEqual(sanitized["origins"], [])
+
+    def test_leaves_state_untouched_when_no_ticket_present(self):
+        state = {"cookies": [{"name": "cUserId", "value": "keep"}]}
+        sanitized, dropped = claim.sanitize_storage_state(state)
+        self.assertEqual(dropped, [])
+        self.assertIs(sanitized, state)
+
+    def test_does_not_mutate_the_stored_state(self):
+        state = {"cookies": [{"name": "_abck", "value": "stale"}, {"name": "cUserId", "value": "keep"}]}
+        claim.sanitize_storage_state(state)
+        self.assertEqual([c["name"] for c in state["cookies"]], ["_abck", "cUserId"])
+
+    def test_tolerates_missing_or_malformed_cookies(self):
+        for state in ({}, {"cookies": None}, {"cookies": ["not-a-dict"]}, None):
+            sanitized, dropped = claim.sanitize_storage_state(state)
+            self.assertEqual(dropped, [])
+
+    def test_claim_run_uses_sanitized_state_in_the_browser_context(self):
+        state = {
+            "cookies": [
+                {"name": "cUserId", "value": "keep", "domain": ".mi.com", "path": "/"},
+                {"name": "_abck", "value": "stale", "domain": ".mi.com", "path": "/"},
+            ]
+        }
+        exit_code, diag, events, _, _ = _run_claim_main(
+            [200], ["Mi Points 500"], state_obj=state
+        )
+        self.assertEqual(exit_code, 0)
+        passed = [c["name"] for c in events["context_states"][0]["cookies"]]
+        self.assertEqual(passed, ["cUserId"])
+        self.assertIn("Akamai ticket cookies dropped: _abck", diag)
+        self.assertEqual([c["name"] for c in state["cookies"]], ["cUserId", "_abck"])
+
+
+class TestEdgeWarmUp(unittest.TestCase):
+    def test_warm_up_precedes_the_target_page(self):
+        exit_code, diag, events, _, _ = _run_claim_main([200], ["Mi Points 500"])
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(events.get("warmups"), [claim.AKAMAI_WARMUP_URL])
+        self.assertEqual(events["goto_count"], 1)
+        self.assertIn("Edge warm-up status: 200", diag)
+
+    def test_each_attempt_gets_its_own_warm_up(self):
+        exit_code, diag, events, _, _ = _run_claim_main(
+            [403, 200], ["Access Denied", "Mi Points 500"]
+        )
+        self.assertEqual(exit_code, 0)
+        self.assertEqual(len(events.get("warmups", [])), 2)
+        self.assertEqual(events["goto_count"], 2)
+
+    def test_warm_up_failure_is_recorded_and_never_fails_the_run(self):
+        exit_code, diag, events, _, _ = _run_claim_main(
+            [200], ["Mi Points 500"], warmup_error=TimeoutError("warm-up timed out")
+        )
+        self.assertEqual(exit_code, 0)
+        self.assertIn("Edge warm-up failed: TimeoutError", diag)
+        self.assertIn("result=DAILY_CLAIM_VERIFIED_POINTS_INCREASED", diag)
 
 
 if __name__ == "__main__":

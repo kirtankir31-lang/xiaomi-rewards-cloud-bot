@@ -18,6 +18,19 @@ from playwright.async_api import async_playwright, TimeoutError as PlaywrightTim
 # so it is kept only as the second attempt.
 TARGET_URL = "https://www.mi.com/in/user/points-center"
 CDN_403_FALLBACK_URL = "https://m.store.mi.com/in/user/points-center"
+
+# Akamai Bot Manager ticket cookies. Each one is bound to the exit IP, the
+# User-Agent and the TLS handshake that earned it, so a ticket minted on a
+# different network is refused at the edge even though the login is valid.
+# Dropping them lets the warm-up navigation mint a fresh ticket for the client
+# that actually makes the request. Xiaomi's own login cookies are never listed
+# here, so no entry in this set can log an account out.
+AKAMAI_COOKIE_NAMES = frozenset(
+    {"_abck", "bm_sz", "ak_bmsc", "bm_sv", "bm_s", "bm_so", "bm_lso"}
+)
+# Least-guarded Xiaomi page. Loading it lets the edge issue a ticket for this
+# client before the points page is requested.
+AKAMAI_WARMUP_URL = "https://www.mi.com/in/"
 ARTIFACTS = Path("artifacts")
 ARTIFACTS.mkdir(exist_ok=True)
 
@@ -275,6 +288,62 @@ def load_storage_state():
         return state
     except Exception as exc:
         raise RuntimeError(f"MI_STORAGE_STATE_B64 is not valid Playwright storage state: {exc}") from exc
+
+
+def sanitize_storage_state(encoded_state):
+    """Return the storage state without Akamai ticket cookies.
+
+    The stored session was captured once, on a different network and browser, so
+    the Akamai tickets inside it no longer match the client replaying them. A
+    mismatched ticket is refused at the edge, while a client with no ticket is
+    treated as a new visitor and given a fresh one. Only the names in
+    AKAMAI_COOKIE_NAMES are removed; every other cookie is copied through
+    untouched so Xiaomi login cookies always survive.
+    """
+    if not isinstance(encoded_state, dict):
+        return encoded_state, []
+    cookies = encoded_state.get("cookies")
+    if not isinstance(cookies, list):
+        return encoded_state, []
+    kept = []
+    dropped = []
+    for cookie in cookies:
+        name = cookie.get("name") if isinstance(cookie, dict) else None
+        if isinstance(name, str) and name in AKAMAI_COOKIE_NAMES:
+            dropped.append(name)
+            continue
+        kept.append(cookie)
+    if not dropped:
+        return encoded_state, []
+    sanitized = dict(encoded_state)
+    sanitized["cookies"] = kept
+    return sanitized, dropped
+
+
+async def warm_up_edge_ticket(page, details):
+    """Load the storefront home page so the edge issues a ticket for this client.
+
+    Best effort on purpose: a failed warm-up is recorded and ignored, because it
+    must never fail a run on its own.
+    """
+    try:
+        response = await page.goto(
+            AKAMAI_WARMUP_URL, wait_until="domcontentloaded", timeout=60000
+        )
+    except Exception as exc:
+        details.append(f"Edge warm-up failed: {type(exc).__name__}")
+        return None
+    status = response.status if response is not None else None
+    details.append(f"Edge warm-up status: {status if status is not None else 'none'}")
+    try:
+        # The bot-manager sensor posts its payload shortly after the page loads,
+        # and the ticket is only valid once that post has been seen. Give it a
+        # bounded chance; a page that stays busy must not stall the run.
+        await page.wait_for_load_state("networkidle", timeout=8000)
+        details.append("Edge warm-up sensor wait: idle")
+    except Exception:
+        details.append("Edge warm-up sensor wait: timed out")
+    return status
 
 
 async def get_points_balance(page):
@@ -1308,6 +1377,11 @@ async def main(exit_on_finish=True):
     try:
         # 1. Startup initialization & storage state loading
         state = load_storage_state()
+        state, dropped_akamai_cookies = sanitize_storage_state(state)
+        details.append(
+            "Akamai ticket cookies dropped: "
+            + (", ".join(dropped_akamai_cookies) if dropped_akamai_cookies else "none")
+        )
 
         # 2. Browser & Context initialization
         playwright = await async_playwright().start()
@@ -1323,6 +1397,7 @@ async def main(exit_on_finish=True):
         install_rewardcenter_api_capture(page)
 
         # 3. Page navigation and interaction
+        await warm_up_edge_ticket(page, details)
         response = await page.goto(TARGET_URL, wait_until="domcontentloaded", timeout=60000)
         if response is not None and response.status == 403:
             cdn_403_blocked = True
@@ -1339,6 +1414,7 @@ async def main(exit_on_finish=True):
             )
             page = await context.new_page()
             install_rewardcenter_api_capture(page)
+            await warm_up_edge_ticket(page, details)
             response = await page.goto(
                 CDN_403_FALLBACK_URL, wait_until="domcontentloaded", timeout=60000
             )
