@@ -926,6 +926,169 @@ def install_rewardcenter_api_capture(page):
     page.on("response", on_response)
 
 
+CLICK_PROBE_SCRIPT = """
+() => {
+  window.__clickProbe = [];
+  const record = (event) => {
+    try {
+      const target = event.target || {};
+      window.__clickProbe.push({
+        type: String(event.type || ''),
+        x: Math.round(event.clientX || 0),
+        y: Math.round(event.clientY || 0),
+        tag: String(target.tagName || '').slice(0, 24),
+        cls: String(target.className || '').slice(0, 60),
+        trusted: event.isTrusted === true,
+      });
+      if (window.__clickProbe.length > 10) window.__clickProbe.shift();
+    } catch (err) {}
+  };
+  ['pointerdown', 'mousedown', 'touchstart', 'mouseup', 'click'].forEach((name) => {
+    document.addEventListener(name, record, true);
+  });
+  return true;
+}
+"""
+
+CLICK_API_PATH_HINTS = ("tokens/center", "ams-go.buy.mi.com", "rewardcenter", "points-center/api")
+
+
+def install_click_diagnostics(page):
+    """Record what the page itself receives, so a silent click can be explained.
+
+    Observation only: no click is sent here and no page state is changed beyond
+    adding passive listeners.
+    """
+    page._click_console_errors = []
+    page._click_js_exceptions = []
+    page._click_failed_requests = []
+    page._click_api_responses = []
+
+    def on_console(message):
+        try:
+            if message.type == "error" and len(page._click_console_errors) < 3:
+                page._click_console_errors.append(
+                    sanitize_message(message.text or "")[:160]
+                )
+        except Exception:
+            pass
+
+    def on_page_error(error):
+        try:
+            if len(page._click_js_exceptions) < 3:
+                page._click_js_exceptions.append(
+                    sanitize_message(str(error))[:160]
+                )
+        except Exception:
+            pass
+
+    def on_request_failed(request):
+        try:
+            if len(page._click_failed_requests) < 3:
+                failure = getattr(request, "failure", None)
+                failure = failure if isinstance(failure, str) else ""
+                page._click_failed_requests.append(
+                    f"{sanitize_url(getattr(request, 'url', ''))} ({failure[:80]})"
+                )
+        except Exception:
+            pass
+
+    def on_response(response):
+        try:
+            url = getattr(response, "url", "") or ""
+            if not any(hint in url for hint in CLICK_API_PATH_HINTS):
+                return
+            if len(page._click_api_responses) < 4:
+                page._click_api_responses.append(
+                    f"{response.status} {sanitize_url(url)}"
+                )
+        except Exception:
+            pass
+
+    for event, handler in (
+        ("console", on_console),
+        ("pageerror", on_page_error),
+        ("requestfailed", on_request_failed),
+        ("response", on_response),
+    ):
+        try:
+            page.on(event, handler)
+        except Exception:
+            pass
+
+
+async def arm_click_probe(page):
+    """Arm the in-page click recorder before any click can be sent."""
+    try:
+        await page.evaluate(CLICK_PROBE_SCRIPT)
+        page._click_probe_armed = True
+    except Exception:
+        page._click_probe_armed = False
+
+
+async def append_click_diagnostics(page, details):
+    """Add the recorded click evidence to the diagnostic report."""
+    if not hasattr(page, "_click_api_responses"):
+        return
+
+    try:
+        probe = await page.evaluate("() => window.__clickProbe || []")
+    except Exception:
+        probe = None
+
+    if not getattr(page, "_click_probe_armed", False):
+        # An unarmed recorder must never be read as "nothing reached the page".
+        details.append(
+            "Click probe: unavailable (recorder did not arm on this page)."
+        )
+    elif isinstance(probe, list) and probe:
+        types = [str(item.get("type", "")) for item in probe if isinstance(item, dict)]
+        last = probe[-1] if isinstance(probe[-1], dict) else {}
+        details.append(
+            "Click probe: events=" + ",".join(types)
+            + f"; last=<{last.get('tag')} class='{last.get('cls')}'>"
+            + f" at ({last.get('x')},{last.get('y')}) trusted={last.get('trusted')}"
+        )
+    elif isinstance(probe, list):
+        details.append(
+            "Click probe: no pointer, mouse, touch or click event reached the document."
+        )
+    else:
+        details.append("Click probe: unavailable.")
+
+    try:
+        markup = await page.evaluate(
+            "() => { const el = document.querySelector('.points-center__signin');"
+            " return el ? el.outerHTML.slice(0, 320) : 'missing'; }"
+        )
+    except Exception:
+        markup = None
+    if isinstance(markup, str):
+        details.append(
+            "Sign-in markup: " + re.sub(r"\s+", " ", sanitize_message(markup))[:320]
+        )
+
+    console_errors = getattr(page, "_click_console_errors", [])
+    details.append(
+        "Console errors: "
+        + ("none" if not console_errors else " | ".join(console_errors))
+    )
+    js_exceptions = getattr(page, "_click_js_exceptions", [])
+    details.append(
+        "Uncaught page errors: "
+        + ("none" if not js_exceptions else " | ".join(js_exceptions))
+    )
+    failed = getattr(page, "_click_failed_requests", [])
+    details.append(
+        "Failed requests: " + ("none" if not failed else " | ".join(failed))
+    )
+    api_responses = getattr(page, "_click_api_responses", [])
+    details.append(
+        "Points API traffic: "
+        + ("none" if not api_responses else " | ".join(api_responses))
+    )
+
+
 async def fetch_rewardcenter_api_status(page, refresh=False):
     """Return the response captured from Xiaomi's own page request.
 
@@ -1557,6 +1720,7 @@ async def main(exit_on_finish=True):
         )
         page = await context.new_page()
         install_rewardcenter_api_capture(page)
+        install_click_diagnostics(page)
 
         # 3. Page navigation and interaction
         await warm_up_edge_ticket(page, details)
@@ -1578,6 +1742,7 @@ async def main(exit_on_finish=True):
             )
             page = await context.new_page()
             install_rewardcenter_api_capture(page)
+            install_click_diagnostics(page)
             await warm_up_edge_ticket(page, details)
             response = await page.goto(
                 CDN_403_FALLBACK_URL, wait_until="domcontentloaded", timeout=60000
@@ -1600,6 +1765,7 @@ async def main(exit_on_finish=True):
         except PlaywrightTimeoutError:
             details.append("Network-idle wait timed out; proceeding with loaded DOM.")
         await page.wait_for_timeout(2500)
+        await arm_click_probe(page)
 
         page_location = sanitize_url(page.url)
         page_text = await page.locator("body").inner_text(timeout=15000)
@@ -1847,6 +2013,7 @@ async def main(exit_on_finish=True):
                 # The expected award was captured from fresh pre-click streak status above.
                 # The wallet delta is a cross-check, not proof of gross credit.
                 await page.wait_for_timeout(5000)
+                await append_click_diagnostics(page, details)
                 after_points = await get_points_balance(page)
                 updated_text = await page.locator("body").inner_text(timeout=15000)
 
