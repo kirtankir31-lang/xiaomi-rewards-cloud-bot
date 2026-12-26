@@ -346,6 +346,62 @@ async def warm_up_edge_ticket(page, details):
     return status
 
 
+def describe_landing_chain(response):
+    """Return the URLs a navigation passed through, first hop first.
+
+    Playwright keeps the redirect chain on the final request, so the whole path
+    is still available afterwards. Query strings are stripped so sign-in
+    tickets never reach the artifact.
+    """
+    request = getattr(response, "request", None) if response is not None else None
+    hops = []
+    while request is not None and len(hops) < 8:
+        hops.append(getattr(request, "url", "") or "")
+        request = getattr(request, "redirected_from", None)
+    hops.reverse()
+    return [sanitize_url(hop) for hop in hops if hop]
+
+
+def record_landing_chain(response, details, label):
+    """Write the navigation's redirect chain into the run diagnostics."""
+    hops = describe_landing_chain(response)
+    if not hops:
+        return hops
+    plural = "hop" if len(hops) == 1 else "hops"
+    details.append(f"Landing chain ({label}, {len(hops)} {plural}): " + " -> ".join(hops))
+    plain = [hop for hop in hops if hop.startswith("http://")]
+    if plain:
+        details.append(f"Plain-http hop present in {label}: yes")
+    return hops
+
+
+async def upgrade_plain_http_landing(page, response, details):
+    """Ask for the https copy when the navigation landed on plain http.
+
+    Xiaomi's sign-in chain returns to http://store.mi.com/login/callback while
+    the storefront itself is https-only, and the edge refuses that downgrade
+    with a 403 that reads like a bot block. Playwright cannot rewrite a
+    request's scheme, so the https form of the landed URL is requested instead.
+    Only a denied navigation is re-requested, so a run that already succeeded
+    can never be changed by this. Best effort: a failure leaves the original
+    response in place.
+    """
+    if getattr(response, "status", None) != 403:
+        return response
+    landed = getattr(page, "url", "") or ""
+    if not landed.startswith("http://"):
+        return response
+    upgraded = "https://" + landed[len("http://"):]
+    details.append(
+        f"Plain-http landing upgraded: {sanitize_url(landed)} -> {sanitize_url(upgraded)}"
+    )
+    try:
+        return await page.goto(upgraded, wait_until="domcontentloaded", timeout=60000)
+    except Exception as exc:
+        details.append(f"Plain-http upgrade failed: {type(exc).__name__}")
+        return response
+
+
 async def get_points_balance(page):
     """
     Extract the user's primary Mi Points balance from the dedicated wallet DOM locator
@@ -1399,6 +1455,8 @@ async def main(exit_on_finish=True):
         # 3. Page navigation and interaction
         await warm_up_edge_ticket(page, details)
         response = await page.goto(TARGET_URL, wait_until="domcontentloaded", timeout=60000)
+        record_landing_chain(response, details, "attempt 1")
+        response = await upgrade_plain_http_landing(page, response, details)
         if response is not None and response.status == 403:
             cdn_403_blocked = True
             details.append("HTTP status (attempt 1): 403")
@@ -1418,6 +1476,8 @@ async def main(exit_on_finish=True):
             response = await page.goto(
                 CDN_403_FALLBACK_URL, wait_until="domcontentloaded", timeout=60000
             )
+            record_landing_chain(response, details, "attempt 2")
+            response = await upgrade_plain_http_landing(page, response, details)
             details.append(
                 f"HTTP status (attempt 2): {response.status if response is not None else 'none'}"
             )

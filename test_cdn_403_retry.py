@@ -9,9 +9,16 @@ import claim
 import multi_account_manager as mam
 
 
+class FakeRequest:
+    def __init__(self, url, redirected_from=None):
+        self.url = url
+        self.redirected_from = redirected_from
+
+
 class FakeResponse:
-    def __init__(self, status: int):
+    def __init__(self, status: int, request=None):
         self.status = status
+        self.request = request
 
 
 class FakeLocator:
@@ -59,7 +66,15 @@ class FakePage:
         if isinstance(status, Exception):
             raise status
         self._events["current_body"] = self._body_texts[min(idx, len(self._body_texts) - 1)]
-        return FakeResponse(status)
+        landed = self._events.get("landed")
+        if landed:
+            self.url = landed[min(idx, len(landed) - 1)]
+        request = None
+        chains = self._events.get("chains")
+        if chains:
+            for hop in chains[min(idx, len(chains) - 1)] or []:
+                request = FakeRequest(hop, redirected_from=request)
+        return FakeResponse(status, request=request)
 
     async def wait_for_load_state(self, state, timeout=None):
         return None
@@ -160,12 +175,18 @@ def _run_claim_main(
     inspect_error=None,
     state_obj=None,
     warmup_error=None,
+    chains=None,
+    landed=None,
 ):
     events = {"goto_count": 0, "timeline": [], "context_states": [], "current_body": ""}
     if state_obj is None:
         state_obj = {"cookies": [{"name": "c", "value": "v", "domain": ".mi.com", "path": "/"}]}
     if warmup_error is not None:
         events["warmup_error"] = warmup_error
+    if chains is not None:
+        events["chains"] = chains
+    if landed is not None:
+        events["landed"] = landed
     browser = FakeBrowser(responses, body_texts, events)
     pw = FakePlaywright(browser)
 
@@ -412,6 +433,81 @@ class TestEdgeWarmUp(unittest.TestCase):
         self.assertEqual(exit_code, 0)
         self.assertIn("Edge warm-up failed: TimeoutError", diag)
         self.assertIn("result=DAILY_CLAIM_VERIFIED_POINTS_INCREASED", diag)
+
+
+class TestLandingChain(unittest.TestCase):
+    def test_records_the_full_redirect_chain(self):
+        chain = [
+            "https://www.mi.com/in/user/points-center",
+            "https://account.mi.com/fe/service/login?callback=secret",
+            "http://store.mi.com/in/login/callback?sign=SECRET",
+        ]
+        exit_code, diag, events, _, _ = _run_claim_main(
+            [403, 200],
+            ["Access Denied Reference #18.9d40b17.1.1", "Mi Points 500"],
+            chains=[chain, ["https://m.store.mi.com/in/user/points-center"]],
+        )
+        self.assertEqual(exit_code, 0)
+        self.assertIn("Landing chain (attempt 1, 3 hops)", diag)
+        self.assertIn("https://www.mi.com/in/user/points-center", diag)
+        self.assertIn("http://store.mi.com/in/login/callback", diag)
+        self.assertIn("Plain-http hop present in attempt 1: yes", diag)
+        self.assertNotIn("SECRET", diag)
+        self.assertNotIn("?sign=", diag)
+
+    def test_clean_chain_reports_no_plain_http_hop(self):
+        exit_code, diag, events, _, _ = _run_claim_main(
+            [200],
+            ["Mi Points 500"],
+            chains=[["https://www.mi.com/in/user/points-center"]],
+        )
+        self.assertEqual(exit_code, 0)
+        self.assertIn("Landing chain (attempt 1, 1 hop)", diag)
+        self.assertNotIn("Plain-http hop present", diag)
+
+    def test_plain_http_landing_is_requested_again_over_https(self):
+        exit_code, diag, events, _, _ = _run_claim_main(
+            [403, 200],
+            ["Access Denied", "Mi Points 500"],
+            landed=[
+                "http://www.mi.com/in/user/points-center",
+                "https://www.mi.com/in/user/points-center",
+            ],
+        )
+        self.assertEqual(exit_code, 0)
+        self.assertIn(
+            "Plain-http landing upgraded: http://www.mi.com/in/user/points-center"
+            " -> https://www.mi.com/in/user/points-center",
+            diag,
+        )
+        self.assertIn("HTTP status: 200", diag)
+        self.assertEqual(events["goto_count"], 2)
+
+    def test_https_landing_is_left_alone(self):
+        exit_code, diag, events, _, _ = _run_claim_main([200], ["Mi Points 500"])
+        self.assertEqual(exit_code, 0)
+        self.assertNotIn("Plain-http landing upgraded", diag)
+        self.assertEqual(events["goto_count"], 1)
+
+    def test_successful_plain_http_landing_is_not_re_requested(self):
+        # The upgrade is a 403 rescue only; a working navigation is never touched.
+        exit_code, diag, events, _, _ = _run_claim_main(
+            [200],
+            ["Mi Points 500"],
+            landed=["http://www.mi.com/in/user/points-center"],
+        )
+        self.assertEqual(exit_code, 0)
+        self.assertNotIn("Plain-http landing upgraded", diag)
+        self.assertEqual(events["goto_count"], 1)
+
+    def test_failed_upgrade_keeps_the_original_response(self):
+        exit_code, diag, events, _, _ = _run_claim_main(
+            [403, TimeoutError("upgrade timed out")],
+            ["Access Denied", ""],
+            landed=["http://store.mi.com/in/login/callback"],
+        )
+        self.assertIn("Plain-http upgrade failed: TimeoutError", diag)
+        self.assertIn("result=CDN_ACCESS_DENIED_403", diag)
 
 
 if __name__ == "__main__":
