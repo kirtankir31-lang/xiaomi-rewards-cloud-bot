@@ -347,6 +347,9 @@ async def launch_browser(playwright, details):
     client is the thing under test. A runner without the asked-for browser must
     never fail on the experiment: the launch falls back to the bundled build and
     records that, so every run states which client it actually used.
+
+    Returns the browser and the channel that actually ran, so the caller can
+    report it somewhere a machine can read.
     """
     channel = resolve_browser_channel()
     if channel:
@@ -359,10 +362,10 @@ async def launch_browser(playwright, details):
             )
         else:
             details.append(f"Browser channel: {channel} (installed browser)")
-            return browser
+            return browser, channel
     browser = await playwright.chromium.launch(headless=True)
     details.append("Browser channel: bundled Chromium")
-    return browser
+    return browser, "bundled"
 
 
 async def warm_up_edge_ticket(page, details):
@@ -1526,6 +1529,7 @@ async def main(exit_on_finish=True):
     has_touch = False
     touch_points = 0
     android_restriction_detected = False
+    browser_channel_used = "unknown"
 
     playwright = None
     browser = None
@@ -1543,7 +1547,7 @@ async def main(exit_on_finish=True):
 
         # 2. Browser & Context initialization
         playwright = await async_playwright().start()
-        browser = await launch_browser(playwright, details)
+        browser, browser_channel_used = await launch_browser(playwright, details)
         device = playwright.devices["Pixel 7"]
         context = await browser.new_context(
             **device,
@@ -1931,6 +1935,7 @@ async def main(exit_on_finish=True):
             "emulated_device=Pixel 7",
             f"client_user_agent={client_ua}",
             f"client_viewport={client_viewport.get('width', 'unknown')}x{client_viewport.get('height', 'unknown')}",
+            f"browser_channel={browser_channel_used}",
             f"touchscreen_enabled={'yes' if has_touch else 'no'} (points={touch_points})",
             f"android_restriction_detected={'yes' if android_restriction_detected else 'no'}",
             f"daily_fire_control_present={'yes' if (control is not None) else 'no'}",
