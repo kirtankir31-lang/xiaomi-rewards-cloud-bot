@@ -6,17 +6,17 @@
     "1": {
       "label": "PANAK",
       "last_known_points": 830,
-      "last_attempt_utc": "2026-12-26T06:22:56Z",
+      "last_attempt_utc": "2026-12-26T06:32:07Z",
       "last_result": "ALREADY_CLAIMED_NO_ACTION",
       "last_exit_code": 0,
       "claims_enabled": true,
       "claim_started_on": "2026-11-28",
-      "points_updated_utc": "2026-12-26T06:23:24Z",
+      "points_updated_utc": "2026-12-26T06:32:31Z",
       "session_health": "healthy",
       "manual_reauth_required": false,
       "login_required_since": null,
       "consecutive_failures": 0,
-      "last_session_verified_at": "2026-12-26T11:53:24+05:30",
+      "last_session_verified_at": "2026-12-26T12:02:31+05:30",
       "balance_history": [
         {
           "date": "2026-11-28",
@@ -1062,7 +1062,7 @@
         ]
       },
       "xiaomi_has_signed_today": true,
-      "xiaomi_streak_observed_at": "2026-12-26T11:53:23+05:30",
+      "xiaomi_streak_observed_at": "2026-12-26T12:02:31+05:30",
       "xiaomi_streak_source": "rewardcenter_api",
       "xiaomi_streak_observed_date": "2026-12-26",
       "last_rewardcenter_api_unavailable_at": "2026-12-07T04:09:40+05:30",
@@ -1639,7 +1639,7 @@
             "streak_days": 5,
             "has_signed_today_at_observation": true,
             "observed_date": "2026-12-26",
-            "observed_at": "2026-12-26T11:53:23+05:30",
+            "observed_at": "2026-12-26T12:02:31+05:30",
             "source": "rewardcenter_api",
             "anchor_kind": "live_api_anchor"
           }
@@ -1721,17 +1721,17 @@
     "2": {
       "label": "KIRTAN",
       "last_known_points": 1250,
-      "last_attempt_utc": "2026-12-26T06:22:06Z",
+      "last_attempt_utc": "2026-12-26T06:31:09Z",
       "last_result": "ALREADY_CLAIMED_NO_ACTION",
       "last_exit_code": 0,
       "claims_enabled": true,
       "claim_started_on": "2026-11-28",
-      "points_updated_utc": "2026-12-26T06:22:41Z",
+      "points_updated_utc": "2026-12-26T06:31:52Z",
       "session_health": "healthy",
       "manual_reauth_required": false,
       "login_required_since": null,
       "consecutive_failures": 0,
-      "last_session_verified_at": "2026-12-26T11:52:41+05:30",
+      "last_session_verified_at": "2026-12-26T12:01:52+05:30",
       "balance_history": [
         {
           "date": "2026-11-28",
@@ -2764,7 +2764,7 @@
         ]
       },
       "xiaomi_has_signed_today": true,
-      "xiaomi_streak_observed_at": "2026-12-26T11:52:40+05:30",
+      "xiaomi_streak_observed_at": "2026-12-26T12:01:51+05:30",
       "xiaomi_streak_source": "rewardcenter_api",
       "xiaomi_streak_observed_date": "2026-12-26",
       "last_rewardcenter_api_unavailable_at": "2026-12-07T03:59:30+05:30",
@@ -3310,7 +3310,7 @@
             "streak_days": 1,
             "has_signed_today_at_observation": true,
             "observed_date": "2026-12-26",
-            "observed_at": "2026-12-26T11:52:40+05:30",
+            "observed_at": "2026-12-26T12:01:51+05:30",
             "source": "rewardcenter_api",
             "anchor_kind": "live_api_anchor"
           }
@@ -3393,16 +3393,16 @@
     "3": {
       "label": "MAYUR",
       "last_known_points": 660,
-      "last_attempt_utc": "2026-12-26T06:23:34Z",
+      "last_attempt_utc": "2026-12-26T06:32:42Z",
       "last_result": "ALREADY_CLAIMED_NO_ACTION",
       "last_exit_code": 0,
       "claims_enabled": true,
-      "points_updated_utc": "2026-12-26T06:23:59Z",
+      "points_updated_utc": "2026-12-26T06:33:13Z",
       "session_health": "healthy",
       "manual_reauth_required": false,
       "login_required_since": null,
       "consecutive_failures": 0,
-      "last_session_verified_at": "2026-12-26T11:53:59+05:30",
+      "last_session_verified_at": "2026-12-26T12:03:13+05:30",
       "balance_history": [
         {
           "date": "2026-11-28",
@@ -4341,7 +4341,7 @@
       },
       "xiaomi_has_signed_today": true,
       "xiaomi_streak_days": 2,
-      "xiaomi_streak_observed_at": "2026-12-26T11:53:58+05:30",
+      "xiaomi_streak_observed_at": "2026-12-26T12:03:12+05:30",
       "xiaomi_streak_source": "rewardcenter_api",
       "xiaomi_streak_observed_date": "2026-12-26",
       "streak_memory": {
@@ -4871,7 +4871,7 @@
             "streak_days": 2,
             "has_signed_today_at_observation": true,
             "observed_date": "2026-12-26",
-            "observed_at": "2026-12-26T11:53:58+05:30",
+            "observed_at": "2026-12-26T12:03:12+05:30",
             "source": "rewardcenter_api",
             "anchor_kind": "live_api_anchor"
           }
@@ -4966,7 +4966,7 @@
     "4": {
       "label": "DEV",
       "last_known_points": 860,
-      "last_attempt_utc": "2026-12-26T06:24:09Z",
+      "last_attempt_utc": "2026-12-26T06:33:25Z",
       "last_result": "ALREADY_CLAIMED_NO_ACTION",
       "last_exit_code": 0,
       "claims_enabled": true,
@@ -4974,7 +4974,7 @@
       "manual_reauth_required": false,
       "login_required_since": null,
       "consecutive_failures": 0,
-      "last_session_verified_at": "2026-12-26T11:54:33+05:30",
+      "last_session_verified_at": "2026-12-26T12:03:49+05:30",
       "balance_history": [
         {
           "date": "2026-11-28",
@@ -5093,7 +5093,7 @@
           "points": 860
         }
       ],
-      "points_updated_utc": "2026-12-26T06:24:33Z",
+      "points_updated_utc": "2026-12-26T06:33:49Z",
       "session_fingerprint": "4e50a7adf65cfa42570bba634b5dddb22064f4d83fa027a526a831a6b15f4132",
       "claim_probation": {
         "session_fingerprint": "4e50a7adf65cfa42570bba634b5dddb22064f4d83fa027a526a831a6b15f4132",
@@ -5972,7 +5972,7 @@
         ]
       },
       "xiaomi_has_signed_today": true,
-      "xiaomi_streak_observed_at": "2026-12-26T11:54:32+05:30",
+      "xiaomi_streak_observed_at": "2026-12-26T12:03:49+05:30",
       "xiaomi_streak_source": "rewardcenter_api",
       "xiaomi_streak_observed_date": "2026-12-26",
       "xiaomi_signed_dates": [
@@ -6503,7 +6503,7 @@
             "streak_days": 7,
             "has_signed_today_at_observation": true,
             "observed_date": "2026-12-26",
-            "observed_at": "2026-12-26T11:54:32+05:30",
+            "observed_at": "2026-12-26T12:03:49+05:30",
             "source": "rewardcenter_api",
             "anchor_kind": "live_api_anchor"
           }
@@ -6585,7 +6585,7 @@
     "5": {
       "label": "MAHENDRA",
       "last_known_points": 650,
-      "last_attempt_utc": "2026-12-26T06:24:47Z",
+      "last_attempt_utc": "2026-12-26T06:34:04Z",
       "last_result": "ALREADY_CLAIMED_NO_ACTION",
       "last_exit_code": 0,
       "claims_enabled": true,
@@ -6789,7 +6789,7 @@
           "points": 650
         }
       ],
-      "last_session_verified_at": "2026-12-26T11:55:21+05:30",
+      "last_session_verified_at": "2026-12-26T12:04:42+05:30",
       "balance_history": [
         {
           "date": "2026-11-30",
@@ -6900,7 +6900,7 @@
           "points": 650
         }
       ],
-      "points_updated_utc": "2026-12-26T06:25:21Z",
+      "points_updated_utc": "2026-12-26T06:34:42Z",
       "claim_started_on": "2026-11-30",
       "mi_points_ledger": {
         "schema_version": 1,
@@ -7486,7 +7486,7 @@
       },
       "xiaomi_has_signed_today": true,
       "xiaomi_streak_days": 1,
-      "xiaomi_streak_observed_at": "2026-12-26T11:55:20+05:30",
+      "xiaomi_streak_observed_at": "2026-12-26T12:04:42+05:30",
       "xiaomi_streak_source": "rewardcenter_api",
       "xiaomi_streak_observed_date": "2026-12-26",
       "streak_memory": {
@@ -8027,7 +8027,7 @@
             "streak_days": 1,
             "has_signed_today_at_observation": true,
             "observed_date": "2026-12-26",
-            "observed_at": "2026-12-26T11:55:20+05:30",
+            "observed_at": "2026-12-26T12:04:42+05:30",
             "source": "rewardcenter_api",
             "anchor_kind": "live_api_anchor"
           }
@@ -8198,7 +8198,7 @@
         "verified_on": "2026-12-13",
         "last_result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED"
       },
-      "last_attempt_utc": "2026-12-26T06:25:36Z",
+      "last_attempt_utc": "2026-12-26T06:34:57Z",
       "last_result": "ALREADY_CLAIMED_NO_ACTION",
       "last_exit_code": 0,
       "claims_enabled": true,
@@ -8206,7 +8206,7 @@
       "manual_reauth_required": false,
       "login_required_since": null,
       "consecutive_failures": 0,
-      "last_session_verified_at": "2026-12-26T11:55:59+05:30",
+      "last_session_verified_at": "2026-12-26T12:05:30+05:30",
       "balance_history": [
         {
           "date": "2026-12-06",
@@ -8293,7 +8293,7 @@
           "points": 500
         }
       ],
-      "points_updated_utc": "2026-12-26T06:25:59Z",
+      "points_updated_utc": "2026-12-26T06:35:30Z",
       "claim_started_on": "2026-12-06",
       "points_history": [
         {
@@ -8926,7 +8926,7 @@
         "pending_balance_reconciliation": null
       },
       "xiaomi_has_signed_today": true,
-      "xiaomi_streak_observed_at": "2026-12-26T11:55:58+05:30",
+      "xiaomi_streak_observed_at": "2026-12-26T12:05:29+05:30",
       "xiaomi_streak_source": "rewardcenter_api",
       "xiaomi_streak_observed_date": "2026-12-26",
       "xiaomi_signed_dates": [
@@ -9486,7 +9486,7 @@
             "streak_days": 1,
             "has_signed_today_at_observation": true,
             "observed_date": "2026-12-26",
-            "observed_at": "2026-12-26T11:55:58+05:30",
+            "observed_at": "2026-12-26T12:05:29+05:30",
             "source": "rewardcenter_api",
             "anchor_kind": "live_api_anchor"
           }
@@ -9653,7 +9653,7 @@
         "verified_on": "2026-12-11",
         "last_result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED"
       },
-      "last_attempt_utc": "2026-12-26T06:26:13Z",
+      "last_attempt_utc": "2026-12-26T06:35:42Z",
       "last_result": "ALREADY_CLAIMED_NO_ACTION",
       "last_exit_code": 0,
       "claims_enabled": true,
@@ -9661,7 +9661,7 @@
       "manual_reauth_required": false,
       "login_required_since": null,
       "consecutive_failures": 0,
-      "last_session_verified_at": "2026-12-26T11:56:38+05:30",
+      "last_session_verified_at": "2026-12-26T12:06:05+05:30",
       "balance_history": [
         {
           "date": "2026-12-03",
@@ -9760,7 +9760,7 @@
           "points": 520
         }
       ],
-      "points_updated_utc": "2026-12-26T06:26:38Z",
+      "points_updated_utc": "2026-12-26T06:36:05Z",
       "claim_started_on": "2026-12-04",
       "points_history": [
         {
@@ -10401,7 +10401,7 @@
         "pending_balance_reconciliation": null
       },
       "xiaomi_has_signed_today": true,
-      "xiaomi_streak_observed_at": "2026-12-26T11:56:38+05:30",
+      "xiaomi_streak_observed_at": "2026-12-26T12:06:05+05:30",
       "xiaomi_streak_source": "rewardcenter_api",
       "xiaomi_streak_observed_date": "2026-12-26",
       "streak_memory": {
@@ -10939,7 +10939,7 @@
             "streak_days": 1,
             "has_signed_today_at_observation": true,
             "observed_date": "2026-12-26",
-            "observed_at": "2026-12-26T11:56:38+05:30",
+            "observed_at": "2026-12-26T12:06:05+05:30",
             "source": "rewardcenter_api",
             "anchor_kind": "live_api_anchor"
           }
@@ -11126,7 +11126,7 @@
         "verified_on": "2026-12-11",
         "last_result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED"
       },
-      "last_attempt_utc": "2026-12-26T06:26:52Z",
+      "last_attempt_utc": "2026-12-26T06:36:16Z",
       "last_result": "ALREADY_CLAIMED_NO_ACTION",
       "last_exit_code": 0,
       "claims_enabled": true,
@@ -11134,7 +11134,7 @@
       "manual_reauth_required": false,
       "login_required_since": null,
       "consecutive_failures": 0,
-      "last_session_verified_at": "2026-12-26T11:57:17+05:30",
+      "last_session_verified_at": "2026-12-26T12:06:45+05:30",
       "balance_history": [
         {
           "date": "2026-12-03",
@@ -11233,7 +11233,7 @@
           "points": 520
         }
       ],
-      "points_updated_utc": "2026-12-26T06:27:17Z",
+      "points_updated_utc": "2026-12-26T06:36:45Z",
       "claim_started_on": "2026-12-04",
       "points_history": [
         {
@@ -11874,7 +11874,7 @@
         "pending_balance_reconciliation": null
       },
       "xiaomi_has_signed_today": true,
-      "xiaomi_streak_observed_at": "2026-12-26T11:57:16+05:30",
+      "xiaomi_streak_observed_at": "2026-12-26T12:06:44+05:30",
       "xiaomi_streak_source": "rewardcenter_api",
       "xiaomi_streak_observed_date": "2026-12-26",
       "streak_memory": {
@@ -12403,7 +12403,7 @@
             "streak_days": 1,
             "has_signed_today_at_observation": true,
             "observed_date": "2026-12-26",
-            "observed_at": "2026-12-26T11:57:16+05:30",
+            "observed_at": "2026-12-26T12:06:44+05:30",
             "source": "rewardcenter_api",
             "anchor_kind": "live_api_anchor"
           }
@@ -12590,7 +12590,7 @@
         "verified_on": "2026-12-11",
         "last_result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED"
       },
-      "last_attempt_utc": "2026-12-26T06:27:27Z",
+      "last_attempt_utc": "2026-12-26T06:36:58Z",
       "last_result": "ALREADY_CLAIMED_NO_ACTION",
       "last_exit_code": 0,
       "claims_enabled": true,
@@ -12598,7 +12598,7 @@
       "manual_reauth_required": false,
       "login_required_since": null,
       "consecutive_failures": 0,
-      "last_session_verified_at": "2026-12-26T11:57:51+05:30",
+      "last_session_verified_at": "2026-12-26T12:07:21+05:30",
       "balance_history": [
         {
           "date": "2026-12-03",
@@ -12697,7 +12697,7 @@
           "points": 520
         }
       ],
-      "points_updated_utc": "2026-12-26T06:27:51Z",
+      "points_updated_utc": "2026-12-26T06:37:21Z",
       "claim_started_on": "2026-12-04",
       "points_history": [
         {
@@ -13339,7 +13339,7 @@
       },
       "xiaomi_has_signed_today": true,
       "xiaomi_streak_days": 1,
-      "xiaomi_streak_observed_at": "2026-12-26T11:57:50+05:30",
+      "xiaomi_streak_observed_at": "2026-12-26T12:07:20+05:30",
       "xiaomi_streak_source": "rewardcenter_api",
       "xiaomi_streak_observed_date": "2026-12-26",
       "streak_memory": {
@@ -13880,7 +13880,7 @@
             "streak_days": 1,
             "has_signed_today_at_observation": true,
             "observed_date": "2026-12-26",
-            "observed_at": "2026-12-26T11:57:50+05:30",
+            "observed_at": "2026-12-26T12:07:20+05:30",
             "source": "rewardcenter_api",
             "anchor_kind": "live_api_anchor"
           }
@@ -14093,7 +14093,7 @@
       "capacity_status": "UNMEASURED"
     }
   },
-  "last_manager_run_ist": "2026-12-26T11:52:06.174346+05:30",
+  "last_manager_run_ist": "2026-12-26T12:01:09.021850+05:30",
   "last_mode": "diagnostic",
   "last_run_summary": {
     "date_ist": "2026-12-26",
@@ -16752,7 +16752,7 @@
           "label": "VIMAL",
           "configured": true,
           "enabled": true,
-          "previous_result": "CDN_ACCESS_DENIED_403",
+          "previous_result": "ALREADY_CLAIMED_NO_ACTION",
           "previous_run_utc": null,
           "claimed_today_confirmed": true,
           "xiaomi_has_signed_today": true,
