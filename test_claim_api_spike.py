@@ -68,6 +68,37 @@ class StatusParsingTests(unittest.TestCase):
         self.assertEqual(keys["nested"]["userSign"], ["hasSignedToday", "nickname"])
         self.assertNotIn("secret-nickname", json.dumps(keys))
 
+    def test_the_task_subtree_is_shaped_and_credentials_are_replaced(self):
+        payload = {
+            "data": {
+                "taskGroups": [
+                    {
+                        "taskId": 8123,
+                        "name": "Daily check-in",
+                        "status": "AVAILABLE",
+                        "actionToken": "must-not-appear",
+                        "sign": "also-must-not",
+                        "jumpUrl": "https://in-go.buy.mi.com/in/tokens/task/check_in",
+                    }
+                ],
+                "tokens": {"count": 2, "list": [{"id": 1, "label": "x" * 200}]},
+                "userInfo": {"nickname": "private-name"},
+            }
+        }
+        shaped = claim_api.task_structure(payload)
+        serialized = json.dumps(shaped)
+        self.assertNotIn("must-not-appear", serialized)
+        self.assertNotIn("also-must-not", serialized)
+        self.assertNotIn("private-name", serialized)
+        self.assertEqual(shaped["taskGroups"][0]["taskId"], 8123)
+        self.assertEqual(shaped["taskGroups"][0]["status"], "AVAILABLE")
+        self.assertEqual(shaped["taskGroups"][0]["actionToken"], "<redacted>")
+        self.assertLessEqual(len(shaped["tokens"]["list"][0]["label"]), 80)
+
+    def test_a_missing_task_subtree_is_not_an_error(self):
+        self.assertEqual(claim_api.task_structure({"data": {}}), {})
+        self.assertEqual(claim_api.task_structure(None), {})
+
 
 class ProbeTests(unittest.TestCase):
     def _encoded(self):
