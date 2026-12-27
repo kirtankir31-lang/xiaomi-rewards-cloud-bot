@@ -5,7 +5,7 @@
    "configured": true,
    "cookies_sent": 57,
    "points_center_html": {
-    "bytes": 57045,
+    "bytes": 57044,
     "error": null,
     "http": 200
    },
@@ -65,6 +65,74 @@
        "tokens"
       ]
      }
+    },
+    "tasks": {
+     "taskGroups": [
+      {
+       "dailyCheckIn": null,
+       "desc": "Complete tasks to earn Mi Points",
+       "id": "task",
+       "name": "Points Task",
+       "tasks": [
+        {
+         "actions": [
+          {
+           "componentName": "...",
+           "steps": "...",
+           "subtext": "...",
+           "text": "...",
+           "type": "...",
+           "url": "..."
+          }
+         ],
+         "completions": 0,
+         "desc": "Get 100 Mi points when you Sign up!",
+         "icon_url": "//i03.appmifile.com/249_operatorx_operatorx_opx/24/04/2025/8...",
+         "id": 42,
+         "maxCompletions": 0,
+         "name": "Sign up - Welcome Rewards",
+         "nextAvailableTime": 0,
+         "nextAvailableTimeDesc": "",
+         "reward": {
+          "tokens": "<redacted>"
+         },
+         "status": "complete",
+         "type": 23,
+         "typeName": "TASK_TYPE_ENUM_NEW_USER_SIGN_UP"
+        },
+        {
+         "actions": [
+          {
+           "componentName": "...",
+           "steps": "...",
+           "subtext": "...",
+           "text": "...",
+           "type": "...",
+           "url": "..."
+          }
+         ],
+         "completions": 0,
+         "desc": "Share your favorite Redmi Pad 2's page with your friends and...",
+         "icon_url": "//i01.appmifile.com/webfile/globalimg/it/images/share_icon.png",
+         "id": 36,
+         "maxCompletions": 0,
+         "name": "Share Redmi Pad 2 Page",
+         "nextAvailableTime": 0,
+         "nextAvailableTimeDesc": "",
+         "reward": {
+          "tokens": "<redacted>"
+         },
+         "status": "complete",
+         "type": 9,
+         "typeName": "TASK_TYPE_ENUM_SHARE"
+        }
+       ],
+       "tracking": {
+        "key": "task"
+       }
+      }
+     ],
+     "tokens": 840
     }
    },
    "verdict": "ALREADY_SIGNED"
@@ -74,7 +142,7 @@
    "configured": true,
    "cookies_sent": 56,
    "points_center_html": {
-    "bytes": 52782,
+    "bytes": 57044,
     "error": null,
     "http": 200
    },
@@ -134,6 +202,74 @@
        "tokens"
       ]
      }
+    },
+    "tasks": {
+     "taskGroups": [
+      {
+       "dailyCheckIn": null,
+       "desc": "Complete tasks to earn Mi Points",
+       "id": "task",
+       "name": "Points Task",
+       "tasks": [
+        {
+         "actions": [
+          {
+           "componentName": "...",
+           "steps": "...",
+           "subtext": "...",
+           "text": "...",
+           "type": "...",
+           "url": "..."
+          }
+         ],
+         "completions": 0,
+         "desc": "Get 100 Mi points when you Sign up!",
+         "icon_url": "//i03.appmifile.com/249_operatorx_operatorx_opx/24/04/2025/8...",
+         "id": 42,
+         "maxCompletions": 0,
+         "name": "Sign up - Welcome Rewards",
+         "nextAvailableTime": 0,
+         "nextAvailableTimeDesc": "",
+         "reward": {
+          "tokens": "<redacted>"
+         },
+         "status": "complete",
+         "type": 23,
+         "typeName": "TASK_TYPE_ENUM_NEW_USER_SIGN_UP"
+        },
+        {
+         "actions": [
+          {
+           "componentName": "...",
+           "steps": "...",
+           "subtext": "...",
+           "text": "...",
+           "type": "...",
+           "url": "..."
+          }
+         ],
+         "completions": 0,
+         "desc": "Share your favorite Redmi Pad 2's page with your friends and...",
+         "icon_url": "//i01.appmifile.com/webfile/globalimg/it/images/share_icon.png",
+         "id": 36,
+         "maxCompletions": 0,
+         "name": "Share Redmi Pad 2 Page",
+         "nextAvailableTime": 0,
+         "nextAvailableTimeDesc": "",
+         "reward": {
+          "tokens": "<redacted>"
+         },
+         "status": "complete",
+         "type": 9,
+         "typeName": "TASK_TYPE_ENUM_SHARE"
+        }
+       ],
+       "tracking": {
+        "key": "task"
+       }
+      }
+     ],
+     "tokens": 1250
     }
    },
    "verdict": "UNCLAIMED_NO_WRITE_SENT"
@@ -143,7 +279,7 @@
    "configured": true,
    "cookies_sent": 56,
    "points_center_html": {
-    "bytes": 52782,
+    "bytes": 57045,
     "error": null,
     "http": 200
    },
@@ -203,6 +339,74 @@
        "tokens"
       ]
      }
+    },
+    "tasks": {
+     "taskGroups": [
+      {
+       "dailyCheckIn": null,
+       "desc": "Complete tasks to earn Mi Points",
+       "id": "task",
+       "name": "Points Task",
+       "tasks": [
+        {
+         "actions": [
+          {
+           "componentName": "...",
+           "steps": "...",
+           "subtext": "...",
+           "text": "...",
+           "type": "...",
+           "url": "..."
+          }
+         ],
+         "completions": 0,
+         "desc": "Share your favorite Redmi Pad 2's page with your friends and...",
+         "icon_url": "//i01.appmifile.com/webfile/globalimg/it/images/share_icon.png",
+         "id": 36,
+         "maxCompletions": 1,
+         "name": "Share Redmi Pad 2 Page",
+         "nextAvailableTime": 0,
+         "nextAvailableTimeDesc": "",
+         "reward": {
+          "tokens": "<redacted>"
+         },
+         "status": "in-progress",
+         "type": 9,
+         "typeName": "TASK_TYPE_ENUM_SHARE"
+        },
+        {
+         "actions": [
+          {
+           "componentName": "...",
+           "steps": "...",
+           "subtext": "...",
+           "text": "...",
+           "type": "...",
+           "url": "..."
+          }
+         ],
+         "completions": 0,
+         "desc": "Get 100 Mi points when you Sign up!",
+         "icon_url": "//i03.appmifile.com/249_operatorx_operatorx_opx/24/04/2025/8...",
+         "id": 42,
+         "maxCompletions": 0,
+         "name": "Sign up - Welcome Rewards",
+         "nextAvailableTime": 0,
+         "nextAvailableTimeDesc": "",
+         "reward": {
+          "tokens": "<redacted>"
+         },
+         "status": "complete",
+         "type": 23,
+         "typeName": "TASK_TYPE_ENUM_NEW_USER_SIGN_UP"
+        }
+       ],
+       "tracking": {
+        "key": "task"
+       }
+      }
+     ],
+     "tokens": 670
     }
    },
    "verdict": "ALREADY_SIGNED"
@@ -212,7 +416,7 @@
    "configured": true,
    "cookies_sent": 58,
    "points_center_html": {
-    "bytes": 52782,
+    "bytes": 57045,
     "error": null,
     "http": 200
    },
@@ -272,6 +476,74 @@
        "tokens"
       ]
      }
+    },
+    "tasks": {
+     "taskGroups": [
+      {
+       "dailyCheckIn": null,
+       "desc": "Complete tasks to earn Mi Points",
+       "id": "task",
+       "name": "Points Task",
+       "tasks": [
+        {
+         "actions": [
+          {
+           "componentName": "...",
+           "steps": "...",
+           "subtext": "...",
+           "text": "...",
+           "type": "...",
+           "url": "..."
+          }
+         ],
+         "completions": 0,
+         "desc": "Share your favorite Redmi Pad 2's page with your friends and...",
+         "icon_url": "//i01.appmifile.com/webfile/globalimg/it/images/share_icon.png",
+         "id": 36,
+         "maxCompletions": 1,
+         "name": "Share Redmi Pad 2 Page",
+         "nextAvailableTime": 0,
+         "nextAvailableTimeDesc": "",
+         "reward": {
+          "tokens": "<redacted>"
+         },
+         "status": "in-progress",
+         "type": 9,
+         "typeName": "TASK_TYPE_ENUM_SHARE"
+        },
+        {
+         "actions": [
+          {
+           "componentName": "...",
+           "steps": "...",
+           "subtext": "...",
+           "text": "...",
+           "type": "...",
+           "url": "..."
+          }
+         ],
+         "completions": 0,
+         "desc": "Get 100 Mi points when you Sign up!",
+         "icon_url": "//i03.appmifile.com/249_operatorx_operatorx_opx/24/04/2025/8...",
+         "id": 42,
+         "maxCompletions": 0,
+         "name": "Sign up - Welcome Rewards",
+         "nextAvailableTime": 0,
+         "nextAvailableTimeDesc": "",
+         "reward": {
+          "tokens": "<redacted>"
+         },
+         "status": "complete",
+         "type": 23,
+         "typeName": "TASK_TYPE_ENUM_NEW_USER_SIGN_UP"
+        }
+       ],
+       "tracking": {
+        "key": "task"
+       }
+      }
+     ],
+     "tokens": 860
     }
    },
    "verdict": "UNCLAIMED_NO_WRITE_SENT"
@@ -281,7 +553,7 @@
    "configured": true,
    "cookies_sent": 57,
    "points_center_html": {
-    "bytes": 52782,
+    "bytes": 57044,
     "error": null,
     "http": 200
    },
@@ -341,6 +613,74 @@
        "tokens"
       ]
      }
+    },
+    "tasks": {
+     "taskGroups": [
+      {
+       "dailyCheckIn": null,
+       "desc": "Complete tasks to earn Mi Points",
+       "id": "task",
+       "name": "Points Task",
+       "tasks": [
+        {
+         "actions": [
+          {
+           "componentName": "...",
+           "steps": "...",
+           "subtext": "...",
+           "text": "...",
+           "type": "...",
+           "url": "..."
+          }
+         ],
+         "completions": 0,
+         "desc": "Share your favorite Redmi Pad 2's page with your friends and...",
+         "icon_url": "//i01.appmifile.com/webfile/globalimg/it/images/share_icon.png",
+         "id": 36,
+         "maxCompletions": 1,
+         "name": "Share Redmi Pad 2 Page",
+         "nextAvailableTime": 0,
+         "nextAvailableTimeDesc": "",
+         "reward": {
+          "tokens": "<redacted>"
+         },
+         "status": "in-progress",
+         "type": 9,
+         "typeName": "TASK_TYPE_ENUM_SHARE"
+        },
+        {
+         "actions": [
+          {
+           "componentName": "...",
+           "steps": "...",
+           "subtext": "...",
+           "text": "...",
+           "type": "...",
+           "url": "..."
+          }
+         ],
+         "completions": 0,
+         "desc": "Get 100 Mi points when you Sign up!",
+         "icon_url": "//i03.appmifile.com/249_operatorx_operatorx_opx/24/04/2025/8...",
+         "id": 42,
+         "maxCompletions": 0,
+         "name": "Sign up - Welcome Rewards",
+         "nextAvailableTime": 0,
+         "nextAvailableTimeDesc": "",
+         "reward": {
+          "tokens": "<redacted>"
+         },
+         "status": "complete",
+         "type": 23,
+         "typeName": "TASK_TYPE_ENUM_NEW_USER_SIGN_UP"
+        }
+       ],
+       "tracking": {
+        "key": "task"
+       }
+      }
+     ],
+     "tokens": 660
     }
    },
    "verdict": "ALREADY_SIGNED"
@@ -350,7 +690,7 @@
    "configured": true,
    "cookies_sent": 57,
    "points_center_html": {
-    "bytes": 52782,
+    "bytes": 57044,
     "error": null,
     "http": 200
    },
@@ -410,6 +750,74 @@
        "tokens"
       ]
      }
+    },
+    "tasks": {
+     "taskGroups": [
+      {
+       "dailyCheckIn": null,
+       "desc": "Complete tasks to earn Mi Points",
+       "id": "task",
+       "name": "Points Task",
+       "tasks": [
+        {
+         "actions": [
+          {
+           "componentName": "...",
+           "steps": "...",
+           "subtext": "...",
+           "text": "...",
+           "type": "...",
+           "url": "..."
+          }
+         ],
+         "completions": 0,
+         "desc": "Share your favorite Redmi Pad 2's page with your friends and...",
+         "icon_url": "//i01.appmifile.com/webfile/globalimg/it/images/share_icon.png",
+         "id": 36,
+         "maxCompletions": 1,
+         "name": "Share Redmi Pad 2 Page",
+         "nextAvailableTime": 0,
+         "nextAvailableTimeDesc": "",
+         "reward": {
+          "tokens": "<redacted>"
+         },
+         "status": "in-progress",
+         "type": 9,
+         "typeName": "TASK_TYPE_ENUM_SHARE"
+        },
+        {
+         "actions": [
+          {
+           "componentName": "...",
+           "steps": "...",
+           "subtext": "...",
+           "text": "...",
+           "type": "...",
+           "url": "..."
+          }
+         ],
+         "completions": 0,
+         "desc": "Get 100 Mi points when you Sign up!",
+         "icon_url": "//i03.appmifile.com/249_operatorx_operatorx_opx/24/04/2025/8...",
+         "id": 42,
+         "maxCompletions": 0,
+         "name": "Sign up - Welcome Rewards",
+         "nextAvailableTime": 0,
+         "nextAvailableTimeDesc": "",
+         "reward": {
+          "tokens": "<redacted>"
+         },
+         "status": "complete",
+         "type": 23,
+         "typeName": "TASK_TYPE_ENUM_NEW_USER_SIGN_UP"
+        }
+       ],
+       "tracking": {
+        "key": "task"
+       }
+      }
+     ],
+     "tokens": 510
     }
    },
    "verdict": "ALREADY_SIGNED"
@@ -419,7 +827,7 @@
    "configured": true,
    "cookies_sent": 57,
    "points_center_html": {
-    "bytes": 52782,
+    "bytes": 57045,
     "error": null,
     "http": 200
    },
@@ -479,6 +887,74 @@
        "tokens"
       ]
      }
+    },
+    "tasks": {
+     "taskGroups": [
+      {
+       "dailyCheckIn": null,
+       "desc": "Complete tasks to earn Mi Points",
+       "id": "task",
+       "name": "Points Task",
+       "tasks": [
+        {
+         "actions": [
+          {
+           "componentName": "...",
+           "steps": "...",
+           "subtext": "...",
+           "text": "...",
+           "type": "...",
+           "url": "..."
+          }
+         ],
+         "completions": 0,
+         "desc": "Share your favorite Redmi Pad 2's page with your friends and...",
+         "icon_url": "//i01.appmifile.com/webfile/globalimg/it/images/share_icon.png",
+         "id": 36,
+         "maxCompletions": 1,
+         "name": "Share Redmi Pad 2 Page",
+         "nextAvailableTime": 0,
+         "nextAvailableTimeDesc": "",
+         "reward": {
+          "tokens": "<redacted>"
+         },
+         "status": "in-progress",
+         "type": 9,
+         "typeName": "TASK_TYPE_ENUM_SHARE"
+        },
+        {
+         "actions": [
+          {
+           "componentName": "...",
+           "steps": "...",
+           "subtext": "...",
+           "text": "...",
+           "type": "...",
+           "url": "..."
+          }
+         ],
+         "completions": 0,
+         "desc": "Get 100 Mi points when you Sign up!",
+         "icon_url": "//i03.appmifile.com/249_operatorx_operatorx_opx/24/04/2025/8...",
+         "id": 42,
+         "maxCompletions": 0,
+         "name": "Sign up - Welcome Rewards",
+         "nextAvailableTime": 0,
+         "nextAvailableTimeDesc": "",
+         "reward": {
+          "tokens": "<redacted>"
+         },
+         "status": "complete",
+         "type": 23,
+         "typeName": "TASK_TYPE_ENUM_NEW_USER_SIGN_UP"
+        }
+       ],
+       "tracking": {
+        "key": "task"
+       }
+      }
+     ],
+     "tokens": 530
     }
    },
    "verdict": "ALREADY_SIGNED"
@@ -488,7 +964,7 @@
    "configured": true,
    "cookies_sent": 57,
    "points_center_html": {
-    "bytes": 52782,
+    "bytes": 57045,
     "error": null,
     "http": 200
    },
@@ -548,6 +1024,74 @@
        "tokens"
       ]
      }
+    },
+    "tasks": {
+     "taskGroups": [
+      {
+       "dailyCheckIn": null,
+       "desc": "Complete tasks to earn Mi Points",
+       "id": "task",
+       "name": "Points Task",
+       "tasks": [
+        {
+         "actions": [
+          {
+           "componentName": "...",
+           "steps": "...",
+           "subtext": "...",
+           "text": "...",
+           "type": "...",
+           "url": "..."
+          }
+         ],
+         "completions": 0,
+         "desc": "Share your favorite Redmi Pad 2's page with your friends and...",
+         "icon_url": "//i01.appmifile.com/webfile/globalimg/it/images/share_icon.png",
+         "id": 36,
+         "maxCompletions": 1,
+         "name": "Share Redmi Pad 2 Page",
+         "nextAvailableTime": 0,
+         "nextAvailableTimeDesc": "",
+         "reward": {
+          "tokens": "<redacted>"
+         },
+         "status": "in-progress",
+         "type": 9,
+         "typeName": "TASK_TYPE_ENUM_SHARE"
+        },
+        {
+         "actions": [
+          {
+           "componentName": "...",
+           "steps": "...",
+           "subtext": "...",
+           "text": "...",
+           "type": "...",
+           "url": "..."
+          }
+         ],
+         "completions": 0,
+         "desc": "Get 100 Mi points when you Sign up!",
+         "icon_url": "//i03.appmifile.com/249_operatorx_operatorx_opx/24/04/2025/8...",
+         "id": 42,
+         "maxCompletions": 0,
+         "name": "Sign up - Welcome Rewards",
+         "nextAvailableTime": 0,
+         "nextAvailableTimeDesc": "",
+         "reward": {
+          "tokens": "<redacted>"
+         },
+         "status": "complete",
+         "type": 23,
+         "typeName": "TASK_TYPE_ENUM_NEW_USER_SIGN_UP"
+        }
+       ],
+       "tracking": {
+        "key": "task"
+       }
+      }
+     ],
+     "tokens": 530
     }
    },
    "verdict": "ALREADY_SIGNED"
@@ -557,7 +1101,7 @@
    "configured": true,
    "cookies_sent": 57,
    "points_center_html": {
-    "bytes": 52782,
+    "bytes": 57044,
     "error": null,
     "http": 200
    },
@@ -617,12 +1161,80 @@
        "tokens"
       ]
      }
+    },
+    "tasks": {
+     "taskGroups": [
+      {
+       "dailyCheckIn": null,
+       "desc": "Complete tasks to earn Mi Points",
+       "id": "task",
+       "name": "Points Task",
+       "tasks": [
+        {
+         "actions": [
+          {
+           "componentName": "...",
+           "steps": "...",
+           "subtext": "...",
+           "text": "...",
+           "type": "...",
+           "url": "..."
+          }
+         ],
+         "completions": 0,
+         "desc": "Share your favorite Redmi Pad 2's page with your friends and...",
+         "icon_url": "//i01.appmifile.com/webfile/globalimg/it/images/share_icon.png",
+         "id": 36,
+         "maxCompletions": 1,
+         "name": "Share Redmi Pad 2 Page",
+         "nextAvailableTime": 0,
+         "nextAvailableTimeDesc": "",
+         "reward": {
+          "tokens": "<redacted>"
+         },
+         "status": "in-progress",
+         "type": 9,
+         "typeName": "TASK_TYPE_ENUM_SHARE"
+        },
+        {
+         "actions": [
+          {
+           "componentName": "...",
+           "steps": "...",
+           "subtext": "...",
+           "text": "...",
+           "type": "...",
+           "url": "..."
+          }
+         ],
+         "completions": 0,
+         "desc": "Get 100 Mi points when you Sign up!",
+         "icon_url": "//i03.appmifile.com/249_operatorx_operatorx_opx/24/04/2025/8...",
+         "id": 42,
+         "maxCompletions": 0,
+         "name": "Sign up - Welcome Rewards",
+         "nextAvailableTime": 0,
+         "nextAvailableTimeDesc": "",
+         "reward": {
+          "tokens": "<redacted>"
+         },
+         "status": "complete",
+         "type": 23,
+         "typeName": "TASK_TYPE_ENUM_NEW_USER_SIGN_UP"
+        }
+       ],
+       "tracking": {
+        "key": "task"
+       }
+      }
+     ],
+     "tokens": 530
     }
    },
    "verdict": "ALREADY_SIGNED"
   }
  ],
- "generated_utc": "2026-12-27T05:01:19+00:00",
+ "generated_utc": "2026-12-27T05:07:03+00:00",
  "kind": "xiaomi_points_read_only_probe",
  "method": "GET",
  "wrote_to_xiaomi": false

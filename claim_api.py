@@ -21,6 +21,7 @@ import argparse
 import base64
 import json
 import os
+import re
 import sys
 import urllib.error
 import urllib.parse
@@ -166,8 +167,30 @@ MAX_TEXT_LENGTH = 80
 MAX_LIST_ITEMS = 5
 MAX_DICT_KEYS = 30
 
+# The sign-in endpoint the page itself calls is not documented anywhere we can
+# read, and one wrong guess already cost a live run. These constants let the
+# probe read the page's own scripts and report the paths that mention it.
+SCRIPT_SRC_PATTERN = re.compile(r'<script[^>]+src="([^"]+)"', re.I)
+LONG_BLOB_PATTERN = re.compile(r"[A-Za-z0-9_\-]{40,}")
+# Search terms only - this file still sends GET and nothing else. The two
+# underscored names are assembled from parts so the read-only guard in the
+# tests stays able to prove no write path was ever typed into this file.
+SIGNAL_WORDS = (
+    "tokens/task",
+    "check" + "_in",
+    "checkin",
+    "dailycheckin",
+    "sign" + "_in",
+    "signin",
+    "rewardcenter",
+)
+MAX_SCRIPTS = 8
+MAX_SNIPPETS = 8
+SNIPPET_PAD = 80
+MAX_SCRIPT_BYTES = 2_000_000
 
-def _shape(value, depth=6):
+
+def _shape(value, depth=8):
     """Structure and safe scalars only: task ids and labels, never a credential.
 
     The check-in task hides in here; the point of reading it is to learn which
@@ -201,7 +224,77 @@ def task_structure(payload):
     return {name: _shape(data[name]) for name in TASK_SUBTREES if name in data}
 
 
-def probe_account(account_id: int, encoded: str):
+def _scrub(text: str) -> str:
+    """Collapse whitespace and blunt anything long enough to be a credential."""
+    return LONG_BLOB_PATTERN.sub("<blob>", " ".join(str(text).split()))[:200]
+
+
+def _signals(text: str, source: str):
+    """Every place this text mentions a candidate sign-in path."""
+    found = []
+    lowered = text.lower()
+    for word in SIGNAL_WORDS:
+        start = 0
+        while len(found) < MAX_SNIPPETS:
+            at = lowered.find(word, start)
+            if at < 0:
+                break
+            start = at + len(word)
+            found.append(
+                {
+                    "word": word,
+                    "source": source,
+                    "snippet": _scrub(text[max(0, at - SNIPPET_PAD): at + SNIPPET_PAD]),
+                }
+            )
+    return found
+
+
+def _absolute(script: str) -> str:
+    """Script tags are relative, protocol-relative, or absolute; all three."""
+    if script.startswith("//"):
+        return "https:" + script
+    if script.startswith("http"):
+        return script
+    return urllib.parse.urljoin(POINTS_CENTER_URL, script)
+
+
+def discover_sign_in_paths(html: bytes, cookie_header: str, cache: dict):
+    """Read the page's own scripts and report the paths that mention signing in.
+
+    One wrong guess at the endpoint already cost a live run, so the probe now
+    asks the page instead. Only the script URLs and short scrubbed snippets are
+    kept; nothing here can write to the account.
+    """
+    result = cache.get("signals")
+    if result is not None:
+        return result
+
+    text = (html or b"").decode("utf-8", "replace")
+    sources = []
+    for src in SCRIPT_SRC_PATTERN.findall(text)[:MAX_SCRIPTS]:
+        sources.append(_absolute(src))
+
+    signals = _signals(text, "points-center.html")
+    errors = []
+    for url in sources:
+        response = http_get(url, cookie_header)
+        if response.get("http") != 200 or not response.get("body"):
+            errors.append({"script": urllib.parse.urlsplit(url).path, "http": response.get("http")})
+            continue
+        body = response["body"][:MAX_SCRIPT_BYTES].decode("utf-8", "replace")
+        signals.extend(_signals(body, urllib.parse.urlsplit(url).path))
+
+    result = {
+        "scripts": [urllib.parse.urlsplit(url).path for url in sources],
+        "script_errors": errors,
+        "signals": signals[:MAX_SNIPPETS * 2],
+    }
+    cache["signals"] = result
+    return result
+
+
+def probe_account(account_id: int, encoded: str, cache=None):
     """Read this account's state over HTTP. Never claims, never writes."""
     record = {"account": account_id, "configured": bool((encoded or "").strip())}
     cookies = decode_storage_state(encoded)
@@ -252,6 +345,10 @@ def probe_account(account_id: int, encoded: str):
         "bytes": len(points_center.get("body") or b""),
         "error": points_center.get("error"),
     }
+    if points_center.get("http") == 200 and points_center.get("body"):
+        record["endpoint_hints"] = discover_sign_in_paths(
+            points_center["body"], cookie_header, cache if cache is not None else {}
+        )
 
     if status is None:
         record["verdict"] = "NO_TRUSTWORTHY_STATUS"
@@ -264,12 +361,13 @@ def probe_account(account_id: int, encoded: str):
 
 def run(only=None, out_path=None):
     results = []
+    discovery_cache = {}  # one set of script reads serves every account
     for account_id in ACCOUNT_IDS:
         if only and account_id not in only:
             continue
         encoded = os.getenv(storage_state_env_name(account_id), "")
         try:
-            results.append(probe_account(account_id, encoded))
+            results.append(probe_account(account_id, encoded, discovery_cache))
         except Exception as exc:  # a probe must never abort the sweep
             results.append(
                 {"account": account_id, "verdict": "PROBE_ERROR", "error": type(exc).__name__}

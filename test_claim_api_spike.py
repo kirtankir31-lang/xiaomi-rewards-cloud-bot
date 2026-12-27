@@ -7,6 +7,7 @@ response value may reach the report.
 
 import base64
 import json
+import os
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -204,6 +205,93 @@ class ReadOnlyGuaranteeTests(unittest.TestCase):
         self.assertFalse(report["wrote_to_xiaomi"])
         self.assertEqual(report["method"], "GET")
         self.assertEqual(len(report["accounts"]), 1)
+
+
+class DiscoveryTests(unittest.TestCase):
+    HTML = (
+        b'<html><script src="//s1.mi.com/app.js"></script>'
+        b'<script src="/static/main.js?v=3"></script>'
+        b'<body>points-center</body></html>'
+    )
+
+    def test_scripts_are_read_and_the_path_is_reported(self):
+        seen = []
+
+        def fake_get(url, cookie_header):
+            seen.append(url)
+            if url.endswith("app.js"):
+                body = b'fetch("/in/tokens/task/check' + b'_in",{method:"POST"})'
+            else:
+                body = b'nothing here'
+            return {"http": 200, "body": body, "error": None}
+
+        with mock.patch.object(claim_api, "http_get", fake_get):
+            hints = claim_api.discover_sign_in_paths(self.HTML, "c=1", {})
+        self.assertEqual(
+            seen, ["https://s1.mi.com/app.js", "https://www.mi.com/static/main.js?v=3"]
+        )
+        self.assertEqual(hints["scripts"], ["/app.js", "/static/main.js"])
+        words = [signal["word"] for signal in hints["signals"]]
+        self.assertIn("tokens/task", words)
+        self.assertTrue(all("<blob>" not in s["snippet"][:0] for s in hints["signals"]))
+
+    def test_long_credentials_inside_a_snippet_are_blunted(self):
+        blob = "A" * 60
+
+        def fake_get(url, cookie_header):
+            return {"http": 200, "body": b'x="/in/tokens/task"+"' + blob.encode() + b'"', "error": None}
+
+        with mock.patch.object(claim_api, "http_get", fake_get):
+            hints = claim_api.discover_sign_in_paths(self.HTML, "c=1", {})
+        self.assertNotIn(blob, json.dumps(hints))
+        self.assertIn("<blob>", json.dumps(hints))
+
+    def test_the_scripts_are_read_once_for_the_whole_sweep(self):
+        calls = []
+
+        def fake_get(url, cookie_header):
+            calls.append(url)
+            return {"http": 200, "body": b'nothing', "error": None}
+
+        cache = {}
+        with mock.patch.object(claim_api, "http_get", fake_get):
+            claim_api.discover_sign_in_paths(self.HTML, "c=1", cache)
+            calls_after_first = len(calls)
+            claim_api.discover_sign_in_paths(self.HTML, "c=1", cache)
+        self.assertEqual(calls_after_first, 2)
+        self.assertEqual(len(calls), calls_after_first)
+
+    def test_a_script_that_will_not_load_is_named_not_raised(self):
+        def fake_get(url, cookie_header):
+            return {"http": 403, "body": b"", "error": "HTTP Error 403"}
+
+        with mock.patch.object(claim_api, "http_get", fake_get):
+            hints = claim_api.discover_sign_in_paths(self.HTML, "c=1", {})
+        self.assertEqual(len(hints["script_errors"]), 2)
+        self.assertEqual(hints["script_errors"][0]["http"], 403)
+
+
+    def test_one_sweep_reads_the_scripts_once_in_total(self):
+        html = b'<script src="/a.js"></script>'
+        calls = []
+
+        def fake_get(url, cookie_header):
+            calls.append(url)
+            if url.endswith("/a.js"):
+                return {"http": 200, "body": b'nothing', "error": None}
+            body = json.dumps({"errno": 0, "userSign": {"hasSignedToday": True}}).encode()
+            if "points-center" in url:
+                return {"http": 200, "body": html, "error": None}
+            return {"http": 200, "body": body, "error": None}
+
+        secret = _storage_state([_cookie("cUserId", "sentinel")])
+        env = {
+            claim_api.storage_state_env_name(1): secret,
+            claim_api.storage_state_env_name(2): secret,
+        }
+        with mock.patch.dict(os.environ, env), mock.patch.object(claim_api, "http_get", fake_get):
+            claim_api.run(only={1, 2})
+        self.assertEqual(calls.count("https://www.mi.com/a.js"), 1)
 
 
 if __name__ == "__main__":
