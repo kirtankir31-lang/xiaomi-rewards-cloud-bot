@@ -78,6 +78,32 @@
      "/in/xiaomi-easy-finance",
      "/in/xiaomi-exchange"
     ],
+    "post_calls": [
+     {
+      "snippet": "n c(t,e){var r;if(!e.closed){if(t instanceof o.y)return t.subscribe(e);try{r=(0,s.s)(t)(e)}catch(t){e.error(t)}return r}}},43323:function(t,e,r){\"use strict\";r.d(e,{h:()=>Y});var n=r(35987),i=\"undefined\"!=typeof window&&window,o=\"undefined\"!=typeof self&&\"undefined\"!=typeof WorkerGlobalScope&&self instanceof WorkerGlobalScope&&self,s=void 0!==r.g&&r.g,a=i||s||o,u=r(66771),c=r(10979);function l(t,e){return void 0===e&&(e=null),new y({method:\"GET\",url:t,headers:e})}function h(t,e,r){return new y({method:\"POST\",url:t,body:e,headers:r})}function f(t,e){return new y({method:\"DELETE\",url:t,headers:e})}function d(t,e,r){return new y({method:\"PUT\",url:t,body:e,headers:r})}function p(t,e,r){return new y({method:\"PATCH\",url:t,body:e,headers:r})}var _=(0,r(55709).U)(function(t,e){return t.response});function m(t,e){return _(new y({method:\"GET\",url:t,responseType:\"json\",headers:e}))}var y=function(t){var e;function r(e){var r=t.call(this)||this,n={async:!0,createXHR:function(){return this.crossDom",
+      "source": "/in/spps_files/store/0.56.47/js/vendor.js"
+     },
+     {
+      "snippet": "8,-1);if(\"Object\"===n&&e.constructor&&(n=e.constructor.name),\"Map\"===n||\"Set\"===n)return Array.from(n);if(\"Arguments\"===n||/^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(n))return c(e,t)}}var L=(0,o.o)(C),y=(0,r.createContext)(L);function b(e){var t=e.siteConfig,n=e.isAutoFetch,o=e.children,l=h((0,r.useState)(L),2),c=l[0],s=l[1];function u(e){var t=e.data,n=e.errmsg,r=e.errno;return{data:C(t||{}),errMsg:String(n),errNo:Number(r)}}function d(e){return u(e)}var m={url:\"\".concat(t.goSite,\"/cart\"),method:\"POST\",basicParams:{cartV:\"20000\"},withCredentials:!0},f=(0,i.u)(m);return r.createElement(a.h,{context:y,setState:s,defaultValue:L,adapterError:d,adapter:u,value:c,siteConfig:t,isAutoFetch:!0===n,ajaxConfig:f},o)}function C(){var e,t,n,r,o=arguments.length>0&&void 0!==arguments[0]?arguments[0]:{},a=Object.assign({},(null==o?void 0:o.unifiedCartData)||{});return{totalItems:Number((null===(t=a.checkout)||void 0===t?void 0:null===(e=t.payment)||void 0===e?void 0:e.numSumAllNoGift)||0),total",
+      "source": "/in/spps_files/store/0.56.47/js/in/index.js"
+     },
+     {
+      "snippet": "try.captureException)&&\"function\"==typeof(null===(n=f.Sentry)||void 0===n?void 0:n.withScope)&&\"function\"==typeof(null===(o=f.Sentry)||void 0===o?void 0:o.captureException)&&(null===(a=f.Sentry)||void 0===a||a.withScope(function(e){var t;null==e||e.setTag(\"errorUrl\",i),null==e||e.setTag(\"errorAgent\",l),null===(t=f.Sentry)||void 0===t||t.captureException(p)})),d)navigator.sendBeacon(m,new Blob([\"url=\".concat(i,\"&content=\").concat(u)],{type:\"application/x-www-form-urlencoded\"}));else{var h={url:m,method:\"POST\",headers:{\"Content-Type\":\"application/x-www-form-urlencoded\"},body:{url:i,content:u},withCredentials:!0};(0,r.h)(h).subscribe()}}}}},79292:function(e,t,n){\"use strict\";n.d(t,{CN:()=>c,FU:()=>b,IH:()=>h,IM:()=>d,Is:()=>C,NH:()=>w,NI:()=>g,TZ:()=>E,UF:()=>L,rD:()=>M,rG:()=>u,zi:()=>S});var r=n(32195),o=n(29852),a=window;function i(){return\"community_sdk\"!==o.LH.get(\"request_from\")&&\"mihome_sdk\"!==o.LH.get(\"request_from\")&&(Number(o.LH.get(\"APPVERSION\"))>=31800||Number(o.LH.get(\"IOSVER",
+      "source": "/in/spps_files/store/0.56.47/js/in/index.js"
+     },
+     {
+      "snippet": "n a(t,r){var e;if(!r.closed){if(t instanceof o.y)return t.subscribe(r);try{e=(0,s.s)(t)(r)}catch(t){r.error(t)}return e}}},43323:function(t,r,e){\"use strict\";e.d(r,{h:()=>E});var n=e(35987),i=\"undefined\"!=typeof window&&window,o=\"undefined\"!=typeof self&&\"undefined\"!=typeof WorkerGlobalScope&&self instanceof WorkerGlobalScope&&self,s=void 0!==e.g&&e.g,u=i||s||o,c=e(66771),a=e(10979);function h(t,r){return void 0===r&&(r=null),new v({method:\"GET\",url:t,headers:r})}function f(t,r,e){return new v({method:\"POST\",url:t,body:r,headers:e})}function p(t,r){return new v({method:\"DELETE\",url:t,headers:r})}function l(t,r,e){return new v({method:\"PUT\",url:t,body:r,headers:e})}function d(t,r,e){return new v({method:\"PATCH\",url:t,body:r,headers:e})}var b=(0,e(55709).U)(function(t,r){return t.response});function y(t,r){return b(new v({method:\"GET\",url:t,responseType:\"json\",headers:r}))}var v=function(t){var r;function e(r){var e=t.call(this)||this,n={async:!0,createXHR:function(){return this.crossDom",
+      "source": "/in/spps_files/store/0.56.47/js/16788.chunk.js"
+     },
+     {
+      "snippet": "Sentry.captureException)&&\"function\"==typeof(null===(r=p.Sentry)||void 0===r?void 0:r.withScope)&&\"function\"==typeof(null===(o=p.Sentry)||void 0===o?void 0:o.captureException)&&(null===(i=p.Sentry)||void 0===i||i.withScope(function(e){var n;null==e||e.setTag(\"errorUrl\",a),null==e||e.setTag(\"errorAgent\",u),null===(n=p.Sentry)||void 0===n||n.captureException(m)})),d?navigator.sendBeacon(f,new Blob([\"url=\".concat(a,\"&content=\").concat(l)],{type:\"application/x-www-form-urlencoded\"})):(0,t.h)({url:f,method:\"POST\",headers:{\"Content-Type\":\"application/x-www-form-urlencoded\"},body:{url:a,content:l},withCredentials:!0}).subscribe()}}}},32195:function(e,n,r){r.d(n,{I6:()=>a,Mu:()=>d,Od:()=>o,Xf:()=>p,e3:()=>u,fr:()=>c,hw:()=>f,j1:()=>l,kK:()=>i,uZ:()=>s});var t=r(29852);function o(){if(!window||!window.navigator||!window.navigator.userAgent)return!1;var e=navigator.userAgent,n=!!e.match(/\\(i[^;]+;( U;)? CPU.+Mac OS X/),r=e.indexOf(\"iPad\")>-1,t=e.indexOf(\"iPhone\")>-1;return n||r||t}function i(){r",
+      "source": "/in/spps_files/store/0.56.47/js/8535.chunk.js"
+     },
+     {
+      "snippet": "e);!(i=(n=a.next()).done)&&(o.push(n.value),o.length!==t);i=!0);}catch(e){c=!0,r=e}finally{try{i||null==a.return||a.return()}finally{if(c)throw r}}return o}}(t,2)||s(t,2)||function(){throw TypeError(\"Invalid attempt to destructure non-iterable instance.\\\\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method.\")}(),u=l[0],f=l[1];function p(e){var t=e.data,n=e.errmsg,r=e.errno;return{data:v(t||{}),errMsg:String(n),errNo:Number(r)}}var g={url:\"\".concat(n.goSite,\"/cart\"),method:\"POST\",basicParams:{cartV:\"20000\"},withCredentials:!0},y=(0,i.u)(g);return r.createElement(o.h,{context:m,setState:f,defaultValue:d,adapterError:function(e){return p(e)},adapter:p,value:u,siteConfig:n,isAutoFetch:!0===a,ajaxConfig:y},c)}function v(){var e,t,n,r,a=arguments.length>0&&void 0!==arguments[0]?arguments[0]:{},o=Object.assign({},(null==a?void 0:a.unifiedCartData)||{});return{totalItems:Number((null===(t=o.checkout)||void 0===t?void 0:null===(e=t.payment)||void 0===e?void 0:e.num",
+      "source": "/in/spps_files/store/0.56.47/js/93963.chunk.js"
+     }
+    ],
     "script_errors": [],
     "scripts": [
      "/i18n/local-config/pro/in.config.js",
@@ -209,6 +235,18 @@
       "method": "GET",
       "path": "/loyalty/exchangereward",
       "snippet": "&&e.constructor&&(r=e.constructor.name),\"Map\"===r||\"Set\"===r)return Array.from(r);if(\"Arguments\"===r||/^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(r))return c(e,t)}}(t,2)||function(){throw TypeError(\"Invalid attempt to destructure non-iterable instance.\\\\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method.\")}(),p=d[0],f=d[1],y=(0,i.ag)();function h(e){var t=e.data,r=e.errmsg,n=e.errno;return{data:m(t||{}),errMsg:String(r),errNo:Number(n)}}var g={url:\"\".concat(r.goSite,\"/loyalty/exchangereward\"),method:\"GET\",basicParams:{from:\"mobile\"===y?\"mobile\":\"pc\"},params:{rewardType:\"coupon\",rewardId:0}};return n.createElement(a.h,{context:u,setState:f,defaultValue:l,adapterError:function(e){return h(e)},adapter:h,value:p,siteConfig:r,isAutoFetch:!1!==o,ajaxConfig:g},s)}function m(){var e=arguments.length>0&&void 0!==arguments[0]?arguments[0]:{};return{rewardCode:e.rewardcode||\"\",scores:e.scores||0}}var d=u},47687:function(e,t,r){r.d(t,{F:()=>u,w:()=>m});var n=r(3",
+      "source": "/in/spps_files/store/0.56.47/js/41727.chunk.js"
+     },
+     {
+      "method": "GET",
+      "path": "/tokens/reward/version/list",
+      "snippet": "(\"Object\"===r&&e.constructor&&(r=e.constructor.name),\"Map\"===r||\"Set\"===r)return Array.from(r);if(\"Arguments\"===r||/^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(r))return i(e,t)}}(t,2)||function(){throw TypeError(\"Invalid attempt to destructure non-iterable instance.\\\\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method.\")}(),d=m[0],p=m[1];function f(e){var t=e.data,r=e.errmsg,n=e.errno;return{data:s(t||[]),errMsg:String(r),errNo:Number(n)}}var y={url:\"\".concat(r.goSite,\"/tokens/reward/version/list\"),method:\"GET\",withCredentials:!0,retryOptions:{maxRetryAttempts:3,scalingDuration:5e3}};return n.createElement(a.h,{context:l,setState:p,defaultValue:c,adapterError:function(e){return f(e)},adapter:f,value:d,siteConfig:r,isAutoFetch:!1!==o,ajaxConfig:y},u)}function s(){var e=arguments.length>0&&void 0!==arguments[0]?arguments[0]:[];return Array.from(e||[]).map(function(e){return{id:Number(e.id||0),versionName:e.name||\"\",versionType:Number(e.type||1),showLeft:",
+      "source": "/in/spps_files/store/0.56.47/js/41727.chunk.js"
+     },
+     {
+      "method": "GET",
+      "path": "/tokens/reward/list",
+      "snippet": "(\"Object\"===r&&e.constructor&&(r=e.constructor.name),\"Map\"===r||\"Set\"===r)return Array.from(r);if(\"Arguments\"===r||/^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(r))return i(e,t)}}(t,2)||function(){throw TypeError(\"Invalid attempt to destructure non-iterable instance.\\\\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method.\")}(),d=m[0],p=m[1];function f(e){var t=e.data,r=e.errmsg,n=e.errno;return{data:s(t||[]),errMsg:String(r),errNo:Number(n)}}var y={url:\"\".concat(r.goSite,\"/tokens/reward/list\"),method:\"GET\",basicParams:{},withCredentials:!0,retryOptions:{maxRetryAttempts:3,scalingDuration:5e3}};return n.createElement(a.h,{context:l,setState:p,defaultValue:c,adapterError:function(e){return f(e)},adapter:f,value:d,siteConfig:r,isAutoFetch:!1!==o,ajaxConfig:y},u)}function s(){var e=arguments.length>0&&void 0!==arguments[0]?arguments[0]:[];return Array.from(e||[]).map(function(e){return{adWords:e.adWords||\"\",couponName:e.couponName||e.name||\"\",couponType:Numbe",
       "source": "/in/spps_files/store/0.56.47/js/41727.chunk.js"
      }
     ],
@@ -486,6 +524,32 @@
      "/in/xiaomi-easy-finance",
      "/in/xiaomi-exchange"
     ],
+    "post_calls": [
+     {
+      "snippet": "n c(t,e){var r;if(!e.closed){if(t instanceof o.y)return t.subscribe(e);try{r=(0,s.s)(t)(e)}catch(t){e.error(t)}return r}}},43323:function(t,e,r){\"use strict\";r.d(e,{h:()=>Y});var n=r(35987),i=\"undefined\"!=typeof window&&window,o=\"undefined\"!=typeof self&&\"undefined\"!=typeof WorkerGlobalScope&&self instanceof WorkerGlobalScope&&self,s=void 0!==r.g&&r.g,a=i||s||o,u=r(66771),c=r(10979);function l(t,e){return void 0===e&&(e=null),new y({method:\"GET\",url:t,headers:e})}function h(t,e,r){return new y({method:\"POST\",url:t,body:e,headers:r})}function f(t,e){return new y({method:\"DELETE\",url:t,headers:e})}function d(t,e,r){return new y({method:\"PUT\",url:t,body:e,headers:r})}function p(t,e,r){return new y({method:\"PATCH\",url:t,body:e,headers:r})}var _=(0,r(55709).U)(function(t,e){return t.response});function m(t,e){return _(new y({method:\"GET\",url:t,responseType:\"json\",headers:e}))}var y=function(t){var e;function r(e){var r=t.call(this)||this,n={async:!0,createXHR:function(){return this.crossDom",
+      "source": "/in/spps_files/store/0.56.47/js/vendor.js"
+     },
+     {
+      "snippet": "8,-1);if(\"Object\"===n&&e.constructor&&(n=e.constructor.name),\"Map\"===n||\"Set\"===n)return Array.from(n);if(\"Arguments\"===n||/^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(n))return c(e,t)}}var L=(0,o.o)(C),y=(0,r.createContext)(L);function b(e){var t=e.siteConfig,n=e.isAutoFetch,o=e.children,l=h((0,r.useState)(L),2),c=l[0],s=l[1];function u(e){var t=e.data,n=e.errmsg,r=e.errno;return{data:C(t||{}),errMsg:String(n),errNo:Number(r)}}function d(e){return u(e)}var m={url:\"\".concat(t.goSite,\"/cart\"),method:\"POST\",basicParams:{cartV:\"20000\"},withCredentials:!0},f=(0,i.u)(m);return r.createElement(a.h,{context:y,setState:s,defaultValue:L,adapterError:d,adapter:u,value:c,siteConfig:t,isAutoFetch:!0===n,ajaxConfig:f},o)}function C(){var e,t,n,r,o=arguments.length>0&&void 0!==arguments[0]?arguments[0]:{},a=Object.assign({},(null==o?void 0:o.unifiedCartData)||{});return{totalItems:Number((null===(t=a.checkout)||void 0===t?void 0:null===(e=t.payment)||void 0===e?void 0:e.numSumAllNoGift)||0),total",
+      "source": "/in/spps_files/store/0.56.47/js/in/index.js"
+     },
+     {
+      "snippet": "try.captureException)&&\"function\"==typeof(null===(n=f.Sentry)||void 0===n?void 0:n.withScope)&&\"function\"==typeof(null===(o=f.Sentry)||void 0===o?void 0:o.captureException)&&(null===(a=f.Sentry)||void 0===a||a.withScope(function(e){var t;null==e||e.setTag(\"errorUrl\",i),null==e||e.setTag(\"errorAgent\",l),null===(t=f.Sentry)||void 0===t||t.captureException(p)})),d)navigator.sendBeacon(m,new Blob([\"url=\".concat(i,\"&content=\").concat(u)],{type:\"application/x-www-form-urlencoded\"}));else{var h={url:m,method:\"POST\",headers:{\"Content-Type\":\"application/x-www-form-urlencoded\"},body:{url:i,content:u},withCredentials:!0};(0,r.h)(h).subscribe()}}}}},79292:function(e,t,n){\"use strict\";n.d(t,{CN:()=>c,FU:()=>b,IH:()=>h,IM:()=>d,Is:()=>C,NH:()=>w,NI:()=>g,TZ:()=>E,UF:()=>L,rD:()=>M,rG:()=>u,zi:()=>S});var r=n(32195),o=n(29852),a=window;function i(){return\"community_sdk\"!==o.LH.get(\"request_from\")&&\"mihome_sdk\"!==o.LH.get(\"request_from\")&&(Number(o.LH.get(\"APPVERSION\"))>=31800||Number(o.LH.get(\"IOSVER",
+      "source": "/in/spps_files/store/0.56.47/js/in/index.js"
+     },
+     {
+      "snippet": "n a(t,r){var e;if(!r.closed){if(t instanceof o.y)return t.subscribe(r);try{e=(0,s.s)(t)(r)}catch(t){r.error(t)}return e}}},43323:function(t,r,e){\"use strict\";e.d(r,{h:()=>E});var n=e(35987),i=\"undefined\"!=typeof window&&window,o=\"undefined\"!=typeof self&&\"undefined\"!=typeof WorkerGlobalScope&&self instanceof WorkerGlobalScope&&self,s=void 0!==e.g&&e.g,u=i||s||o,c=e(66771),a=e(10979);function h(t,r){return void 0===r&&(r=null),new v({method:\"GET\",url:t,headers:r})}function f(t,r,e){return new v({method:\"POST\",url:t,body:r,headers:e})}function p(t,r){return new v({method:\"DELETE\",url:t,headers:r})}function l(t,r,e){return new v({method:\"PUT\",url:t,body:r,headers:e})}function d(t,r,e){return new v({method:\"PATCH\",url:t,body:r,headers:e})}var b=(0,e(55709).U)(function(t,r){return t.response});function y(t,r){return b(new v({method:\"GET\",url:t,responseType:\"json\",headers:r}))}var v=function(t){var r;function e(r){var e=t.call(this)||this,n={async:!0,createXHR:function(){return this.crossDom",
+      "source": "/in/spps_files/store/0.56.47/js/16788.chunk.js"
+     },
+     {
+      "snippet": "Sentry.captureException)&&\"function\"==typeof(null===(r=p.Sentry)||void 0===r?void 0:r.withScope)&&\"function\"==typeof(null===(o=p.Sentry)||void 0===o?void 0:o.captureException)&&(null===(i=p.Sentry)||void 0===i||i.withScope(function(e){var n;null==e||e.setTag(\"errorUrl\",a),null==e||e.setTag(\"errorAgent\",u),null===(n=p.Sentry)||void 0===n||n.captureException(m)})),d?navigator.sendBeacon(f,new Blob([\"url=\".concat(a,\"&content=\").concat(l)],{type:\"application/x-www-form-urlencoded\"})):(0,t.h)({url:f,method:\"POST\",headers:{\"Content-Type\":\"application/x-www-form-urlencoded\"},body:{url:a,content:l},withCredentials:!0}).subscribe()}}}},32195:function(e,n,r){r.d(n,{I6:()=>a,Mu:()=>d,Od:()=>o,Xf:()=>p,e3:()=>u,fr:()=>c,hw:()=>f,j1:()=>l,kK:()=>i,uZ:()=>s});var t=r(29852);function o(){if(!window||!window.navigator||!window.navigator.userAgent)return!1;var e=navigator.userAgent,n=!!e.match(/\\(i[^;]+;( U;)? CPU.+Mac OS X/),r=e.indexOf(\"iPad\")>-1,t=e.indexOf(\"iPhone\")>-1;return n||r||t}function i(){r",
+      "source": "/in/spps_files/store/0.56.47/js/8535.chunk.js"
+     },
+     {
+      "snippet": "e);!(i=(n=a.next()).done)&&(o.push(n.value),o.length!==t);i=!0);}catch(e){c=!0,r=e}finally{try{i||null==a.return||a.return()}finally{if(c)throw r}}return o}}(t,2)||s(t,2)||function(){throw TypeError(\"Invalid attempt to destructure non-iterable instance.\\\\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method.\")}(),u=l[0],f=l[1];function p(e){var t=e.data,n=e.errmsg,r=e.errno;return{data:v(t||{}),errMsg:String(n),errNo:Number(r)}}var g={url:\"\".concat(n.goSite,\"/cart\"),method:\"POST\",basicParams:{cartV:\"20000\"},withCredentials:!0},y=(0,i.u)(g);return r.createElement(o.h,{context:m,setState:f,defaultValue:d,adapterError:function(e){return p(e)},adapter:p,value:u,siteConfig:n,isAutoFetch:!0===a,ajaxConfig:y},c)}function v(){var e,t,n,r,a=arguments.length>0&&void 0!==arguments[0]?arguments[0]:{},o=Object.assign({},(null==a?void 0:a.unifiedCartData)||{});return{totalItems:Number((null===(t=o.checkout)||void 0===t?void 0:null===(e=t.payment)||void 0===e?void 0:e.num",
+      "source": "/in/spps_files/store/0.56.47/js/93963.chunk.js"
+     }
+    ],
     "script_errors": [],
     "scripts": [
      "/i18n/local-config/pro/in.config.js",
@@ -618,6 +682,18 @@
       "path": "/loyalty/exchangereward",
       "snippet": "&&e.constructor&&(r=e.constructor.name),\"Map\"===r||\"Set\"===r)return Array.from(r);if(\"Arguments\"===r||/^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(r))return c(e,t)}}(t,2)||function(){throw TypeError(\"Invalid attempt to destructure non-iterable instance.\\\\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method.\")}(),p=d[0],f=d[1],y=(0,i.ag)();function h(e){var t=e.data,r=e.errmsg,n=e.errno;return{data:m(t||{}),errMsg:String(r),errNo:Number(n)}}var g={url:\"\".concat(r.goSite,\"/loyalty/exchangereward\"),method:\"GET\",basicParams:{from:\"mobile\"===y?\"mobile\":\"pc\"},params:{rewardType:\"coupon\",rewardId:0}};return n.createElement(a.h,{context:u,setState:f,defaultValue:l,adapterError:function(e){return h(e)},adapter:h,value:p,siteConfig:r,isAutoFetch:!1!==o,ajaxConfig:g},s)}function m(){var e=arguments.length>0&&void 0!==arguments[0]?arguments[0]:{};return{rewardCode:e.rewardcode||\"\",scores:e.scores||0}}var d=u},47687:function(e,t,r){r.d(t,{F:()=>u,w:()=>m});var n=r(3",
       "source": "/in/spps_files/store/0.56.47/js/41727.chunk.js"
+     },
+     {
+      "method": "GET",
+      "path": "/tokens/reward/version/list",
+      "snippet": "(\"Object\"===r&&e.constructor&&(r=e.constructor.name),\"Map\"===r||\"Set\"===r)return Array.from(r);if(\"Arguments\"===r||/^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(r))return i(e,t)}}(t,2)||function(){throw TypeError(\"Invalid attempt to destructure non-iterable instance.\\\\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method.\")}(),d=m[0],p=m[1];function f(e){var t=e.data,r=e.errmsg,n=e.errno;return{data:s(t||[]),errMsg:String(r),errNo:Number(n)}}var y={url:\"\".concat(r.goSite,\"/tokens/reward/version/list\"),method:\"GET\",withCredentials:!0,retryOptions:{maxRetryAttempts:3,scalingDuration:5e3}};return n.createElement(a.h,{context:l,setState:p,defaultValue:c,adapterError:function(e){return f(e)},adapter:f,value:d,siteConfig:r,isAutoFetch:!1!==o,ajaxConfig:y},u)}function s(){var e=arguments.length>0&&void 0!==arguments[0]?arguments[0]:[];return Array.from(e||[]).map(function(e){return{id:Number(e.id||0),versionName:e.name||\"\",versionType:Number(e.type||1),showLeft:",
+      "source": "/in/spps_files/store/0.56.47/js/41727.chunk.js"
+     },
+     {
+      "method": "GET",
+      "path": "/tokens/reward/list",
+      "snippet": "(\"Object\"===r&&e.constructor&&(r=e.constructor.name),\"Map\"===r||\"Set\"===r)return Array.from(r);if(\"Arguments\"===r||/^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(r))return i(e,t)}}(t,2)||function(){throw TypeError(\"Invalid attempt to destructure non-iterable instance.\\\\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method.\")}(),d=m[0],p=m[1];function f(e){var t=e.data,r=e.errmsg,n=e.errno;return{data:s(t||[]),errMsg:String(r),errNo:Number(n)}}var y={url:\"\".concat(r.goSite,\"/tokens/reward/list\"),method:\"GET\",basicParams:{},withCredentials:!0,retryOptions:{maxRetryAttempts:3,scalingDuration:5e3}};return n.createElement(a.h,{context:l,setState:p,defaultValue:c,adapterError:function(e){return f(e)},adapter:f,value:d,siteConfig:r,isAutoFetch:!1!==o,ajaxConfig:y},u)}function s(){var e=arguments.length>0&&void 0!==arguments[0]?arguments[0]:[];return Array.from(e||[]).map(function(e){return{adWords:e.adWords||\"\",couponName:e.couponName||e.name||\"\",couponType:Numbe",
+      "source": "/in/spps_files/store/0.56.47/js/41727.chunk.js"
      }
     ],
     "task_calls": [
@@ -684,7 +760,7 @@
     ]
    },
    "points_center_html": {
-    "bytes": 57045,
+    "bytes": 52782,
     "error": null,
     "http": 200
    },
@@ -894,6 +970,32 @@
      "/in/xiaomi-easy-finance",
      "/in/xiaomi-exchange"
     ],
+    "post_calls": [
+     {
+      "snippet": "n c(t,e){var r;if(!e.closed){if(t instanceof o.y)return t.subscribe(e);try{r=(0,s.s)(t)(e)}catch(t){e.error(t)}return r}}},43323:function(t,e,r){\"use strict\";r.d(e,{h:()=>Y});var n=r(35987),i=\"undefined\"!=typeof window&&window,o=\"undefined\"!=typeof self&&\"undefined\"!=typeof WorkerGlobalScope&&self instanceof WorkerGlobalScope&&self,s=void 0!==r.g&&r.g,a=i||s||o,u=r(66771),c=r(10979);function l(t,e){return void 0===e&&(e=null),new y({method:\"GET\",url:t,headers:e})}function h(t,e,r){return new y({method:\"POST\",url:t,body:e,headers:r})}function f(t,e){return new y({method:\"DELETE\",url:t,headers:e})}function d(t,e,r){return new y({method:\"PUT\",url:t,body:e,headers:r})}function p(t,e,r){return new y({method:\"PATCH\",url:t,body:e,headers:r})}var _=(0,r(55709).U)(function(t,e){return t.response});function m(t,e){return _(new y({method:\"GET\",url:t,responseType:\"json\",headers:e}))}var y=function(t){var e;function r(e){var r=t.call(this)||this,n={async:!0,createXHR:function(){return this.crossDom",
+      "source": "/in/spps_files/store/0.56.47/js/vendor.js"
+     },
+     {
+      "snippet": "8,-1);if(\"Object\"===n&&e.constructor&&(n=e.constructor.name),\"Map\"===n||\"Set\"===n)return Array.from(n);if(\"Arguments\"===n||/^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(n))return c(e,t)}}var L=(0,o.o)(C),y=(0,r.createContext)(L);function b(e){var t=e.siteConfig,n=e.isAutoFetch,o=e.children,l=h((0,r.useState)(L),2),c=l[0],s=l[1];function u(e){var t=e.data,n=e.errmsg,r=e.errno;return{data:C(t||{}),errMsg:String(n),errNo:Number(r)}}function d(e){return u(e)}var m={url:\"\".concat(t.goSite,\"/cart\"),method:\"POST\",basicParams:{cartV:\"20000\"},withCredentials:!0},f=(0,i.u)(m);return r.createElement(a.h,{context:y,setState:s,defaultValue:L,adapterError:d,adapter:u,value:c,siteConfig:t,isAutoFetch:!0===n,ajaxConfig:f},o)}function C(){var e,t,n,r,o=arguments.length>0&&void 0!==arguments[0]?arguments[0]:{},a=Object.assign({},(null==o?void 0:o.unifiedCartData)||{});return{totalItems:Number((null===(t=a.checkout)||void 0===t?void 0:null===(e=t.payment)||void 0===e?void 0:e.numSumAllNoGift)||0),total",
+      "source": "/in/spps_files/store/0.56.47/js/in/index.js"
+     },
+     {
+      "snippet": "try.captureException)&&\"function\"==typeof(null===(n=f.Sentry)||void 0===n?void 0:n.withScope)&&\"function\"==typeof(null===(o=f.Sentry)||void 0===o?void 0:o.captureException)&&(null===(a=f.Sentry)||void 0===a||a.withScope(function(e){var t;null==e||e.setTag(\"errorUrl\",i),null==e||e.setTag(\"errorAgent\",l),null===(t=f.Sentry)||void 0===t||t.captureException(p)})),d)navigator.sendBeacon(m,new Blob([\"url=\".concat(i,\"&content=\").concat(u)],{type:\"application/x-www-form-urlencoded\"}));else{var h={url:m,method:\"POST\",headers:{\"Content-Type\":\"application/x-www-form-urlencoded\"},body:{url:i,content:u},withCredentials:!0};(0,r.h)(h).subscribe()}}}}},79292:function(e,t,n){\"use strict\";n.d(t,{CN:()=>c,FU:()=>b,IH:()=>h,IM:()=>d,Is:()=>C,NH:()=>w,NI:()=>g,TZ:()=>E,UF:()=>L,rD:()=>M,rG:()=>u,zi:()=>S});var r=n(32195),o=n(29852),a=window;function i(){return\"community_sdk\"!==o.LH.get(\"request_from\")&&\"mihome_sdk\"!==o.LH.get(\"request_from\")&&(Number(o.LH.get(\"APPVERSION\"))>=31800||Number(o.LH.get(\"IOSVER",
+      "source": "/in/spps_files/store/0.56.47/js/in/index.js"
+     },
+     {
+      "snippet": "n a(t,r){var e;if(!r.closed){if(t instanceof o.y)return t.subscribe(r);try{e=(0,s.s)(t)(r)}catch(t){r.error(t)}return e}}},43323:function(t,r,e){\"use strict\";e.d(r,{h:()=>E});var n=e(35987),i=\"undefined\"!=typeof window&&window,o=\"undefined\"!=typeof self&&\"undefined\"!=typeof WorkerGlobalScope&&self instanceof WorkerGlobalScope&&self,s=void 0!==e.g&&e.g,u=i||s||o,c=e(66771),a=e(10979);function h(t,r){return void 0===r&&(r=null),new v({method:\"GET\",url:t,headers:r})}function f(t,r,e){return new v({method:\"POST\",url:t,body:r,headers:e})}function p(t,r){return new v({method:\"DELETE\",url:t,headers:r})}function l(t,r,e){return new v({method:\"PUT\",url:t,body:r,headers:e})}function d(t,r,e){return new v({method:\"PATCH\",url:t,body:r,headers:e})}var b=(0,e(55709).U)(function(t,r){return t.response});function y(t,r){return b(new v({method:\"GET\",url:t,responseType:\"json\",headers:r}))}var v=function(t){var r;function e(r){var e=t.call(this)||this,n={async:!0,createXHR:function(){return this.crossDom",
+      "source": "/in/spps_files/store/0.56.47/js/16788.chunk.js"
+     },
+     {
+      "snippet": "Sentry.captureException)&&\"function\"==typeof(null===(r=p.Sentry)||void 0===r?void 0:r.withScope)&&\"function\"==typeof(null===(o=p.Sentry)||void 0===o?void 0:o.captureException)&&(null===(i=p.Sentry)||void 0===i||i.withScope(function(e){var n;null==e||e.setTag(\"errorUrl\",a),null==e||e.setTag(\"errorAgent\",u),null===(n=p.Sentry)||void 0===n||n.captureException(m)})),d?navigator.sendBeacon(f,new Blob([\"url=\".concat(a,\"&content=\").concat(l)],{type:\"application/x-www-form-urlencoded\"})):(0,t.h)({url:f,method:\"POST\",headers:{\"Content-Type\":\"application/x-www-form-urlencoded\"},body:{url:a,content:l},withCredentials:!0}).subscribe()}}}},32195:function(e,n,r){r.d(n,{I6:()=>a,Mu:()=>d,Od:()=>o,Xf:()=>p,e3:()=>u,fr:()=>c,hw:()=>f,j1:()=>l,kK:()=>i,uZ:()=>s});var t=r(29852);function o(){if(!window||!window.navigator||!window.navigator.userAgent)return!1;var e=navigator.userAgent,n=!!e.match(/\\(i[^;]+;( U;)? CPU.+Mac OS X/),r=e.indexOf(\"iPad\")>-1,t=e.indexOf(\"iPhone\")>-1;return n||r||t}function i(){r",
+      "source": "/in/spps_files/store/0.56.47/js/8535.chunk.js"
+     },
+     {
+      "snippet": "e);!(i=(n=a.next()).done)&&(o.push(n.value),o.length!==t);i=!0);}catch(e){c=!0,r=e}finally{try{i||null==a.return||a.return()}finally{if(c)throw r}}return o}}(t,2)||s(t,2)||function(){throw TypeError(\"Invalid attempt to destructure non-iterable instance.\\\\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method.\")}(),u=l[0],f=l[1];function p(e){var t=e.data,n=e.errmsg,r=e.errno;return{data:v(t||{}),errMsg:String(n),errNo:Number(r)}}var g={url:\"\".concat(n.goSite,\"/cart\"),method:\"POST\",basicParams:{cartV:\"20000\"},withCredentials:!0},y=(0,i.u)(g);return r.createElement(o.h,{context:m,setState:f,defaultValue:d,adapterError:function(e){return p(e)},adapter:p,value:u,siteConfig:n,isAutoFetch:!0===a,ajaxConfig:y},c)}function v(){var e,t,n,r,a=arguments.length>0&&void 0!==arguments[0]?arguments[0]:{},o=Object.assign({},(null==a?void 0:a.unifiedCartData)||{});return{totalItems:Number((null===(t=o.checkout)||void 0===t?void 0:null===(e=t.payment)||void 0===e?void 0:e.num",
+      "source": "/in/spps_files/store/0.56.47/js/93963.chunk.js"
+     }
+    ],
     "script_errors": [],
     "scripts": [
      "/i18n/local-config/pro/in.config.js",
@@ -1026,6 +1128,18 @@
       "path": "/loyalty/exchangereward",
       "snippet": "&&e.constructor&&(r=e.constructor.name),\"Map\"===r||\"Set\"===r)return Array.from(r);if(\"Arguments\"===r||/^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(r))return c(e,t)}}(t,2)||function(){throw TypeError(\"Invalid attempt to destructure non-iterable instance.\\\\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method.\")}(),p=d[0],f=d[1],y=(0,i.ag)();function h(e){var t=e.data,r=e.errmsg,n=e.errno;return{data:m(t||{}),errMsg:String(r),errNo:Number(n)}}var g={url:\"\".concat(r.goSite,\"/loyalty/exchangereward\"),method:\"GET\",basicParams:{from:\"mobile\"===y?\"mobile\":\"pc\"},params:{rewardType:\"coupon\",rewardId:0}};return n.createElement(a.h,{context:u,setState:f,defaultValue:l,adapterError:function(e){return h(e)},adapter:h,value:p,siteConfig:r,isAutoFetch:!1!==o,ajaxConfig:g},s)}function m(){var e=arguments.length>0&&void 0!==arguments[0]?arguments[0]:{};return{rewardCode:e.rewardcode||\"\",scores:e.scores||0}}var d=u},47687:function(e,t,r){r.d(t,{F:()=>u,w:()=>m});var n=r(3",
       "source": "/in/spps_files/store/0.56.47/js/41727.chunk.js"
+     },
+     {
+      "method": "GET",
+      "path": "/tokens/reward/version/list",
+      "snippet": "(\"Object\"===r&&e.constructor&&(r=e.constructor.name),\"Map\"===r||\"Set\"===r)return Array.from(r);if(\"Arguments\"===r||/^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(r))return i(e,t)}}(t,2)||function(){throw TypeError(\"Invalid attempt to destructure non-iterable instance.\\\\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method.\")}(),d=m[0],p=m[1];function f(e){var t=e.data,r=e.errmsg,n=e.errno;return{data:s(t||[]),errMsg:String(r),errNo:Number(n)}}var y={url:\"\".concat(r.goSite,\"/tokens/reward/version/list\"),method:\"GET\",withCredentials:!0,retryOptions:{maxRetryAttempts:3,scalingDuration:5e3}};return n.createElement(a.h,{context:l,setState:p,defaultValue:c,adapterError:function(e){return f(e)},adapter:f,value:d,siteConfig:r,isAutoFetch:!1!==o,ajaxConfig:y},u)}function s(){var e=arguments.length>0&&void 0!==arguments[0]?arguments[0]:[];return Array.from(e||[]).map(function(e){return{id:Number(e.id||0),versionName:e.name||\"\",versionType:Number(e.type||1),showLeft:",
+      "source": "/in/spps_files/store/0.56.47/js/41727.chunk.js"
+     },
+     {
+      "method": "GET",
+      "path": "/tokens/reward/list",
+      "snippet": "(\"Object\"===r&&e.constructor&&(r=e.constructor.name),\"Map\"===r||\"Set\"===r)return Array.from(r);if(\"Arguments\"===r||/^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(r))return i(e,t)}}(t,2)||function(){throw TypeError(\"Invalid attempt to destructure non-iterable instance.\\\\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method.\")}(),d=m[0],p=m[1];function f(e){var t=e.data,r=e.errmsg,n=e.errno;return{data:s(t||[]),errMsg:String(r),errNo:Number(n)}}var y={url:\"\".concat(r.goSite,\"/tokens/reward/list\"),method:\"GET\",basicParams:{},withCredentials:!0,retryOptions:{maxRetryAttempts:3,scalingDuration:5e3}};return n.createElement(a.h,{context:l,setState:p,defaultValue:c,adapterError:function(e){return f(e)},adapter:f,value:d,siteConfig:r,isAutoFetch:!1!==o,ajaxConfig:y},u)}function s(){var e=arguments.length>0&&void 0!==arguments[0]?arguments[0]:[];return Array.from(e||[]).map(function(e){return{adWords:e.adWords||\"\",couponName:e.couponName||e.name||\"\",couponType:Numbe",
+      "source": "/in/spps_files/store/0.56.47/js/41727.chunk.js"
      }
     ],
     "task_calls": [
@@ -1092,7 +1206,7 @@
     ]
    },
    "points_center_html": {
-    "bytes": 57045,
+    "bytes": 52782,
     "error": null,
     "http": 200
    },
@@ -1309,6 +1423,32 @@
      "/in/xiaomi-easy-finance",
      "/in/xiaomi-exchange"
     ],
+    "post_calls": [
+     {
+      "snippet": "n c(t,e){var r;if(!e.closed){if(t instanceof o.y)return t.subscribe(e);try{r=(0,s.s)(t)(e)}catch(t){e.error(t)}return r}}},43323:function(t,e,r){\"use strict\";r.d(e,{h:()=>Y});var n=r(35987),i=\"undefined\"!=typeof window&&window,o=\"undefined\"!=typeof self&&\"undefined\"!=typeof WorkerGlobalScope&&self instanceof WorkerGlobalScope&&self,s=void 0!==r.g&&r.g,a=i||s||o,u=r(66771),c=r(10979);function l(t,e){return void 0===e&&(e=null),new y({method:\"GET\",url:t,headers:e})}function h(t,e,r){return new y({method:\"POST\",url:t,body:e,headers:r})}function f(t,e){return new y({method:\"DELETE\",url:t,headers:e})}function d(t,e,r){return new y({method:\"PUT\",url:t,body:e,headers:r})}function p(t,e,r){return new y({method:\"PATCH\",url:t,body:e,headers:r})}var _=(0,r(55709).U)(function(t,e){return t.response});function m(t,e){return _(new y({method:\"GET\",url:t,responseType:\"json\",headers:e}))}var y=function(t){var e;function r(e){var r=t.call(this)||this,n={async:!0,createXHR:function(){return this.crossDom",
+      "source": "/in/spps_files/store/0.56.47/js/vendor.js"
+     },
+     {
+      "snippet": "8,-1);if(\"Object\"===n&&e.constructor&&(n=e.constructor.name),\"Map\"===n||\"Set\"===n)return Array.from(n);if(\"Arguments\"===n||/^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(n))return c(e,t)}}var L=(0,o.o)(C),y=(0,r.createContext)(L);function b(e){var t=e.siteConfig,n=e.isAutoFetch,o=e.children,l=h((0,r.useState)(L),2),c=l[0],s=l[1];function u(e){var t=e.data,n=e.errmsg,r=e.errno;return{data:C(t||{}),errMsg:String(n),errNo:Number(r)}}function d(e){return u(e)}var m={url:\"\".concat(t.goSite,\"/cart\"),method:\"POST\",basicParams:{cartV:\"20000\"},withCredentials:!0},f=(0,i.u)(m);return r.createElement(a.h,{context:y,setState:s,defaultValue:L,adapterError:d,adapter:u,value:c,siteConfig:t,isAutoFetch:!0===n,ajaxConfig:f},o)}function C(){var e,t,n,r,o=arguments.length>0&&void 0!==arguments[0]?arguments[0]:{},a=Object.assign({},(null==o?void 0:o.unifiedCartData)||{});return{totalItems:Number((null===(t=a.checkout)||void 0===t?void 0:null===(e=t.payment)||void 0===e?void 0:e.numSumAllNoGift)||0),total",
+      "source": "/in/spps_files/store/0.56.47/js/in/index.js"
+     },
+     {
+      "snippet": "try.captureException)&&\"function\"==typeof(null===(n=f.Sentry)||void 0===n?void 0:n.withScope)&&\"function\"==typeof(null===(o=f.Sentry)||void 0===o?void 0:o.captureException)&&(null===(a=f.Sentry)||void 0===a||a.withScope(function(e){var t;null==e||e.setTag(\"errorUrl\",i),null==e||e.setTag(\"errorAgent\",l),null===(t=f.Sentry)||void 0===t||t.captureException(p)})),d)navigator.sendBeacon(m,new Blob([\"url=\".concat(i,\"&content=\").concat(u)],{type:\"application/x-www-form-urlencoded\"}));else{var h={url:m,method:\"POST\",headers:{\"Content-Type\":\"application/x-www-form-urlencoded\"},body:{url:i,content:u},withCredentials:!0};(0,r.h)(h).subscribe()}}}}},79292:function(e,t,n){\"use strict\";n.d(t,{CN:()=>c,FU:()=>b,IH:()=>h,IM:()=>d,Is:()=>C,NH:()=>w,NI:()=>g,TZ:()=>E,UF:()=>L,rD:()=>M,rG:()=>u,zi:()=>S});var r=n(32195),o=n(29852),a=window;function i(){return\"community_sdk\"!==o.LH.get(\"request_from\")&&\"mihome_sdk\"!==o.LH.get(\"request_from\")&&(Number(o.LH.get(\"APPVERSION\"))>=31800||Number(o.LH.get(\"IOSVER",
+      "source": "/in/spps_files/store/0.56.47/js/in/index.js"
+     },
+     {
+      "snippet": "n a(t,r){var e;if(!r.closed){if(t instanceof o.y)return t.subscribe(r);try{e=(0,s.s)(t)(r)}catch(t){r.error(t)}return e}}},43323:function(t,r,e){\"use strict\";e.d(r,{h:()=>E});var n=e(35987),i=\"undefined\"!=typeof window&&window,o=\"undefined\"!=typeof self&&\"undefined\"!=typeof WorkerGlobalScope&&self instanceof WorkerGlobalScope&&self,s=void 0!==e.g&&e.g,u=i||s||o,c=e(66771),a=e(10979);function h(t,r){return void 0===r&&(r=null),new v({method:\"GET\",url:t,headers:r})}function f(t,r,e){return new v({method:\"POST\",url:t,body:r,headers:e})}function p(t,r){return new v({method:\"DELETE\",url:t,headers:r})}function l(t,r,e){return new v({method:\"PUT\",url:t,body:r,headers:e})}function d(t,r,e){return new v({method:\"PATCH\",url:t,body:r,headers:e})}var b=(0,e(55709).U)(function(t,r){return t.response});function y(t,r){return b(new v({method:\"GET\",url:t,responseType:\"json\",headers:r}))}var v=function(t){var r;function e(r){var e=t.call(this)||this,n={async:!0,createXHR:function(){return this.crossDom",
+      "source": "/in/spps_files/store/0.56.47/js/16788.chunk.js"
+     },
+     {
+      "snippet": "Sentry.captureException)&&\"function\"==typeof(null===(r=p.Sentry)||void 0===r?void 0:r.withScope)&&\"function\"==typeof(null===(o=p.Sentry)||void 0===o?void 0:o.captureException)&&(null===(i=p.Sentry)||void 0===i||i.withScope(function(e){var n;null==e||e.setTag(\"errorUrl\",a),null==e||e.setTag(\"errorAgent\",u),null===(n=p.Sentry)||void 0===n||n.captureException(m)})),d?navigator.sendBeacon(f,new Blob([\"url=\".concat(a,\"&content=\").concat(l)],{type:\"application/x-www-form-urlencoded\"})):(0,t.h)({url:f,method:\"POST\",headers:{\"Content-Type\":\"application/x-www-form-urlencoded\"},body:{url:a,content:l},withCredentials:!0}).subscribe()}}}},32195:function(e,n,r){r.d(n,{I6:()=>a,Mu:()=>d,Od:()=>o,Xf:()=>p,e3:()=>u,fr:()=>c,hw:()=>f,j1:()=>l,kK:()=>i,uZ:()=>s});var t=r(29852);function o(){if(!window||!window.navigator||!window.navigator.userAgent)return!1;var e=navigator.userAgent,n=!!e.match(/\\(i[^;]+;( U;)? CPU.+Mac OS X/),r=e.indexOf(\"iPad\")>-1,t=e.indexOf(\"iPhone\")>-1;return n||r||t}function i(){r",
+      "source": "/in/spps_files/store/0.56.47/js/8535.chunk.js"
+     },
+     {
+      "snippet": "e);!(i=(n=a.next()).done)&&(o.push(n.value),o.length!==t);i=!0);}catch(e){c=!0,r=e}finally{try{i||null==a.return||a.return()}finally{if(c)throw r}}return o}}(t,2)||s(t,2)||function(){throw TypeError(\"Invalid attempt to destructure non-iterable instance.\\\\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method.\")}(),u=l[0],f=l[1];function p(e){var t=e.data,n=e.errmsg,r=e.errno;return{data:v(t||{}),errMsg:String(n),errNo:Number(r)}}var g={url:\"\".concat(n.goSite,\"/cart\"),method:\"POST\",basicParams:{cartV:\"20000\"},withCredentials:!0},y=(0,i.u)(g);return r.createElement(o.h,{context:m,setState:f,defaultValue:d,adapterError:function(e){return p(e)},adapter:p,value:u,siteConfig:n,isAutoFetch:!0===a,ajaxConfig:y},c)}function v(){var e,t,n,r,a=arguments.length>0&&void 0!==arguments[0]?arguments[0]:{},o=Object.assign({},(null==a?void 0:a.unifiedCartData)||{});return{totalItems:Number((null===(t=o.checkout)||void 0===t?void 0:null===(e=t.payment)||void 0===e?void 0:e.num",
+      "source": "/in/spps_files/store/0.56.47/js/93963.chunk.js"
+     }
+    ],
     "script_errors": [],
     "scripts": [
      "/i18n/local-config/pro/in.config.js",
@@ -1441,6 +1581,18 @@
       "path": "/loyalty/exchangereward",
       "snippet": "&&e.constructor&&(r=e.constructor.name),\"Map\"===r||\"Set\"===r)return Array.from(r);if(\"Arguments\"===r||/^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(r))return c(e,t)}}(t,2)||function(){throw TypeError(\"Invalid attempt to destructure non-iterable instance.\\\\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method.\")}(),p=d[0],f=d[1],y=(0,i.ag)();function h(e){var t=e.data,r=e.errmsg,n=e.errno;return{data:m(t||{}),errMsg:String(r),errNo:Number(n)}}var g={url:\"\".concat(r.goSite,\"/loyalty/exchangereward\"),method:\"GET\",basicParams:{from:\"mobile\"===y?\"mobile\":\"pc\"},params:{rewardType:\"coupon\",rewardId:0}};return n.createElement(a.h,{context:u,setState:f,defaultValue:l,adapterError:function(e){return h(e)},adapter:h,value:p,siteConfig:r,isAutoFetch:!1!==o,ajaxConfig:g},s)}function m(){var e=arguments.length>0&&void 0!==arguments[0]?arguments[0]:{};return{rewardCode:e.rewardcode||\"\",scores:e.scores||0}}var d=u},47687:function(e,t,r){r.d(t,{F:()=>u,w:()=>m});var n=r(3",
       "source": "/in/spps_files/store/0.56.47/js/41727.chunk.js"
+     },
+     {
+      "method": "GET",
+      "path": "/tokens/reward/version/list",
+      "snippet": "(\"Object\"===r&&e.constructor&&(r=e.constructor.name),\"Map\"===r||\"Set\"===r)return Array.from(r);if(\"Arguments\"===r||/^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(r))return i(e,t)}}(t,2)||function(){throw TypeError(\"Invalid attempt to destructure non-iterable instance.\\\\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method.\")}(),d=m[0],p=m[1];function f(e){var t=e.data,r=e.errmsg,n=e.errno;return{data:s(t||[]),errMsg:String(r),errNo:Number(n)}}var y={url:\"\".concat(r.goSite,\"/tokens/reward/version/list\"),method:\"GET\",withCredentials:!0,retryOptions:{maxRetryAttempts:3,scalingDuration:5e3}};return n.createElement(a.h,{context:l,setState:p,defaultValue:c,adapterError:function(e){return f(e)},adapter:f,value:d,siteConfig:r,isAutoFetch:!1!==o,ajaxConfig:y},u)}function s(){var e=arguments.length>0&&void 0!==arguments[0]?arguments[0]:[];return Array.from(e||[]).map(function(e){return{id:Number(e.id||0),versionName:e.name||\"\",versionType:Number(e.type||1),showLeft:",
+      "source": "/in/spps_files/store/0.56.47/js/41727.chunk.js"
+     },
+     {
+      "method": "GET",
+      "path": "/tokens/reward/list",
+      "snippet": "(\"Object\"===r&&e.constructor&&(r=e.constructor.name),\"Map\"===r||\"Set\"===r)return Array.from(r);if(\"Arguments\"===r||/^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(r))return i(e,t)}}(t,2)||function(){throw TypeError(\"Invalid attempt to destructure non-iterable instance.\\\\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method.\")}(),d=m[0],p=m[1];function f(e){var t=e.data,r=e.errmsg,n=e.errno;return{data:s(t||[]),errMsg:String(r),errNo:Number(n)}}var y={url:\"\".concat(r.goSite,\"/tokens/reward/list\"),method:\"GET\",basicParams:{},withCredentials:!0,retryOptions:{maxRetryAttempts:3,scalingDuration:5e3}};return n.createElement(a.h,{context:l,setState:p,defaultValue:c,adapterError:function(e){return f(e)},adapter:f,value:d,siteConfig:r,isAutoFetch:!1!==o,ajaxConfig:y},u)}function s(){var e=arguments.length>0&&void 0!==arguments[0]?arguments[0]:[];return Array.from(e||[]).map(function(e){return{adWords:e.adWords||\"\",couponName:e.couponName||e.name||\"\",couponType:Numbe",
+      "source": "/in/spps_files/store/0.56.47/js/41727.chunk.js"
      }
     ],
     "task_calls": [
@@ -1507,7 +1659,7 @@
     ]
    },
    "points_center_html": {
-    "bytes": 57045,
+    "bytes": 52782,
     "error": null,
     "http": 200
    },
@@ -1724,6 +1876,32 @@
      "/in/xiaomi-easy-finance",
      "/in/xiaomi-exchange"
     ],
+    "post_calls": [
+     {
+      "snippet": "n c(t,e){var r;if(!e.closed){if(t instanceof o.y)return t.subscribe(e);try{r=(0,s.s)(t)(e)}catch(t){e.error(t)}return r}}},43323:function(t,e,r){\"use strict\";r.d(e,{h:()=>Y});var n=r(35987),i=\"undefined\"!=typeof window&&window,o=\"undefined\"!=typeof self&&\"undefined\"!=typeof WorkerGlobalScope&&self instanceof WorkerGlobalScope&&self,s=void 0!==r.g&&r.g,a=i||s||o,u=r(66771),c=r(10979);function l(t,e){return void 0===e&&(e=null),new y({method:\"GET\",url:t,headers:e})}function h(t,e,r){return new y({method:\"POST\",url:t,body:e,headers:r})}function f(t,e){return new y({method:\"DELETE\",url:t,headers:e})}function d(t,e,r){return new y({method:\"PUT\",url:t,body:e,headers:r})}function p(t,e,r){return new y({method:\"PATCH\",url:t,body:e,headers:r})}var _=(0,r(55709).U)(function(t,e){return t.response});function m(t,e){return _(new y({method:\"GET\",url:t,responseType:\"json\",headers:e}))}var y=function(t){var e;function r(e){var r=t.call(this)||this,n={async:!0,createXHR:function(){return this.crossDom",
+      "source": "/in/spps_files/store/0.56.47/js/vendor.js"
+     },
+     {
+      "snippet": "8,-1);if(\"Object\"===n&&e.constructor&&(n=e.constructor.name),\"Map\"===n||\"Set\"===n)return Array.from(n);if(\"Arguments\"===n||/^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(n))return c(e,t)}}var L=(0,o.o)(C),y=(0,r.createContext)(L);function b(e){var t=e.siteConfig,n=e.isAutoFetch,o=e.children,l=h((0,r.useState)(L),2),c=l[0],s=l[1];function u(e){var t=e.data,n=e.errmsg,r=e.errno;return{data:C(t||{}),errMsg:String(n),errNo:Number(r)}}function d(e){return u(e)}var m={url:\"\".concat(t.goSite,\"/cart\"),method:\"POST\",basicParams:{cartV:\"20000\"},withCredentials:!0},f=(0,i.u)(m);return r.createElement(a.h,{context:y,setState:s,defaultValue:L,adapterError:d,adapter:u,value:c,siteConfig:t,isAutoFetch:!0===n,ajaxConfig:f},o)}function C(){var e,t,n,r,o=arguments.length>0&&void 0!==arguments[0]?arguments[0]:{},a=Object.assign({},(null==o?void 0:o.unifiedCartData)||{});return{totalItems:Number((null===(t=a.checkout)||void 0===t?void 0:null===(e=t.payment)||void 0===e?void 0:e.numSumAllNoGift)||0),total",
+      "source": "/in/spps_files/store/0.56.47/js/in/index.js"
+     },
+     {
+      "snippet": "try.captureException)&&\"function\"==typeof(null===(n=f.Sentry)||void 0===n?void 0:n.withScope)&&\"function\"==typeof(null===(o=f.Sentry)||void 0===o?void 0:o.captureException)&&(null===(a=f.Sentry)||void 0===a||a.withScope(function(e){var t;null==e||e.setTag(\"errorUrl\",i),null==e||e.setTag(\"errorAgent\",l),null===(t=f.Sentry)||void 0===t||t.captureException(p)})),d)navigator.sendBeacon(m,new Blob([\"url=\".concat(i,\"&content=\").concat(u)],{type:\"application/x-www-form-urlencoded\"}));else{var h={url:m,method:\"POST\",headers:{\"Content-Type\":\"application/x-www-form-urlencoded\"},body:{url:i,content:u},withCredentials:!0};(0,r.h)(h).subscribe()}}}}},79292:function(e,t,n){\"use strict\";n.d(t,{CN:()=>c,FU:()=>b,IH:()=>h,IM:()=>d,Is:()=>C,NH:()=>w,NI:()=>g,TZ:()=>E,UF:()=>L,rD:()=>M,rG:()=>u,zi:()=>S});var r=n(32195),o=n(29852),a=window;function i(){return\"community_sdk\"!==o.LH.get(\"request_from\")&&\"mihome_sdk\"!==o.LH.get(\"request_from\")&&(Number(o.LH.get(\"APPVERSION\"))>=31800||Number(o.LH.get(\"IOSVER",
+      "source": "/in/spps_files/store/0.56.47/js/in/index.js"
+     },
+     {
+      "snippet": "n a(t,r){var e;if(!r.closed){if(t instanceof o.y)return t.subscribe(r);try{e=(0,s.s)(t)(r)}catch(t){r.error(t)}return e}}},43323:function(t,r,e){\"use strict\";e.d(r,{h:()=>E});var n=e(35987),i=\"undefined\"!=typeof window&&window,o=\"undefined\"!=typeof self&&\"undefined\"!=typeof WorkerGlobalScope&&self instanceof WorkerGlobalScope&&self,s=void 0!==e.g&&e.g,u=i||s||o,c=e(66771),a=e(10979);function h(t,r){return void 0===r&&(r=null),new v({method:\"GET\",url:t,headers:r})}function f(t,r,e){return new v({method:\"POST\",url:t,body:r,headers:e})}function p(t,r){return new v({method:\"DELETE\",url:t,headers:r})}function l(t,r,e){return new v({method:\"PUT\",url:t,body:r,headers:e})}function d(t,r,e){return new v({method:\"PATCH\",url:t,body:r,headers:e})}var b=(0,e(55709).U)(function(t,r){return t.response});function y(t,r){return b(new v({method:\"GET\",url:t,responseType:\"json\",headers:r}))}var v=function(t){var r;function e(r){var e=t.call(this)||this,n={async:!0,createXHR:function(){return this.crossDom",
+      "source": "/in/spps_files/store/0.56.47/js/16788.chunk.js"
+     },
+     {
+      "snippet": "Sentry.captureException)&&\"function\"==typeof(null===(r=p.Sentry)||void 0===r?void 0:r.withScope)&&\"function\"==typeof(null===(o=p.Sentry)||void 0===o?void 0:o.captureException)&&(null===(i=p.Sentry)||void 0===i||i.withScope(function(e){var n;null==e||e.setTag(\"errorUrl\",a),null==e||e.setTag(\"errorAgent\",u),null===(n=p.Sentry)||void 0===n||n.captureException(m)})),d?navigator.sendBeacon(f,new Blob([\"url=\".concat(a,\"&content=\").concat(l)],{type:\"application/x-www-form-urlencoded\"})):(0,t.h)({url:f,method:\"POST\",headers:{\"Content-Type\":\"application/x-www-form-urlencoded\"},body:{url:a,content:l},withCredentials:!0}).subscribe()}}}},32195:function(e,n,r){r.d(n,{I6:()=>a,Mu:()=>d,Od:()=>o,Xf:()=>p,e3:()=>u,fr:()=>c,hw:()=>f,j1:()=>l,kK:()=>i,uZ:()=>s});var t=r(29852);function o(){if(!window||!window.navigator||!window.navigator.userAgent)return!1;var e=navigator.userAgent,n=!!e.match(/\\(i[^;]+;( U;)? CPU.+Mac OS X/),r=e.indexOf(\"iPad\")>-1,t=e.indexOf(\"iPhone\")>-1;return n||r||t}function i(){r",
+      "source": "/in/spps_files/store/0.56.47/js/8535.chunk.js"
+     },
+     {
+      "snippet": "e);!(i=(n=a.next()).done)&&(o.push(n.value),o.length!==t);i=!0);}catch(e){c=!0,r=e}finally{try{i||null==a.return||a.return()}finally{if(c)throw r}}return o}}(t,2)||s(t,2)||function(){throw TypeError(\"Invalid attempt to destructure non-iterable instance.\\\\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method.\")}(),u=l[0],f=l[1];function p(e){var t=e.data,n=e.errmsg,r=e.errno;return{data:v(t||{}),errMsg:String(n),errNo:Number(r)}}var g={url:\"\".concat(n.goSite,\"/cart\"),method:\"POST\",basicParams:{cartV:\"20000\"},withCredentials:!0},y=(0,i.u)(g);return r.createElement(o.h,{context:m,setState:f,defaultValue:d,adapterError:function(e){return p(e)},adapter:p,value:u,siteConfig:n,isAutoFetch:!0===a,ajaxConfig:y},c)}function v(){var e,t,n,r,a=arguments.length>0&&void 0!==arguments[0]?arguments[0]:{},o=Object.assign({},(null==a?void 0:a.unifiedCartData)||{});return{totalItems:Number((null===(t=o.checkout)||void 0===t?void 0:null===(e=t.payment)||void 0===e?void 0:e.num",
+      "source": "/in/spps_files/store/0.56.47/js/93963.chunk.js"
+     }
+    ],
     "script_errors": [],
     "scripts": [
      "/i18n/local-config/pro/in.config.js",
@@ -1856,6 +2034,18 @@
       "path": "/loyalty/exchangereward",
       "snippet": "&&e.constructor&&(r=e.constructor.name),\"Map\"===r||\"Set\"===r)return Array.from(r);if(\"Arguments\"===r||/^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(r))return c(e,t)}}(t,2)||function(){throw TypeError(\"Invalid attempt to destructure non-iterable instance.\\\\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method.\")}(),p=d[0],f=d[1],y=(0,i.ag)();function h(e){var t=e.data,r=e.errmsg,n=e.errno;return{data:m(t||{}),errMsg:String(r),errNo:Number(n)}}var g={url:\"\".concat(r.goSite,\"/loyalty/exchangereward\"),method:\"GET\",basicParams:{from:\"mobile\"===y?\"mobile\":\"pc\"},params:{rewardType:\"coupon\",rewardId:0}};return n.createElement(a.h,{context:u,setState:f,defaultValue:l,adapterError:function(e){return h(e)},adapter:h,value:p,siteConfig:r,isAutoFetch:!1!==o,ajaxConfig:g},s)}function m(){var e=arguments.length>0&&void 0!==arguments[0]?arguments[0]:{};return{rewardCode:e.rewardcode||\"\",scores:e.scores||0}}var d=u},47687:function(e,t,r){r.d(t,{F:()=>u,w:()=>m});var n=r(3",
       "source": "/in/spps_files/store/0.56.47/js/41727.chunk.js"
+     },
+     {
+      "method": "GET",
+      "path": "/tokens/reward/version/list",
+      "snippet": "(\"Object\"===r&&e.constructor&&(r=e.constructor.name),\"Map\"===r||\"Set\"===r)return Array.from(r);if(\"Arguments\"===r||/^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(r))return i(e,t)}}(t,2)||function(){throw TypeError(\"Invalid attempt to destructure non-iterable instance.\\\\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method.\")}(),d=m[0],p=m[1];function f(e){var t=e.data,r=e.errmsg,n=e.errno;return{data:s(t||[]),errMsg:String(r),errNo:Number(n)}}var y={url:\"\".concat(r.goSite,\"/tokens/reward/version/list\"),method:\"GET\",withCredentials:!0,retryOptions:{maxRetryAttempts:3,scalingDuration:5e3}};return n.createElement(a.h,{context:l,setState:p,defaultValue:c,adapterError:function(e){return f(e)},adapter:f,value:d,siteConfig:r,isAutoFetch:!1!==o,ajaxConfig:y},u)}function s(){var e=arguments.length>0&&void 0!==arguments[0]?arguments[0]:[];return Array.from(e||[]).map(function(e){return{id:Number(e.id||0),versionName:e.name||\"\",versionType:Number(e.type||1),showLeft:",
+      "source": "/in/spps_files/store/0.56.47/js/41727.chunk.js"
+     },
+     {
+      "method": "GET",
+      "path": "/tokens/reward/list",
+      "snippet": "(\"Object\"===r&&e.constructor&&(r=e.constructor.name),\"Map\"===r||\"Set\"===r)return Array.from(r);if(\"Arguments\"===r||/^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(r))return i(e,t)}}(t,2)||function(){throw TypeError(\"Invalid attempt to destructure non-iterable instance.\\\\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method.\")}(),d=m[0],p=m[1];function f(e){var t=e.data,r=e.errmsg,n=e.errno;return{data:s(t||[]),errMsg:String(r),errNo:Number(n)}}var y={url:\"\".concat(r.goSite,\"/tokens/reward/list\"),method:\"GET\",basicParams:{},withCredentials:!0,retryOptions:{maxRetryAttempts:3,scalingDuration:5e3}};return n.createElement(a.h,{context:l,setState:p,defaultValue:c,adapterError:function(e){return f(e)},adapter:f,value:d,siteConfig:r,isAutoFetch:!1!==o,ajaxConfig:y},u)}function s(){var e=arguments.length>0&&void 0!==arguments[0]?arguments[0]:[];return Array.from(e||[]).map(function(e){return{adWords:e.adWords||\"\",couponName:e.couponName||e.name||\"\",couponType:Numbe",
+      "source": "/in/spps_files/store/0.56.47/js/41727.chunk.js"
      }
     ],
     "task_calls": [
@@ -1922,7 +2112,7 @@
     ]
    },
    "points_center_html": {
-    "bytes": 57045,
+    "bytes": 52782,
     "error": null,
     "http": 200
    },
@@ -2139,6 +2329,32 @@
      "/in/xiaomi-easy-finance",
      "/in/xiaomi-exchange"
     ],
+    "post_calls": [
+     {
+      "snippet": "n c(t,e){var r;if(!e.closed){if(t instanceof o.y)return t.subscribe(e);try{r=(0,s.s)(t)(e)}catch(t){e.error(t)}return r}}},43323:function(t,e,r){\"use strict\";r.d(e,{h:()=>Y});var n=r(35987),i=\"undefined\"!=typeof window&&window,o=\"undefined\"!=typeof self&&\"undefined\"!=typeof WorkerGlobalScope&&self instanceof WorkerGlobalScope&&self,s=void 0!==r.g&&r.g,a=i||s||o,u=r(66771),c=r(10979);function l(t,e){return void 0===e&&(e=null),new y({method:\"GET\",url:t,headers:e})}function h(t,e,r){return new y({method:\"POST\",url:t,body:e,headers:r})}function f(t,e){return new y({method:\"DELETE\",url:t,headers:e})}function d(t,e,r){return new y({method:\"PUT\",url:t,body:e,headers:r})}function p(t,e,r){return new y({method:\"PATCH\",url:t,body:e,headers:r})}var _=(0,r(55709).U)(function(t,e){return t.response});function m(t,e){return _(new y({method:\"GET\",url:t,responseType:\"json\",headers:e}))}var y=function(t){var e;function r(e){var r=t.call(this)||this,n={async:!0,createXHR:function(){return this.crossDom",
+      "source": "/in/spps_files/store/0.56.47/js/vendor.js"
+     },
+     {
+      "snippet": "8,-1);if(\"Object\"===n&&e.constructor&&(n=e.constructor.name),\"Map\"===n||\"Set\"===n)return Array.from(n);if(\"Arguments\"===n||/^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(n))return c(e,t)}}var L=(0,o.o)(C),y=(0,r.createContext)(L);function b(e){var t=e.siteConfig,n=e.isAutoFetch,o=e.children,l=h((0,r.useState)(L),2),c=l[0],s=l[1];function u(e){var t=e.data,n=e.errmsg,r=e.errno;return{data:C(t||{}),errMsg:String(n),errNo:Number(r)}}function d(e){return u(e)}var m={url:\"\".concat(t.goSite,\"/cart\"),method:\"POST\",basicParams:{cartV:\"20000\"},withCredentials:!0},f=(0,i.u)(m);return r.createElement(a.h,{context:y,setState:s,defaultValue:L,adapterError:d,adapter:u,value:c,siteConfig:t,isAutoFetch:!0===n,ajaxConfig:f},o)}function C(){var e,t,n,r,o=arguments.length>0&&void 0!==arguments[0]?arguments[0]:{},a=Object.assign({},(null==o?void 0:o.unifiedCartData)||{});return{totalItems:Number((null===(t=a.checkout)||void 0===t?void 0:null===(e=t.payment)||void 0===e?void 0:e.numSumAllNoGift)||0),total",
+      "source": "/in/spps_files/store/0.56.47/js/in/index.js"
+     },
+     {
+      "snippet": "try.captureException)&&\"function\"==typeof(null===(n=f.Sentry)||void 0===n?void 0:n.withScope)&&\"function\"==typeof(null===(o=f.Sentry)||void 0===o?void 0:o.captureException)&&(null===(a=f.Sentry)||void 0===a||a.withScope(function(e){var t;null==e||e.setTag(\"errorUrl\",i),null==e||e.setTag(\"errorAgent\",l),null===(t=f.Sentry)||void 0===t||t.captureException(p)})),d)navigator.sendBeacon(m,new Blob([\"url=\".concat(i,\"&content=\").concat(u)],{type:\"application/x-www-form-urlencoded\"}));else{var h={url:m,method:\"POST\",headers:{\"Content-Type\":\"application/x-www-form-urlencoded\"},body:{url:i,content:u},withCredentials:!0};(0,r.h)(h).subscribe()}}}}},79292:function(e,t,n){\"use strict\";n.d(t,{CN:()=>c,FU:()=>b,IH:()=>h,IM:()=>d,Is:()=>C,NH:()=>w,NI:()=>g,TZ:()=>E,UF:()=>L,rD:()=>M,rG:()=>u,zi:()=>S});var r=n(32195),o=n(29852),a=window;function i(){return\"community_sdk\"!==o.LH.get(\"request_from\")&&\"mihome_sdk\"!==o.LH.get(\"request_from\")&&(Number(o.LH.get(\"APPVERSION\"))>=31800||Number(o.LH.get(\"IOSVER",
+      "source": "/in/spps_files/store/0.56.47/js/in/index.js"
+     },
+     {
+      "snippet": "n a(t,r){var e;if(!r.closed){if(t instanceof o.y)return t.subscribe(r);try{e=(0,s.s)(t)(r)}catch(t){r.error(t)}return e}}},43323:function(t,r,e){\"use strict\";e.d(r,{h:()=>E});var n=e(35987),i=\"undefined\"!=typeof window&&window,o=\"undefined\"!=typeof self&&\"undefined\"!=typeof WorkerGlobalScope&&self instanceof WorkerGlobalScope&&self,s=void 0!==e.g&&e.g,u=i||s||o,c=e(66771),a=e(10979);function h(t,r){return void 0===r&&(r=null),new v({method:\"GET\",url:t,headers:r})}function f(t,r,e){return new v({method:\"POST\",url:t,body:r,headers:e})}function p(t,r){return new v({method:\"DELETE\",url:t,headers:r})}function l(t,r,e){return new v({method:\"PUT\",url:t,body:r,headers:e})}function d(t,r,e){return new v({method:\"PATCH\",url:t,body:r,headers:e})}var b=(0,e(55709).U)(function(t,r){return t.response});function y(t,r){return b(new v({method:\"GET\",url:t,responseType:\"json\",headers:r}))}var v=function(t){var r;function e(r){var e=t.call(this)||this,n={async:!0,createXHR:function(){return this.crossDom",
+      "source": "/in/spps_files/store/0.56.47/js/16788.chunk.js"
+     },
+     {
+      "snippet": "Sentry.captureException)&&\"function\"==typeof(null===(r=p.Sentry)||void 0===r?void 0:r.withScope)&&\"function\"==typeof(null===(o=p.Sentry)||void 0===o?void 0:o.captureException)&&(null===(i=p.Sentry)||void 0===i||i.withScope(function(e){var n;null==e||e.setTag(\"errorUrl\",a),null==e||e.setTag(\"errorAgent\",u),null===(n=p.Sentry)||void 0===n||n.captureException(m)})),d?navigator.sendBeacon(f,new Blob([\"url=\".concat(a,\"&content=\").concat(l)],{type:\"application/x-www-form-urlencoded\"})):(0,t.h)({url:f,method:\"POST\",headers:{\"Content-Type\":\"application/x-www-form-urlencoded\"},body:{url:a,content:l},withCredentials:!0}).subscribe()}}}},32195:function(e,n,r){r.d(n,{I6:()=>a,Mu:()=>d,Od:()=>o,Xf:()=>p,e3:()=>u,fr:()=>c,hw:()=>f,j1:()=>l,kK:()=>i,uZ:()=>s});var t=r(29852);function o(){if(!window||!window.navigator||!window.navigator.userAgent)return!1;var e=navigator.userAgent,n=!!e.match(/\\(i[^;]+;( U;)? CPU.+Mac OS X/),r=e.indexOf(\"iPad\")>-1,t=e.indexOf(\"iPhone\")>-1;return n||r||t}function i(){r",
+      "source": "/in/spps_files/store/0.56.47/js/8535.chunk.js"
+     },
+     {
+      "snippet": "e);!(i=(n=a.next()).done)&&(o.push(n.value),o.length!==t);i=!0);}catch(e){c=!0,r=e}finally{try{i||null==a.return||a.return()}finally{if(c)throw r}}return o}}(t,2)||s(t,2)||function(){throw TypeError(\"Invalid attempt to destructure non-iterable instance.\\\\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method.\")}(),u=l[0],f=l[1];function p(e){var t=e.data,n=e.errmsg,r=e.errno;return{data:v(t||{}),errMsg:String(n),errNo:Number(r)}}var g={url:\"\".concat(n.goSite,\"/cart\"),method:\"POST\",basicParams:{cartV:\"20000\"},withCredentials:!0},y=(0,i.u)(g);return r.createElement(o.h,{context:m,setState:f,defaultValue:d,adapterError:function(e){return p(e)},adapter:p,value:u,siteConfig:n,isAutoFetch:!0===a,ajaxConfig:y},c)}function v(){var e,t,n,r,a=arguments.length>0&&void 0!==arguments[0]?arguments[0]:{},o=Object.assign({},(null==a?void 0:a.unifiedCartData)||{});return{totalItems:Number((null===(t=o.checkout)||void 0===t?void 0:null===(e=t.payment)||void 0===e?void 0:e.num",
+      "source": "/in/spps_files/store/0.56.47/js/93963.chunk.js"
+     }
+    ],
     "script_errors": [],
     "scripts": [
      "/i18n/local-config/pro/in.config.js",
@@ -2271,6 +2487,18 @@
       "path": "/loyalty/exchangereward",
       "snippet": "&&e.constructor&&(r=e.constructor.name),\"Map\"===r||\"Set\"===r)return Array.from(r);if(\"Arguments\"===r||/^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(r))return c(e,t)}}(t,2)||function(){throw TypeError(\"Invalid attempt to destructure non-iterable instance.\\\\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method.\")}(),p=d[0],f=d[1],y=(0,i.ag)();function h(e){var t=e.data,r=e.errmsg,n=e.errno;return{data:m(t||{}),errMsg:String(r),errNo:Number(n)}}var g={url:\"\".concat(r.goSite,\"/loyalty/exchangereward\"),method:\"GET\",basicParams:{from:\"mobile\"===y?\"mobile\":\"pc\"},params:{rewardType:\"coupon\",rewardId:0}};return n.createElement(a.h,{context:u,setState:f,defaultValue:l,adapterError:function(e){return h(e)},adapter:h,value:p,siteConfig:r,isAutoFetch:!1!==o,ajaxConfig:g},s)}function m(){var e=arguments.length>0&&void 0!==arguments[0]?arguments[0]:{};return{rewardCode:e.rewardcode||\"\",scores:e.scores||0}}var d=u},47687:function(e,t,r){r.d(t,{F:()=>u,w:()=>m});var n=r(3",
       "source": "/in/spps_files/store/0.56.47/js/41727.chunk.js"
+     },
+     {
+      "method": "GET",
+      "path": "/tokens/reward/version/list",
+      "snippet": "(\"Object\"===r&&e.constructor&&(r=e.constructor.name),\"Map\"===r||\"Set\"===r)return Array.from(r);if(\"Arguments\"===r||/^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(r))return i(e,t)}}(t,2)||function(){throw TypeError(\"Invalid attempt to destructure non-iterable instance.\\\\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method.\")}(),d=m[0],p=m[1];function f(e){var t=e.data,r=e.errmsg,n=e.errno;return{data:s(t||[]),errMsg:String(r),errNo:Number(n)}}var y={url:\"\".concat(r.goSite,\"/tokens/reward/version/list\"),method:\"GET\",withCredentials:!0,retryOptions:{maxRetryAttempts:3,scalingDuration:5e3}};return n.createElement(a.h,{context:l,setState:p,defaultValue:c,adapterError:function(e){return f(e)},adapter:f,value:d,siteConfig:r,isAutoFetch:!1!==o,ajaxConfig:y},u)}function s(){var e=arguments.length>0&&void 0!==arguments[0]?arguments[0]:[];return Array.from(e||[]).map(function(e){return{id:Number(e.id||0),versionName:e.name||\"\",versionType:Number(e.type||1),showLeft:",
+      "source": "/in/spps_files/store/0.56.47/js/41727.chunk.js"
+     },
+     {
+      "method": "GET",
+      "path": "/tokens/reward/list",
+      "snippet": "(\"Object\"===r&&e.constructor&&(r=e.constructor.name),\"Map\"===r||\"Set\"===r)return Array.from(r);if(\"Arguments\"===r||/^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(r))return i(e,t)}}(t,2)||function(){throw TypeError(\"Invalid attempt to destructure non-iterable instance.\\\\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method.\")}(),d=m[0],p=m[1];function f(e){var t=e.data,r=e.errmsg,n=e.errno;return{data:s(t||[]),errMsg:String(r),errNo:Number(n)}}var y={url:\"\".concat(r.goSite,\"/tokens/reward/list\"),method:\"GET\",basicParams:{},withCredentials:!0,retryOptions:{maxRetryAttempts:3,scalingDuration:5e3}};return n.createElement(a.h,{context:l,setState:p,defaultValue:c,adapterError:function(e){return f(e)},adapter:f,value:d,siteConfig:r,isAutoFetch:!1!==o,ajaxConfig:y},u)}function s(){var e=arguments.length>0&&void 0!==arguments[0]?arguments[0]:[];return Array.from(e||[]).map(function(e){return{adWords:e.adWords||\"\",couponName:e.couponName||e.name||\"\",couponType:Numbe",
+      "source": "/in/spps_files/store/0.56.47/js/41727.chunk.js"
      }
     ],
     "task_calls": [
@@ -2337,7 +2565,7 @@
     ]
    },
    "points_center_html": {
-    "bytes": 57044,
+    "bytes": 52782,
     "error": null,
     "http": 200
    },
@@ -2554,6 +2782,32 @@
      "/in/xiaomi-easy-finance",
      "/in/xiaomi-exchange"
     ],
+    "post_calls": [
+     {
+      "snippet": "n c(t,e){var r;if(!e.closed){if(t instanceof o.y)return t.subscribe(e);try{r=(0,s.s)(t)(e)}catch(t){e.error(t)}return r}}},43323:function(t,e,r){\"use strict\";r.d(e,{h:()=>Y});var n=r(35987),i=\"undefined\"!=typeof window&&window,o=\"undefined\"!=typeof self&&\"undefined\"!=typeof WorkerGlobalScope&&self instanceof WorkerGlobalScope&&self,s=void 0!==r.g&&r.g,a=i||s||o,u=r(66771),c=r(10979);function l(t,e){return void 0===e&&(e=null),new y({method:\"GET\",url:t,headers:e})}function h(t,e,r){return new y({method:\"POST\",url:t,body:e,headers:r})}function f(t,e){return new y({method:\"DELETE\",url:t,headers:e})}function d(t,e,r){return new y({method:\"PUT\",url:t,body:e,headers:r})}function p(t,e,r){return new y({method:\"PATCH\",url:t,body:e,headers:r})}var _=(0,r(55709).U)(function(t,e){return t.response});function m(t,e){return _(new y({method:\"GET\",url:t,responseType:\"json\",headers:e}))}var y=function(t){var e;function r(e){var r=t.call(this)||this,n={async:!0,createXHR:function(){return this.crossDom",
+      "source": "/in/spps_files/store/0.56.47/js/vendor.js"
+     },
+     {
+      "snippet": "8,-1);if(\"Object\"===n&&e.constructor&&(n=e.constructor.name),\"Map\"===n||\"Set\"===n)return Array.from(n);if(\"Arguments\"===n||/^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(n))return c(e,t)}}var L=(0,o.o)(C),y=(0,r.createContext)(L);function b(e){var t=e.siteConfig,n=e.isAutoFetch,o=e.children,l=h((0,r.useState)(L),2),c=l[0],s=l[1];function u(e){var t=e.data,n=e.errmsg,r=e.errno;return{data:C(t||{}),errMsg:String(n),errNo:Number(r)}}function d(e){return u(e)}var m={url:\"\".concat(t.goSite,\"/cart\"),method:\"POST\",basicParams:{cartV:\"20000\"},withCredentials:!0},f=(0,i.u)(m);return r.createElement(a.h,{context:y,setState:s,defaultValue:L,adapterError:d,adapter:u,value:c,siteConfig:t,isAutoFetch:!0===n,ajaxConfig:f},o)}function C(){var e,t,n,r,o=arguments.length>0&&void 0!==arguments[0]?arguments[0]:{},a=Object.assign({},(null==o?void 0:o.unifiedCartData)||{});return{totalItems:Number((null===(t=a.checkout)||void 0===t?void 0:null===(e=t.payment)||void 0===e?void 0:e.numSumAllNoGift)||0),total",
+      "source": "/in/spps_files/store/0.56.47/js/in/index.js"
+     },
+     {
+      "snippet": "try.captureException)&&\"function\"==typeof(null===(n=f.Sentry)||void 0===n?void 0:n.withScope)&&\"function\"==typeof(null===(o=f.Sentry)||void 0===o?void 0:o.captureException)&&(null===(a=f.Sentry)||void 0===a||a.withScope(function(e){var t;null==e||e.setTag(\"errorUrl\",i),null==e||e.setTag(\"errorAgent\",l),null===(t=f.Sentry)||void 0===t||t.captureException(p)})),d)navigator.sendBeacon(m,new Blob([\"url=\".concat(i,\"&content=\").concat(u)],{type:\"application/x-www-form-urlencoded\"}));else{var h={url:m,method:\"POST\",headers:{\"Content-Type\":\"application/x-www-form-urlencoded\"},body:{url:i,content:u},withCredentials:!0};(0,r.h)(h).subscribe()}}}}},79292:function(e,t,n){\"use strict\";n.d(t,{CN:()=>c,FU:()=>b,IH:()=>h,IM:()=>d,Is:()=>C,NH:()=>w,NI:()=>g,TZ:()=>E,UF:()=>L,rD:()=>M,rG:()=>u,zi:()=>S});var r=n(32195),o=n(29852),a=window;function i(){return\"community_sdk\"!==o.LH.get(\"request_from\")&&\"mihome_sdk\"!==o.LH.get(\"request_from\")&&(Number(o.LH.get(\"APPVERSION\"))>=31800||Number(o.LH.get(\"IOSVER",
+      "source": "/in/spps_files/store/0.56.47/js/in/index.js"
+     },
+     {
+      "snippet": "n a(t,r){var e;if(!r.closed){if(t instanceof o.y)return t.subscribe(r);try{e=(0,s.s)(t)(r)}catch(t){r.error(t)}return e}}},43323:function(t,r,e){\"use strict\";e.d(r,{h:()=>E});var n=e(35987),i=\"undefined\"!=typeof window&&window,o=\"undefined\"!=typeof self&&\"undefined\"!=typeof WorkerGlobalScope&&self instanceof WorkerGlobalScope&&self,s=void 0!==e.g&&e.g,u=i||s||o,c=e(66771),a=e(10979);function h(t,r){return void 0===r&&(r=null),new v({method:\"GET\",url:t,headers:r})}function f(t,r,e){return new v({method:\"POST\",url:t,body:r,headers:e})}function p(t,r){return new v({method:\"DELETE\",url:t,headers:r})}function l(t,r,e){return new v({method:\"PUT\",url:t,body:r,headers:e})}function d(t,r,e){return new v({method:\"PATCH\",url:t,body:r,headers:e})}var b=(0,e(55709).U)(function(t,r){return t.response});function y(t,r){return b(new v({method:\"GET\",url:t,responseType:\"json\",headers:r}))}var v=function(t){var r;function e(r){var e=t.call(this)||this,n={async:!0,createXHR:function(){return this.crossDom",
+      "source": "/in/spps_files/store/0.56.47/js/16788.chunk.js"
+     },
+     {
+      "snippet": "Sentry.captureException)&&\"function\"==typeof(null===(r=p.Sentry)||void 0===r?void 0:r.withScope)&&\"function\"==typeof(null===(o=p.Sentry)||void 0===o?void 0:o.captureException)&&(null===(i=p.Sentry)||void 0===i||i.withScope(function(e){var n;null==e||e.setTag(\"errorUrl\",a),null==e||e.setTag(\"errorAgent\",u),null===(n=p.Sentry)||void 0===n||n.captureException(m)})),d?navigator.sendBeacon(f,new Blob([\"url=\".concat(a,\"&content=\").concat(l)],{type:\"application/x-www-form-urlencoded\"})):(0,t.h)({url:f,method:\"POST\",headers:{\"Content-Type\":\"application/x-www-form-urlencoded\"},body:{url:a,content:l},withCredentials:!0}).subscribe()}}}},32195:function(e,n,r){r.d(n,{I6:()=>a,Mu:()=>d,Od:()=>o,Xf:()=>p,e3:()=>u,fr:()=>c,hw:()=>f,j1:()=>l,kK:()=>i,uZ:()=>s});var t=r(29852);function o(){if(!window||!window.navigator||!window.navigator.userAgent)return!1;var e=navigator.userAgent,n=!!e.match(/\\(i[^;]+;( U;)? CPU.+Mac OS X/),r=e.indexOf(\"iPad\")>-1,t=e.indexOf(\"iPhone\")>-1;return n||r||t}function i(){r",
+      "source": "/in/spps_files/store/0.56.47/js/8535.chunk.js"
+     },
+     {
+      "snippet": "e);!(i=(n=a.next()).done)&&(o.push(n.value),o.length!==t);i=!0);}catch(e){c=!0,r=e}finally{try{i||null==a.return||a.return()}finally{if(c)throw r}}return o}}(t,2)||s(t,2)||function(){throw TypeError(\"Invalid attempt to destructure non-iterable instance.\\\\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method.\")}(),u=l[0],f=l[1];function p(e){var t=e.data,n=e.errmsg,r=e.errno;return{data:v(t||{}),errMsg:String(n),errNo:Number(r)}}var g={url:\"\".concat(n.goSite,\"/cart\"),method:\"POST\",basicParams:{cartV:\"20000\"},withCredentials:!0},y=(0,i.u)(g);return r.createElement(o.h,{context:m,setState:f,defaultValue:d,adapterError:function(e){return p(e)},adapter:p,value:u,siteConfig:n,isAutoFetch:!0===a,ajaxConfig:y},c)}function v(){var e,t,n,r,a=arguments.length>0&&void 0!==arguments[0]?arguments[0]:{},o=Object.assign({},(null==a?void 0:a.unifiedCartData)||{});return{totalItems:Number((null===(t=o.checkout)||void 0===t?void 0:null===(e=t.payment)||void 0===e?void 0:e.num",
+      "source": "/in/spps_files/store/0.56.47/js/93963.chunk.js"
+     }
+    ],
     "script_errors": [],
     "scripts": [
      "/i18n/local-config/pro/in.config.js",
@@ -2686,6 +2940,18 @@
       "path": "/loyalty/exchangereward",
       "snippet": "&&e.constructor&&(r=e.constructor.name),\"Map\"===r||\"Set\"===r)return Array.from(r);if(\"Arguments\"===r||/^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(r))return c(e,t)}}(t,2)||function(){throw TypeError(\"Invalid attempt to destructure non-iterable instance.\\\\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method.\")}(),p=d[0],f=d[1],y=(0,i.ag)();function h(e){var t=e.data,r=e.errmsg,n=e.errno;return{data:m(t||{}),errMsg:String(r),errNo:Number(n)}}var g={url:\"\".concat(r.goSite,\"/loyalty/exchangereward\"),method:\"GET\",basicParams:{from:\"mobile\"===y?\"mobile\":\"pc\"},params:{rewardType:\"coupon\",rewardId:0}};return n.createElement(a.h,{context:u,setState:f,defaultValue:l,adapterError:function(e){return h(e)},adapter:h,value:p,siteConfig:r,isAutoFetch:!1!==o,ajaxConfig:g},s)}function m(){var e=arguments.length>0&&void 0!==arguments[0]?arguments[0]:{};return{rewardCode:e.rewardcode||\"\",scores:e.scores||0}}var d=u},47687:function(e,t,r){r.d(t,{F:()=>u,w:()=>m});var n=r(3",
       "source": "/in/spps_files/store/0.56.47/js/41727.chunk.js"
+     },
+     {
+      "method": "GET",
+      "path": "/tokens/reward/version/list",
+      "snippet": "(\"Object\"===r&&e.constructor&&(r=e.constructor.name),\"Map\"===r||\"Set\"===r)return Array.from(r);if(\"Arguments\"===r||/^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(r))return i(e,t)}}(t,2)||function(){throw TypeError(\"Invalid attempt to destructure non-iterable instance.\\\\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method.\")}(),d=m[0],p=m[1];function f(e){var t=e.data,r=e.errmsg,n=e.errno;return{data:s(t||[]),errMsg:String(r),errNo:Number(n)}}var y={url:\"\".concat(r.goSite,\"/tokens/reward/version/list\"),method:\"GET\",withCredentials:!0,retryOptions:{maxRetryAttempts:3,scalingDuration:5e3}};return n.createElement(a.h,{context:l,setState:p,defaultValue:c,adapterError:function(e){return f(e)},adapter:f,value:d,siteConfig:r,isAutoFetch:!1!==o,ajaxConfig:y},u)}function s(){var e=arguments.length>0&&void 0!==arguments[0]?arguments[0]:[];return Array.from(e||[]).map(function(e){return{id:Number(e.id||0),versionName:e.name||\"\",versionType:Number(e.type||1),showLeft:",
+      "source": "/in/spps_files/store/0.56.47/js/41727.chunk.js"
+     },
+     {
+      "method": "GET",
+      "path": "/tokens/reward/list",
+      "snippet": "(\"Object\"===r&&e.constructor&&(r=e.constructor.name),\"Map\"===r||\"Set\"===r)return Array.from(r);if(\"Arguments\"===r||/^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(r))return i(e,t)}}(t,2)||function(){throw TypeError(\"Invalid attempt to destructure non-iterable instance.\\\\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method.\")}(),d=m[0],p=m[1];function f(e){var t=e.data,r=e.errmsg,n=e.errno;return{data:s(t||[]),errMsg:String(r),errNo:Number(n)}}var y={url:\"\".concat(r.goSite,\"/tokens/reward/list\"),method:\"GET\",basicParams:{},withCredentials:!0,retryOptions:{maxRetryAttempts:3,scalingDuration:5e3}};return n.createElement(a.h,{context:l,setState:p,defaultValue:c,adapterError:function(e){return f(e)},adapter:f,value:d,siteConfig:r,isAutoFetch:!1!==o,ajaxConfig:y},u)}function s(){var e=arguments.length>0&&void 0!==arguments[0]?arguments[0]:[];return Array.from(e||[]).map(function(e){return{adWords:e.adWords||\"\",couponName:e.couponName||e.name||\"\",couponType:Numbe",
+      "source": "/in/spps_files/store/0.56.47/js/41727.chunk.js"
      }
     ],
     "task_calls": [
@@ -2752,7 +3018,7 @@
     ]
    },
    "points_center_html": {
-    "bytes": 57045,
+    "bytes": 52782,
     "error": null,
     "http": 200
    },
@@ -2969,6 +3235,32 @@
      "/in/xiaomi-easy-finance",
      "/in/xiaomi-exchange"
     ],
+    "post_calls": [
+     {
+      "snippet": "n c(t,e){var r;if(!e.closed){if(t instanceof o.y)return t.subscribe(e);try{r=(0,s.s)(t)(e)}catch(t){e.error(t)}return r}}},43323:function(t,e,r){\"use strict\";r.d(e,{h:()=>Y});var n=r(35987),i=\"undefined\"!=typeof window&&window,o=\"undefined\"!=typeof self&&\"undefined\"!=typeof WorkerGlobalScope&&self instanceof WorkerGlobalScope&&self,s=void 0!==r.g&&r.g,a=i||s||o,u=r(66771),c=r(10979);function l(t,e){return void 0===e&&(e=null),new y({method:\"GET\",url:t,headers:e})}function h(t,e,r){return new y({method:\"POST\",url:t,body:e,headers:r})}function f(t,e){return new y({method:\"DELETE\",url:t,headers:e})}function d(t,e,r){return new y({method:\"PUT\",url:t,body:e,headers:r})}function p(t,e,r){return new y({method:\"PATCH\",url:t,body:e,headers:r})}var _=(0,r(55709).U)(function(t,e){return t.response});function m(t,e){return _(new y({method:\"GET\",url:t,responseType:\"json\",headers:e}))}var y=function(t){var e;function r(e){var r=t.call(this)||this,n={async:!0,createXHR:function(){return this.crossDom",
+      "source": "/in/spps_files/store/0.56.47/js/vendor.js"
+     },
+     {
+      "snippet": "8,-1);if(\"Object\"===n&&e.constructor&&(n=e.constructor.name),\"Map\"===n||\"Set\"===n)return Array.from(n);if(\"Arguments\"===n||/^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(n))return c(e,t)}}var L=(0,o.o)(C),y=(0,r.createContext)(L);function b(e){var t=e.siteConfig,n=e.isAutoFetch,o=e.children,l=h((0,r.useState)(L),2),c=l[0],s=l[1];function u(e){var t=e.data,n=e.errmsg,r=e.errno;return{data:C(t||{}),errMsg:String(n),errNo:Number(r)}}function d(e){return u(e)}var m={url:\"\".concat(t.goSite,\"/cart\"),method:\"POST\",basicParams:{cartV:\"20000\"},withCredentials:!0},f=(0,i.u)(m);return r.createElement(a.h,{context:y,setState:s,defaultValue:L,adapterError:d,adapter:u,value:c,siteConfig:t,isAutoFetch:!0===n,ajaxConfig:f},o)}function C(){var e,t,n,r,o=arguments.length>0&&void 0!==arguments[0]?arguments[0]:{},a=Object.assign({},(null==o?void 0:o.unifiedCartData)||{});return{totalItems:Number((null===(t=a.checkout)||void 0===t?void 0:null===(e=t.payment)||void 0===e?void 0:e.numSumAllNoGift)||0),total",
+      "source": "/in/spps_files/store/0.56.47/js/in/index.js"
+     },
+     {
+      "snippet": "try.captureException)&&\"function\"==typeof(null===(n=f.Sentry)||void 0===n?void 0:n.withScope)&&\"function\"==typeof(null===(o=f.Sentry)||void 0===o?void 0:o.captureException)&&(null===(a=f.Sentry)||void 0===a||a.withScope(function(e){var t;null==e||e.setTag(\"errorUrl\",i),null==e||e.setTag(\"errorAgent\",l),null===(t=f.Sentry)||void 0===t||t.captureException(p)})),d)navigator.sendBeacon(m,new Blob([\"url=\".concat(i,\"&content=\").concat(u)],{type:\"application/x-www-form-urlencoded\"}));else{var h={url:m,method:\"POST\",headers:{\"Content-Type\":\"application/x-www-form-urlencoded\"},body:{url:i,content:u},withCredentials:!0};(0,r.h)(h).subscribe()}}}}},79292:function(e,t,n){\"use strict\";n.d(t,{CN:()=>c,FU:()=>b,IH:()=>h,IM:()=>d,Is:()=>C,NH:()=>w,NI:()=>g,TZ:()=>E,UF:()=>L,rD:()=>M,rG:()=>u,zi:()=>S});var r=n(32195),o=n(29852),a=window;function i(){return\"community_sdk\"!==o.LH.get(\"request_from\")&&\"mihome_sdk\"!==o.LH.get(\"request_from\")&&(Number(o.LH.get(\"APPVERSION\"))>=31800||Number(o.LH.get(\"IOSVER",
+      "source": "/in/spps_files/store/0.56.47/js/in/index.js"
+     },
+     {
+      "snippet": "n a(t,r){var e;if(!r.closed){if(t instanceof o.y)return t.subscribe(r);try{e=(0,s.s)(t)(r)}catch(t){r.error(t)}return e}}},43323:function(t,r,e){\"use strict\";e.d(r,{h:()=>E});var n=e(35987),i=\"undefined\"!=typeof window&&window,o=\"undefined\"!=typeof self&&\"undefined\"!=typeof WorkerGlobalScope&&self instanceof WorkerGlobalScope&&self,s=void 0!==e.g&&e.g,u=i||s||o,c=e(66771),a=e(10979);function h(t,r){return void 0===r&&(r=null),new v({method:\"GET\",url:t,headers:r})}function f(t,r,e){return new v({method:\"POST\",url:t,body:r,headers:e})}function p(t,r){return new v({method:\"DELETE\",url:t,headers:r})}function l(t,r,e){return new v({method:\"PUT\",url:t,body:r,headers:e})}function d(t,r,e){return new v({method:\"PATCH\",url:t,body:r,headers:e})}var b=(0,e(55709).U)(function(t,r){return t.response});function y(t,r){return b(new v({method:\"GET\",url:t,responseType:\"json\",headers:r}))}var v=function(t){var r;function e(r){var e=t.call(this)||this,n={async:!0,createXHR:function(){return this.crossDom",
+      "source": "/in/spps_files/store/0.56.47/js/16788.chunk.js"
+     },
+     {
+      "snippet": "Sentry.captureException)&&\"function\"==typeof(null===(r=p.Sentry)||void 0===r?void 0:r.withScope)&&\"function\"==typeof(null===(o=p.Sentry)||void 0===o?void 0:o.captureException)&&(null===(i=p.Sentry)||void 0===i||i.withScope(function(e){var n;null==e||e.setTag(\"errorUrl\",a),null==e||e.setTag(\"errorAgent\",u),null===(n=p.Sentry)||void 0===n||n.captureException(m)})),d?navigator.sendBeacon(f,new Blob([\"url=\".concat(a,\"&content=\").concat(l)],{type:\"application/x-www-form-urlencoded\"})):(0,t.h)({url:f,method:\"POST\",headers:{\"Content-Type\":\"application/x-www-form-urlencoded\"},body:{url:a,content:l},withCredentials:!0}).subscribe()}}}},32195:function(e,n,r){r.d(n,{I6:()=>a,Mu:()=>d,Od:()=>o,Xf:()=>p,e3:()=>u,fr:()=>c,hw:()=>f,j1:()=>l,kK:()=>i,uZ:()=>s});var t=r(29852);function o(){if(!window||!window.navigator||!window.navigator.userAgent)return!1;var e=navigator.userAgent,n=!!e.match(/\\(i[^;]+;( U;)? CPU.+Mac OS X/),r=e.indexOf(\"iPad\")>-1,t=e.indexOf(\"iPhone\")>-1;return n||r||t}function i(){r",
+      "source": "/in/spps_files/store/0.56.47/js/8535.chunk.js"
+     },
+     {
+      "snippet": "e);!(i=(n=a.next()).done)&&(o.push(n.value),o.length!==t);i=!0);}catch(e){c=!0,r=e}finally{try{i||null==a.return||a.return()}finally{if(c)throw r}}return o}}(t,2)||s(t,2)||function(){throw TypeError(\"Invalid attempt to destructure non-iterable instance.\\\\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method.\")}(),u=l[0],f=l[1];function p(e){var t=e.data,n=e.errmsg,r=e.errno;return{data:v(t||{}),errMsg:String(n),errNo:Number(r)}}var g={url:\"\".concat(n.goSite,\"/cart\"),method:\"POST\",basicParams:{cartV:\"20000\"},withCredentials:!0},y=(0,i.u)(g);return r.createElement(o.h,{context:m,setState:f,defaultValue:d,adapterError:function(e){return p(e)},adapter:p,value:u,siteConfig:n,isAutoFetch:!0===a,ajaxConfig:y},c)}function v(){var e,t,n,r,a=arguments.length>0&&void 0!==arguments[0]?arguments[0]:{},o=Object.assign({},(null==a?void 0:a.unifiedCartData)||{});return{totalItems:Number((null===(t=o.checkout)||void 0===t?void 0:null===(e=t.payment)||void 0===e?void 0:e.num",
+      "source": "/in/spps_files/store/0.56.47/js/93963.chunk.js"
+     }
+    ],
     "script_errors": [],
     "scripts": [
      "/i18n/local-config/pro/in.config.js",
@@ -3101,6 +3393,18 @@
       "path": "/loyalty/exchangereward",
       "snippet": "&&e.constructor&&(r=e.constructor.name),\"Map\"===r||\"Set\"===r)return Array.from(r);if(\"Arguments\"===r||/^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(r))return c(e,t)}}(t,2)||function(){throw TypeError(\"Invalid attempt to destructure non-iterable instance.\\\\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method.\")}(),p=d[0],f=d[1],y=(0,i.ag)();function h(e){var t=e.data,r=e.errmsg,n=e.errno;return{data:m(t||{}),errMsg:String(r),errNo:Number(n)}}var g={url:\"\".concat(r.goSite,\"/loyalty/exchangereward\"),method:\"GET\",basicParams:{from:\"mobile\"===y?\"mobile\":\"pc\"},params:{rewardType:\"coupon\",rewardId:0}};return n.createElement(a.h,{context:u,setState:f,defaultValue:l,adapterError:function(e){return h(e)},adapter:h,value:p,siteConfig:r,isAutoFetch:!1!==o,ajaxConfig:g},s)}function m(){var e=arguments.length>0&&void 0!==arguments[0]?arguments[0]:{};return{rewardCode:e.rewardcode||\"\",scores:e.scores||0}}var d=u},47687:function(e,t,r){r.d(t,{F:()=>u,w:()=>m});var n=r(3",
       "source": "/in/spps_files/store/0.56.47/js/41727.chunk.js"
+     },
+     {
+      "method": "GET",
+      "path": "/tokens/reward/version/list",
+      "snippet": "(\"Object\"===r&&e.constructor&&(r=e.constructor.name),\"Map\"===r||\"Set\"===r)return Array.from(r);if(\"Arguments\"===r||/^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(r))return i(e,t)}}(t,2)||function(){throw TypeError(\"Invalid attempt to destructure non-iterable instance.\\\\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method.\")}(),d=m[0],p=m[1];function f(e){var t=e.data,r=e.errmsg,n=e.errno;return{data:s(t||[]),errMsg:String(r),errNo:Number(n)}}var y={url:\"\".concat(r.goSite,\"/tokens/reward/version/list\"),method:\"GET\",withCredentials:!0,retryOptions:{maxRetryAttempts:3,scalingDuration:5e3}};return n.createElement(a.h,{context:l,setState:p,defaultValue:c,adapterError:function(e){return f(e)},adapter:f,value:d,siteConfig:r,isAutoFetch:!1!==o,ajaxConfig:y},u)}function s(){var e=arguments.length>0&&void 0!==arguments[0]?arguments[0]:[];return Array.from(e||[]).map(function(e){return{id:Number(e.id||0),versionName:e.name||\"\",versionType:Number(e.type||1),showLeft:",
+      "source": "/in/spps_files/store/0.56.47/js/41727.chunk.js"
+     },
+     {
+      "method": "GET",
+      "path": "/tokens/reward/list",
+      "snippet": "(\"Object\"===r&&e.constructor&&(r=e.constructor.name),\"Map\"===r||\"Set\"===r)return Array.from(r);if(\"Arguments\"===r||/^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(r))return i(e,t)}}(t,2)||function(){throw TypeError(\"Invalid attempt to destructure non-iterable instance.\\\\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method.\")}(),d=m[0],p=m[1];function f(e){var t=e.data,r=e.errmsg,n=e.errno;return{data:s(t||[]),errMsg:String(r),errNo:Number(n)}}var y={url:\"\".concat(r.goSite,\"/tokens/reward/list\"),method:\"GET\",basicParams:{},withCredentials:!0,retryOptions:{maxRetryAttempts:3,scalingDuration:5e3}};return n.createElement(a.h,{context:l,setState:p,defaultValue:c,adapterError:function(e){return f(e)},adapter:f,value:d,siteConfig:r,isAutoFetch:!1!==o,ajaxConfig:y},u)}function s(){var e=arguments.length>0&&void 0!==arguments[0]?arguments[0]:[];return Array.from(e||[]).map(function(e){return{adWords:e.adWords||\"\",couponName:e.couponName||e.name||\"\",couponType:Numbe",
+      "source": "/in/spps_files/store/0.56.47/js/41727.chunk.js"
      }
     ],
     "task_calls": [
@@ -3167,7 +3471,7 @@
     ]
    },
    "points_center_html": {
-    "bytes": 57045,
+    "bytes": 52782,
     "error": null,
     "http": 200
    },
@@ -3384,6 +3688,32 @@
      "/in/xiaomi-easy-finance",
      "/in/xiaomi-exchange"
     ],
+    "post_calls": [
+     {
+      "snippet": "n c(t,e){var r;if(!e.closed){if(t instanceof o.y)return t.subscribe(e);try{r=(0,s.s)(t)(e)}catch(t){e.error(t)}return r}}},43323:function(t,e,r){\"use strict\";r.d(e,{h:()=>Y});var n=r(35987),i=\"undefined\"!=typeof window&&window,o=\"undefined\"!=typeof self&&\"undefined\"!=typeof WorkerGlobalScope&&self instanceof WorkerGlobalScope&&self,s=void 0!==r.g&&r.g,a=i||s||o,u=r(66771),c=r(10979);function l(t,e){return void 0===e&&(e=null),new y({method:\"GET\",url:t,headers:e})}function h(t,e,r){return new y({method:\"POST\",url:t,body:e,headers:r})}function f(t,e){return new y({method:\"DELETE\",url:t,headers:e})}function d(t,e,r){return new y({method:\"PUT\",url:t,body:e,headers:r})}function p(t,e,r){return new y({method:\"PATCH\",url:t,body:e,headers:r})}var _=(0,r(55709).U)(function(t,e){return t.response});function m(t,e){return _(new y({method:\"GET\",url:t,responseType:\"json\",headers:e}))}var y=function(t){var e;function r(e){var r=t.call(this)||this,n={async:!0,createXHR:function(){return this.crossDom",
+      "source": "/in/spps_files/store/0.56.47/js/vendor.js"
+     },
+     {
+      "snippet": "8,-1);if(\"Object\"===n&&e.constructor&&(n=e.constructor.name),\"Map\"===n||\"Set\"===n)return Array.from(n);if(\"Arguments\"===n||/^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(n))return c(e,t)}}var L=(0,o.o)(C),y=(0,r.createContext)(L);function b(e){var t=e.siteConfig,n=e.isAutoFetch,o=e.children,l=h((0,r.useState)(L),2),c=l[0],s=l[1];function u(e){var t=e.data,n=e.errmsg,r=e.errno;return{data:C(t||{}),errMsg:String(n),errNo:Number(r)}}function d(e){return u(e)}var m={url:\"\".concat(t.goSite,\"/cart\"),method:\"POST\",basicParams:{cartV:\"20000\"},withCredentials:!0},f=(0,i.u)(m);return r.createElement(a.h,{context:y,setState:s,defaultValue:L,adapterError:d,adapter:u,value:c,siteConfig:t,isAutoFetch:!0===n,ajaxConfig:f},o)}function C(){var e,t,n,r,o=arguments.length>0&&void 0!==arguments[0]?arguments[0]:{},a=Object.assign({},(null==o?void 0:o.unifiedCartData)||{});return{totalItems:Number((null===(t=a.checkout)||void 0===t?void 0:null===(e=t.payment)||void 0===e?void 0:e.numSumAllNoGift)||0),total",
+      "source": "/in/spps_files/store/0.56.47/js/in/index.js"
+     },
+     {
+      "snippet": "try.captureException)&&\"function\"==typeof(null===(n=f.Sentry)||void 0===n?void 0:n.withScope)&&\"function\"==typeof(null===(o=f.Sentry)||void 0===o?void 0:o.captureException)&&(null===(a=f.Sentry)||void 0===a||a.withScope(function(e){var t;null==e||e.setTag(\"errorUrl\",i),null==e||e.setTag(\"errorAgent\",l),null===(t=f.Sentry)||void 0===t||t.captureException(p)})),d)navigator.sendBeacon(m,new Blob([\"url=\".concat(i,\"&content=\").concat(u)],{type:\"application/x-www-form-urlencoded\"}));else{var h={url:m,method:\"POST\",headers:{\"Content-Type\":\"application/x-www-form-urlencoded\"},body:{url:i,content:u},withCredentials:!0};(0,r.h)(h).subscribe()}}}}},79292:function(e,t,n){\"use strict\";n.d(t,{CN:()=>c,FU:()=>b,IH:()=>h,IM:()=>d,Is:()=>C,NH:()=>w,NI:()=>g,TZ:()=>E,UF:()=>L,rD:()=>M,rG:()=>u,zi:()=>S});var r=n(32195),o=n(29852),a=window;function i(){return\"community_sdk\"!==o.LH.get(\"request_from\")&&\"mihome_sdk\"!==o.LH.get(\"request_from\")&&(Number(o.LH.get(\"APPVERSION\"))>=31800||Number(o.LH.get(\"IOSVER",
+      "source": "/in/spps_files/store/0.56.47/js/in/index.js"
+     },
+     {
+      "snippet": "n a(t,r){var e;if(!r.closed){if(t instanceof o.y)return t.subscribe(r);try{e=(0,s.s)(t)(r)}catch(t){r.error(t)}return e}}},43323:function(t,r,e){\"use strict\";e.d(r,{h:()=>E});var n=e(35987),i=\"undefined\"!=typeof window&&window,o=\"undefined\"!=typeof self&&\"undefined\"!=typeof WorkerGlobalScope&&self instanceof WorkerGlobalScope&&self,s=void 0!==e.g&&e.g,u=i||s||o,c=e(66771),a=e(10979);function h(t,r){return void 0===r&&(r=null),new v({method:\"GET\",url:t,headers:r})}function f(t,r,e){return new v({method:\"POST\",url:t,body:r,headers:e})}function p(t,r){return new v({method:\"DELETE\",url:t,headers:r})}function l(t,r,e){return new v({method:\"PUT\",url:t,body:r,headers:e})}function d(t,r,e){return new v({method:\"PATCH\",url:t,body:r,headers:e})}var b=(0,e(55709).U)(function(t,r){return t.response});function y(t,r){return b(new v({method:\"GET\",url:t,responseType:\"json\",headers:r}))}var v=function(t){var r;function e(r){var e=t.call(this)||this,n={async:!0,createXHR:function(){return this.crossDom",
+      "source": "/in/spps_files/store/0.56.47/js/16788.chunk.js"
+     },
+     {
+      "snippet": "Sentry.captureException)&&\"function\"==typeof(null===(r=p.Sentry)||void 0===r?void 0:r.withScope)&&\"function\"==typeof(null===(o=p.Sentry)||void 0===o?void 0:o.captureException)&&(null===(i=p.Sentry)||void 0===i||i.withScope(function(e){var n;null==e||e.setTag(\"errorUrl\",a),null==e||e.setTag(\"errorAgent\",u),null===(n=p.Sentry)||void 0===n||n.captureException(m)})),d?navigator.sendBeacon(f,new Blob([\"url=\".concat(a,\"&content=\").concat(l)],{type:\"application/x-www-form-urlencoded\"})):(0,t.h)({url:f,method:\"POST\",headers:{\"Content-Type\":\"application/x-www-form-urlencoded\"},body:{url:a,content:l},withCredentials:!0}).subscribe()}}}},32195:function(e,n,r){r.d(n,{I6:()=>a,Mu:()=>d,Od:()=>o,Xf:()=>p,e3:()=>u,fr:()=>c,hw:()=>f,j1:()=>l,kK:()=>i,uZ:()=>s});var t=r(29852);function o(){if(!window||!window.navigator||!window.navigator.userAgent)return!1;var e=navigator.userAgent,n=!!e.match(/\\(i[^;]+;( U;)? CPU.+Mac OS X/),r=e.indexOf(\"iPad\")>-1,t=e.indexOf(\"iPhone\")>-1;return n||r||t}function i(){r",
+      "source": "/in/spps_files/store/0.56.47/js/8535.chunk.js"
+     },
+     {
+      "snippet": "e);!(i=(n=a.next()).done)&&(o.push(n.value),o.length!==t);i=!0);}catch(e){c=!0,r=e}finally{try{i||null==a.return||a.return()}finally{if(c)throw r}}return o}}(t,2)||s(t,2)||function(){throw TypeError(\"Invalid attempt to destructure non-iterable instance.\\\\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method.\")}(),u=l[0],f=l[1];function p(e){var t=e.data,n=e.errmsg,r=e.errno;return{data:v(t||{}),errMsg:String(n),errNo:Number(r)}}var g={url:\"\".concat(n.goSite,\"/cart\"),method:\"POST\",basicParams:{cartV:\"20000\"},withCredentials:!0},y=(0,i.u)(g);return r.createElement(o.h,{context:m,setState:f,defaultValue:d,adapterError:function(e){return p(e)},adapter:p,value:u,siteConfig:n,isAutoFetch:!0===a,ajaxConfig:y},c)}function v(){var e,t,n,r,a=arguments.length>0&&void 0!==arguments[0]?arguments[0]:{},o=Object.assign({},(null==a?void 0:a.unifiedCartData)||{});return{totalItems:Number((null===(t=o.checkout)||void 0===t?void 0:null===(e=t.payment)||void 0===e?void 0:e.num",
+      "source": "/in/spps_files/store/0.56.47/js/93963.chunk.js"
+     }
+    ],
     "script_errors": [],
     "scripts": [
      "/i18n/local-config/pro/in.config.js",
@@ -3516,6 +3846,18 @@
       "path": "/loyalty/exchangereward",
       "snippet": "&&e.constructor&&(r=e.constructor.name),\"Map\"===r||\"Set\"===r)return Array.from(r);if(\"Arguments\"===r||/^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(r))return c(e,t)}}(t,2)||function(){throw TypeError(\"Invalid attempt to destructure non-iterable instance.\\\\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method.\")}(),p=d[0],f=d[1],y=(0,i.ag)();function h(e){var t=e.data,r=e.errmsg,n=e.errno;return{data:m(t||{}),errMsg:String(r),errNo:Number(n)}}var g={url:\"\".concat(r.goSite,\"/loyalty/exchangereward\"),method:\"GET\",basicParams:{from:\"mobile\"===y?\"mobile\":\"pc\"},params:{rewardType:\"coupon\",rewardId:0}};return n.createElement(a.h,{context:u,setState:f,defaultValue:l,adapterError:function(e){return h(e)},adapter:h,value:p,siteConfig:r,isAutoFetch:!1!==o,ajaxConfig:g},s)}function m(){var e=arguments.length>0&&void 0!==arguments[0]?arguments[0]:{};return{rewardCode:e.rewardcode||\"\",scores:e.scores||0}}var d=u},47687:function(e,t,r){r.d(t,{F:()=>u,w:()=>m});var n=r(3",
       "source": "/in/spps_files/store/0.56.47/js/41727.chunk.js"
+     },
+     {
+      "method": "GET",
+      "path": "/tokens/reward/version/list",
+      "snippet": "(\"Object\"===r&&e.constructor&&(r=e.constructor.name),\"Map\"===r||\"Set\"===r)return Array.from(r);if(\"Arguments\"===r||/^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(r))return i(e,t)}}(t,2)||function(){throw TypeError(\"Invalid attempt to destructure non-iterable instance.\\\\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method.\")}(),d=m[0],p=m[1];function f(e){var t=e.data,r=e.errmsg,n=e.errno;return{data:s(t||[]),errMsg:String(r),errNo:Number(n)}}var y={url:\"\".concat(r.goSite,\"/tokens/reward/version/list\"),method:\"GET\",withCredentials:!0,retryOptions:{maxRetryAttempts:3,scalingDuration:5e3}};return n.createElement(a.h,{context:l,setState:p,defaultValue:c,adapterError:function(e){return f(e)},adapter:f,value:d,siteConfig:r,isAutoFetch:!1!==o,ajaxConfig:y},u)}function s(){var e=arguments.length>0&&void 0!==arguments[0]?arguments[0]:[];return Array.from(e||[]).map(function(e){return{id:Number(e.id||0),versionName:e.name||\"\",versionType:Number(e.type||1),showLeft:",
+      "source": "/in/spps_files/store/0.56.47/js/41727.chunk.js"
+     },
+     {
+      "method": "GET",
+      "path": "/tokens/reward/list",
+      "snippet": "(\"Object\"===r&&e.constructor&&(r=e.constructor.name),\"Map\"===r||\"Set\"===r)return Array.from(r);if(\"Arguments\"===r||/^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(r))return i(e,t)}}(t,2)||function(){throw TypeError(\"Invalid attempt to destructure non-iterable instance.\\\\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method.\")}(),d=m[0],p=m[1];function f(e){var t=e.data,r=e.errmsg,n=e.errno;return{data:s(t||[]),errMsg:String(r),errNo:Number(n)}}var y={url:\"\".concat(r.goSite,\"/tokens/reward/list\"),method:\"GET\",basicParams:{},withCredentials:!0,retryOptions:{maxRetryAttempts:3,scalingDuration:5e3}};return n.createElement(a.h,{context:l,setState:p,defaultValue:c,adapterError:function(e){return f(e)},adapter:f,value:d,siteConfig:r,isAutoFetch:!1!==o,ajaxConfig:y},u)}function s(){var e=arguments.length>0&&void 0!==arguments[0]?arguments[0]:[];return Array.from(e||[]).map(function(e){return{adWords:e.adWords||\"\",couponName:e.couponName||e.name||\"\",couponType:Numbe",
+      "source": "/in/spps_files/store/0.56.47/js/41727.chunk.js"
      }
     ],
     "task_calls": [
@@ -3582,7 +3924,7 @@
     ]
    },
    "points_center_html": {
-    "bytes": 57045,
+    "bytes": 52782,
     "error": null,
     "http": 200
    },
@@ -3722,7 +4064,7 @@
    "verdict": "ALREADY_SIGNED"
   }
  ],
- "generated_utc": "2026-12-27T05:28:07+00:00",
+ "generated_utc": "2026-12-27T05:33:07+00:00",
  "kind": "xiaomi_points_read_only_probe",
  "method": "GET",
  "wrote_to_xiaomi": false
