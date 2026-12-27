@@ -31,6 +31,8 @@ from datetime import datetime, timezone
 REWARDCENTER_URL = "https://in-go.buy.mi.com/in/loyalty/rewardcenter"
 TOKENS_TASK_URL = "https://in-go.buy.mi.com/in/tokens/center/task"
 POINTS_CENTER_URL = "https://www.mi.com/in/user/points-center"
+LOYALTY_TASKLIST_URL = "https://in-go.buy.mi.com/in/loyalty/tasklist?from=pc"
+LOYALTY_SIGNTODAY_URL = "https://in-go.buy.mi.com/in/loyalty/signtoday?from=pc"
 
 REQUEST_TIMEOUT_SECONDS = 20
 # The one method this file is allowed to use. A claim needs a write; that is a
@@ -162,9 +164,10 @@ def json_keys(payload, path=()):
 TASK_SUBTREES = ("taskGroups", "tokens")
 SECRET_KEY_WORDS = (
     "token", "sign", "secret", "cookie", "session", "phone", "email", "mobile",
+    "nonce",
 )
 MAX_TEXT_LENGTH = 80
-MAX_LIST_ITEMS = 5
+MAX_LIST_ITEMS = 12
 MAX_DICT_KEYS = 30
 
 # The sign-in endpoint the page itself calls is not documented anywhere we can
@@ -232,6 +235,14 @@ def task_structure(payload):
     if not isinstance(data, dict):
         return {}
     return {name: _shape(data[name]) for name in TASK_SUBTREES if name in data}
+
+
+def endpoint_shape(payload):
+    """The data subtree of any endpoint, shaped the same safe way."""
+    data = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(data, dict):
+        return _shape(data) if isinstance(data, list) else {}
+    return _shape(data)
 
 
 def _scrub(text: str, limit: int = 200) -> str:
@@ -454,6 +465,25 @@ def probe_account(account_id: int, encoded: str, cache=None):
         "keys": json_keys(task_payload),
         "tasks": task_structure(task_payload),
     }
+
+    for name, url in (
+        ("loyalty_tasklist", LOYALTY_TASKLIST_URL),
+        ("loyalty_signtoday", LOYALTY_SIGNTODAY_URL),
+    ):
+        response = http_get(url, cookie_header)
+        body = None
+        if response.get("http") == 200 and response.get("body"):
+            try:
+                body = json.loads(response["body"].decode("utf-8", "replace"))
+            except Exception:
+                body = None
+        record[name] = {
+            "http": response.get("http"),
+            "error": response.get("error"),
+            "json": body is not None,
+            "errno": body.get("errno") if isinstance(body, dict) else None,
+            "shape": endpoint_shape(body),
+        }
 
     points_center = http_get(POINTS_CENTER_URL, cookie_header)
     record["points_center_html"] = {
