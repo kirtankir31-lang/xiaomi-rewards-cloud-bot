@@ -1,0 +1,338 @@
+"""Tests for the state recorder that gives the HTTP claim a memory.
+
+The recorder is allowed to write the same four things the browser writes, and
+nothing else. These tests exist to hold three promises:
+
+1. it never invents points — a credit needs a matching wallet delta;
+2. it never double-counts a day, even when the same report is applied twice or
+   the browser later reports the same day;
+3. it never touches the state file during a dry run.
+"""
+
+import json
+import os
+import tempfile
+import unittest
+from unittest import mock
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import claim_state_recorder
+import mi_points_ledger
+
+IST = ZoneInfo("Asia/Kolkata")
+
+
+def _status(signed, streak):
+    return {"has_signed_today": signed, "streak": streak}
+
+
+def _points(value):
+    return {"latestScore": value, "scoresTotal": 0, "userInfo.points": value}
+
+
+def _claimed(before_points, after_points, before_streak=2, after_status="signed"):
+    return {
+        "account": 4,
+        "configured": True,
+        "before": {"http": 200, "points": _points(before_points), "status": _status(False, before_streak)},
+        "attempts": [{"http": 200, "errno": 0}],
+        "after": {
+            "http": 200,
+            "points": _points(after_points),
+            "status": _status(after_status == "signed", before_streak + 1),
+        },
+        "verdict": "CLAIMED_VERIFIED",
+        "points_delta": after_points - before_points,
+    }
+
+
+def _skipped(points_value, streak=3):
+    return {
+        "account": 2,
+        "configured": True,
+        "before": {"http": 200, "points": _points(points_value), "status": _status(True, streak)},
+        "verdict": "SKIPPED_ALREADY_SIGNED",
+    }
+
+
+def _report(*records):
+    return {
+        "kind": "xiaomi_api_claim",
+        "generated_utc": "2026-12-28T00:37:00+00:00",
+        "confirmed": True,
+        "accounts": list(records),
+    }
+
+
+def _state():
+    return {"version": 1, "target_points": 5000, "accounts": {}}
+
+
+def _events(account_state):
+    ledger = account_state.get("mi_points_ledger") or {}
+    return ledger.get("events") or []
+
+
+class PointReadingTests(unittest.TestCase):
+    def test_the_wallet_is_read_in_the_same_order_as_before(self):
+        self.assertEqual(claim_state_recorder.wallet_points({"userInfo.points": 5, "latestScore": 9}), 5)
+        self.assertEqual(claim_state_recorder.wallet_points({"latestScore": 9, "scoresTotal": 3}), 9)
+        self.assertEqual(claim_state_recorder.wallet_points({"scoresTotal": 3}), 3)
+        self.assertIsNone(claim_state_recorder.wallet_points({}))
+        self.assertIsNone(claim_state_recorder.wallet_points(None))
+
+    def test_a_delta_needs_the_same_field_on_both_sides(self):
+        self.assertEqual(claim_state_recorder.points_delta({"latestScore": 10}, {"latestScore": 20}), 10)
+        self.assertIsNone(claim_state_recorder.points_delta({"latestScore": 10}, {"scoresTotal": 20}))
+        self.assertIsNone(claim_state_recorder.points_delta(None, {"latestScore": 20}))
+
+    def test_the_expected_award_is_tens_except_on_day_seven(self):
+        self.assertEqual(claim_state_recorder.expected_credit_points(_status(False, 0)), 10)
+        self.assertEqual(claim_state_recorder.expected_credit_points(_status(False, 5)), 10)
+        self.assertEqual(claim_state_recorder.expected_credit_points(_status(False, 6)), 110)
+        self.assertIsNone(claim_state_recorder.expected_credit_points(_status(True, 6)))
+        self.assertIsNone(claim_state_recorder.expected_credit_points(_status(False, 8)))
+        self.assertIsNone(claim_state_recorder.expected_credit_points({"streak": 2}))
+        self.assertIsNone(claim_state_recorder.expected_credit_points(None))
+
+
+class RecordingTests(unittest.TestCase):
+    def setUp(self):
+        self.moment = datetime(2026, 12, 28, 0, 7, tzinfo=IST)
+
+    def test_a_verified_claim_writes_one_dated_credit(self):
+        state = _state()
+        summary = claim_state_recorder.apply_report(state, _report(_claimed(860, 870)), self.moment)
+        account = state["accounts"]["4"]
+        events = _events(account)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["event_id"], "daily-fire:2026-12-28")
+        self.assertEqual(events[0]["points"], 10)
+        self.assertEqual(events[0]["observed_balance_delta"], 10)
+        self.assertEqual(account["last_known_points"], 870)
+        self.assertIn("2026-12-28", account["xiaomi_signed_dates"])
+        self.assertIn("wallet", summary["accounts"][0]["wrote"])
+        self.assertIn("credited", summary["accounts"][0]["wrote"])
+        self.assertEqual(summary["written"], 1)
+
+    def test_the_day_is_the_india_day_not_the_utc_day(self):
+        # 00:07 IST on the 28th is still the 27th in UTC; the credit must be the 28th.
+        state = _state()
+        claim_state_recorder.apply_report(state, _report(_claimed(860, 870)), self.moment)
+        self.assertEqual(_events(state["accounts"]["4"])[0]["credited_on"], "2026-12-28")
+        self.assertEqual(state["accounts"]["4"]["balance_history"][-1]["date"], "2026-12-28")
+
+    def test_a_seventh_day_claim_credits_110(self):
+        state = _state()
+        claim_state_recorder.apply_report(
+            state, _report(_claimed(530, 640, before_streak=6)), self.moment
+        )
+        events = _events(state["accounts"]["4"])
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["points"], 110)
+
+    def test_a_claim_that_moved_no_points_is_an_observation_not_a_credit(self):
+        state = _state()
+        claim_state_recorder.apply_report(state, _report(_claimed(860, 860)), self.moment)
+        account = state["accounts"]["4"]
+        self.assertEqual(_events(account), [])
+        observations = account["mi_points_ledger"]["uncredited_checkins"]
+        self.assertEqual(len(observations), 1)
+        self.assertEqual(observations[0]["observed_balance_delta"], 0)
+        self.assertEqual(account["last_daily_fire_credit_status"], "NO_NET_CREDIT_OBSERVED")
+
+    def test_a_wallet_delta_that_does_not_match_the_award_is_flagged_not_counted(self):
+        state = _state()
+        summary = claim_state_recorder.apply_report(
+            state, _report(_claimed(860, 885)), self.moment
+        )
+        account = state["accounts"]["4"]
+        self.assertEqual(_events(account), [])
+        year_state = account["mi_points_ledger"]["calendar_years"]["2026"]
+        self.assertTrue(year_state["reconciliation_required"])
+        self.assertIn("needs_reconciliation", summary["accounts"][0]["wrote"])
+
+    def test_an_already_signed_account_records_the_wallet_and_the_date_only(self):
+        state = _state()
+        claim_state_recorder.apply_report(state, _report(_skipped(1260)), self.moment)
+        account = state["accounts"]["2"]
+        self.assertEqual(_events(account), [])
+        self.assertEqual(account["last_known_points"], 1260)
+        self.assertIn("2026-12-28", account["xiaomi_signed_dates"])
+        self.assertTrue(account["xiaomi_has_signed_today"])
+
+    def test_applying_the_same_report_twice_never_double_counts(self):
+        state = _state()
+        claim_state_recorder.apply_report(state, _report(_claimed(860, 870)), self.moment)
+        twice = claim_state_recorder.apply_report(state, _report(_claimed(860, 870)), self.moment)
+        account = state["accounts"]["4"]
+        self.assertEqual(len(_events(account)), 1)
+        self.assertEqual(len(account["balance_history"]), 1)
+        reasons = account["mi_points_ledger"]["calendar_years"]["2026"]["reconciliation_reasons"]
+        # The ledger starts life already flagged for a missing 2026 baseline; what must
+        # not appear is a conflict, which is how a double count would show up.
+        self.assertNotIn("conflicting_daily_fire_credit_observation", reasons)
+        self.assertIn("duplicate_or_conflicting_event", twice["accounts"][0]["wrote"])
+
+    def test_a_second_claim_in_the_day_is_refused_by_the_ledger(self):
+        state = _state()
+        claim_state_recorder.apply_report(state, _report(_claimed(860, 870)), self.moment)
+        # The browser afterwards claims the same day from a different window.
+        claim_state_recorder.apply_report(state, _report(_claimed(870, 880)), self.moment)
+        self.assertEqual(len(_events(state["accounts"]["4"])), 1)
+
+    def test_verdicts_that_are_not_a_read_result_are_ignored(self):
+        state = _state()
+        summary = claim_state_recorder.apply_report(
+            state,
+            _report(
+                {"account": 1, "verdict": "WOULD_CLAIM_NOT_CONFIRMED"},
+                {"account": 3, "verdict": "READ_FAILED"},
+                {"account": 5, "verdict": "SKIPPED_DISABLED"},
+            ),
+            self.moment,
+        )
+        self.assertEqual(summary["written"], 0)
+        self.assertEqual(state["accounts"], {})
+
+    def test_the_summary_carries_no_cookie_and_no_nickname(self):
+        state = _state()
+        record = _claimed(860, 870)
+        record["before"]["points"]["userInfo.nickname"] = "do-not-report"
+        summary = claim_state_recorder.apply_report(state, _report(record), self.moment)
+        text = json.dumps(summary)
+        self.assertNotIn("do-not-report", text)
+        self.assertNotIn("cUserId", text)
+
+
+class StateFileTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.path = Path(self.directory.name) / "state.json"
+        self.path.write_text(json.dumps(_state()), encoding="utf-8")
+        self.moment = datetime(2026, 12, 28, 0, 7, tzinfo=IST)
+
+    def tearDown(self):
+        self.directory.cleanup()
+
+    def test_a_changed_state_is_saved(self):
+        summary = claim_state_recorder.record_state_file(self.path, _report(_claimed(860, 870)), self.moment)
+        self.assertTrue(summary["saved"])
+        saved = json.loads(self.path.read_text(encoding="utf-8"))
+        self.assertEqual(saved["accounts"]["4"]["last_known_points"], 870)
+
+    def test_an_unchanged_state_is_not_rewritten(self):
+        summary = claim_state_recorder.record_state_file(self.path, _report(), self.moment)
+        self.assertFalse(summary["saved"])
+        self.assertEqual(summary["written"], 0)
+
+    def test_a_missing_state_file_is_named_and_never_created(self):
+        missing = Path(self.directory.name) / "absent.json"
+        summary = claim_state_recorder.record_state_file(missing, _report(_claimed(860, 870)), self.moment)
+        self.assertEqual(summary["error"], "state_file_missing")
+        self.assertFalse(missing.exists())
+
+    def test_the_saved_file_is_valid_json_with_a_trailing_newline(self):
+        claim_state_recorder.record_state_file(self.path, _report(_claimed(860, 870)), self.moment)
+        text = self.path.read_text(encoding="utf-8")
+        self.assertTrue(text.endswith("\n"))
+        json.loads(text)
+
+
+class WiringTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.path = Path(self.directory.name) / "state.json"
+        self.path.write_text(json.dumps(_state()), encoding="utf-8")
+
+    def tearDown(self):
+        self.directory.cleanup()
+
+    def test_a_dry_run_never_touches_the_state_file(self):
+        import claim_via_api
+
+        before = self.path.read_text(encoding="utf-8")
+        with mock.patch.object(claim_via_api, "claim_account") as claim:
+            claim.return_value = _claimed(860, 870)
+            report = claim_via_api.run({4}, confirm=False, state_path=self.path)
+        self.assertEqual(self.path.read_text(encoding="utf-8"), before)
+        self.assertEqual(report["state_update"], {"saved": False, "reason": "not_confirmed"})
+
+    def test_the_command_line_passes_the_state_file_through(self):
+        import claim_via_api
+
+        with mock.patch.object(claim_via_api, "run") as run_mock:
+            run_mock.return_value = {"accounts": [], "state_update": {"written": 0, "saved": False}}
+            claim_via_api.main(["--only", "4", "--confirm", "--record-state", str(self.path)])
+        self.assertEqual(run_mock.call_args.args[3], str(self.path))
+
+    def test_the_state_file_is_only_asked_for_when_named(self):
+        import claim_via_api
+
+        with mock.patch.object(claim_via_api, "run") as run_mock:
+            run_mock.return_value = {"accounts": []}
+            claim_via_api.main(["--only", "4"])
+        self.assertIsNone(run_mock.call_args.args[3])
+
+    def test_the_recorder_makes_no_network_call(self):
+        source = Path(claim_state_recorder.__file__).read_text(encoding="utf-8")
+        for banned in ("urllib", "http://", "https://", "socket", "requests."):
+            self.assertNotIn(banned, source, f"claim_state_recorder must stay offline: {banned}")
+
+    def test_the_recorder_does_not_import_the_claim_tool(self):
+        source = Path(claim_state_recorder.__file__).read_text(encoding="utf-8")
+        self.assertNotIn("import claim_via_api", source)
+        self.assertNotIn("import claim_api", source)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
+def _browser_module_available():
+    try:
+        import multi_account_manager  # noqa: F401
+    except Exception:
+        return False
+    return True
+
+
+@unittest.skipUnless(_browser_module_available(), "the browser module (Pillow) is not installed")
+class BrowserParityTests(unittest.TestCase):
+    """The wallet write here is a copy; this keeps the copy honest."""
+
+    def test_the_wallet_write_matches_the_browser_write(self):
+        import multi_account_manager
+
+        moment = datetime(2026, 12, 28, 0, 7, tzinfo=IST)
+        observed_at = moment.isoformat(timespec="seconds")
+        mine = {"balance_history": [
+            {"date": "2026-12-26", "points": 850},
+            {"date": "2026-12-27", "points": 860},
+        ], "last_known_points": 860}
+        theirs = {"balance_history": [
+            {"date": "2026-12-26", "points": 850},
+            {"date": "2026-12-27", "points": 860},
+        ], "last_known_points": 860}
+
+        claim_state_recorder.observe_wallet(mine, {"latestScore": 870}, observed_at)
+        multi_account_manager.observe_balance_change(theirs, 870, 5000, observed_at)
+
+        self.assertEqual(mine["balance_history"], theirs["balance_history"])
+        self.assertEqual(mine["last_known_points"], theirs["last_known_points"])
+
+    def test_the_same_day_row_is_replaced_not_appended(self):
+        import multi_account_manager
+
+        moment = datetime(2026, 12, 28, 18, 30, tzinfo=IST)
+        observed_at = moment.isoformat(timespec="seconds")
+        mine = {"balance_history": [{"date": "2026-12-28", "points": 860}], "last_known_points": 860}
+        theirs = {"balance_history": [{"date": "2026-12-28", "points": 860}], "last_known_points": 860}
+
+        claim_state_recorder.observe_wallet(mine, {"latestScore": 870}, observed_at)
+        multi_account_manager.observe_balance_change(theirs, 870, 5000, observed_at)
+
+        self.assertEqual(mine["balance_history"], theirs["balance_history"])
+        self.assertEqual(len(mine["balance_history"]), 1)
