@@ -1,0 +1,620 @@
+{
+ "accounts": [
+  {
+   "account": 1,
+   "configured": true,
+   "cookies_sent": 57,
+   "points_center_html": {
+    "bytes": 52782,
+    "error": null,
+    "http": 200
+   },
+   "rewardcenter": {
+    "error": null,
+    "http": 200,
+    "json": true,
+    "keys": {
+     "fields": [
+      "common",
+      "data",
+      "errmsg",
+      "errno",
+      "security"
+     ],
+     "nested": {
+      "data": [
+       "banners",
+       "coupons",
+       "fcodes",
+       "hasReceivedTokensForJoining",
+       "latestScore",
+       "mituWords",
+       "scores",
+       "scoresCurrentPage",
+       "scoresTotal",
+       "scoresTotalPage",
+       "shouldRead",
+       "userInfo",
+       "userSign",
+       "vcodes"
+      ]
+     }
+    },
+    "status": {
+     "has_signed_today": true,
+     "streak": 6
+    }
+   },
+   "tokens_center_task": {
+    "error": null,
+    "http": 200,
+    "json": true,
+    "keys": {
+     "fields": [
+      "common",
+      "data",
+      "errmsg",
+      "errno",
+      "security"
+     ],
+     "nested": {
+      "data": [
+       "isLoggedIn",
+       "taskGroups",
+       "tokens"
+      ]
+     }
+    }
+   },
+   "verdict": "ALREADY_SIGNED"
+  },
+  {
+   "account": 2,
+   "configured": true,
+   "cookies_sent": 56,
+   "points_center_html": {
+    "bytes": 52782,
+    "error": null,
+    "http": 200
+   },
+   "rewardcenter": {
+    "error": null,
+    "http": 200,
+    "json": true,
+    "keys": {
+     "fields": [
+      "common",
+      "data",
+      "errmsg",
+      "errno",
+      "security"
+     ],
+     "nested": {
+      "data": [
+       "banners",
+       "coupons",
+       "fcodes",
+       "hasReceivedTokensForJoining",
+       "latestScore",
+       "mituWords",
+       "scores",
+       "scoresCurrentPage",
+       "scoresTotal",
+       "scoresTotalPage",
+       "shouldRead",
+       "userInfo",
+       "userSign",
+       "vcodes"
+      ]
+     }
+    },
+    "status": {
+     "has_signed_today": false,
+     "streak": 1
+    }
+   },
+   "tokens_center_task": {
+    "error": null,
+    "http": 200,
+    "json": true,
+    "keys": {
+     "fields": [
+      "common",
+      "data",
+      "errmsg",
+      "errno",
+      "security"
+     ],
+     "nested": {
+      "data": [
+       "isLoggedIn",
+       "taskGroups",
+       "tokens"
+      ]
+     }
+    }
+   },
+   "verdict": "UNCLAIMED_NO_WRITE_SENT"
+  },
+  {
+   "account": 3,
+   "configured": true,
+   "cookies_sent": 56,
+   "points_center_html": {
+    "bytes": 52782,
+    "error": null,
+    "http": 200
+   },
+   "rewardcenter": {
+    "error": null,
+    "http": 200,
+    "json": true,
+    "keys": {
+     "fields": [
+      "common",
+      "data",
+      "errmsg",
+      "errno",
+      "security"
+     ],
+     "nested": {
+      "data": [
+       "banners",
+       "coupons",
+       "fcodes",
+       "hasReceivedTokensForJoining",
+       "latestScore",
+       "mituWords",
+       "scores",
+       "scoresCurrentPage",
+       "scoresTotal",
+       "scoresTotalPage",
+       "shouldRead",
+       "userInfo",
+       "userSign",
+       "vcodes"
+      ]
+     }
+    },
+    "status": {
+     "has_signed_today": true,
+     "streak": 3
+    }
+   },
+   "tokens_center_task": {
+    "error": null,
+    "http": 200,
+    "json": true,
+    "keys": {
+     "fields": [
+      "common",
+      "data",
+      "errmsg",
+      "errno",
+      "security"
+     ],
+     "nested": {
+      "data": [
+       "isLoggedIn",
+       "taskGroups",
+       "tokens"
+      ]
+     }
+    }
+   },
+   "verdict": "ALREADY_SIGNED"
+  },
+  {
+   "account": 4,
+   "configured": true,
+   "cookies_sent": 58,
+   "points_center_html": {
+    "bytes": 52782,
+    "error": null,
+    "http": 200
+   },
+   "rewardcenter": {
+    "error": null,
+    "http": 200,
+    "json": true,
+    "keys": {
+     "fields": [
+      "common",
+      "data",
+      "errmsg",
+      "errno",
+      "security"
+     ],
+     "nested": {
+      "data": [
+       "banners",
+       "coupons",
+       "fcodes",
+       "hasReceivedTokensForJoining",
+       "latestScore",
+       "mituWords",
+       "scores",
+       "scoresCurrentPage",
+       "scoresTotal",
+       "scoresTotalPage",
+       "shouldRead",
+       "userInfo",
+       "userSign",
+       "vcodes"
+      ]
+     }
+    },
+    "status": {
+     "has_signed_today": false,
+     "streak": 7
+    }
+   },
+   "tokens_center_task": {
+    "error": null,
+    "http": 200,
+    "json": true,
+    "keys": {
+     "fields": [
+      "common",
+      "data",
+      "errmsg",
+      "errno",
+      "security"
+     ],
+     "nested": {
+      "data": [
+       "isLoggedIn",
+       "taskGroups",
+       "tokens"
+      ]
+     }
+    }
+   },
+   "verdict": "UNCLAIMED_NO_WRITE_SENT"
+  },
+  {
+   "account": 5,
+   "configured": true,
+   "cookies_sent": 57,
+   "points_center_html": {
+    "bytes": 52782,
+    "error": null,
+    "http": 200
+   },
+   "rewardcenter": {
+    "error": null,
+    "http": 200,
+    "json": true,
+    "keys": {
+     "fields": [
+      "common",
+      "data",
+      "errmsg",
+      "errno",
+      "security"
+     ],
+     "nested": {
+      "data": [
+       "banners",
+       "coupons",
+       "fcodes",
+       "hasReceivedTokensForJoining",
+       "latestScore",
+       "mituWords",
+       "scores",
+       "scoresCurrentPage",
+       "scoresTotal",
+       "scoresTotalPage",
+       "shouldRead",
+       "userInfo",
+       "userSign",
+       "vcodes"
+      ]
+     }
+    },
+    "status": {
+     "has_signed_today": true,
+     "streak": 2
+    }
+   },
+   "tokens_center_task": {
+    "error": null,
+    "http": 200,
+    "json": true,
+    "keys": {
+     "fields": [
+      "common",
+      "data",
+      "errmsg",
+      "errno",
+      "security"
+     ],
+     "nested": {
+      "data": [
+       "isLoggedIn",
+       "taskGroups",
+       "tokens"
+      ]
+     }
+    }
+   },
+   "verdict": "ALREADY_SIGNED"
+  },
+  {
+   "account": 6,
+   "configured": true,
+   "cookies_sent": 57,
+   "points_center_html": {
+    "bytes": 52782,
+    "error": null,
+    "http": 200
+   },
+   "rewardcenter": {
+    "error": null,
+    "http": 200,
+    "json": true,
+    "keys": {
+     "fields": [
+      "common",
+      "data",
+      "errmsg",
+      "errno",
+      "security"
+     ],
+     "nested": {
+      "data": [
+       "banners",
+       "coupons",
+       "fcodes",
+       "hasReceivedTokensForJoining",
+       "latestScore",
+       "mituWords",
+       "scores",
+       "scoresCurrentPage",
+       "scoresTotal",
+       "scoresTotalPage",
+       "shouldRead",
+       "userInfo",
+       "userSign",
+       "vcodes"
+      ]
+     }
+    },
+    "status": {
+     "has_signed_today": true,
+     "streak": 2
+    }
+   },
+   "tokens_center_task": {
+    "error": null,
+    "http": 200,
+    "json": true,
+    "keys": {
+     "fields": [
+      "common",
+      "data",
+      "errmsg",
+      "errno",
+      "security"
+     ],
+     "nested": {
+      "data": [
+       "isLoggedIn",
+       "taskGroups",
+       "tokens"
+      ]
+     }
+    }
+   },
+   "verdict": "ALREADY_SIGNED"
+  },
+  {
+   "account": 7,
+   "configured": true,
+   "cookies_sent": 57,
+   "points_center_html": {
+    "bytes": 52782,
+    "error": null,
+    "http": 200
+   },
+   "rewardcenter": {
+    "error": null,
+    "http": 200,
+    "json": true,
+    "keys": {
+     "fields": [
+      "common",
+      "data",
+      "errmsg",
+      "errno",
+      "security"
+     ],
+     "nested": {
+      "data": [
+       "banners",
+       "coupons",
+       "fcodes",
+       "hasReceivedTokensForJoining",
+       "latestScore",
+       "mituWords",
+       "scores",
+       "scoresCurrentPage",
+       "scoresTotal",
+       "scoresTotalPage",
+       "shouldRead",
+       "userInfo",
+       "userSign",
+       "vcodes"
+      ]
+     }
+    },
+    "status": {
+     "has_signed_today": true,
+     "streak": 2
+    }
+   },
+   "tokens_center_task": {
+    "error": null,
+    "http": 200,
+    "json": true,
+    "keys": {
+     "fields": [
+      "common",
+      "data",
+      "errmsg",
+      "errno",
+      "security"
+     ],
+     "nested": {
+      "data": [
+       "isLoggedIn",
+       "taskGroups",
+       "tokens"
+      ]
+     }
+    }
+   },
+   "verdict": "ALREADY_SIGNED"
+  },
+  {
+   "account": 8,
+   "configured": true,
+   "cookies_sent": 57,
+   "points_center_html": {
+    "bytes": 52782,
+    "error": null,
+    "http": 200
+   },
+   "rewardcenter": {
+    "error": null,
+    "http": 200,
+    "json": true,
+    "keys": {
+     "fields": [
+      "common",
+      "data",
+      "errmsg",
+      "errno",
+      "security"
+     ],
+     "nested": {
+      "data": [
+       "banners",
+       "coupons",
+       "fcodes",
+       "hasReceivedTokensForJoining",
+       "latestScore",
+       "mituWords",
+       "scores",
+       "scoresCurrentPage",
+       "scoresTotal",
+       "scoresTotalPage",
+       "shouldRead",
+       "userInfo",
+       "userSign",
+       "vcodes"
+      ]
+     }
+    },
+    "status": {
+     "has_signed_today": true,
+     "streak": 2
+    }
+   },
+   "tokens_center_task": {
+    "error": null,
+    "http": 200,
+    "json": true,
+    "keys": {
+     "fields": [
+      "common",
+      "data",
+      "errmsg",
+      "errno",
+      "security"
+     ],
+     "nested": {
+      "data": [
+       "isLoggedIn",
+       "taskGroups",
+       "tokens"
+      ]
+     }
+    }
+   },
+   "verdict": "ALREADY_SIGNED"
+  },
+  {
+   "account": 9,
+   "configured": true,
+   "cookies_sent": 57,
+   "points_center_html": {
+    "bytes": 52782,
+    "error": null,
+    "http": 200
+   },
+   "rewardcenter": {
+    "error": null,
+    "http": 200,
+    "json": true,
+    "keys": {
+     "fields": [
+      "common",
+      "data",
+      "errmsg",
+      "errno",
+      "security"
+     ],
+     "nested": {
+      "data": [
+       "banners",
+       "coupons",
+       "fcodes",
+       "hasReceivedTokensForJoining",
+       "latestScore",
+       "mituWords",
+       "scores",
+       "scoresCurrentPage",
+       "scoresTotal",
+       "scoresTotalPage",
+       "shouldRead",
+       "userInfo",
+       "userSign",
+       "vcodes"
+      ]
+     }
+    },
+    "status": {
+     "has_signed_today": true,
+     "streak": 2
+    }
+   },
+   "tokens_center_task": {
+    "error": null,
+    "http": 200,
+    "json": true,
+    "keys": {
+     "fields": [
+      "common",
+      "data",
+      "errmsg",
+      "errno",
+      "security"
+     ],
+     "nested": {
+      "data": [
+       "isLoggedIn",
+       "taskGroups",
+       "tokens"
+      ]
+     }
+    }
+   },
+   "verdict": "ALREADY_SIGNED"
+  }
+ ],
+ "generated_utc": "2026-12-27T04:50:21+00:00",
+ "kind": "xiaomi_points_read_only_probe",
+ "method": "GET",
+ "wrote_to_xiaomi": false
+}
