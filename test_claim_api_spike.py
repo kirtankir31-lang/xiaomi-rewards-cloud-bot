@@ -315,5 +315,25 @@ class DiscoveryTests(unittest.TestCase):
         self.assertNotIn("https://", json.dumps(claim_api.SIGNAL_WORDS))
 
 
+    def test_the_claim_call_itself_is_captured_with_its_verb_and_params(self):
+        script = (
+            b'var g={url:"".concat(n.goSite,"/tokens/task/complete"),method:"GET",'
+            b'basicParams:{},params:{task_id:"",task_nonce:""}};'
+            b'var h={url:"".concat(n.goSite,"/tokens/center/task"),method:"GET"};'
+        )
+
+        def fake_get(url, cookie_header):
+            return {"http": 200, "body": script, "error": None}
+
+        with mock.patch.object(claim_api, "http_get", fake_get):
+            hints = claim_api.discover_sign_in_paths(self.HTML, "c=1", {})
+        verbs = [call["verb"] for call in hints["task_calls"]]
+        self.assertEqual(verbs, ["/tokens/task/complete"])
+        snippet = hints["task_calls"][0]["snippet"]
+        self.assertIn('method:"GET"', snippet)
+        self.assertIn("task_nonce", snippet)
+        self.assertEqual(hints["task_calls"][0]["source"], "/app.js")
+
+
 if __name__ == "__main__":
     unittest.main()
