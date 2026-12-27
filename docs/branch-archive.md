@@ -91,6 +91,8 @@ The commit IDs below were the branch tips at the moment of deletion.
 
 | last commit | branch | commit | status |
 |---|---|---|---|
+| 2026-11-28 | `clean-telegram-notifications` | `0f69a42` | no pull request was ever opened from it |
+| 2026-12-07 | `fix/button-driven-daily-claims` | `8abbe1d` | no pull request was ever opened from it |
 
 ## Also kept
 
