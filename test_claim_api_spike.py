@@ -379,8 +379,6 @@ class LoyaltyReadTests(unittest.TestCase):
         def fake_get(url, cookie_header):
             if "tasklist" in url:
                 body = json.dumps(tasklist).encode()
-            elif "signtoday" in url:
-                body = json.dumps({"errno": 0, "data": {"getPoints": 10, "totalPoints": 1250}}).encode()
             elif "points-center" in url:
                 body = b"<html></html>"
             else:
@@ -396,7 +394,29 @@ class LoyaltyReadTests(unittest.TestCase):
         serialized = json.dumps(record)
         self.assertNotIn("n" * 44, serialized)
         self.assertNotIn("s" * 44, serialized)
-        self.assertEqual(record["loyalty_signtoday"]["shape"]["getPoints"], 10)
+        self.assertNotIn("loyalty_signtoday", record)
+
+
+class NeverSignsTests(unittest.TestCase):
+    def test_the_probe_never_names_the_path_that_signs_in(self):
+        source = Path(claim_api.__file__).read_text(encoding="utf-8")
+        requested = [
+            line for line in source.splitlines()
+            if "signtoday" in line and not line.strip().startswith("#")
+        ]
+        self.assertEqual(requested, [], "the probe must not call the sign-in path")
+
+    def test_no_probe_request_goes_to_that_path(self):
+        asked = []
+
+        def fake_get(url, cookie_header):
+            asked.append(url)
+            body = json.dumps({"errno": 0, "data": []}).encode()
+            return {"http": 200, "body": body, "error": None}
+
+        with mock.patch.object(claim_api, "http_get", fake_get):
+            claim_api.probe_account(2, _storage_state([_cookie("cUserId", "v")]))
+        self.assertFalse([url for url in asked if "signtoday" in url])
 
 
 if __name__ == "__main__":

@@ -26,10 +26,11 @@ from datetime import datetime, timezone
 
 import claim_api
 
-# Named by the page itself (PointsCenter.chunk.js), not guessed: the sign-in
-# state read is /loyalty/signtoday, and the generic task call is /tokens/task/
-# complete with a task id. Signed accounts answer the read with errno 190000,
-# "already done today", which is how we know the path is right.
+# Named by the page itself (PointsCenter.chunk.js), not guessed. A GET to
+# /loyalty/signtoday is what signs in - proven live on 2026-12-27: accounts 2
+# and 4 read unsigned at 05:38:49, the path was called, and at 05:44:07 both
+# read signed with +10 points. An account that is already signed gets errno
+# 190000 from the same call, so a second call in a day cannot double-claim.
 SIGNTODAY_URL = "https://in-go.buy.mi.com/in/loyalty/signtoday?from=pc"
 COMPLETE_URL = "https://in-go.buy.mi.com/in/tokens/task/complete"
 TASKLIST_URL = "https://in-go.buy.mi.com/in/loyalty/tasklist?from=pc"
@@ -41,6 +42,7 @@ MAX_ATTEMPTS_PER_ACCOUNT = 2
 # to the account. The first live run stopped there because only 404/405 counted
 # as "wrong method"; this makes that answer count too, once.
 REJECTION_ERRNO_EXCLUDED = (0, None)
+ALREADY_SIGNED_ERRNO = 190000  # the same call, when the day is already claimed
 
 
 def request(url: str, cookie_header: str, method: str, body: bytes = None):
@@ -155,7 +157,7 @@ def wants_other_method(attempt):
 
 def send_claim(cookie_header):
     """Sign in, then fall back to the task call only if that was refused."""
-    attempts = [attempt_claim(cookie_header, "POST", SIGNTODAY_URL, b"{}")]
+    attempts = [attempt_claim(cookie_header, "GET", SIGNTODAY_URL)]
     if MAX_ATTEMPTS_PER_ACCOUNT > 1 and wants_other_method(attempts[0]):
         task_id = find_daily_task_id(cookie_header)
         url = COMPLETE_URL if task_id is None else f"{COMPLETE_URL}?task_id={task_id}"
@@ -188,6 +190,12 @@ def claim_account(account_id, encoded, confirm):
         return record
 
     record["attempts"] = send_claim(cookie_header)
+    if any(
+        attempt.get("errno") == ALREADY_SIGNED_ERRNO for attempt in record["attempts"]
+    ):
+        # The day was already claimed between our read and our call.
+        record["verdict"] = "SKIPPED_ALREADY_SIGNED"
+        return record
     after = read_state(cookie_header)
     record["after"] = after
     if after["status"] is None:
