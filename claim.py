@@ -957,6 +957,9 @@ def install_rewardcenter_api_capture(page):
 CLICK_PROBE_SCRIPT = """
 () => {
   window.__clickProbe = [];
+  window.__clickProbeDoc = Math.random().toString(36).slice(2) + Date.now().toString(36);
+  window.__clickProbeTimeOrigin = typeof performance.timeOrigin === 'number'
+    ? performance.timeOrigin : null;
   const record = (event) => {
     try {
       const target = event.target || {};
@@ -972,13 +975,20 @@ CLICK_PROBE_SCRIPT = """
     } catch (err) {}
   };
   ['pointerdown', 'mousedown', 'touchstart', 'mouseup', 'click'].forEach((name) => {
+    window.addEventListener(name, record, true);
     document.addEventListener(name, record, true);
   });
-  return true;
+  return window.__clickProbeDoc;
 }
 """
 
-CLICK_API_PATH_HINTS = ("tokens/center", "ams-go.buy.mi.com", "rewardcenter", "points-center/api")
+CLICK_API_PATH_HINTS = (
+    "tokens/center",
+    "ams-go.buy.mi.com",
+    "rewardcenter",
+    "points-center/api",
+)
+
 
 
 def install_click_diagnostics(page):
@@ -1048,10 +1058,60 @@ def install_click_diagnostics(page):
 async def arm_click_probe(page):
     """Arm the in-page click recorder before any click can be sent."""
     try:
-        await page.evaluate(CLICK_PROBE_SCRIPT)
+        token = await page.evaluate(CLICK_PROBE_SCRIPT)
         page._click_probe_armed = True
+        page._click_probe_token = token if isinstance(token, str) else None
     except Exception:
         page._click_probe_armed = False
+        page._click_probe_token = None
+
+
+async def read_click_probe(page):
+    """Return what the page recorded, and whether the document is still the same."""
+    if not getattr(page, "_click_probe_armed", False):
+        return None
+    try:
+        snapshot = await page.evaluate(
+            """() => ({
+                events: window.__clickProbe || [],
+                token: window.__clickProbeDoc || null,
+                timeOrigin: window.__clickProbeTimeOrigin === undefined
+                    ? null : window.__clickProbeTimeOrigin,
+                readyState: document.readyState,
+            })"""
+        )
+    except Exception:
+        return None
+    if not isinstance(snapshot, dict):
+        return None
+    events = snapshot.get("events")
+    snapshot["events"] = events if isinstance(events, list) else []
+    snapshot["same_document"] = (
+        isinstance(snapshot.get("token"), str)
+        and snapshot.get("token") == getattr(page, "_click_probe_token", None)
+    )
+    return snapshot
+
+
+async def click_in_page(page, selector):
+    """Click the element with the page's own DOM click, bypassing browser input.
+
+    Used only after a dispatched click has been proven to deliver nothing to the
+    page: the browser acknowledged the input, and the page received no event.
+    """
+    try:
+        clicked = await page.evaluate(
+            """(selector) => {
+                const el = document.querySelector(selector);
+                if (!el) return false;
+                el.click();
+                return true;
+            }""",
+            selector,
+        )
+        return clicked is True
+    except Exception:
+        return False
 
 
 async def append_click_diagnostics(page, details):
@@ -1059,10 +1119,13 @@ async def append_click_diagnostics(page, details):
     if not hasattr(page, "_click_api_responses"):
         return
 
-    try:
-        probe = await page.evaluate("() => window.__clickProbe || []")
-    except Exception:
-        probe = None
+    snapshot = await read_click_probe(page)
+    probe = snapshot["events"] if isinstance(snapshot, dict) else None
+    if isinstance(snapshot, dict) and not snapshot.get("same_document"):
+        details.append(
+            "Click probe: the page was replaced after the recorder was armed, so "
+            "any events recorded before the replacement were lost."
+        )
 
     if not getattr(page, "_click_probe_armed", False):
         # An unarmed recorder must never be read as "nothing reached the page".
@@ -2050,6 +2113,23 @@ async def main(exit_on_finish=True):
                 # The expected award was captured from fresh pre-click streak status above.
                 # The wallet delta is a cross-check, not proof of gross credit.
                 await page.wait_for_timeout(5000)
+                click_snapshot = await read_click_probe(page)
+                if isinstance(click_snapshot, dict) and not click_snapshot["events"]:
+                    # The browser acknowledged the dispatched click and the page
+                    # received nothing at all, so nothing was actioned yet. Re-send
+                    # it through the page's own DOM click, which does not depend on
+                    # the browser delivering trusted input.
+                    if await click_in_page(page, CLAIM_BUTTON_SELECTOR):
+                        details.append(
+                            "No input event reached the page after the dispatched click; "
+                            "the claim was re-sent with the page's own DOM click."
+                        )
+                        await page.wait_for_timeout(5000)
+                    else:
+                        details.append(
+                            "No input event reached the page, and the in-page click "
+                            "found no target to click."
+                        )
                 await append_click_diagnostics(page, details)
                 after_points = await get_points_balance(page)
                 updated_text = await page.locator("body").inner_text(timeout=15000)
