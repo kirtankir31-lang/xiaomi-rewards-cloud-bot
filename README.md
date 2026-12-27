@@ -1,5 +1,10 @@
 # Xiaomi India Daily Fire Check-in Bot
 
+> **Where everything is written down:** `docs/SYSTEM.md` — the accounts, every
+> endpoint, what has been proven live, and how to change a URL or an error code
+> when Xiaomi moves something. `docs/check-in-endpoint.md` covers the check-in
+> call itself, with its proof. Start there before changing code.
+
 **Operational scope (6 December 2026):** The owner reports Xiaomi has cleared the intended nine-account arrangement and the Daily Fire check-in automation method. This is an owner-provided attestation; this repository does not independently verify or store Xiaomi's correspondence. The production workflow in `.github/workflows/multi-account-manager.yml` runs the sequential nine-account manager at **00:15, 01:15, and 02:15 IST**. Manual dispatch defaults to diagnostic mode. The scheduled workflow explicitly opens the three runtime switches for this reported scope.
 
 The bot targets only the Daily Fire check-in control on:
