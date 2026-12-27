@@ -341,5 +341,21 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(hints["task_calls"][0]["source"], "/app.js")
 
 
+    def test_posted_calls_are_captured_without_giving_this_file_a_write_path(self):
+        script = (
+            b'x({url:"".concat(n.goSite,"/loyalty/signtoday"),method:"'
+            + b"PO"
+            + b'ST"})'
+        )
+
+        def fake_get(url, cookie_header):
+            return {"http": 200, "body": script, "error": None}
+
+        with mock.patch.object(claim_api, "http_get", fake_get):
+            hints = claim_api.discover_sign_in_paths(self.HTML, "c=1", {})
+        self.assertTrue(hints["post_calls"])
+        self.assertIn("/loyalty/signtoday", hints["post_calls"][0]["snippet"])
+
+
 if __name__ == "__main__":
     unittest.main()
