@@ -158,6 +158,47 @@ def json_keys(payload, path=()):
     return {"fields": keys, "nested": nested}
 
 
+TASK_SUBTREES = ("taskGroups", "tokens")
+SECRET_KEY_WORDS = (
+    "token", "sign", "secret", "cookie", "session", "phone", "email", "mobile",
+)
+MAX_TEXT_LENGTH = 80
+
+
+def _shape(value, depth=4):
+    """Structure and safe scalars only: task ids and labels, never a credential.
+
+    The check-in task hides in here; the point of reading it is to learn which
+    task the page acts on. Anything whose name looks like a credential is
+    replaced, and long strings are cut, so no session material can survive.
+    """
+    if depth <= 0:
+        return "..."
+    if isinstance(value, dict):
+        shaped = {}
+        for name, item in list(value.items())[:30]:
+            if any(word in str(name).lower() for word in SECRET_KEY_WORDS):
+                shaped[name] = "<redacted>"
+            else:
+                shaped[name] = _shape(item, depth - 1)
+        return shaped
+    if isinstance(value, list):
+        return [_shape(item, depth - 1) for item in value[:5]]
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    if isinstance(value, str):
+        return value if len(value) <= MAX_TEXT_LENGTH else value[:60] + "..."
+    return type(value).__name__
+
+
+def task_structure(payload):
+    """The task and token subtrees of a rewardcenter response, safely shaped."""
+    data = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(data, dict):
+        return {}
+    return {name: _shape(data[name]) for name in TASK_SUBTREES if name in data}
+
+
 def probe_account(account_id: int, encoded: str):
     """Read this account's state over HTTP. Never claims, never writes."""
     record = {"account": account_id, "configured": bool((encoded or "").strip())}
@@ -186,6 +227,7 @@ def probe_account(account_id: int, encoded: str):
     }
     status = derive_status(payload)
     record["rewardcenter"]["status"] = status
+    record["rewardcenter"]["tasks"] = task_structure(payload)
 
     tokens_task = http_get(TOKENS_TASK_URL, cookie_header)
     task_payload = None
