@@ -1,7 +1,8 @@
 """Tests for the click evidence recorder in claim.py.
 
-These tests only cover the observation layer: installing the listeners and
-rendering what they saw into the diagnostic report. No click is ever sent.
+These tests only cover the observation layer: installing the listeners, reading
+what they saw, and the in-page click used when input provably did not arrive.
+No real click is ever sent.
 """
 
 import asyncio
@@ -9,15 +10,28 @@ import unittest
 
 import claim
 
+TOKEN = "tok-abc123"
+
 
 class _FakePage:
-    def __init__(self, probe=None, markup="", evaluate_raises=False, armed=True):
+    def __init__(
+        self,
+        probe=None,
+        markup="",
+        evaluate_raises=False,
+        armed=True,
+        document_present=True,
+        click_result=True,
+    ):
         self._probe = probe
         self._markup = markup
         self._evaluate_raises = evaluate_raises
+        self._document_present = document_present
+        self._click_result = click_result
         self.listeners = {}
         if armed:
             self._click_probe_armed = True
+            self._click_probe_token = TOKEN
 
     def on(self, event, handler):
         self.listeners.setdefault(event, []).append(handler)
@@ -25,8 +39,17 @@ class _FakePage:
     async def evaluate(self, expression, *args, **kwargs):
         if self._evaluate_raises:
             raise RuntimeError("evaluation context destroyed")
-        if "__clickProbe" in expression:
-            return self._probe
+        if "readyState" in expression:
+            return {
+                "events": self._probe if self._probe is not None else [],
+                "token": TOKEN if self._document_present else None,
+                "timeOrigin": 1700000000.0,
+                "readyState": "complete",
+            }
+        if "addEventListener" in expression:
+            return TOKEN
+        if "el.click()" in expression:
+            return self._click_result
         if "points-center__signin" in expression:
             return self._markup
         return None
@@ -51,6 +74,17 @@ class ClickDiagnosticsTests(unittest.TestCase):
             sorted(page.listeners),
             ["console", "pageerror", "requestfailed", "response"],
         )
+
+    def test_arming_records_the_document_token(self):
+        page = _FakePage(armed=False)
+        asyncio.run(claim.arm_click_probe(page))
+        self.assertTrue(page._click_probe_armed)
+        self.assertEqual(page._click_probe_token, TOKEN)
+
+    def test_arm_failure_is_recorded_rather_than_assumed(self):
+        page = _FakePage(armed=False, evaluate_raises=True)
+        asyncio.run(claim.arm_click_probe(page))
+        self.assertFalse(page._click_probe_armed)
 
     def test_empty_probe_reports_that_no_event_reached_the_page(self):
         page = _FakePage(probe=[])
@@ -77,23 +111,13 @@ class ClickDiagnosticsTests(unittest.TestCase):
         self.assertIn("<BUTTON class='points-center__signin-btn'>", details[0])
         self.assertIn("at (341,453) trusted=True", details[0])
 
-    def test_missing_probe_is_reported_rather_than_assumed(self):
-        page = _FakePage(probe=None)
+    def test_a_replaced_document_is_reported_before_the_event_count(self):
+        page = _FakePage(probe=[], document_present=False)
         claim.install_click_diagnostics(page)
         details = []
         asyncio.run(claim.append_click_diagnostics(page, details))
-        self.assertEqual(details[0], "Click probe: unavailable.")
-
-    def test_broken_evaluate_still_produces_a_full_report(self):
-        page = _FakePage(probe=[], evaluate_raises=True)
-        claim.install_click_diagnostics(page)
-        details = []
-        asyncio.run(claim.append_click_diagnostics(page, details))
-        self.assertEqual(details[0], "Click probe: unavailable.")
-        self.assertEqual(details[1], "Console errors: none")
-        self.assertEqual(details[2], "Uncaught page errors: none")
-        self.assertEqual(details[3], "Failed requests: none")
-        self.assertEqual(details[4], "Points API traffic: none")
+        self.assertIn("page was replaced", details[0])
+        self.assertIn("no pointer", details[1])
 
     def test_unarmed_recorder_is_never_reported_as_a_quiet_page(self):
         page = _FakePage(probe=[], armed=False)
@@ -105,14 +129,16 @@ class ClickDiagnosticsTests(unittest.TestCase):
             "Click probe: unavailable (recorder did not arm on this page).",
         )
 
-    def test_arming_marks_the_page_only_when_the_script_runs(self):
-        armed_page = _FakePage(armed=False)
-        asyncio.run(claim.arm_click_probe(armed_page))
-        self.assertTrue(armed_page._click_probe_armed)
-
-        broken_page = _FakePage(armed=False, evaluate_raises=True)
-        asyncio.run(claim.arm_click_probe(broken_page))
-        self.assertFalse(broken_page._click_probe_armed)
+    def test_broken_evaluate_still_produces_a_full_report(self):
+        page = _FakePage(probe=[], evaluate_raises=True)
+        claim.install_click_diagnostics(page)
+        details = []
+        asyncio.run(claim.append_click_diagnostics(page, details))
+        self.assertEqual(details[0], "Click probe: unavailable.")
+        self.assertEqual(details[1], "Console errors: none")
+        self.assertEqual(details[2], "Uncaught page errors: none")
+        self.assertEqual(details[3], "Failed requests: none")
+        self.assertEqual(details[4], "Points API traffic: none")
 
     def test_page_without_the_recorder_is_left_alone(self):
         details = []
@@ -134,6 +160,25 @@ class ClickDiagnosticsTests(unittest.TestCase):
         self.assertEqual(
             page._click_api_responses,
             ["200 https://ams-go.buy.mi.com/in/tokens/center/task"],
+        )
+
+
+class InPageClickTests(unittest.TestCase):
+    def test_in_page_click_reports_success(self):
+        self.assertTrue(
+            asyncio.run(claim.click_in_page(_FakePage(), claim.CLAIM_BUTTON_SELECTOR))
+        )
+
+    def test_missing_element_is_reported_as_not_clicked(self):
+        page = _FakePage(click_result=False)
+        self.assertFalse(
+            asyncio.run(claim.click_in_page(page, claim.CLAIM_BUTTON_SELECTOR))
+        )
+
+    def test_evaluation_failure_is_not_reported_as_a_click(self):
+        page = _FakePage(evaluate_raises=True)
+        self.assertFalse(
+            asyncio.run(claim.click_in_page(page, claim.CLAIM_BUTTON_SELECTOR))
         )
 
 
