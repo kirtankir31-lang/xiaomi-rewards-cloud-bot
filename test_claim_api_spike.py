@@ -328,8 +328,14 @@ class DiscoveryTests(unittest.TestCase):
         with mock.patch.object(claim_api, "http_get", fake_get):
             hints = claim_api.discover_sign_in_paths(self.HTML, "c=1", {})
         verbs = [call["verb"] for call in hints["task_calls"]]
-        self.assertEqual(verbs, ["/tokens/task/complete"])
+        self.assertEqual(verbs, ["/tokens/task/complete", "/tokens/center/task"])
         snippet = hints["task_calls"][0]["snippet"]
+        self.assertEqual(hints["task_calls"][0]["method"], "GET")
+        self.assertEqual(
+            [c["path"] for c in hints["site_calls"]],
+            ["/tokens/task/complete", "/tokens/center/task"],
+        )
+        self.assertEqual(hints["site_calls"][0]["method"], "GET")
         self.assertIn('method:"GET"', snippet)
         self.assertIn("task_nonce", snippet)
         self.assertEqual(hints["task_calls"][0]["source"], "/app.js")
