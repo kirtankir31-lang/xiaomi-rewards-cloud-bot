@@ -86,7 +86,7 @@ class ClaimTests(unittest.TestCase):
         with mock.patch.object(claim_api, "http_get", self._read(False)):
             with mock.patch.object(claim_via_api, "request", fake_request):
                 record = claim_via_api.claim_account(2, _encoded(), confirm=True)
-        self.assertEqual(sends, ["GET", "POST"])
+        self.assertEqual(sends, ["POST", "GET"])
         self.assertEqual(record["verdict"], "CLAIM_ENDPOINT_UNKNOWN")
 
     def test_a_server_error_is_not_retried_with_a_second_method(self):
@@ -99,7 +99,7 @@ class ClaimTests(unittest.TestCase):
         with mock.patch.object(claim_api, "http_get", self._read(False)):
             with mock.patch.object(claim_via_api, "request", fake_request):
                 record = claim_via_api.claim_account(2, _encoded(), confirm=True)
-        self.assertEqual(sends, ["GET"])
+        self.assertEqual(sends, ["POST"])
         self.assertEqual(record["verdict"], "CLAIM_NOT_VERIFIED")
 
     def test_a_200_with_an_errno_is_answered_with_the_other_method(self):
@@ -115,9 +115,62 @@ class ClaimTests(unittest.TestCase):
         with mock.patch.object(claim_api, "http_get", self._read(False)):
             with mock.patch.object(claim_via_api, "request", fake_request):
                 record = claim_via_api.claim_account(2, _encoded(), confirm=True)
-        self.assertEqual(sends, ["GET", "POST"])
-        self.assertEqual(bodies, [None, b"{}"])
+        self.assertEqual(sends, ["POST", "GET"])
+        self.assertEqual(bodies, [b"{}", None])
         self.assertEqual(record["verdict"], "CLAIM_PATH_REJECTED")
+
+    def test_the_first_request_is_the_page_named_sign_in_endpoint(self):
+        urls = []
+
+        def fake_request(url, cookie_header, method, body=None):
+            urls.append((method, url, body))
+            return {"http": 200, "body": b'{"errno":190000,"errmsg":""}', "error": None}
+
+        with mock.patch.object(claim_api, "http_get", self._read(False)):
+            with mock.patch.object(claim_via_api, "request", fake_request):
+                claim_via_api.claim_account(2, _encoded(), confirm=True)
+        method, url, body = urls[0]
+        self.assertEqual(method, "POST")
+        self.assertTrue(url.startswith("https://in-go.buy.mi.com/in/loyalty/signtoday"))
+        self.assertEqual(body, b"{}")
+
+    def test_the_daily_task_id_from_the_page_list_is_used_for_the_fallback(self):
+        body = json.dumps(
+            {
+                "errno": 0,
+                "data": [
+                    {"id": 1, "type": 1, "name": "Shopping"},
+                    {"id": 2, "type": 2, "name": "Daily check-ins"},
+                ],
+            }
+        ).encode()
+
+        def fake_get(url, cookie_header):
+            if "tasklist" in url:
+                return {"http": 200, "body": body, "error": None}
+            return self._read(False)(url, cookie_header)
+
+        urls = []
+
+        def fake_request(url, cookie_header, method, body=None):
+            urls.append(url)
+            return {"http": 200, "body": b'{"errno":1010745100,"errmsg":""}', "error": None}
+
+        with mock.patch.object(claim_api, "http_get", fake_get):
+            with mock.patch.object(claim_via_api, "request", fake_request):
+                record = claim_via_api.claim_account(2, _encoded(), confirm=True)
+        self.assertEqual(urls[1], "https://in-go.buy.mi.com/in/tokens/task/complete?task_id=2")
+        self.assertEqual(record["attempts"][1]["path"], "/in/tokens/task/complete")
+
+    def test_the_report_names_paths_never_full_urls(self):
+        def fake_request(url, cookie_header, method, body=None):
+            return {"http": 200, "body": b'{"errno":190000}', "error": None}
+
+        with mock.patch.object(claim_api, "http_get", self._read(False)):
+            with mock.patch.object(claim_via_api, "request", fake_request):
+                record = claim_via_api.claim_account(2, _encoded(), confirm=True)
+        serialized = json.dumps(record)
+        self.assertNotIn("?from=pc", serialized)
 
     def test_a_missing_secret_is_named_and_never_claimed(self):
         record = claim_via_api.claim_account(7, "", confirm=True)

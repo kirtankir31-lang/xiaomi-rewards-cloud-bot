@@ -26,7 +26,14 @@ from datetime import datetime, timezone
 
 import claim_api
 
-CLAIM_URL = "https://in-go.buy.mi.com/in/tokens/task/check_in"
+# Named by the page itself (PointsCenter.chunk.js), not guessed: the sign-in
+# state read is /loyalty/signtoday, and the generic task call is /tokens/task/
+# complete with a task id. Signed accounts answer the read with errno 190000,
+# "already done today", which is how we know the path is right.
+SIGNTODAY_URL = "https://in-go.buy.mi.com/in/loyalty/signtoday?from=pc"
+COMPLETE_URL = "https://in-go.buy.mi.com/in/tokens/task/complete"
+TASKLIST_URL = "https://in-go.buy.mi.com/in/loyalty/tasklist?from=pc"
+DAILY_TASK_TYPE = 2  # "Daily check-ins" in the list the page renders
 REQUEST_TIMEOUT_SECONDS = 20
 FALLBACK_STATUSES = {404, 405}  # method or path not what we guessed
 MAX_ATTEMPTS_PER_ACCOUNT = 2
@@ -79,6 +86,29 @@ def read_points(payload):
     return numbers
 
 
+def find_daily_task_id(cookie_header):
+    """The id of the daily check-in row, straight from the page's own list."""
+    response = claim_api.http_get(TASKLIST_URL, cookie_header)
+    if response.get("http") != 200 or not response.get("body"):
+        return None
+    try:
+        payload = json.loads(response["body"].decode("utf-8", "replace"))
+    except Exception:
+        return None
+    rows = payload.get("data") if isinstance(payload, dict) else None
+    if not isinstance(rows, list):
+        return None
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        name = str(row.get("name") or "").lower()
+        if row.get("type") == DAILY_TASK_TYPE or name.startswith("daily check"):
+            task_id = row.get("id")
+            if type(task_id) is int and task_id > 0:
+                return task_id
+    return None
+
+
 def read_state(cookie_header):
     """The same read the probe uses: is today signed, and what is the wallet."""
     response = claim_api.http_get(claim_api.REWARDCENTER_URL, cookie_header)
@@ -95,10 +125,9 @@ def read_state(cookie_header):
     }
 
 
-def attempt_claim(cookie_header, method):
+def attempt_claim(cookie_header, method, url, body=None):
     """One claim request, reported as small scalars only."""
-    body = b"{}" if method == "POST" else None
-    response = request(CLAIM_URL, cookie_header, method, body)
+    response = request(url, cookie_header, method, body)
     payload = None
     if response.get("body"):
         try:
@@ -107,6 +136,7 @@ def attempt_claim(cookie_header, method):
             payload = None
     return {
         "method": method,
+        "path": urllib.parse.urlsplit(url).path,
         "http": response.get("http"),
         "error": response.get("error"),
         "errno": payload.get("errno") if isinstance(payload, dict) else None,
@@ -124,10 +154,12 @@ def wants_other_method(attempt):
 
 
 def send_claim(cookie_header):
-    """One claim, then the other method only if the answer said "not like that"."""
-    attempts = [attempt_claim(cookie_header, "GET")]
+    """Sign in, then fall back to the task call only if that was refused."""
+    attempts = [attempt_claim(cookie_header, "POST", SIGNTODAY_URL, b"{}")]
     if MAX_ATTEMPTS_PER_ACCOUNT > 1 and wants_other_method(attempts[0]):
-        attempts.append(attempt_claim(cookie_header, "POST"))
+        task_id = find_daily_task_id(cookie_header)
+        url = COMPLETE_URL if task_id is None else f"{COMPLETE_URL}?task_id={task_id}"
+        attempts.append(attempt_claim(cookie_header, "GET", url))
     return attempts
 
 
@@ -165,12 +197,12 @@ def claim_account(account_id, encoded, confirm):
         record["verdict"] = "CLAIMED_VERIFIED"
         record["points_delta"] = _delta(before["points"], after["points"])
         return record
-    endpoints_tried = {attempt["http"] for attempt in record["attempts"]}
+    endpoints_tried = {attempt.get("http") for attempt in record["attempts"]}
     if endpoints_tried and endpoints_tried <= FALLBACK_STATUSES:
         record["verdict"] = "CLAIM_ENDPOINT_UNKNOWN"
         return record
     answered_no = all(
-        attempt["http"] == 200 and attempt["errno"] not in REJECTION_ERRNO_EXCLUDED
+        attempt.get("http") == 200 and attempt.get("errno") not in REJECTION_ERRNO_EXCLUDED
         for attempt in record["attempts"]
     )
     if answered_no:

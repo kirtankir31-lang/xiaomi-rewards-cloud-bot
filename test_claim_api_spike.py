@@ -160,6 +160,10 @@ class ProbeTests(unittest.TestCase):
         task = record["tokens_center_task"]["tasks"]["taskGroups"][0]["tasks"][0]
         self.assertEqual(task["id"], 4711)
         self.assertEqual(task["status"], "TODO")
+        self.assertEqual(claim_api._shape({"signContinuousDay": 7, "taskNonce": "x" * 9}), {
+            "signContinuousDay": 7,
+            "taskNonce": "<redacted>",
+        })
 
     def test_a_blocked_request_is_reported_as_blocked(self):
         def fake_get(url, cookie_header):
