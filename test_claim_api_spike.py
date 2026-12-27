@@ -357,5 +357,43 @@ class DiscoveryTests(unittest.TestCase):
         self.assertIn("/loyalty/signtoday", hints["post_calls"][0]["snippet"])
 
 
+class LoyaltyReadTests(unittest.TestCase):
+    def test_the_points_task_list_is_read_and_a_nonce_is_never_printed(self):
+        tasklist = {
+            "errno": 0,
+            "data": [
+                {
+                    "id": 9001,
+                    "name": "Daily check-in",
+                    "status": "unfinished",
+                    "taskNonce": "n" * 44,
+                    "sign": "s" * 44,
+                }
+            ],
+        }
+
+        def fake_get(url, cookie_header):
+            if "tasklist" in url:
+                body = json.dumps(tasklist).encode()
+            elif "signtoday" in url:
+                body = json.dumps({"errno": 0, "data": {"getPoints": 10, "totalPoints": 1250}}).encode()
+            elif "points-center" in url:
+                body = b"<html></html>"
+            else:
+                body = json.dumps({"errno": 0}).encode()
+            return {"http": 200, "body": body, "error": None}
+
+        with mock.patch.object(claim_api, "http_get", fake_get):
+            record = claim_api.probe_account(2, _storage_state([_cookie("cUserId", "v")]))
+        shape = record["loyalty_tasklist"]["shape"]
+        self.assertEqual(shape[0]["id"], 9001)
+        self.assertEqual(shape[0]["status"], "unfinished")
+        self.assertEqual(shape[0]["taskNonce"], "<redacted>")
+        serialized = json.dumps(record)
+        self.assertNotIn("n" * 44, serialized)
+        self.assertNotIn("s" * 44, serialized)
+        self.assertEqual(record["loyalty_signtoday"]["shape"]["getPoints"], 10)
+
+
 if __name__ == "__main__":
     unittest.main()
