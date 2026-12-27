@@ -66,7 +66,11 @@ class ClaimTests(unittest.TestCase):
             with mock.patch.object(
                 claim_via_api,
                 "request",
-                lambda url, cookie, method: {"http": 200, "body": b'{"errno":0}', "error": None},
+                lambda url, cookie, method, body=None: {
+                    "http": 200,
+                    "body": b'{"errno":0}',
+                    "error": None,
+                },
             ):
                 record = claim_via_api.claim_account(2, _encoded(), confirm=True)
         self.assertEqual(record["verdict"], "CLAIMED_VERIFIED")
@@ -75,7 +79,7 @@ class ClaimTests(unittest.TestCase):
     def test_an_unknown_path_stops_after_one_fallback(self):
         sends = []
 
-        def fake_request(url, cookie_header, method):
+        def fake_request(url, cookie_header, method, body=None):
             sends.append(method)
             return {"http": 404, "body": b"", "error": "HTTP Error 404"}
 
@@ -88,7 +92,7 @@ class ClaimTests(unittest.TestCase):
     def test_a_server_error_is_not_retried_with_a_second_method(self):
         sends = []
 
-        def fake_request(url, cookie_header, method):
+        def fake_request(url, cookie_header, method, body=None):
             sends.append(method)
             return {"http": 500, "body": b"", "error": None}
 
@@ -97,6 +101,23 @@ class ClaimTests(unittest.TestCase):
                 record = claim_via_api.claim_account(2, _encoded(), confirm=True)
         self.assertEqual(sends, ["GET"])
         self.assertEqual(record["verdict"], "CLAIM_NOT_VERIFIED")
+
+    def test_a_200_with_an_errno_is_answered_with_the_other_method(self):
+        sends = []
+        bodies = []
+
+        def fake_request(url, cookie_header, method, body=None):
+            sends.append(method)
+            bodies.append(body)
+            rejected = b'{"errno":1010745100,"errmsg":""}'
+            return {"http": 200, "body": rejected, "error": None}
+
+        with mock.patch.object(claim_api, "http_get", self._read(False)):
+            with mock.patch.object(claim_via_api, "request", fake_request):
+                record = claim_via_api.claim_account(2, _encoded(), confirm=True)
+        self.assertEqual(sends, ["GET", "POST"])
+        self.assertEqual(bodies, [None, b"{}"])
+        self.assertEqual(record["verdict"], "CLAIM_PATH_REJECTED")
 
     def test_a_missing_secret_is_named_and_never_claimed(self):
         record = claim_via_api.claim_account(7, "", confirm=True)
