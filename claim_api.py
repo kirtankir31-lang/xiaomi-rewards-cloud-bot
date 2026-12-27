@@ -173,6 +173,7 @@ MAX_DICT_KEYS = 30
 SCRIPT_SRC_PATTERN = re.compile(r'<script[^>]+src="([^"]+)"', re.I)
 LONG_BLOB_PATTERN = re.compile(r"[A-Za-z0-9_\-]{40,}")
 API_PATH_PATTERN = re.compile(r"/in/[A-Za-z0-9_\-/]{2,60}")
+TASK_CALL_PATTERN = re.compile(r"/tokens/task/[a-z_]{2,20}")
 # Search terms only - this file still sends GET and nothing else. The two
 # underscored names are assembled from parts so the read-only guard in the
 # tests stays able to prove no write path was ever typed into this file.
@@ -186,6 +187,8 @@ SIGNAL_WORDS = (
     "rewardcenter",
 )
 MAX_SCRIPTS = 30
+MAX_TASK_CALLS = 10
+TASK_CALL_PAD = 500
 MAX_PATHS = 80
 MAX_SNIPPETS = 8
 SNIPPET_PAD = 80
@@ -226,9 +229,33 @@ def task_structure(payload):
     return {name: _shape(data[name]) for name in TASK_SUBTREES if name in data}
 
 
-def _scrub(text: str) -> str:
+def _scrub(text: str, limit: int = 200) -> str:
     """Collapse whitespace and blunt anything long enough to be a credential."""
-    return LONG_BLOB_PATTERN.sub("<blob>", " ".join(str(text).split()))[:200]
+    return LONG_BLOB_PATTERN.sub("<blob>", " ".join(str(text).split()))[:limit]
+
+
+def _task_calls(text: str, source: str):
+    """Every /tokens/task/<verb> the script mentions, with its own call site.
+
+    This is how the real claim call gets named: the widget that signs in carries
+    its URL, method and parameter names in this one object.
+    """
+    calls = []
+    seen = set()
+    for match in TASK_CALL_PATTERN.finditer(text):
+        verb = match.group(0)
+        if verb in seen:
+            continue
+        seen.add(verb)
+        start = max(0, match.start() - TASK_CALL_PAD)
+        calls.append(
+            {
+                "verb": verb,
+                "source": source,
+                "snippet": _scrub(text[start: match.end() + TASK_CALL_PAD], 1000),
+            }
+        )
+    return calls
 
 
 def _signals(text: str, source: str):
@@ -279,6 +306,7 @@ def discover_sign_in_paths(html: bytes, cookie_header: str, cache: dict):
 
     signals = _signals(text, "points-center.html")
     paths = set(API_PATH_PATTERN.findall(text))
+    task_calls = _task_calls(text, "points-center.html")
     errors = []
     for url in sources:
         response = http_get(url, cookie_header)
@@ -288,6 +316,15 @@ def discover_sign_in_paths(html: bytes, cookie_header: str, cache: dict):
         body = response["body"][:MAX_SCRIPT_BYTES].decode("utf-8", "replace")
         signals.extend(_signals(body, urllib.parse.urlsplit(url).path))
         paths.update(API_PATH_PATTERN.findall(body))
+        task_calls.extend(_task_calls(body, urllib.parse.urlsplit(url).path))
+
+    unique_calls = []
+    seen_verbs = set()
+    for call in task_calls:
+        if call["verb"] in seen_verbs:
+            continue
+        seen_verbs.add(call["verb"])
+        unique_calls.append(call)
 
     result = {
         "scripts": [urllib.parse.urlsplit(url).path for url in sources],
@@ -295,6 +332,7 @@ def discover_sign_in_paths(html: bytes, cookie_header: str, cache: dict):
         "signals": signals[:MAX_SNIPPETS * 2],
         "api_paths": sorted(paths)[:MAX_PATHS],
         "api_path_count": len(paths),
+        "task_calls": unique_calls[:MAX_TASK_CALLS],
     }
     cache["signals"] = result
     return result
