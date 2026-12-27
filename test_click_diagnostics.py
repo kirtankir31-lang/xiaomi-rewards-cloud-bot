@@ -193,31 +193,39 @@ class InPageClickTests(unittest.TestCase):
             asyncio.run(claim.click_in_page(page, claim.CLAIM_BUTTON_SELECTOR))
         )
 
-    def test_resend_requires_every_signal_to_agree(self):
+    def test_resend_is_allowed_when_xiaomi_says_unsigned_and_the_wallet_is_still(self):
         quiet = {"events": [], "same_document": True}
-        self.assertTrue(claim.should_resend_claim(quiet, 830, 830))
+        self.assertTrue(claim.should_resend_claim(quiet, 830, 830, False))
 
     def test_a_moved_balance_vetoes_the_resend(self):
         # This is the account-01 shape: the recorder saw no event, yet the claim
         # landed. Clicking again would have been a duplicate action.
         quiet = {"events": [], "same_document": True}
-        self.assertFalse(claim.should_resend_claim(quiet, 830, 840))
+        self.assertFalse(claim.should_resend_claim(quiet, 830, 840, False))
 
-    def test_a_replaced_document_vetoes_the_resend(self):
+    def test_a_replaced_document_does_not_veto_on_its_own(self):
+        # Account-04 shape: the page swapped under the recorder, so its event
+        # list proves nothing. Xiaomi said unsigned and the wallet stayed at 860,
+        # which is the one pair of facts that can be trusted.
         replaced = {"events": [], "same_document": False}
-        self.assertFalse(claim.should_resend_claim(replaced, 830, 830))
+        self.assertTrue(claim.should_resend_claim(replaced, 860, 860, False))
 
     def test_a_recorded_event_vetoes_the_resend(self):
         heard = {"events": [{"type": "click"}], "same_document": True}
-        self.assertFalse(claim.should_resend_claim(heard, 830, 830))
+        self.assertFalse(claim.should_resend_claim(heard, 830, 830, False))
 
     def test_an_unreadable_balance_vetoes_the_resend(self):
         quiet = {"events": [], "same_document": True}
-        self.assertFalse(claim.should_resend_claim(quiet, 830, None))
-        self.assertFalse(claim.should_resend_claim(quiet, None, 830))
+        self.assertFalse(claim.should_resend_claim(quiet, 830, None, False))
+        self.assertFalse(claim.should_resend_claim(quiet, None, 830, False))
 
-    def test_a_missing_probe_report_vetoes_the_resend(self):
-        self.assertFalse(claim.should_resend_claim(None, 830, 830))
+    def test_a_missing_probe_report_is_not_a_veto(self):
+        self.assertTrue(claim.should_resend_claim(None, 830, 830, False))
+
+    def test_a_stale_or_missing_xiaomi_answer_vetoes_the_resend(self):
+        quiet = {"events": [], "same_document": True}
+        self.assertFalse(claim.should_resend_claim(quiet, 830, 830, True))
+        self.assertFalse(claim.should_resend_claim(quiet, 830, 830, None))
 
     def test_a_wedged_renderer_is_cut_off_instead_of_waiting_forever(self):
         # page.evaluate has no timeout in Playwright, so a busy renderer would

@@ -123,6 +123,37 @@ class TimeoutEvidenceTests(unittest.TestCase):
         self.assertNotIn("timeout=60000", source)
         self.assertLessEqual(claim.NAV_TIMEOUT_MS, 30_000)
 
+    def test_the_stage_trail_keeps_every_phase(self):
+        # The single-line file lost the phase that stalled: the deadline handler
+        # and the teardown each wrote one more line over it.
+        with tempfile.TemporaryDirectory() as tmp:
+            original = claim.STAGE_FILE
+            claim.STAGE_FILE = Path(tmp) / "stage.txt"
+            try:
+                claim.note_stage("wallet read")
+                claim.note_stage("gate: streak recheck passed")
+                claim.note_stage("teardown")
+                trail = claim.STAGE_FILE.read_text(encoding="utf-8").splitlines()
+            finally:
+                claim.STAGE_FILE = original
+        self.assertEqual(len(trail), 3)
+        self.assertIn("wallet read", trail[0])
+        self.assertIn("gate: streak recheck passed", trail[1])
+        self.assertIn("teardown", trail[2])
+
+    def test_the_stage_trail_is_bounded(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            original = claim.STAGE_FILE
+            claim.STAGE_FILE = Path(tmp) / "stage.txt"
+            try:
+                for index in range(claim.STAGE_TRAIL_LIMIT + 10):
+                    claim.note_stage(f"phase {index}")
+                trail = claim.STAGE_FILE.read_text(encoding="utf-8").splitlines()
+            finally:
+                claim.STAGE_FILE = original
+        self.assertEqual(len(trail), claim.STAGE_TRAIL_LIMIT)
+        self.assertTrue(trail[-1].endswith(f"phase {claim.STAGE_TRAIL_LIMIT + 9}"))
+
 
 if __name__ == "__main__":
     unittest.main()
