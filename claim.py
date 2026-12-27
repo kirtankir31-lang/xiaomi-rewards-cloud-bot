@@ -340,6 +340,34 @@ def resolve_browser_channel():
     return None
 
 
+def align_device_to_browser(device, browser_version):
+    """Return a device descriptor whose user agent names the browser that runs.
+
+    Playwright's device list advertises the Chromium version Playwright itself
+    ships. Replaying that number in a different browser (channel="chrome") tells
+    the site the engine is newer than it really is, so the site can choose a
+    build the running engine cannot execute. Only the version token is
+    rewritten: platform tokens, the mobile layout and touch behaviour stay
+    exactly as they were.
+    """
+    aligned = dict(device) if isinstance(device, dict) else {}
+    user_agent = aligned.get("user_agent")
+    major = str(browser_version or "").split(".")[0]
+    if not isinstance(user_agent, str) or not major.isdigit():
+        return aligned, None
+    advertised = re.search(r"Chrome/(\d+)", user_agent)
+    if advertised is None or advertised.group(1) == major:
+        # The advertisement is already truthful; leave it byte-for-byte alone.
+        return aligned, None
+    rewritten = re.sub(
+        r"Chrome/\d+(?:\.\d+)*", f"Chrome/{major}.0.0.0", user_agent, count=1
+    )
+    if rewritten == user_agent:
+        return aligned, None
+    aligned["user_agent"] = rewritten
+    return aligned, f"Chrome/{major}"
+
+
 async def launch_browser(playwright, details):
     """Launch the browser, driving a real installed Chrome when one is asked for.
 
@@ -1711,7 +1739,15 @@ async def main(exit_on_finish=True):
         # 2. Browser & Context initialization
         playwright = await async_playwright().start()
         browser, browser_channel_used = await launch_browser(playwright, details)
-        device = playwright.devices["Pixel 7"]
+        browser_version = str(getattr(browser, "version", "") or "")
+        device, aligned_ua_major = align_device_to_browser(
+            playwright.devices["Pixel 7"], browser_version
+        )
+        if aligned_ua_major:
+            details.append(
+                "Client user agent aligned to the running browser: "
+                f"{aligned_ua_major} (the device list advertised another version)"
+            )
         context = await browser.new_context(
             **device,
             storage_state=state,
@@ -2103,6 +2139,7 @@ async def main(exit_on_finish=True):
             f"client_user_agent={client_ua}",
             f"client_viewport={client_viewport.get('width', 'unknown')}x{client_viewport.get('height', 'unknown')}",
             f"browser_channel={browser_channel_used}",
+            f"browser_version={browser_version or 'unknown'}",
             f"touchscreen_enabled={'yes' if has_touch else 'no'} (points={touch_points})",
             f"android_restriction_detected={'yes' if android_restriction_detected else 'no'}",
             f"daily_fire_control_present={'yes' if (control is not None) else 'no'}",
