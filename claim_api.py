@@ -215,7 +215,9 @@ def _shape(value, depth=8):
     if isinstance(value, dict):
         shaped = {}
         for name, item in list(value.items())[:MAX_DICT_KEYS]:
-            if any(word in str(name).lower() for word in SECRET_KEY_WORDS):
+            if isinstance(item, str) and any(
+                word in str(name).lower() for word in SECRET_KEY_WORDS
+            ):
                 shaped[name] = "<redacted>"
             else:
                 shaped[name] = _shape(item, depth - 1)

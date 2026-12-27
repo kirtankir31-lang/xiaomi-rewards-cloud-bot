@@ -313,6 +313,81 @@
      }
     ]
    },
+   "loyalty_signtoday": {
+    "errno": 190000,
+    "error": null,
+    "http": 200,
+    "json": true,
+    "shape": {}
+   },
+   "loyalty_tasklist": {
+    "errno": 0,
+    "error": null,
+    "http": 200,
+    "json": true,
+    "shape": [
+     {
+      "btnStatus": 0,
+      "desc": "Every 100 rupee spent earns you 1 Mi Points.",
+      "iconUrl": "https://i03.appmifile.com/473_operatorx_operatorx_opx/27/02/...",
+      "id": 1,
+      "name": "Shopping",
+      "position": 0,
+      "redirectUrl": "https://www.mi.com/in/product-list",
+      "type": 1
+     },
+     {
+      "btnStatus": 1,
+      "desc": "Get rewards for every purchase! Every rupee spent earns you 1 Mi Points.",
+      "iconUrl": "https://i03.appmifile.com/261_operatorx_operatorx_opx/25/04/...",
+      "id": 3,
+      "name": "Shopping",
+      "position": 0,
+      "redirectUrl": "https://www.mi.com/in/product-list",
+      "type": 3
+     },
+     {
+      "btnStatus": 0,
+      "desc": "Daily Check in for 7 days",
+      "iconUrl": "https://i01.appmifile.com/webfile/globalimg/global/fuel-icon.png",
+      "id": 13,
+      "name": "Fuel Collection",
+      "position": 1,
+      "redirectUrl": "",
+      "type": 13
+     },
+     {
+      "btnStatus": 7,
+      "desc": "Check in daily to avail 10 Mi Points.",
+      "iconUrl": "https://u01.appmifile.com/30_in/20/04/2018/804da539-3757-432...",
+      "id": 2,
+      "name": "Daily check-ins",
+      "position": 2,
+      "redirectUrl": "https://buy.mi.com/in/user/points-center/",
+      "type": 2
+     },
+     {
+      "btnStatus": 3,
+      "desc": "Share your favorite Redmi Pad 2's page with your friends and...",
+      "iconUrl": "https://i01.appmifile.com/webfile/globalimg/it/images/share_icon.png",
+      "id": 9,
+      "name": "Share Redmi Pad 2 Page",
+      "position": 0,
+      "redirectUrl": "https://www.mi.com/in/product/redmi-pad-2/buy",
+      "type": 9
+     },
+     {
+      "btnStatus": 3,
+      "desc": "Get 100 Mi points when you Sign up!",
+      "iconUrl": "https://i03.appmifile.com/307_operatorx_operatorx_opx/24/04/...",
+      "id": 23,
+      "name": "Sign up - Welcome Rewards",
+      "position": 0,
+      "redirectUrl": "",
+      "type": 23
+     }
+    ]
+   },
    "points_center_html": {
     "bytes": 52782,
     "error": null,
@@ -759,6 +834,88 @@
      }
     ]
    },
+   "loyalty_signtoday": {
+    "errno": 0,
+    "error": null,
+    "http": 200,
+    "json": true,
+    "shape": {
+     "continuousDay": 7,
+     "getPoints": 0,
+     "getTokens": "<redacted>",
+     "signContinuousDay": "<redacted>",
+     "totalPoints": 0,
+     "totalTokens": "<redacted>"
+    }
+   },
+   "loyalty_tasklist": {
+    "errno": 0,
+    "error": null,
+    "http": 200,
+    "json": true,
+    "shape": [
+     {
+      "btnStatus": 0,
+      "desc": "Every 100 rupee spent earns you 1 Mi Points.",
+      "iconUrl": "https://i03.appmifile.com/473_operatorx_operatorx_opx/27/02/...",
+      "id": 1,
+      "name": "Shopping",
+      "position": 0,
+      "redirectUrl": "https://www.mi.com/in/product-list",
+      "type": 1
+     },
+     {
+      "btnStatus": 1,
+      "desc": "Get rewards for every purchase! Every rupee spent earns you 1 Mi Points.",
+      "iconUrl": "https://i03.appmifile.com/261_operatorx_operatorx_opx/25/04/...",
+      "id": 3,
+      "name": "Shopping",
+      "position": 0,
+      "redirectUrl": "https://www.mi.com/in/product-list",
+      "type": 3
+     },
+     {
+      "btnStatus": 0,
+      "desc": "Daily Check in for 7 days",
+      "iconUrl": "https://i01.appmifile.com/webfile/globalimg/global/fuel-icon.png",
+      "id": 13,
+      "name": "Fuel Collection",
+      "position": 1,
+      "redirectUrl": "",
+      "type": 13
+     },
+     {
+      "btnStatus": 7,
+      "desc": "Check in daily to avail 10 Mi Points.",
+      "iconUrl": "https://u01.appmifile.com/30_in/20/04/2018/804da539-3757-432...",
+      "id": 2,
+      "name": "Daily check-ins",
+      "position": 2,
+      "redirectUrl": "https://buy.mi.com/in/user/points-center/",
+      "type": 2
+     },
+     {
+      "btnStatus": 3,
+      "desc": "Share your favorite Redmi Pad 2's page with your friends and...",
+      "iconUrl": "https://i01.appmifile.com/webfile/globalimg/it/images/share_icon.png",
+      "id": 9,
+      "name": "Share Redmi Pad 2 Page",
+      "position": 0,
+      "redirectUrl": "https://www.mi.com/in/product/redmi-pad-2/buy",
+      "type": 9
+     },
+     {
+      "btnStatus": 3,
+      "desc": "Get 100 Mi points when you Sign up!",
+      "iconUrl": "https://i03.appmifile.com/307_operatorx_operatorx_opx/24/04/...",
+      "id": 23,
+      "name": "Sign up - Welcome Rewards",
+      "position": 0,
+      "redirectUrl": "",
+      "type": 23
+     }
+    ]
+   },
    "points_center_html": {
     "bytes": 52782,
     "error": null,
@@ -1202,6 +1359,81 @@
       "snippet": "uctor&&(n=e.constructor.name),\"Map\"===n||\"Set\"===n)return Array.from(n);if(\"Arguments\"===n||/^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(n))return ef(e,t)}}(t,2)||function(){throw TypeError(\"Invalid attempt to destructure non-iterable instance.\\\\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method.\")}(),s=i[0],l=i[1],u=(0,c.ag)();function m(e){var t=e.data,n=e.errmsg,o=e.errno;return{data:eh(t||[]),errMsg:String(n),errNo:Number(o)}}var f={url:\"\".concat(n.goSite,\"/loyalty/tasklist\"),method:\"GET\",withCredentials:!0,basicParams:{from:\"mobile\"===u?\"mobile\":\"pc\"},retryOptions:{maxRetryAttempts:3,scalingDuration:5e3}};return o.createElement(p.h,{context:eg,setState:l,defaultValue:ed,adapterError:function(e){return m(e)},adapter:m,value:s,siteConfig:n,isAutoFetch:!1!==r,ajaxConfig:f},a)}function eh(){var e=arguments.length>0&&void 0!==arguments[0]?arguments[0]:[];return Array.from(e||[]).map(function(e){return{id:Number(e.id||0),name:e.name||\"\",iconUrl:e.iconU",
       "source": "/in/spps_files/store/0.56.47/js/PointsCenter.chunk.js",
       "verb": "/loyalty/tasklist"
+     }
+    ]
+   },
+   "loyalty_signtoday": {
+    "errno": 190000,
+    "error": null,
+    "http": 200,
+    "json": true,
+    "shape": {}
+   },
+   "loyalty_tasklist": {
+    "errno": 0,
+    "error": null,
+    "http": 200,
+    "json": true,
+    "shape": [
+     {
+      "btnStatus": 0,
+      "desc": "Every 100 rupee spent earns you 1 Mi Points.",
+      "iconUrl": "https://i03.appmifile.com/473_operatorx_operatorx_opx/27/02/...",
+      "id": 1,
+      "name": "Shopping",
+      "position": 0,
+      "redirectUrl": "https://www.mi.com/in/product-list",
+      "type": 1
+     },
+     {
+      "btnStatus": 1,
+      "desc": "Get rewards for every purchase! Every rupee spent earns you 1 Mi Points.",
+      "iconUrl": "https://i03.appmifile.com/261_operatorx_operatorx_opx/25/04/...",
+      "id": 3,
+      "name": "Shopping",
+      "position": 0,
+      "redirectUrl": "https://www.mi.com/in/product-list",
+      "type": 3
+     },
+     {
+      "btnStatus": 1,
+      "desc": "Share your favorite Redmi Pad 2's page with your friends and...",
+      "iconUrl": "https://i01.appmifile.com/webfile/globalimg/it/images/share_icon.png",
+      "id": 9,
+      "name": "Share Redmi Pad 2 Page",
+      "position": 0,
+      "redirectUrl": "https://www.mi.com/in/product/redmi-pad-2/buy",
+      "type": 9
+     },
+     {
+      "btnStatus": 0,
+      "desc": "Daily Check in for 7 days",
+      "iconUrl": "https://i01.appmifile.com/webfile/globalimg/global/fuel-icon.png",
+      "id": 13,
+      "name": "Fuel Collection",
+      "position": 1,
+      "redirectUrl": "",
+      "type": 13
+     },
+     {
+      "btnStatus": 7,
+      "desc": "Check in daily to avail 10 Mi Points.",
+      "iconUrl": "https://u01.appmifile.com/30_in/20/04/2018/804da539-3757-432...",
+      "id": 2,
+      "name": "Daily check-ins",
+      "position": 2,
+      "redirectUrl": "https://buy.mi.com/in/user/points-center/",
+      "type": 2
+     },
+     {
+      "btnStatus": 3,
+      "desc": "Get 100 Mi points when you Sign up!",
+      "iconUrl": "https://i03.appmifile.com/307_operatorx_operatorx_opx/24/04/...",
+      "id": 23,
+      "name": "Sign up - Welcome Rewards",
+      "position": 0,
+      "redirectUrl": "",
+      "type": 23
      }
     ]
    },
@@ -1658,6 +1890,88 @@
      }
     ]
    },
+   "loyalty_signtoday": {
+    "errno": 0,
+    "error": null,
+    "http": 200,
+    "json": true,
+    "shape": {
+     "continuousDay": 7,
+     "getPoints": 0,
+     "getTokens": "<redacted>",
+     "signContinuousDay": "<redacted>",
+     "totalPoints": 0,
+     "totalTokens": "<redacted>"
+    }
+   },
+   "loyalty_tasklist": {
+    "errno": 0,
+    "error": null,
+    "http": 200,
+    "json": true,
+    "shape": [
+     {
+      "btnStatus": 0,
+      "desc": "Every 100 rupee spent earns you 1 Mi Points.",
+      "iconUrl": "https://i03.appmifile.com/473_operatorx_operatorx_opx/27/02/...",
+      "id": 1,
+      "name": "Shopping",
+      "position": 0,
+      "redirectUrl": "https://www.mi.com/in/product-list",
+      "type": 1
+     },
+     {
+      "btnStatus": 1,
+      "desc": "Get rewards for every purchase! Every rupee spent earns you 1 Mi Points.",
+      "iconUrl": "https://i03.appmifile.com/261_operatorx_operatorx_opx/25/04/...",
+      "id": 3,
+      "name": "Shopping",
+      "position": 0,
+      "redirectUrl": "https://www.mi.com/in/product-list",
+      "type": 3
+     },
+     {
+      "btnStatus": 1,
+      "desc": "Share your favorite Redmi Pad 2's page with your friends and...",
+      "iconUrl": "https://i01.appmifile.com/webfile/globalimg/it/images/share_icon.png",
+      "id": 9,
+      "name": "Share Redmi Pad 2 Page",
+      "position": 0,
+      "redirectUrl": "https://www.mi.com/in/product/redmi-pad-2/buy",
+      "type": 9
+     },
+     {
+      "btnStatus": 0,
+      "desc": "Daily Check in for 7 days",
+      "iconUrl": "https://i01.appmifile.com/webfile/globalimg/global/fuel-icon.png",
+      "id": 13,
+      "name": "Fuel Collection",
+      "position": 1,
+      "redirectUrl": "",
+      "type": 13
+     },
+     {
+      "btnStatus": 7,
+      "desc": "Check in daily to avail 10 Mi Points.",
+      "iconUrl": "https://u01.appmifile.com/30_in/20/04/2018/804da539-3757-432...",
+      "id": 2,
+      "name": "Daily check-ins",
+      "position": 2,
+      "redirectUrl": "https://buy.mi.com/in/user/points-center/",
+      "type": 2
+     },
+     {
+      "btnStatus": 3,
+      "desc": "Get 100 Mi points when you Sign up!",
+      "iconUrl": "https://i03.appmifile.com/307_operatorx_operatorx_opx/24/04/...",
+      "id": 23,
+      "name": "Sign up - Welcome Rewards",
+      "position": 0,
+      "redirectUrl": "",
+      "type": 23
+     }
+    ]
+   },
    "points_center_html": {
     "bytes": 52782,
     "error": null,
@@ -2108,6 +2422,81 @@
       "snippet": "uctor&&(n=e.constructor.name),\"Map\"===n||\"Set\"===n)return Array.from(n);if(\"Arguments\"===n||/^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(n))return ef(e,t)}}(t,2)||function(){throw TypeError(\"Invalid attempt to destructure non-iterable instance.\\\\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method.\")}(),s=i[0],l=i[1],u=(0,c.ag)();function m(e){var t=e.data,n=e.errmsg,o=e.errno;return{data:eh(t||[]),errMsg:String(n),errNo:Number(o)}}var f={url:\"\".concat(n.goSite,\"/loyalty/tasklist\"),method:\"GET\",withCredentials:!0,basicParams:{from:\"mobile\"===u?\"mobile\":\"pc\"},retryOptions:{maxRetryAttempts:3,scalingDuration:5e3}};return o.createElement(p.h,{context:eg,setState:l,defaultValue:ed,adapterError:function(e){return m(e)},adapter:m,value:s,siteConfig:n,isAutoFetch:!1!==r,ajaxConfig:f},a)}function eh(){var e=arguments.length>0&&void 0!==arguments[0]?arguments[0]:[];return Array.from(e||[]).map(function(e){return{id:Number(e.id||0),name:e.name||\"\",iconUrl:e.iconU",
       "source": "/in/spps_files/store/0.56.47/js/PointsCenter.chunk.js",
       "verb": "/loyalty/tasklist"
+     }
+    ]
+   },
+   "loyalty_signtoday": {
+    "errno": 190000,
+    "error": null,
+    "http": 200,
+    "json": true,
+    "shape": {}
+   },
+   "loyalty_tasklist": {
+    "errno": 0,
+    "error": null,
+    "http": 200,
+    "json": true,
+    "shape": [
+     {
+      "btnStatus": 0,
+      "desc": "Every 100 rupee spent earns you 1 Mi Points.",
+      "iconUrl": "https://i03.appmifile.com/473_operatorx_operatorx_opx/27/02/...",
+      "id": 1,
+      "name": "Shopping",
+      "position": 0,
+      "redirectUrl": "https://www.mi.com/in/product-list",
+      "type": 1
+     },
+     {
+      "btnStatus": 1,
+      "desc": "Get rewards for every purchase! Every rupee spent earns you 1 Mi Points.",
+      "iconUrl": "https://i03.appmifile.com/261_operatorx_operatorx_opx/25/04/...",
+      "id": 3,
+      "name": "Shopping",
+      "position": 0,
+      "redirectUrl": "https://www.mi.com/in/product-list",
+      "type": 3
+     },
+     {
+      "btnStatus": 1,
+      "desc": "Share your favorite Redmi Pad 2's page with your friends and...",
+      "iconUrl": "https://i01.appmifile.com/webfile/globalimg/it/images/share_icon.png",
+      "id": 9,
+      "name": "Share Redmi Pad 2 Page",
+      "position": 0,
+      "redirectUrl": "https://www.mi.com/in/product/redmi-pad-2/buy",
+      "type": 9
+     },
+     {
+      "btnStatus": 0,
+      "desc": "Daily Check in for 7 days",
+      "iconUrl": "https://i01.appmifile.com/webfile/globalimg/global/fuel-icon.png",
+      "id": 13,
+      "name": "Fuel Collection",
+      "position": 1,
+      "redirectUrl": "",
+      "type": 13
+     },
+     {
+      "btnStatus": 7,
+      "desc": "Check in daily to avail 10 Mi Points.",
+      "iconUrl": "https://u01.appmifile.com/30_in/20/04/2018/804da539-3757-432...",
+      "id": 2,
+      "name": "Daily check-ins",
+      "position": 2,
+      "redirectUrl": "https://buy.mi.com/in/user/points-center/",
+      "type": 2
+     },
+     {
+      "btnStatus": 3,
+      "desc": "Get 100 Mi points when you Sign up!",
+      "iconUrl": "https://i03.appmifile.com/307_operatorx_operatorx_opx/24/04/...",
+      "id": 23,
+      "name": "Sign up - Welcome Rewards",
+      "position": 0,
+      "redirectUrl": "",
+      "type": 23
      }
     ]
    },
@@ -2564,6 +2953,81 @@
      }
     ]
    },
+   "loyalty_signtoday": {
+    "errno": 190000,
+    "error": null,
+    "http": 200,
+    "json": true,
+    "shape": {}
+   },
+   "loyalty_tasklist": {
+    "errno": 0,
+    "error": null,
+    "http": 200,
+    "json": true,
+    "shape": [
+     {
+      "btnStatus": 0,
+      "desc": "Every 100 rupee spent earns you 1 Mi Points.",
+      "iconUrl": "https://i03.appmifile.com/473_operatorx_operatorx_opx/27/02/...",
+      "id": 1,
+      "name": "Shopping",
+      "position": 0,
+      "redirectUrl": "https://www.mi.com/in/product-list",
+      "type": 1
+     },
+     {
+      "btnStatus": 1,
+      "desc": "Get rewards for every purchase! Every rupee spent earns you 1 Mi Points.",
+      "iconUrl": "https://i03.appmifile.com/261_operatorx_operatorx_opx/25/04/...",
+      "id": 3,
+      "name": "Shopping",
+      "position": 0,
+      "redirectUrl": "https://www.mi.com/in/product-list",
+      "type": 3
+     },
+     {
+      "btnStatus": 1,
+      "desc": "Share your favorite Redmi Pad 2's page with your friends and...",
+      "iconUrl": "https://i01.appmifile.com/webfile/globalimg/it/images/share_icon.png",
+      "id": 9,
+      "name": "Share Redmi Pad 2 Page",
+      "position": 0,
+      "redirectUrl": "https://www.mi.com/in/product/redmi-pad-2/buy",
+      "type": 9
+     },
+     {
+      "btnStatus": 0,
+      "desc": "Daily Check in for 7 days",
+      "iconUrl": "https://i01.appmifile.com/webfile/globalimg/global/fuel-icon.png",
+      "id": 13,
+      "name": "Fuel Collection",
+      "position": 1,
+      "redirectUrl": "",
+      "type": 13
+     },
+     {
+      "btnStatus": 7,
+      "desc": "Check in daily to avail 10 Mi Points.",
+      "iconUrl": "https://u01.appmifile.com/30_in/20/04/2018/804da539-3757-432...",
+      "id": 2,
+      "name": "Daily check-ins",
+      "position": 2,
+      "redirectUrl": "https://buy.mi.com/in/user/points-center/",
+      "type": 2
+     },
+     {
+      "btnStatus": 3,
+      "desc": "Get 100 Mi points when you Sign up!",
+      "iconUrl": "https://i03.appmifile.com/307_operatorx_operatorx_opx/24/04/...",
+      "id": 23,
+      "name": "Sign up - Welcome Rewards",
+      "position": 0,
+      "redirectUrl": "",
+      "type": 23
+     }
+    ]
+   },
    "points_center_html": {
     "bytes": 52782,
     "error": null,
@@ -3014,6 +3478,81 @@
       "snippet": "uctor&&(n=e.constructor.name),\"Map\"===n||\"Set\"===n)return Array.from(n);if(\"Arguments\"===n||/^(?:Ui|I)nt(?:8|16|32)(?:Clamped)?Array$/.test(n))return ef(e,t)}}(t,2)||function(){throw TypeError(\"Invalid attempt to destructure non-iterable instance.\\\\nIn order to be iterable, non-array objects must have a [Symbol.iterator]() method.\")}(),s=i[0],l=i[1],u=(0,c.ag)();function m(e){var t=e.data,n=e.errmsg,o=e.errno;return{data:eh(t||[]),errMsg:String(n),errNo:Number(o)}}var f={url:\"\".concat(n.goSite,\"/loyalty/tasklist\"),method:\"GET\",withCredentials:!0,basicParams:{from:\"mobile\"===u?\"mobile\":\"pc\"},retryOptions:{maxRetryAttempts:3,scalingDuration:5e3}};return o.createElement(p.h,{context:eg,setState:l,defaultValue:ed,adapterError:function(e){return m(e)},adapter:m,value:s,siteConfig:n,isAutoFetch:!1!==r,ajaxConfig:f},a)}function eh(){var e=arguments.length>0&&void 0!==arguments[0]?arguments[0]:[];return Array.from(e||[]).map(function(e){return{id:Number(e.id||0),name:e.name||\"\",iconUrl:e.iconU",
       "source": "/in/spps_files/store/0.56.47/js/PointsCenter.chunk.js",
       "verb": "/loyalty/tasklist"
+     }
+    ]
+   },
+   "loyalty_signtoday": {
+    "errno": 190000,
+    "error": null,
+    "http": 200,
+    "json": true,
+    "shape": {}
+   },
+   "loyalty_tasklist": {
+    "errno": 0,
+    "error": null,
+    "http": 200,
+    "json": true,
+    "shape": [
+     {
+      "btnStatus": 0,
+      "desc": "Every 100 rupee spent earns you 1 Mi Points.",
+      "iconUrl": "https://i03.appmifile.com/473_operatorx_operatorx_opx/27/02/...",
+      "id": 1,
+      "name": "Shopping",
+      "position": 0,
+      "redirectUrl": "https://www.mi.com/in/product-list",
+      "type": 1
+     },
+     {
+      "btnStatus": 1,
+      "desc": "Get rewards for every purchase! Every rupee spent earns you 1 Mi Points.",
+      "iconUrl": "https://i03.appmifile.com/261_operatorx_operatorx_opx/25/04/...",
+      "id": 3,
+      "name": "Shopping",
+      "position": 0,
+      "redirectUrl": "https://www.mi.com/in/product-list",
+      "type": 3
+     },
+     {
+      "btnStatus": 1,
+      "desc": "Share your favorite Redmi Pad 2's page with your friends and...",
+      "iconUrl": "https://i01.appmifile.com/webfile/globalimg/it/images/share_icon.png",
+      "id": 9,
+      "name": "Share Redmi Pad 2 Page",
+      "position": 0,
+      "redirectUrl": "https://www.mi.com/in/product/redmi-pad-2/buy",
+      "type": 9
+     },
+     {
+      "btnStatus": 0,
+      "desc": "Daily Check in for 7 days",
+      "iconUrl": "https://i01.appmifile.com/webfile/globalimg/global/fuel-icon.png",
+      "id": 13,
+      "name": "Fuel Collection",
+      "position": 1,
+      "redirectUrl": "",
+      "type": 13
+     },
+     {
+      "btnStatus": 7,
+      "desc": "Check in daily to avail 10 Mi Points.",
+      "iconUrl": "https://u01.appmifile.com/30_in/20/04/2018/804da539-3757-432...",
+      "id": 2,
+      "name": "Daily check-ins",
+      "position": 2,
+      "redirectUrl": "https://buy.mi.com/in/user/points-center/",
+      "type": 2
+     },
+     {
+      "btnStatus": 3,
+      "desc": "Get 100 Mi points when you Sign up!",
+      "iconUrl": "https://i03.appmifile.com/307_operatorx_operatorx_opx/24/04/...",
+      "id": 23,
+      "name": "Sign up - Welcome Rewards",
+      "position": 0,
+      "redirectUrl": "",
+      "type": 23
      }
     ]
    },
@@ -3470,6 +4009,81 @@
      }
     ]
    },
+   "loyalty_signtoday": {
+    "errno": 190000,
+    "error": null,
+    "http": 200,
+    "json": true,
+    "shape": {}
+   },
+   "loyalty_tasklist": {
+    "errno": 0,
+    "error": null,
+    "http": 200,
+    "json": true,
+    "shape": [
+     {
+      "btnStatus": 0,
+      "desc": "Every 100 rupee spent earns you 1 Mi Points.",
+      "iconUrl": "https://i03.appmifile.com/473_operatorx_operatorx_opx/27/02/...",
+      "id": 1,
+      "name": "Shopping",
+      "position": 0,
+      "redirectUrl": "https://www.mi.com/in/product-list",
+      "type": 1
+     },
+     {
+      "btnStatus": 1,
+      "desc": "Get rewards for every purchase! Every rupee spent earns you 1 Mi Points.",
+      "iconUrl": "https://i03.appmifile.com/261_operatorx_operatorx_opx/25/04/...",
+      "id": 3,
+      "name": "Shopping",
+      "position": 0,
+      "redirectUrl": "https://www.mi.com/in/product-list",
+      "type": 3
+     },
+     {
+      "btnStatus": 1,
+      "desc": "Share your favorite Redmi Pad 2's page with your friends and...",
+      "iconUrl": "https://i01.appmifile.com/webfile/globalimg/it/images/share_icon.png",
+      "id": 9,
+      "name": "Share Redmi Pad 2 Page",
+      "position": 0,
+      "redirectUrl": "https://www.mi.com/in/product/redmi-pad-2/buy",
+      "type": 9
+     },
+     {
+      "btnStatus": 0,
+      "desc": "Daily Check in for 7 days",
+      "iconUrl": "https://i01.appmifile.com/webfile/globalimg/global/fuel-icon.png",
+      "id": 13,
+      "name": "Fuel Collection",
+      "position": 1,
+      "redirectUrl": "",
+      "type": 13
+     },
+     {
+      "btnStatus": 7,
+      "desc": "Check in daily to avail 10 Mi Points.",
+      "iconUrl": "https://u01.appmifile.com/30_in/20/04/2018/804da539-3757-432...",
+      "id": 2,
+      "name": "Daily check-ins",
+      "position": 2,
+      "redirectUrl": "https://buy.mi.com/in/user/points-center/",
+      "type": 2
+     },
+     {
+      "btnStatus": 3,
+      "desc": "Get 100 Mi points when you Sign up!",
+      "iconUrl": "https://i03.appmifile.com/307_operatorx_operatorx_opx/24/04/...",
+      "id": 23,
+      "name": "Sign up - Welcome Rewards",
+      "position": 0,
+      "redirectUrl": "",
+      "type": 23
+     }
+    ]
+   },
    "points_center_html": {
     "bytes": 52782,
     "error": null,
@@ -3923,6 +4537,81 @@
      }
     ]
    },
+   "loyalty_signtoday": {
+    "errno": 190000,
+    "error": null,
+    "http": 200,
+    "json": true,
+    "shape": {}
+   },
+   "loyalty_tasklist": {
+    "errno": 0,
+    "error": null,
+    "http": 200,
+    "json": true,
+    "shape": [
+     {
+      "btnStatus": 0,
+      "desc": "Every 100 rupee spent earns you 1 Mi Points.",
+      "iconUrl": "https://i03.appmifile.com/473_operatorx_operatorx_opx/27/02/...",
+      "id": 1,
+      "name": "Shopping",
+      "position": 0,
+      "redirectUrl": "https://www.mi.com/in/product-list",
+      "type": 1
+     },
+     {
+      "btnStatus": 1,
+      "desc": "Get rewards for every purchase! Every rupee spent earns you 1 Mi Points.",
+      "iconUrl": "https://i03.appmifile.com/261_operatorx_operatorx_opx/25/04/...",
+      "id": 3,
+      "name": "Shopping",
+      "position": 0,
+      "redirectUrl": "https://www.mi.com/in/product-list",
+      "type": 3
+     },
+     {
+      "btnStatus": 1,
+      "desc": "Share your favorite Redmi Pad 2's page with your friends and...",
+      "iconUrl": "https://i01.appmifile.com/webfile/globalimg/it/images/share_icon.png",
+      "id": 9,
+      "name": "Share Redmi Pad 2 Page",
+      "position": 0,
+      "redirectUrl": "https://www.mi.com/in/product/redmi-pad-2/buy",
+      "type": 9
+     },
+     {
+      "btnStatus": 0,
+      "desc": "Daily Check in for 7 days",
+      "iconUrl": "https://i01.appmifile.com/webfile/globalimg/global/fuel-icon.png",
+      "id": 13,
+      "name": "Fuel Collection",
+      "position": 1,
+      "redirectUrl": "",
+      "type": 13
+     },
+     {
+      "btnStatus": 7,
+      "desc": "Check in daily to avail 10 Mi Points.",
+      "iconUrl": "https://u01.appmifile.com/30_in/20/04/2018/804da539-3757-432...",
+      "id": 2,
+      "name": "Daily check-ins",
+      "position": 2,
+      "redirectUrl": "https://buy.mi.com/in/user/points-center/",
+      "type": 2
+     },
+     {
+      "btnStatus": 3,
+      "desc": "Get 100 Mi points when you Sign up!",
+      "iconUrl": "https://i03.appmifile.com/307_operatorx_operatorx_opx/24/04/...",
+      "id": 23,
+      "name": "Sign up - Welcome Rewards",
+      "position": 0,
+      "redirectUrl": "",
+      "type": 23
+     }
+    ]
+   },
    "points_center_html": {
     "bytes": 52782,
     "error": null,
@@ -4064,7 +4753,7 @@
    "verdict": "ALREADY_SIGNED"
   }
  ],
- "generated_utc": "2026-12-27T05:33:07+00:00",
+ "generated_utc": "2026-12-27T05:38:49+00:00",
  "kind": "xiaomi_points_read_only_probe",
  "method": "GET",
  "wrote_to_xiaomi": false
