@@ -5,7 +5,7 @@
    "configured": true,
    "cookies_sent": 57,
    "points_center_html": {
-    "bytes": 52782,
+    "bytes": 57045,
     "error": null,
     "http": 200
    },
@@ -43,7 +43,8 @@
     "status": {
      "has_signed_today": true,
      "streak": 6
-    }
+    },
+    "tasks": {}
    },
    "tokens_center_task": {
     "error": null,
@@ -111,7 +112,8 @@
     "status": {
      "has_signed_today": false,
      "streak": 1
-    }
+    },
+    "tasks": {}
    },
    "tokens_center_task": {
     "error": null,
@@ -179,7 +181,8 @@
     "status": {
      "has_signed_today": true,
      "streak": 3
-    }
+    },
+    "tasks": {}
    },
    "tokens_center_task": {
     "error": null,
@@ -247,7 +250,8 @@
     "status": {
      "has_signed_today": false,
      "streak": 7
-    }
+    },
+    "tasks": {}
    },
    "tokens_center_task": {
     "error": null,
@@ -315,7 +319,8 @@
     "status": {
      "has_signed_today": true,
      "streak": 2
-    }
+    },
+    "tasks": {}
    },
    "tokens_center_task": {
     "error": null,
@@ -383,7 +388,8 @@
     "status": {
      "has_signed_today": true,
      "streak": 2
-    }
+    },
+    "tasks": {}
    },
    "tokens_center_task": {
     "error": null,
@@ -451,7 +457,8 @@
     "status": {
      "has_signed_today": true,
      "streak": 2
-    }
+    },
+    "tasks": {}
    },
    "tokens_center_task": {
     "error": null,
@@ -519,7 +526,8 @@
     "status": {
      "has_signed_today": true,
      "streak": 2
-    }
+    },
+    "tasks": {}
    },
    "tokens_center_task": {
     "error": null,
@@ -587,7 +595,8 @@
     "status": {
      "has_signed_today": true,
      "streak": 2
-    }
+    },
+    "tasks": {}
    },
    "tokens_center_task": {
     "error": null,
@@ -613,7 +622,7 @@
    "verdict": "ALREADY_SIGNED"
   }
  ],
- "generated_utc": "2026-12-27T04:50:21+00:00",
+ "generated_utc": "2026-12-27T05:01:19+00:00",
  "kind": "xiaomi_points_read_only_probe",
  "method": "GET",
  "wrote_to_xiaomi": false
