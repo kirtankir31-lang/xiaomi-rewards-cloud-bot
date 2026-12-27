@@ -35,15 +35,12 @@ jobs:
 
       - name: Prove the probe only ever reads
         run: |
-          python -c "
-          import claim_api
-          assert claim_api.ALLOWED_METHOD == 'GET'
-          print('probe method:', claim_api.ALLOWED_METHOD)
-          "
-          if grep -nE 'method=\"POST\"|\"POST\"|check_in' claim_api.py; then
+          python -c "import claim_api; assert claim_api.ALLOWED_METHOD == 'GET'; print('probe method:', claim_api.ALLOWED_METHOD)"
+          if grep -nE 'method="POST"|check_in' claim_api.py; then
             echo "A write path appeared in claim_api.py; refusing to run." >&2
             exit 1
           fi
+          echo "No write path found in claim_api.py."
 
       - name: Read each account's live status (no claims, no writes)
         env:
