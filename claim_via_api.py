@@ -227,9 +227,18 @@ def _delta(before_points, after_points):
     return None
 
 
+def account_enabled(account_id) -> bool:
+    """The same per-account switch the browser run honours, spelled the same way."""
+    value = os.getenv(f"ENABLE_DAILY_CLAIM_ACCOUNT{account_id}", "true")
+    return str(value).strip().lower() != "false"
+
+
 def run(only, confirm, out_path=None):
     records = []
     for account_id in sorted(only):
+        if not account_enabled(account_id):
+            records.append({"account": account_id, "verdict": "SKIPPED_DISABLED"})
+            continue
         encoded = os.getenv(claim_api.storage_state_env_name(account_id), "")
         try:
             records.append(claim_account(account_id, encoded, confirm))

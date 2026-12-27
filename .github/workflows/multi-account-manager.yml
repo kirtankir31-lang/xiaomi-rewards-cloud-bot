@@ -67,6 +67,44 @@ jobs:
           python -m pip install -r requirements.txt
           python -m playwright install --with-deps chromium
 
+      # The claim the browser exists to trigger, done plainly: one GET to
+      # /in/loyalty/signtoday per unsigned account, proven by reading the reward
+      # page again. Verified live on 2026-12-27 (+10 on accounts 2 and 4).
+      # The browser run below still follows, so nothing is lost if this step
+      # cannot claim: it is a faster first attempt, not a replacement yet.
+      - name: Claim over HTTP before the browser starts
+        if: github.event_name == 'schedule' || inputs.mode == 'claim'
+        continue-on-error: true
+        env:
+          MI_STORAGE_STATE_ACCOUNT1_B64: ${{ secrets.MI_STORAGE_STATE_PANAK_B64 || secrets.MI_STORAGE_STATE_B64 }}
+          MI_STORAGE_STATE_ACCOUNT2_B64: ${{ secrets.MI_STORAGE_STATE_KIRTAN_B64 || secrets.MI_STORAGE_STATE_ACCOUNT2_B64 }}
+          MI_STORAGE_STATE_ACCOUNT3_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT3_B64 }}
+          MI_STORAGE_STATE_ACCOUNT4_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT4_B64 }}
+          MI_STORAGE_STATE_ACCOUNT5_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT5_B64 }}
+          MI_STORAGE_STATE_ACCOUNT6_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT6_B64 }}
+          MI_STORAGE_STATE_ACCOUNT7_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT7_B64 }}
+          MI_STORAGE_STATE_ACCOUNT8_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT8_B64 }}
+          MI_STORAGE_STATE_ACCOUNT9_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT9_B64 }}
+          ENABLE_DAILY_CLAIM_ACCOUNT1: ${{ vars.ENABLE_DAILY_CLAIM_PANAK || vars.ENABLE_DAILY_CLAIM || 'true' }}
+          ENABLE_DAILY_CLAIM_ACCOUNT2: ${{ vars.ENABLE_DAILY_CLAIM_KIRTAN || vars.ENABLE_DAILY_CLAIM_ACCOUNT2 || 'true' }}
+          ENABLE_DAILY_CLAIM_ACCOUNT3: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT3 || 'true' }}
+          ENABLE_DAILY_CLAIM_ACCOUNT4: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT4 || 'true' }}
+          ENABLE_DAILY_CLAIM_ACCOUNT5: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT5 || 'true' }}
+          ENABLE_DAILY_CLAIM_ACCOUNT6: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT6 || 'true' }}
+          ENABLE_DAILY_CLAIM_ACCOUNT7: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT7 || 'true' }}
+          ENABLE_DAILY_CLAIM_ACCOUNT8: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT8 || 'true' }}
+          ENABLE_DAILY_CLAIM_ACCOUNT9: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT9 || 'true' }}
+        run: python claim_via_api.py --only 1,2,3,4,5,6,7,8,9 --confirm --json data/api_claim_report.json
+
+      - name: Upload the HTTP claim report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: xiaomi-daily-http-claim-${{ github.run_id }}
+          path: data/api_claim_report.json
+          if-no-files-found: ignore
+          retention-days: 7
+
       - name: Run all nine accounts in configured order
         env:
           # Owner-reported Xiaomi clearance + deliberate release for the requested nine-account scope.

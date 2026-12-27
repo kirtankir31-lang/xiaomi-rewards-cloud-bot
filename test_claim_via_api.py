@@ -7,6 +7,7 @@ already reads as signed.
 
 import base64
 import json
+import os
 import unittest
 from unittest import mock
 
@@ -180,6 +181,16 @@ class ClaimTests(unittest.TestCase):
                 record = claim_via_api.claim_account(2, _encoded(), confirm=True)
         serialized = json.dumps(record)
         self.assertNotIn("?from=pc", serialized)
+
+    def test_a_paused_account_is_not_claimed_even_if_named(self):
+        env = {"ENABLE_DAILY_CLAIM_ACCOUNT3": "false"}
+        with mock.patch.dict(os.environ, env), mock.patch.object(
+            claim_api, "http_get", self._read(False)
+        ):
+            with mock.patch.object(claim_via_api, "request") as claim_call:
+                report = claim_via_api.run({3}, True)
+        claim_call.assert_not_called()
+        self.assertEqual(report["accounts"][0]["verdict"], "SKIPPED_DISABLED")
 
     def test_a_missing_secret_is_named_and_never_claimed(self):
         record = claim_via_api.claim_account(7, "", confirm=True)
