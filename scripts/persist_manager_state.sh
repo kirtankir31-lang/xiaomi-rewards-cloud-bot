@@ -2,6 +2,7 @@
 set -Eeuo pipefail
 
 STATE_FILE="${MANAGER_STATE_FILE:-data/multi_account_state.json}"
+COMMIT_MESSAGE="${MANAGER_STATE_COMMIT_MESSAGE:-Update Xiaomi multi-account manager state}"
 BRANCH="${MANAGER_STATE_BRANCH:-main}"
 
 ASKPASS_SCRIPT=""
@@ -35,7 +36,7 @@ if git diff --cached --quiet; then
   exit 0
 fi
 
-git commit -m "Update Xiaomi multi-account manager state"
+git commit -m "$COMMIT_MESSAGE"
 
 # A queued or long-running job can lose a race with a newer main commit.
 # Always refresh, rebase, and retry without ever force-pushing.

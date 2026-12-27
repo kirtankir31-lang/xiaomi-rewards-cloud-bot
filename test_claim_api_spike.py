@@ -1,0 +1,148 @@
+"""Tests for the read-only HTTP probe.
+
+The probe's whole value is a promise: it reads, and it never writes. These tests
+hold that promise down - no POST may appear in the file, and no cookie, token or
+response value may reach the report.
+"""
+
+import base64
+import json
+import unittest
+from pathlib import Path
+from unittest import mock
+
+import claim_api
+
+
+def _storage_state(cookies):
+    return base64.b64encode(json.dumps({"cookies": cookies}).encode("utf-8")).decode("ascii")
+
+
+def _cookie(name, value, domain=".mi.com"):
+    return {"name": name, "value": value, "domain": domain, "path": "/"}
+
+
+class StorageStateTests(unittest.TestCase):
+    def test_only_mi_cookies_are_used(self):
+        encoded = _storage_state(
+            [
+                _cookie("cUserId", "c-value"),
+                _cookie("serviceToken", "t-value", domain=".buy.mi.com"),
+                _cookie("foreign", "x-value", domain=".example.com"),
+            ]
+        )
+        cookies = claim_api.decode_storage_state(encoded)
+        header = claim_api.build_cookie_header(cookies)
+        self.assertIn("cUserId=c-value", header)
+        self.assertIn("serviceToken=t-value", header)
+        self.assertNotIn("foreign", header)
+        self.assertEqual(header.count("="), 2)
+
+    def test_a_broken_secret_is_reported_not_raised(self):
+        self.assertIsNone(claim_api.decode_storage_state("not-base64!!"))
+        self.assertIsNone(claim_api.decode_storage_state(""))
+        missing_cookies = base64.b64encode(b'{"origins": []}').decode("ascii")
+        self.assertIsNone(claim_api.decode_storage_state(missing_cookies))
+
+
+class StatusParsingTests(unittest.TestCase):
+    def test_the_same_fields_the_bot_already_trusts(self):
+        payload = {"errno": 0, "userSign": {"hasSignedToday": False, "signContinuousDay": 3}}
+        self.assertEqual(
+            claim_api.derive_status(payload),
+            {"has_signed_today": False, "streak": 3},
+        )
+
+    def test_a_wrong_type_is_not_a_status(self):
+        payload = {"errno": 0, "userSign": {"hasSignedToday": "false", "signContinuousDay": 3}}
+        self.assertIsNone(claim_api.derive_status(payload))
+
+    def test_a_non_zero_errno_is_not_a_status(self):
+        payload = {"errno": 401, "userSign": {"hasSignedToday": False, "signContinuousDay": 3}}
+        self.assertIsNone(claim_api.derive_status(payload))
+
+    def test_field_names_are_reported_without_their_values(self):
+        payload = {"userSign": {"hasSignedToday": False, "nickname": "secret-nickname"}}
+        keys = claim_api.json_keys(payload)
+        self.assertIn("userSign", keys["fields"])
+        self.assertEqual(keys["nested"]["userSign"], ["hasSignedToday", "nickname"])
+        self.assertNotIn("secret-nickname", json.dumps(keys))
+
+
+class ProbeTests(unittest.TestCase):
+    def _encoded(self):
+        return _storage_state([_cookie("cUserId", "sentinel-cookie-value")])
+
+    def test_a_signed_account_reads_as_signed(self):
+        signed = json.dumps(
+            {"errno": 0, "userSign": {"hasSignedToday": True, "signContinuousDay": 6}}
+        ).encode()
+
+        def fake_get(url, cookie_header):
+            return {"http": 200, "body": signed, "error": None}
+
+        with mock.patch.object(claim_api, "http_get", fake_get):
+            record = claim_api.probe_account(1, self._encoded())
+        self.assertEqual(record["verdict"], "ALREADY_SIGNED")
+        self.assertEqual(record["rewardcenter"]["status"]["streak"], 6)
+
+    def test_an_unsigned_account_is_named_without_writing(self):
+        unsigned = json.dumps(
+            {"errno": 0, "userSign": {"hasSignedToday": False, "signContinuousDay": 1}}
+        ).encode()
+
+        def fake_get(url, cookie_header):
+            return {"http": 200, "body": unsigned, "error": None}
+
+        with mock.patch.object(claim_api, "http_get", fake_get):
+            record = claim_api.probe_account(2, self._encoded())
+        self.assertEqual(record["verdict"], "UNCLAIMED_NO_WRITE_SENT")
+
+    def test_a_blocked_request_is_reported_as_blocked(self):
+        def fake_get(url, cookie_header):
+            return {"http": 403, "body": b"", "error": "HTTP Error 403"}
+
+        with mock.patch.object(claim_api, "http_get", fake_get):
+            record = claim_api.probe_account(3, self._encoded())
+        self.assertEqual(record["rewardcenter"]["http"], 403)
+        self.assertEqual(record["verdict"], "NO_TRUSTWORTHY_STATUS")
+
+    def test_a_missing_secret_is_named(self):
+        record = claim_api.probe_account(4, "")
+        self.assertEqual(record["verdict"], "NO_STORAGE_STATE")
+        self.assertFalse(record["configured"])
+
+    def test_no_cookie_value_ever_reaches_the_report(self):
+        def fake_get(url, cookie_header):
+            return {"http": 500, "body": b"", "error": "boom"}
+
+        with mock.patch.object(claim_api, "http_get", fake_get):
+            record = claim_api.probe_account(5, self._encoded())
+        serialized = json.dumps(record)
+        self.assertNotIn("sentinel-cookie-value", serialized)
+        self.assertIn("cookies_sent", serialized)
+
+
+class ReadOnlyGuaranteeTests(unittest.TestCase):
+    def test_the_probe_can_only_send_get(self):
+        self.assertEqual(claim_api.ALLOWED_METHOD, "GET")
+
+    def test_no_write_path_exists_in_the_file(self):
+        source = Path(claim_api.__file__).read_text(encoding="utf-8")
+        forbidden = ['"POST"', "'POST'", "check_in", "urlopen(request, data=", "method=\"POST\""]
+        for token in forbidden:
+            self.assertNotIn(token, source, f"a write path appeared: {token}")
+
+    def test_the_report_says_it_wrote_nothing(self):
+        def fake_get(url, cookie_header):
+            return {"http": 403, "body": b"", "error": "blocked"}
+
+        with mock.patch.object(claim_api, "http_get", fake_get):
+            report = claim_api.run(only={9})
+        self.assertFalse(report["wrote_to_xiaomi"])
+        self.assertEqual(report["method"], "GET")
+        self.assertEqual(len(report["accounts"]), 1)
+
+
+if __name__ == "__main__":
+    unittest.main()
