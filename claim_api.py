@@ -163,9 +163,11 @@ SECRET_KEY_WORDS = (
     "token", "sign", "secret", "cookie", "session", "phone", "email", "mobile",
 )
 MAX_TEXT_LENGTH = 80
+MAX_LIST_ITEMS = 5
+MAX_DICT_KEYS = 30
 
 
-def _shape(value, depth=4):
+def _shape(value, depth=6):
     """Structure and safe scalars only: task ids and labels, never a credential.
 
     The check-in task hides in here; the point of reading it is to learn which
@@ -176,14 +178,14 @@ def _shape(value, depth=4):
         return "..."
     if isinstance(value, dict):
         shaped = {}
-        for name, item in list(value.items())[:30]:
+        for name, item in list(value.items())[:MAX_DICT_KEYS]:
             if any(word in str(name).lower() for word in SECRET_KEY_WORDS):
                 shaped[name] = "<redacted>"
             else:
                 shaped[name] = _shape(item, depth - 1)
         return shaped
     if isinstance(value, list):
-        return [_shape(item, depth - 1) for item in value[:5]]
+        return [_shape(item, depth - 1) for item in value[:MAX_LIST_ITEMS]]
     if value is None or isinstance(value, (bool, int, float)):
         return value
     if isinstance(value, str):
@@ -241,6 +243,7 @@ def probe_account(account_id: int, encoded: str):
         "error": tokens_task.get("error"),
         "json": task_payload is not None,
         "keys": json_keys(task_payload),
+        "tasks": task_structure(task_payload),
     }
 
     points_center = http_get(POINTS_CENTER_URL, cookie_header)

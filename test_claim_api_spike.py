@@ -129,6 +129,37 @@ class ProbeTests(unittest.TestCase):
             record = claim_api.probe_account(2, self._encoded())
         self.assertEqual(record["verdict"], "UNCLAIMED_NO_WRITE_SENT")
 
+    def test_the_task_list_is_read_from_the_tokens_endpoint(self):
+        unsigned = json.dumps(
+            {"errno": 0, "userSign": {"hasSignedToday": False, "signContinuousDay": 1}}
+        ).encode()
+        tasks = json.dumps(
+            {
+                "errno": 0,
+                "data": {
+                    "taskGroups": [
+                        {
+                            "name": "Daily",
+                            "tasks": [
+                                {"id": 4711, "name": "Check in", "status": "TODO"}
+                            ],
+                        }
+                    ],
+                    "tokens": {"balance": 3},
+                },
+            }
+        ).encode()
+
+        def fake_get(url, cookie_header):
+            body = tasks if url == claim_api.TOKENS_TASK_URL else unsigned
+            return {"http": 200, "body": body, "error": None}
+
+        with mock.patch.object(claim_api, "http_get", fake_get):
+            record = claim_api.probe_account(2, self._encoded())
+        task = record["tokens_center_task"]["tasks"]["taskGroups"][0]["tasks"][0]
+        self.assertEqual(task["id"], 4711)
+        self.assertEqual(task["status"], "TODO")
+
     def test_a_blocked_request_is_reported_as_blocked(self):
         def fake_get(url, cookie_header):
             return {"http": 403, "body": b"", "error": "HTTP Error 403"}
