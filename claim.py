@@ -253,6 +253,22 @@ ANDROID_RESTRICTION_TEXT = re.compile(
 )
 
 
+STAGE_FILE = ARTIFACTS / "stage.txt"
+READ_TIMEOUT_MS = 10_000
+
+
+def note_stage(stage: str) -> None:
+    """Leave a breadcrumb so a killed run can still say where it stopped."""
+    try:
+        ARTIFACTS.mkdir(parents=True, exist_ok=True)
+        STAGE_FILE.write_text(
+            datetime.now(timezone.utc).isoformat(timespec="seconds") + f" {stage}\n",
+            encoding="utf-8",
+        )
+    except Exception:
+        pass
+
+
 def sanitize_url(url: str) -> str:
     """Strips query parameters and fragments so credentials or tickets are never logged."""
     if not url:
@@ -545,14 +561,14 @@ async def get_points_balance(page):
     try:
         current_locator = page.locator(POINTS_CURRENT_SELECTOR)
         if await current_locator.count() == 1:
-            raw_text = (await current_locator.first.inner_text()).strip()
+            raw_text = (await current_locator.first.inner_text(timeout=READ_TIMEOUT_MS)).strip()
             match = re.search(r"(\d[\d,]*)", raw_text)
             if match:
                 return match.group(1).replace(",", "")
 
         coin_locator = page.locator(POINTS_BALANCE_SELECTOR)
         if await coin_locator.count() == 1:
-            raw_text = (await coin_locator.first.inner_text()).strip()
+            raw_text = (await coin_locator.first.inner_text(timeout=READ_TIMEOUT_MS)).strip()
             match = re.search(r"(\d[\d,]*)", raw_text)
             if match:
                 return match.group(1).replace(",", "")
@@ -1283,7 +1299,7 @@ async def inspect_daily_fire_state(page):
                 None,
                 f"Streak progress counter '{SIGNIN_STREAK_SELECTOR}' is not visible.",
             )
-        raw_streak = await streak_el.inner_text()
+        raw_streak = await streak_el.inner_text(timeout=READ_TIMEOUT_MS)
         streak_val = re.sub(r"\s+", "", raw_streak).strip()
 
         # 4. Inspect interactive fire controls
@@ -1354,7 +1370,7 @@ async def inspect_daily_fire_state(page):
                 label_el = label_locator.first
                 if not await label_el.is_visible():
                     return ("UNKNOWN", None, "Availability label exists but is not visible.")
-                normalized_label = re.sub(r"\s+", " ", await label_el.inner_text()).strip()
+                normalized_label = re.sub(r"\s+", " ", await label_el.inner_text(timeout=READ_TIMEOUT_MS)).strip()
                 if not AVAILABLE_ACTION_TEXT.match(normalized_label):
                     return (
                         "UNKNOWN",
@@ -1401,7 +1417,7 @@ async def inspect_daily_fire_state(page):
                     f"Availability label '{AVAILABILITY_LABEL_SELECTOR}' is not visible.",
                 )
 
-            raw_label = await label_el.inner_text()
+            raw_label = await label_el.inner_text(timeout=READ_TIMEOUT_MS)
             normalized_label = re.sub(r"\s+", " ", raw_label).strip()
             if not normalized_label:
                 return (
@@ -1547,7 +1563,7 @@ async def dispatch_claim_gate(
             )
             return ("CLAIM_STATE_UNCERTAIN", gate_details, 0)
 
-        raw_streak = await streak_el.inner_text()
+        raw_streak = await streak_el.inner_text(timeout=READ_TIMEOUT_MS)
         normalized_streak = re.sub(r"\s+", "", raw_streak).strip()
         if not VALID_STREAK_PATTERN.match(normalized_streak):
             gate_details.append(
@@ -1582,7 +1598,7 @@ async def dispatch_claim_gate(
                 if not await label_el.is_visible():
                     gate_details.append("Pre-click API recheck failed: availability label is not visible; refusing to click.")
                     return ("CLAIM_STATE_UNCERTAIN", gate_details, 0)
-                normalized_label = re.sub(r"\s+", " ", await label_el.inner_text()).strip()
+                normalized_label = re.sub(r"\s+", " ", await label_el.inner_text(timeout=READ_TIMEOUT_MS)).strip()
                 if not AVAILABLE_ACTION_TEXT.match(normalized_label):
                     gate_details.append("Pre-click API recheck failed: visible label contradicts API availability; refusing to click.")
                     return ("CLAIM_STATE_UNCERTAIN", gate_details, 0)
@@ -1601,7 +1617,7 @@ async def dispatch_claim_gate(
             if not await label_el.is_visible():
                 gate_details.append("Pre-click recheck failed: availability label is not visible; refusing to click.")
                 return ("CLAIM_STATE_UNCERTAIN", gate_details, 0)
-            normalized_label = re.sub(r"\s+", " ", await label_el.inner_text()).strip()
+            normalized_label = re.sub(r"\s+", " ", await label_el.inner_text(timeout=READ_TIMEOUT_MS)).strip()
             if not AVAILABLE_ACTION_TEXT.match(normalized_label):
                 gate_details.append(
                     f"Pre-click recheck failed: availability label text '{normalized_label}' does not match the expected available pattern; refusing to click."
@@ -1652,9 +1668,9 @@ async def dispatch_claim_gate(
             )
             return ("DAILY_FIRE_CONTROL_NOT_CONFIRMED", gate_details, 0)
 
-        first_box = await fresh_target.bounding_box()
+        first_box = await fresh_target.bounding_box(timeout=READ_TIMEOUT_MS)
         await page.wait_for_timeout(160)
-        second_box = await fresh_target.bounding_box()
+        second_box = await fresh_target.bounding_box(timeout=READ_TIMEOUT_MS)
         if first_box is None or second_box is None or any(
             abs(first_box[key] - second_box[key]) > 0.5
             for key in ("x", "y", "width", "height")
@@ -1803,6 +1819,7 @@ async def main(exit_on_finish=True):
         # 2. Browser & Context initialization
         playwright = await async_playwright().start()
         browser, browser_channel_used = await launch_browser(playwright, details)
+        note_stage("browser launched")
         browser_version = str(getattr(browser, "version", "") or "")
         device, aligned_ua_major = align_device_to_browser(
             playwright.devices["Pixel 7"], browser_version
@@ -1825,6 +1842,7 @@ async def main(exit_on_finish=True):
         # 3. Page navigation and interaction
         await warm_up_edge_ticket(page, details)
         response = await page.goto(TARGET_URL, wait_until="domcontentloaded", timeout=60000)
+        note_stage("edge warm-up done")
         record_landing_chain(response, details, "attempt 1")
         response = await upgrade_plain_http_landing(page, response, details)
         if response is not None and response.status == 403:
@@ -1866,6 +1884,7 @@ async def main(exit_on_finish=True):
             details.append("Network-idle wait timed out; proceeding with loaded DOM.")
         await page.wait_for_timeout(2500)
         await arm_click_probe(page)
+        note_stage("points page loaded")
 
         page_location = sanitize_url(page.url)
         page_text = await page.locator("body").inner_text(timeout=15000)
@@ -1880,6 +1899,7 @@ async def main(exit_on_finish=True):
 
         # 3.1 Points balance detection from dedicated wallet DOM element
         before_points = await get_points_balance(page)
+        note_stage("wallet read")
         details.append(
             f"Mi Points balance ({POINTS_BALANCE_SELECTOR}): "
             f"{'yes (' + before_points + ')' if before_points is not None else 'not detected'}"
@@ -1916,7 +1936,7 @@ async def main(exit_on_finish=True):
         if v_count == 1:
             v_el = verified_loc.first
             v_vis = await v_el.is_visible()
-            v_box = await v_el.bounding_box()
+            v_box = await v_el.bounding_box(timeout=READ_TIMEOUT_MS)
             box_desc = (
                 f"{round(v_box['width'])}x{round(v_box['height'])} at x={round(v_box['x'])}, y={round(v_box['y'])}"
                 if v_box else "no-box"
@@ -2109,11 +2129,13 @@ async def main(exit_on_finish=True):
                         after_points = str(final_observed_balance)
             details.extend(gate_details)
 
+            note_stage("pre-click checks complete")
             if gate_result == "CLICK_DISPATCHED":
                 # The expected award was captured from fresh pre-click streak status above.
                 # The wallet delta is a cross-check, not proof of gross credit.
                 await page.wait_for_timeout(5000)
                 click_snapshot = await read_click_probe(page)
+                note_stage("click dispatched")
                 if isinstance(click_snapshot, dict) and not click_snapshot["events"]:
                     # The browser acknowledged the dispatched click and the page
                     # received nothing at all, so nothing was actioned yet. Re-send
@@ -2178,21 +2200,12 @@ async def main(exit_on_finish=True):
         if BOT_MODE != "claim" or result in {"DAILY_FIRE_CONTROL_NOT_CONFIRMED", "AMBIGUOUS_SELECTOR", "CLAIM_STATE_UNCERTAIN"}:
             candidate_elements = await inspect_candidate_elements(page)
 
-        if page:
-            try:
-                await page.screenshot(path=str(screenshot_path), full_page=True)
-            except Exception:
-                pass
+        note_stage(f"verdict decided: {result}")
 
     except Exception as exc:
         result = "ERROR"
         safe_err = sanitize_message(str(exc))
         details.append(f"{type(exc).__name__}: {safe_err}")
-        if page:
-            try:
-                await page.screenshot(path=str(screenshot_path), full_page=True)
-            except Exception:
-                pass
 
     finally:
         if cdn_403_blocked and result in {
@@ -2248,6 +2261,14 @@ async def main(exit_on_finish=True):
             (ARTIFACTS / "diagnostic.txt").write_text("\n".join(report), encoding="utf-8")
         except Exception:
             pass
+
+        # The screenshot comes after the report: a screenshot that hangs must
+        # never be able to destroy the only record of what happened.
+        if page:
+            try:
+                await page.screenshot(path=str(screenshot_path), full_page=True)
+            except Exception:
+                pass
 
         # Safe independent teardown in reverse dependency order
         if context:
