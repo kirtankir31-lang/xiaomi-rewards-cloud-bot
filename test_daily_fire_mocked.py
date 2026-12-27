@@ -58,7 +58,7 @@ class MockElement:
             return "paused"
         return None
 
-    async def bounding_box(self):
+    async def bounding_box(self, timeout=None):
         # Stable geometry for deterministic mocked pre-click checks.
         return {"x": 100.0, "y": 200.0, "width": 56.0, "height": 56.0}
 

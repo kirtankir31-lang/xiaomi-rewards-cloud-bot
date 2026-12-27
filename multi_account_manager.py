@@ -2047,6 +2047,44 @@ def pacing_wait_record(
     }
 
 
+def redact_evidence(text: str) -> str:
+    """Keep a killed run's words without letting a secret ride along."""
+    cleaned = re.sub(r"(\?[^ \t\r\n\"']*)", "?[REDACTED]", text)
+    for env_var in ("TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID"):
+        value = os.getenv(env_var, "").strip()
+        if value and len(value) > 4:
+            cleaned = cleaned.replace(value, "[REDACTED]")
+    for name, value in os.environ.items():
+        if name.startswith("MI_STORAGE_STATE") and len(value or "") > 20:
+            cleaned = cleaned.replace(value, "[REDACTED]")
+    return cleaned
+
+
+def save_timeout_evidence(account_id: int, timestamp: str, exc) -> None:
+    """Keep the killed account's last words, so a timeout can be explained."""
+    chunks = []
+    stage_file = ARTIFACTS_DIR / "stage.txt"
+    try:
+        if stage_file.exists():
+            chunks.append("stage: " + stage_file.read_text(encoding="utf-8").strip())
+    except OSError:
+        pass
+    for name in ("stdout", "stderr"):
+        raw = getattr(exc, name, None)
+        if isinstance(raw, bytes):
+            raw = raw.decode("utf-8", "replace")
+        if isinstance(raw, str) and raw.strip():
+            chunks.append(f"{name}:\n{redact_evidence(raw)[-4000:]}")
+    if not chunks:
+        return
+    try:
+        MANAGER_ARTIFACTS_DIR.mkdir(parents=True, exist_ok=True)
+        destination = MANAGER_ARTIFACTS_DIR / f"account-{account_id:02d}-{timestamp}-timeout.txt"
+        destination.write_text("\n".join(chunks)[-8000:], encoding="utf-8")
+    except OSError as write_exc:
+        print(f"[{account_display_name(account_id)}] Timeout evidence warning: {type(write_exc).__name__}")
+
+
 def copy_run_artifacts(
     account_id: int, timestamp: str, previous_screenshots: set[Path],
     previous_diag_signature: tuple[int, int] | None,
@@ -2069,6 +2107,16 @@ def copy_run_artifacts(
             # A diagnostic artifact failure must never stop later account runs.
             print(f"[{account_display_name(account_id)}] Diagnostic copy warning: {type(exc).__name__}")
             copied_diag = None
+
+    source_stage = ARTIFACTS_DIR / "stage.txt"
+    if source_stage.exists() and file_signature(source_stage) != previous_diag_signature:
+        try:
+            shutil.copy2(
+                source_stage,
+                MANAGER_ARTIFACTS_DIR / f"account-{account_id:02d}-{timestamp}-stage.txt",
+            )
+        except OSError:
+            pass
 
     for screenshot in sorted(ARTIFACTS_DIR.glob("points-center-*.png")):
         if screenshot not in previous_screenshots:
@@ -2584,10 +2632,13 @@ def run_one_account(
             print(f"[{label}] claim.py exited with code {completed.returncode}.")
         else:
             print(f"[{label}] claim.py completed.")
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as exc:
         record["exit_code"] = 124
         record["result"] = "ERROR_ACCOUNT_TIMEOUT"
         print(f"[{label}] ERROR: account run exceeded {timeout_seconds} seconds and was stopped.")
+        # A killed account used to leave nothing behind, so the reason it hung
+        # was unknowable. Keep whatever it managed to say.
+        save_timeout_evidence(account_id, timestamp, exc)
     except Exception as exc:
         record["exit_code"] = 1
         record["result"] = f"ERROR_{type(exc).__name__}"

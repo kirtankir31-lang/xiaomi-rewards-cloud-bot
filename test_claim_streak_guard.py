@@ -459,7 +459,7 @@ class _FakeElement:
     async def is_enabled(self):
         return self._enabled
 
-    async def bounding_box(self):
+    async def bounding_box(self, timeout=None):
         return {"x": 100.0, "y": 200.0, "width": 44.0, "height": 44.0}
 
     async def evaluate(self, script):
