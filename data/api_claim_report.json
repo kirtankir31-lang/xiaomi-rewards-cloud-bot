@@ -1,0 +1,47 @@
+{
+ "accounts": [
+  {
+   "account": 2,
+   "before": {
+    "http": 200,
+    "points": {
+     "latestScore": 1260,
+     "scoresTotal": 0,
+     "userInfo.invalidScore": 0,
+     "userInfo.level": 0,
+     "userInfo.score": 1260,
+     "userInfo.userId": 5209080599
+    },
+    "status": {
+     "has_signed_today": true,
+     "streak": 2
+    }
+   },
+   "configured": true,
+   "verdict": "SKIPPED_ALREADY_SIGNED"
+  },
+  {
+   "account": 4,
+   "before": {
+    "http": 200,
+    "points": {
+     "latestScore": 870,
+     "scoresTotal": 0,
+     "userInfo.invalidScore": 0,
+     "userInfo.level": 0,
+     "userInfo.score": 870,
+     "userInfo.userId": 5628681355
+    },
+    "status": {
+     "has_signed_today": true,
+     "streak": 1
+    }
+   },
+   "configured": true,
+   "verdict": "SKIPPED_ALREADY_SIGNED"
+  }
+ ],
+ "confirmed": true,
+ "generated_utc": "2026-12-27T05:44:07+00:00",
+ "kind": "xiaomi_api_claim"
+}

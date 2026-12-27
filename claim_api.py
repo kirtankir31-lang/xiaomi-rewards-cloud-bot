@@ -32,7 +32,11 @@ REWARDCENTER_URL = "https://in-go.buy.mi.com/in/loyalty/rewardcenter"
 TOKENS_TASK_URL = "https://in-go.buy.mi.com/in/tokens/center/task"
 POINTS_CENTER_URL = "https://www.mi.com/in/user/points-center"
 LOYALTY_TASKLIST_URL = "https://in-go.buy.mi.com/in/loyalty/tasklist?from=pc"
-LOYALTY_SIGNTODAY_URL = "https://in-go.buy.mi.com/in/loyalty/signtoday?from=pc"
+# Deliberately absent: /loyalty/signtoday. It looks like a read - it shares the
+# page with /loyalty/tasklist and returns JSON - but a GET to it signs the
+# account in. Run 52063775518 proved it: accounts 2 and 4 read unsigned at
+# 05:38:49, the probe called signtoday, and at 05:44:07 both read signed with
+# +10 points each. This file must never call it again.
 
 REQUEST_TIMEOUT_SECONDS = 20
 # The one method this file is allowed to use. A claim needs a write; that is a
@@ -468,10 +472,7 @@ def probe_account(account_id: int, encoded: str, cache=None):
         "tasks": task_structure(task_payload),
     }
 
-    for name, url in (
-        ("loyalty_tasklist", LOYALTY_TASKLIST_URL),
-        ("loyalty_signtoday", LOYALTY_SIGNTODAY_URL),
-    ):
+    for name, url in (("loyalty_tasklist", LOYALTY_TASKLIST_URL),):
         response = http_get(url, cookie_header)
         body = None
         if response.get("http") == 200 and response.get("body"):
