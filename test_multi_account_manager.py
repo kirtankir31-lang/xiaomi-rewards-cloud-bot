@@ -950,6 +950,7 @@ class MultiAccountManagerTests(unittest.TestCase):
             [
                 "multi-account-manager-tests.yml",
                 "multi-account-manager.yml",
+                "xiaomi-api-claim.yml",
                 "xiaomi-api-probe.yml",
             ],
         )
@@ -958,9 +959,10 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertIn("runs-on: ubuntu-24.04", workflow)
         self.assertNotIn("runs-on: ubuntu-22.04", workflow)
 
-        probe_workflow = (workflows_dir / "xiaomi-api-probe.yml").read_text(encoding="utf-8")
-        self.assertIn("workflow_dispatch:", probe_workflow)
-        self.assertNotIn("schedule:", probe_workflow)
+        for name in ("xiaomi-api-probe.yml", "xiaomi-api-claim.yml"):
+            manual = (workflows_dir / name).read_text(encoding="utf-8")
+            self.assertIn("workflow_dispatch:", manual)
+            self.assertNotIn("schedule:", manual)
 
         tests_workflow_path = workflows_dir / "multi-account-manager-tests.yml"
         tests_workflow = tests_workflow_path.read_text(encoding="utf-8")

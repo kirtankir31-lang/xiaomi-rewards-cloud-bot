@@ -1,0 +1,133 @@
+"""Tests for the HTTP claim step.
+
+The write path has three promises that must never drift: it asks first, it
+refuses without an explicit confirmation, and it never claims an account that
+already reads as signed.
+"""
+
+import base64
+import json
+import unittest
+from unittest import mock
+
+import claim_api
+import claim_via_api
+
+
+def _encoded(cookie_value="c-value"):
+    state = {"cookies": [{"name": "cUserId", "value": cookie_value, "domain": ".mi.com", "path": "/"}]}
+    return base64.b64encode(json.dumps(state).encode("utf-8")).decode("ascii")
+
+
+def _payload(signed, streak=2, points=860):
+    return {
+        "errno": 0,
+        "data": {
+            "latestScore": points,
+            "userInfo": {"points": points, "nickname": "do-not-report"},
+            "userSign": {"hasSignedToday": signed, "signContinuousDay": streak},
+        },
+    }
+
+
+class ClaimTests(unittest.TestCase):
+    def _read(self, signed, points=860):
+        body = json.dumps(_payload(signed, points=points)).encode()
+
+        def fake_get(url, cookie_header):
+            return {"http": 200, "body": body, "error": None}
+
+        return fake_get
+
+    def test_a_signed_account_is_never_claimed(self):
+        with mock.patch.object(claim_api, "http_get", self._read(True)):
+            with mock.patch.object(claim_via_api, "request") as claim_call:
+                record = claim_via_api.claim_account(4, _encoded(), confirm=True)
+        claim_call.assert_not_called()
+        self.assertEqual(record["verdict"], "SKIPPED_ALREADY_SIGNED")
+
+    def test_without_confirmation_nothing_is_sent(self):
+        with mock.patch.object(claim_api, "http_get", self._read(False)):
+            with mock.patch.object(claim_via_api, "request") as claim_call:
+                record = claim_via_api.claim_account(2, _encoded(), confirm=False)
+        claim_call.assert_not_called()
+        self.assertEqual(record["verdict"], "WOULD_CLAIM_NOT_CONFIRMED")
+
+    def test_a_claim_is_verified_by_reading_again(self):
+        # First read: unsigned. After the claim: signed, wallet +10.
+        sequence = iter(
+            [self._read(False)(None, None), self._read(True, points=870)(None, None)]
+        )
+
+        def get_in_sequence(url, cookie_header):
+            return next(sequence)
+
+        with mock.patch.object(claim_api, "http_get", get_in_sequence):
+            with mock.patch.object(
+                claim_via_api,
+                "request",
+                lambda url, cookie, method: {"http": 200, "body": b'{"errno":0}', "error": None},
+            ):
+                record = claim_via_api.claim_account(2, _encoded(), confirm=True)
+        self.assertEqual(record["verdict"], "CLAIMED_VERIFIED")
+        self.assertEqual(record["points_delta"], 10)
+
+    def test_an_unknown_path_stops_after_one_fallback(self):
+        sends = []
+
+        def fake_request(url, cookie_header, method):
+            sends.append(method)
+            return {"http": 404, "body": b"", "error": "HTTP Error 404"}
+
+        with mock.patch.object(claim_api, "http_get", self._read(False)):
+            with mock.patch.object(claim_via_api, "request", fake_request):
+                record = claim_via_api.claim_account(2, _encoded(), confirm=True)
+        self.assertEqual(sends, ["GET", "POST"])
+        self.assertEqual(record["verdict"], "CLAIM_ENDPOINT_UNKNOWN")
+
+    def test_a_server_error_is_not_retried_with_a_second_method(self):
+        sends = []
+
+        def fake_request(url, cookie_header, method):
+            sends.append(method)
+            return {"http": 500, "body": b"", "error": None}
+
+        with mock.patch.object(claim_api, "http_get", self._read(False)):
+            with mock.patch.object(claim_via_api, "request", fake_request):
+                record = claim_via_api.claim_account(2, _encoded(), confirm=True)
+        self.assertEqual(sends, ["GET"])
+        self.assertEqual(record["verdict"], "CLAIM_NOT_VERIFIED")
+
+    def test_a_missing_secret_is_named_and_never_claimed(self):
+        record = claim_via_api.claim_account(7, "", confirm=True)
+        self.assertEqual(record["verdict"], "NO_STORAGE_STATE")
+
+    def test_the_report_carries_no_cookie_value_and_no_nickname(self):
+        with mock.patch.object(claim_api, "http_get", self._read(True)):
+            record = claim_via_api.claim_account(1, _encoded("sentinel-value"), confirm=True)
+        serialized = json.dumps(record)
+        self.assertNotIn("sentinel-value", serialized)
+        self.assertNotIn("do-not-report", serialized)
+
+    def test_only_named_accounts_are_touched(self):
+        touched = []
+
+        def fake_claim(account_id, encoded, confirm):
+            touched.append(account_id)
+            return {"account": account_id, "verdict": "STUB"}
+
+        with mock.patch.object(claim_via_api, "claim_account", fake_claim):
+            report = claim_via_api.run({2, 4}, confirm=False)
+        self.assertEqual(touched, [2, 4])
+        self.assertEqual([r["account"] for r in report["accounts"]], [2, 4])
+
+    def test_the_command_line_refuses_without_an_account_list(self):
+        self.assertEqual(claim_via_api.main(["--only", ""]), 2)
+
+    def test_the_default_is_read_only(self):
+        # No --confirm on the command line means no claim is ever sent.
+        self.assertEqual(claim_via_api.main(["--only", "2"]), 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
