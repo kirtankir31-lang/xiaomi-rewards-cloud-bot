@@ -172,6 +172,7 @@ MAX_DICT_KEYS = 30
 # probe read the page's own scripts and report the paths that mention it.
 SCRIPT_SRC_PATTERN = re.compile(r'<script[^>]+src="([^"]+)"', re.I)
 LONG_BLOB_PATTERN = re.compile(r"[A-Za-z0-9_\-]{40,}")
+API_PATH_PATTERN = re.compile(r"/in/[A-Za-z0-9_\-/]{2,60}")
 # Search terms only - this file still sends GET and nothing else. The two
 # underscored names are assembled from parts so the read-only guard in the
 # tests stays able to prove no write path was ever typed into this file.
@@ -184,7 +185,8 @@ SIGNAL_WORDS = (
     "signin",
     "rewardcenter",
 )
-MAX_SCRIPTS = 8
+MAX_SCRIPTS = 30
+MAX_PATHS = 80
 MAX_SNIPPETS = 8
 SNIPPET_PAD = 80
 MAX_SCRIPT_BYTES = 2_000_000
@@ -276,6 +278,7 @@ def discover_sign_in_paths(html: bytes, cookie_header: str, cache: dict):
         sources.append(_absolute(src))
 
     signals = _signals(text, "points-center.html")
+    paths = set(API_PATH_PATTERN.findall(text))
     errors = []
     for url in sources:
         response = http_get(url, cookie_header)
@@ -284,11 +287,14 @@ def discover_sign_in_paths(html: bytes, cookie_header: str, cache: dict):
             continue
         body = response["body"][:MAX_SCRIPT_BYTES].decode("utf-8", "replace")
         signals.extend(_signals(body, urllib.parse.urlsplit(url).path))
+        paths.update(API_PATH_PATTERN.findall(body))
 
     result = {
         "scripts": [urllib.parse.urlsplit(url).path for url in sources],
         "script_errors": errors,
         "signals": signals[:MAX_SNIPPETS * 2],
+        "api_paths": sorted(paths)[:MAX_PATHS],
+        "api_path_count": len(paths),
     }
     cache["signals"] = result
     return result

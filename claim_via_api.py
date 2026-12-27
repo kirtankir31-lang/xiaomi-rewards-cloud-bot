@@ -30,20 +30,28 @@ CLAIM_URL = "https://in-go.buy.mi.com/in/tokens/task/check_in"
 REQUEST_TIMEOUT_SECONDS = 20
 FALLBACK_STATUSES = {404, 405}  # method or path not what we guessed
 MAX_ATTEMPTS_PER_ACCOUNT = 2
+# A 200 that carries a non-zero errno is Xiaomi saying "no" to the request, not
+# to the account. The first live run stopped there because only 404/405 counted
+# as "wrong method"; this makes that answer count too, once.
+REJECTION_ERRNO_EXCLUDED = (0, None)
 
 
-def request(url: str, cookie_header: str, method: str):
+def request(url: str, cookie_header: str, method: str, body: bytes = None):
     """One request. Transport failures are reported, never raised."""
+    headers = {
+        "User-Agent": claim_api.CLIENT_USER_AGENT,
+        "Accept": "application/json, text/plain, */*",
+        "Accept-Language": "en-IN,en;q=0.9",
+        "Referer": claim_api.POINTS_CENTER_URL,
+        "Cookie": cookie_header,
+    }
+    if body is not None:
+        headers["Content-Type"] = "application/json"
     request_object = urllib.request.Request(
         url,
         method=method,
-        headers={
-            "User-Agent": claim_api.CLIENT_USER_AGENT,
-            "Accept": "application/json, text/plain, */*",
-            "Accept-Language": "en-IN,en;q=0.9",
-            "Referer": claim_api.POINTS_CENTER_URL,
-            "Cookie": cookie_header,
-        },
+        data=body,
+        headers=headers,
     )
     try:
         with urllib.request.urlopen(request_object, timeout=REQUEST_TIMEOUT_SECONDS) as response:
@@ -87,30 +95,39 @@ def read_state(cookie_header):
     }
 
 
+def attempt_claim(cookie_header, method):
+    """One claim request, reported as small scalars only."""
+    body = b"{}" if method == "POST" else None
+    response = request(CLAIM_URL, cookie_header, method, body)
+    payload = None
+    if response.get("body"):
+        try:
+            payload = json.loads(response["body"].decode("utf-8", "replace"))
+        except Exception:
+            payload = None
+    return {
+        "method": method,
+        "http": response.get("http"),
+        "error": response.get("error"),
+        "errno": payload.get("errno") if isinstance(payload, dict) else None,
+        "errmsg": claim_api.sanitize(payload.get("errmsg") or "")
+        if isinstance(payload, dict)
+        else None,
+    }
+
+
+def wants_other_method(attempt):
+    """True when this answer means "wrong request", never "wrong account"."""
+    if attempt.get("http") in FALLBACK_STATUSES:
+        return True
+    return attempt.get("http") == 200 and attempt.get("errno") not in REJECTION_ERRNO_EXCLUDED
+
+
 def send_claim(cookie_header):
-    """Try GET, then POST only if the path says the method was wrong."""
-    attempts = []
-    for method in ("GET", "POST")[:MAX_ATTEMPTS_PER_ACCOUNT]:
-        response = request(CLAIM_URL, cookie_header, method)
-        payload = None
-        if response.get("body"):
-            try:
-                payload = json.loads(response["body"].decode("utf-8", "replace"))
-            except Exception:
-                payload = None
-        attempts.append(
-            {
-                "method": method,
-                "http": response.get("http"),
-                "error": response.get("error"),
-                "errno": payload.get("errno") if isinstance(payload, dict) else None,
-                "errmsg": claim_api.sanitize(payload.get("errmsg") or "")
-                if isinstance(payload, dict)
-                else None,
-            }
-        )
-        if response.get("http") not in FALLBACK_STATUSES:
-            break
+    """One claim, then the other method only if the answer said "not like that"."""
+    attempts = [attempt_claim(cookie_header, "GET")]
+    if MAX_ATTEMPTS_PER_ACCOUNT > 1 and wants_other_method(attempts[0]):
+        attempts.append(attempt_claim(cookie_header, "POST"))
     return attempts
 
 
@@ -151,6 +168,13 @@ def claim_account(account_id, encoded, confirm):
     endpoints_tried = {attempt["http"] for attempt in record["attempts"]}
     if endpoints_tried and endpoints_tried <= FALLBACK_STATUSES:
         record["verdict"] = "CLAIM_ENDPOINT_UNKNOWN"
+        return record
+    answered_no = all(
+        attempt["http"] == 200 and attempt["errno"] not in REJECTION_ERRNO_EXCLUDED
+        for attempt in record["attempts"]
+    )
+    if answered_no:
+        record["verdict"] = "CLAIM_PATH_REJECTED"
         return record
     record["verdict"] = "CLAIM_NOT_VERIFIED"
     return record

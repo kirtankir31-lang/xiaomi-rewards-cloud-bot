@@ -294,5 +294,26 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(calls.count("https://www.mi.com/a.js"), 1)
 
 
+    def test_the_paths_the_scripts_use_are_named(self):
+        def fake_get(url, cookie_header):
+            if url.endswith("app.js"):
+                return {
+                    "http": 200,
+                    "body": b'post("/in/tokens/task/check_in")+" /in/loyalty/rewardcenter "',
+                    "error": None,
+                }
+            return {"http": 200, "body": b'"/in/user/points-center"', "error": None}
+
+        with mock.patch.object(claim_api, "http_get", fake_get):
+            hints = claim_api.discover_sign_in_paths(self.HTML, "c=1", {})
+        self.assertIn("/in/tokens/task/check_in", hints["api_paths"])
+        self.assertIn("/in/loyalty/rewardcenter", hints["api_paths"])
+        self.assertIn("/in/user/points-center", hints["api_paths"])
+
+    def test_the_signal_words_are_not_printed_as_a_recipe(self):
+        # The board of words must never become a used URL on its own.
+        self.assertNotIn("https://", json.dumps(claim_api.SIGNAL_WORDS))
+
+
 if __name__ == "__main__":
     unittest.main()

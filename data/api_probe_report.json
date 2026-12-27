@@ -4,8 +4,22 @@
    "account": 1,
    "configured": true,
    "cookies_sent": 57,
+   "endpoint_hints": {
+    "script_errors": [],
+    "scripts": [
+     "/i18n/local-config/pro/in.config.js",
+     "/i18n/ga4/xmot-i18n.min.js",
+     "/in/spps_files/store/0.56.47/js/in/runtime.js",
+     "/in/spps_files/store/0.56.47/js/vendor.js",
+     "/in/spps_files/store/0.56.47/js/react.js",
+     "/in/spps_files/store/0.56.47/js/in/index.js",
+     "/in/spps_files/store/0.56.47/js/78669.chunk.js",
+     "/in/spps_files/store/0.56.47/js/16788.chunk.js"
+    ],
+    "signals": []
+   },
    "points_center_html": {
-    "bytes": 57044,
+    "bytes": 57050,
     "error": null,
     "http": 200
    },
@@ -77,12 +91,12 @@
         {
          "actions": [
           {
-           "componentName": "...",
-           "steps": "...",
-           "subtext": "...",
-           "text": "...",
-           "type": "...",
-           "url": "..."
+           "componentName": "",
+           "steps": [],
+           "subtext": "",
+           "text": "Done",
+           "type": "none",
+           "url": ""
           }
          ],
          "completions": 0,
@@ -103,12 +117,12 @@
         {
          "actions": [
           {
-           "componentName": "...",
-           "steps": "...",
-           "subtext": "...",
-           "text": "...",
-           "type": "...",
-           "url": "..."
+           "componentName": "",
+           "steps": [],
+           "subtext": "",
+           "text": "Done",
+           "type": "none",
+           "url": ""
           }
          ],
          "completions": 0,
@@ -141,8 +155,22 @@
    "account": 2,
    "configured": true,
    "cookies_sent": 56,
+   "endpoint_hints": {
+    "script_errors": [],
+    "scripts": [
+     "/i18n/local-config/pro/in.config.js",
+     "/i18n/ga4/xmot-i18n.min.js",
+     "/in/spps_files/store/0.56.47/js/in/runtime.js",
+     "/in/spps_files/store/0.56.47/js/vendor.js",
+     "/in/spps_files/store/0.56.47/js/react.js",
+     "/in/spps_files/store/0.56.47/js/in/index.js",
+     "/in/spps_files/store/0.56.47/js/78669.chunk.js",
+     "/in/spps_files/store/0.56.47/js/16788.chunk.js"
+    ],
+    "signals": []
+   },
    "points_center_html": {
-    "bytes": 57044,
+    "bytes": 52782,
     "error": null,
     "http": 200
    },
@@ -214,12 +242,12 @@
         {
          "actions": [
           {
-           "componentName": "...",
-           "steps": "...",
-           "subtext": "...",
-           "text": "...",
-           "type": "...",
-           "url": "..."
+           "componentName": "",
+           "steps": [],
+           "subtext": "",
+           "text": "Done",
+           "type": "none",
+           "url": ""
           }
          ],
          "completions": 0,
@@ -240,12 +268,12 @@
         {
          "actions": [
           {
-           "componentName": "...",
-           "steps": "...",
-           "subtext": "...",
-           "text": "...",
-           "type": "...",
-           "url": "..."
+           "componentName": "",
+           "steps": [],
+           "subtext": "",
+           "text": "Done",
+           "type": "none",
+           "url": ""
           }
          ],
          "completions": 0,
@@ -278,8 +306,22 @@
    "account": 3,
    "configured": true,
    "cookies_sent": 56,
+   "endpoint_hints": {
+    "script_errors": [],
+    "scripts": [
+     "/i18n/local-config/pro/in.config.js",
+     "/i18n/ga4/xmot-i18n.min.js",
+     "/in/spps_files/store/0.56.47/js/in/runtime.js",
+     "/in/spps_files/store/0.56.47/js/vendor.js",
+     "/in/spps_files/store/0.56.47/js/react.js",
+     "/in/spps_files/store/0.56.47/js/in/index.js",
+     "/in/spps_files/store/0.56.47/js/78669.chunk.js",
+     "/in/spps_files/store/0.56.47/js/16788.chunk.js"
+    ],
+    "signals": []
+   },
    "points_center_html": {
-    "bytes": 57045,
+    "bytes": 52782,
     "error": null,
     "http": 200
    },
@@ -351,12 +393,19 @@
         {
          "actions": [
           {
-           "componentName": "...",
-           "steps": "...",
-           "subtext": "...",
-           "text": "...",
-           "type": "...",
-           "url": "..."
+           "componentName": "",
+           "steps": [
+            {
+             "componentName": "...",
+             "delaySeconds": "...",
+             "type": "...",
+             "url": "..."
+            }
+           ],
+           "subtext": "",
+           "text": "GO",
+           "type": "redirect",
+           "url": "https://www.mi.com/in/product/redmi-pad-2/buy"
           }
          ],
          "completions": 0,
@@ -377,12 +426,12 @@
         {
          "actions": [
           {
-           "componentName": "...",
-           "steps": "...",
-           "subtext": "...",
-           "text": "...",
-           "type": "...",
-           "url": "..."
+           "componentName": "",
+           "steps": [],
+           "subtext": "",
+           "text": "Done",
+           "type": "none",
+           "url": ""
           }
          ],
          "completions": 0,
@@ -415,8 +464,22 @@
    "account": 4,
    "configured": true,
    "cookies_sent": 58,
+   "endpoint_hints": {
+    "script_errors": [],
+    "scripts": [
+     "/i18n/local-config/pro/in.config.js",
+     "/i18n/ga4/xmot-i18n.min.js",
+     "/in/spps_files/store/0.56.47/js/in/runtime.js",
+     "/in/spps_files/store/0.56.47/js/vendor.js",
+     "/in/spps_files/store/0.56.47/js/react.js",
+     "/in/spps_files/store/0.56.47/js/in/index.js",
+     "/in/spps_files/store/0.56.47/js/78669.chunk.js",
+     "/in/spps_files/store/0.56.47/js/16788.chunk.js"
+    ],
+    "signals": []
+   },
    "points_center_html": {
-    "bytes": 57045,
+    "bytes": 52782,
     "error": null,
     "http": 200
    },
@@ -488,12 +551,19 @@
         {
          "actions": [
           {
-           "componentName": "...",
-           "steps": "...",
-           "subtext": "...",
-           "text": "...",
-           "type": "...",
-           "url": "..."
+           "componentName": "",
+           "steps": [
+            {
+             "componentName": "...",
+             "delaySeconds": "...",
+             "type": "...",
+             "url": "..."
+            }
+           ],
+           "subtext": "",
+           "text": "GO",
+           "type": "redirect",
+           "url": "https://www.mi.com/in/product/redmi-pad-2/buy"
           }
          ],
          "completions": 0,
@@ -514,12 +584,12 @@
         {
          "actions": [
           {
-           "componentName": "...",
-           "steps": "...",
-           "subtext": "...",
-           "text": "...",
-           "type": "...",
-           "url": "..."
+           "componentName": "",
+           "steps": [],
+           "subtext": "",
+           "text": "Done",
+           "type": "none",
+           "url": ""
           }
          ],
          "completions": 0,
@@ -552,8 +622,22 @@
    "account": 5,
    "configured": true,
    "cookies_sent": 57,
+   "endpoint_hints": {
+    "script_errors": [],
+    "scripts": [
+     "/i18n/local-config/pro/in.config.js",
+     "/i18n/ga4/xmot-i18n.min.js",
+     "/in/spps_files/store/0.56.47/js/in/runtime.js",
+     "/in/spps_files/store/0.56.47/js/vendor.js",
+     "/in/spps_files/store/0.56.47/js/react.js",
+     "/in/spps_files/store/0.56.47/js/in/index.js",
+     "/in/spps_files/store/0.56.47/js/78669.chunk.js",
+     "/in/spps_files/store/0.56.47/js/16788.chunk.js"
+    ],
+    "signals": []
+   },
    "points_center_html": {
-    "bytes": 57044,
+    "bytes": 52782,
     "error": null,
     "http": 200
    },
@@ -625,12 +709,19 @@
         {
          "actions": [
           {
-           "componentName": "...",
-           "steps": "...",
-           "subtext": "...",
-           "text": "...",
-           "type": "...",
-           "url": "..."
+           "componentName": "",
+           "steps": [
+            {
+             "componentName": "...",
+             "delaySeconds": "...",
+             "type": "...",
+             "url": "..."
+            }
+           ],
+           "subtext": "",
+           "text": "GO",
+           "type": "redirect",
+           "url": "https://www.mi.com/in/product/redmi-pad-2/buy"
           }
          ],
          "completions": 0,
@@ -651,12 +742,12 @@
         {
          "actions": [
           {
-           "componentName": "...",
-           "steps": "...",
-           "subtext": "...",
-           "text": "...",
-           "type": "...",
-           "url": "..."
+           "componentName": "",
+           "steps": [],
+           "subtext": "",
+           "text": "Done",
+           "type": "none",
+           "url": ""
           }
          ],
          "completions": 0,
@@ -689,8 +780,22 @@
    "account": 6,
    "configured": true,
    "cookies_sent": 57,
+   "endpoint_hints": {
+    "script_errors": [],
+    "scripts": [
+     "/i18n/local-config/pro/in.config.js",
+     "/i18n/ga4/xmot-i18n.min.js",
+     "/in/spps_files/store/0.56.47/js/in/runtime.js",
+     "/in/spps_files/store/0.56.47/js/vendor.js",
+     "/in/spps_files/store/0.56.47/js/react.js",
+     "/in/spps_files/store/0.56.47/js/in/index.js",
+     "/in/spps_files/store/0.56.47/js/78669.chunk.js",
+     "/in/spps_files/store/0.56.47/js/16788.chunk.js"
+    ],
+    "signals": []
+   },
    "points_center_html": {
-    "bytes": 57044,
+    "bytes": 52782,
     "error": null,
     "http": 200
    },
@@ -762,12 +867,19 @@
         {
          "actions": [
           {
-           "componentName": "...",
-           "steps": "...",
-           "subtext": "...",
-           "text": "...",
-           "type": "...",
-           "url": "..."
+           "componentName": "",
+           "steps": [
+            {
+             "componentName": "...",
+             "delaySeconds": "...",
+             "type": "...",
+             "url": "..."
+            }
+           ],
+           "subtext": "",
+           "text": "GO",
+           "type": "redirect",
+           "url": "https://www.mi.com/in/product/redmi-pad-2/buy"
           }
          ],
          "completions": 0,
@@ -788,12 +900,12 @@
         {
          "actions": [
           {
-           "componentName": "...",
-           "steps": "...",
-           "subtext": "...",
-           "text": "...",
-           "type": "...",
-           "url": "..."
+           "componentName": "",
+           "steps": [],
+           "subtext": "",
+           "text": "Done",
+           "type": "none",
+           "url": ""
           }
          ],
          "completions": 0,
@@ -826,8 +938,22 @@
    "account": 7,
    "configured": true,
    "cookies_sent": 57,
+   "endpoint_hints": {
+    "script_errors": [],
+    "scripts": [
+     "/i18n/local-config/pro/in.config.js",
+     "/i18n/ga4/xmot-i18n.min.js",
+     "/in/spps_files/store/0.56.47/js/in/runtime.js",
+     "/in/spps_files/store/0.56.47/js/vendor.js",
+     "/in/spps_files/store/0.56.47/js/react.js",
+     "/in/spps_files/store/0.56.47/js/in/index.js",
+     "/in/spps_files/store/0.56.47/js/78669.chunk.js",
+     "/in/spps_files/store/0.56.47/js/16788.chunk.js"
+    ],
+    "signals": []
+   },
    "points_center_html": {
-    "bytes": 57045,
+    "bytes": 52782,
     "error": null,
     "http": 200
    },
@@ -899,12 +1025,19 @@
         {
          "actions": [
           {
-           "componentName": "...",
-           "steps": "...",
-           "subtext": "...",
-           "text": "...",
-           "type": "...",
-           "url": "..."
+           "componentName": "",
+           "steps": [
+            {
+             "componentName": "...",
+             "delaySeconds": "...",
+             "type": "...",
+             "url": "..."
+            }
+           ],
+           "subtext": "",
+           "text": "GO",
+           "type": "redirect",
+           "url": "https://www.mi.com/in/product/redmi-pad-2/buy"
           }
          ],
          "completions": 0,
@@ -925,12 +1058,12 @@
         {
          "actions": [
           {
-           "componentName": "...",
-           "steps": "...",
-           "subtext": "...",
-           "text": "...",
-           "type": "...",
-           "url": "..."
+           "componentName": "",
+           "steps": [],
+           "subtext": "",
+           "text": "Done",
+           "type": "none",
+           "url": ""
           }
          ],
          "completions": 0,
@@ -963,8 +1096,22 @@
    "account": 8,
    "configured": true,
    "cookies_sent": 57,
+   "endpoint_hints": {
+    "script_errors": [],
+    "scripts": [
+     "/i18n/local-config/pro/in.config.js",
+     "/i18n/ga4/xmot-i18n.min.js",
+     "/in/spps_files/store/0.56.47/js/in/runtime.js",
+     "/in/spps_files/store/0.56.47/js/vendor.js",
+     "/in/spps_files/store/0.56.47/js/react.js",
+     "/in/spps_files/store/0.56.47/js/in/index.js",
+     "/in/spps_files/store/0.56.47/js/78669.chunk.js",
+     "/in/spps_files/store/0.56.47/js/16788.chunk.js"
+    ],
+    "signals": []
+   },
    "points_center_html": {
-    "bytes": 57045,
+    "bytes": 52782,
     "error": null,
     "http": 200
    },
@@ -1036,12 +1183,19 @@
         {
          "actions": [
           {
-           "componentName": "...",
-           "steps": "...",
-           "subtext": "...",
-           "text": "...",
-           "type": "...",
-           "url": "..."
+           "componentName": "",
+           "steps": [
+            {
+             "componentName": "...",
+             "delaySeconds": "...",
+             "type": "...",
+             "url": "..."
+            }
+           ],
+           "subtext": "",
+           "text": "GO",
+           "type": "redirect",
+           "url": "https://www.mi.com/in/product/redmi-pad-2/buy"
           }
          ],
          "completions": 0,
@@ -1062,12 +1216,12 @@
         {
          "actions": [
           {
-           "componentName": "...",
-           "steps": "...",
-           "subtext": "...",
-           "text": "...",
-           "type": "...",
-           "url": "..."
+           "componentName": "",
+           "steps": [],
+           "subtext": "",
+           "text": "Done",
+           "type": "none",
+           "url": ""
           }
          ],
          "completions": 0,
@@ -1100,8 +1254,22 @@
    "account": 9,
    "configured": true,
    "cookies_sent": 57,
+   "endpoint_hints": {
+    "script_errors": [],
+    "scripts": [
+     "/i18n/local-config/pro/in.config.js",
+     "/i18n/ga4/xmot-i18n.min.js",
+     "/in/spps_files/store/0.56.47/js/in/runtime.js",
+     "/in/spps_files/store/0.56.47/js/vendor.js",
+     "/in/spps_files/store/0.56.47/js/react.js",
+     "/in/spps_files/store/0.56.47/js/in/index.js",
+     "/in/spps_files/store/0.56.47/js/78669.chunk.js",
+     "/in/spps_files/store/0.56.47/js/16788.chunk.js"
+    ],
+    "signals": []
+   },
    "points_center_html": {
-    "bytes": 57044,
+    "bytes": 52782,
     "error": null,
     "http": 200
    },
@@ -1173,12 +1341,19 @@
         {
          "actions": [
           {
-           "componentName": "...",
-           "steps": "...",
-           "subtext": "...",
-           "text": "...",
-           "type": "...",
-           "url": "..."
+           "componentName": "",
+           "steps": [
+            {
+             "componentName": "...",
+             "delaySeconds": "...",
+             "type": "...",
+             "url": "..."
+            }
+           ],
+           "subtext": "",
+           "text": "GO",
+           "type": "redirect",
+           "url": "https://www.mi.com/in/product/redmi-pad-2/buy"
           }
          ],
          "completions": 0,
@@ -1199,12 +1374,12 @@
         {
          "actions": [
           {
-           "componentName": "...",
-           "steps": "...",
-           "subtext": "...",
-           "text": "...",
-           "type": "...",
-           "url": "..."
+           "componentName": "",
+           "steps": [],
+           "subtext": "",
+           "text": "Done",
+           "type": "none",
+           "url": ""
           }
          ],
          "completions": 0,
@@ -1234,7 +1409,7 @@
    "verdict": "ALREADY_SIGNED"
   }
  ],
- "generated_utc": "2026-12-27T05:07:03+00:00",
+ "generated_utc": "2026-12-27T05:12:09+00:00",
  "kind": "xiaomi_points_read_only_probe",
  "method": "GET",
  "wrote_to_xiaomi": false
