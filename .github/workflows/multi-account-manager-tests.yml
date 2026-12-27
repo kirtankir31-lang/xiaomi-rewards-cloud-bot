@@ -25,6 +25,12 @@ on:
       - "docs/**"
   workflow_dispatch:
 
+# A new push to the same branch makes the older test run pointless, so cancel it.
+# Tests are read-only, so cancelling one can never leave anything half-written.
+concurrency:
+  group: manager-tests-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
