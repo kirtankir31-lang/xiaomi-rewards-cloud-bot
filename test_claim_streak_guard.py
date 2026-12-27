@@ -527,18 +527,20 @@ class _FakePage:
         self.fire_button = _FakeElement(visible=not unknown_ui, enabled=True, on_click=on_click)
 
     def on(self, event_name, handler):
-        self._handlers[event_name] = handler
+        # Playwright keeps every registered listener; mirror that so a second
+        # "response" listener cannot silently replace the first one.
+        self._handlers.setdefault(event_name, []).append(handler)
 
     def _emit_rewardcenter(self):
-        handler = self._handlers.get("response")
-        if handler and self._api_payload is not None:
-            handler(
-                _FakeResponse(
-                    "https://m.store.mi.com/in/loyalty/rewardcenter",
-                    status_code=200,
-                    payload=self._api_payload,
-                )
-            )
+        if self._api_payload is None:
+            return
+        response = _FakeResponse(
+            "https://m.store.mi.com/in/loyalty/rewardcenter",
+            status_code=200,
+            payload=self._api_payload,
+        )
+        for handler in self._handlers.get("response", []):
+            handler(response)
 
     async def goto(self, url, wait_until=None, timeout=None):
         self._emit_rewardcenter()
