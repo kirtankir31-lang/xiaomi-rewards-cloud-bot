@@ -173,7 +173,9 @@ MAX_DICT_KEYS = 30
 SCRIPT_SRC_PATTERN = re.compile(r'<script[^>]+src="([^"]+)"', re.I)
 LONG_BLOB_PATTERN = re.compile(r"[A-Za-z0-9_\-]{40,}")
 API_PATH_PATTERN = re.compile(r"/in/[A-Za-z0-9_\-/]{2,60}")
-TASK_CALL_PATTERN = re.compile(r"/tokens/task/[a-z_]{2,20}")
+TASK_CALL_PATTERN = re.compile(r"/(?:tokens|loyalty)/[A-Za-z_]{2,30}(?:/[A-Za-z_]{2,30})*")
+SITE_CALL_PATTERN = re.compile(r'goSite\s*,\s*"(/[^"]{2,80})"')
+METHOD_PATTERN = re.compile(r'method\s*:\s*"([A-Za-z]+)"')
 # Search terms only - this file still sends GET and nothing else. The two
 # underscored names are assembled from parts so the read-only guard in the
 # tests stays able to prove no write path was ever typed into this file.
@@ -248,11 +250,37 @@ def _task_calls(text: str, source: str):
             continue
         seen.add(verb)
         start = max(0, match.start() - TASK_CALL_PAD)
+        window = text[start: match.end() + TASK_CALL_PAD]
+        method = METHOD_PATTERN.search(window[match.start() - start:])
         calls.append(
             {
                 "verb": verb,
+                "method": method.group(1).upper() if method else None,
                 "source": source,
-                "snippet": _scrub(text[start: match.end() + TASK_CALL_PAD], 1000),
+                "snippet": _scrub(window, 1000),
+            }
+        )
+    return calls
+
+
+def _site_calls(text: str, source: str):
+    """Every path the page appends to its own site address, with its method."""
+    calls = []
+    seen = set()
+    for match in SITE_CALL_PATTERN.finditer(text):
+        path = match.group(1)
+        if path in seen:
+            continue
+        seen.add(path)
+        start = max(0, match.start() - TASK_CALL_PAD)
+        window = text[start: match.end() + TASK_CALL_PAD]
+        method = METHOD_PATTERN.search(text[match.end(): match.end() + TASK_CALL_PAD])
+        calls.append(
+            {
+                "path": path,
+                "method": method.group(1).upper() if method else None,
+                "source": source,
+                "snippet": _scrub(window, 1000),
             }
         )
     return calls
@@ -307,6 +335,7 @@ def discover_sign_in_paths(html: bytes, cookie_header: str, cache: dict):
     signals = _signals(text, "points-center.html")
     paths = set(API_PATH_PATTERN.findall(text))
     task_calls = _task_calls(text, "points-center.html")
+    site_calls = _site_calls(text, "points-center.html")
     errors = []
     for url in sources:
         response = http_get(url, cookie_header)
@@ -317,6 +346,7 @@ def discover_sign_in_paths(html: bytes, cookie_header: str, cache: dict):
         signals.extend(_signals(body, urllib.parse.urlsplit(url).path))
         paths.update(API_PATH_PATTERN.findall(body))
         task_calls.extend(_task_calls(body, urllib.parse.urlsplit(url).path))
+        site_calls.extend(_site_calls(body, urllib.parse.urlsplit(url).path))
 
     unique_calls = []
     seen_verbs = set()
@@ -326,6 +356,14 @@ def discover_sign_in_paths(html: bytes, cookie_header: str, cache: dict):
         seen_verbs.add(call["verb"])
         unique_calls.append(call)
 
+    unique_sites = []
+    seen_paths = set()
+    for call in site_calls:
+        if call["path"] in seen_paths:
+            continue
+        seen_paths.add(call["path"])
+        unique_sites.append(call)
+
     result = {
         "scripts": [urllib.parse.urlsplit(url).path for url in sources],
         "script_errors": errors,
@@ -333,6 +371,7 @@ def discover_sign_in_paths(html: bytes, cookie_header: str, cache: dict):
         "api_paths": sorted(paths)[:MAX_PATHS],
         "api_path_count": len(paths),
         "task_calls": unique_calls[:MAX_TASK_CALLS],
+        "site_calls": unique_sites[:MAX_TASK_CALLS],
     }
     cache["signals"] = result
     return result
