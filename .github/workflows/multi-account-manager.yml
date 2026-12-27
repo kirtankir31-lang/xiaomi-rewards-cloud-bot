@@ -112,7 +112,10 @@ jobs:
           XIAOMI_AUTOMATION_TERMS_CONFIRMED: "true"
           XIAOMI_ADAPTIVE_CLAIMS_RELEASED: "true"
           MANAGER_MODE: ${{ inputs.mode || 'claim' }}
-          MANAGER_NOTIFY_SUMMARY: ${{ github.event_name != 'schedule' || github.event.schedule == '37 2 * * *' }}
+          # The report is offered by the 06:07 and 08:07 IST runs; a saved mark keeps it to
+          # one per India day, so a dropped or delayed final slot cannot leave a day blank.
+          MANAGER_NOTIFY_SUMMARY: ${{ github.event_name != 'schedule' || github.event.schedule == '37 0 * * *' || github.event.schedule == '37 2 * * *' }}
+          MANAGER_SUMMARY_ONCE_PER_DAY: ${{ github.event_name == 'schedule' }}
           TELEGRAM_NOTIFY_FAILURES: "true"
           TELEGRAM_NOTIFY_SUCCESS: "false"
           TELEGRAM_NOTIFY_DIAGNOSTIC: "false"

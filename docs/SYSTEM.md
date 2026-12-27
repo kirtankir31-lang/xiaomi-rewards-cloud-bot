@@ -186,7 +186,13 @@ argument can never sweep all nine), and nothing is sent without `--confirm`.
 | `37 2 * * *` | 08:07 |
 
 The first slot lands a few minutes after the reward day rolls over at 18:30 UTC
-(00:00 IST). The 08:07 IST run is the one that sends the daily Telegram summary.
+(00:00 IST). The daily Telegram report is **offered by the 06:07 and 08:07 IST
+runs** and delivered **once per India day**: after a successful send the manager
+saves `last_daily_summary_ist_date`, and the later slot stays quiet if it already
+matches today. A failed send never writes the mark, so the next slot tries again.
+Two slots exist because GitHub drops or badly delays them — on 2026-12-27 the
+08:07 slot started at 11:57 IST, nearly four hours late. A manual dispatch always
+sends, because a person asked for it.
 
 Steps, in order (line numbers in that file):
 
