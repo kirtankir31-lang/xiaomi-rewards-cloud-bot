@@ -25,6 +25,7 @@ import urllib.request
 from datetime import datetime, timezone
 
 import claim_api
+import claim_state_recorder
 
 # Named by the page itself (PointsCenter.chunk.js), not guessed. A GET to
 # /loyalty/signtoday is what signs in - proven live on 2026-12-27: accounts 2
@@ -221,10 +222,7 @@ def claim_account(account_id, encoded, confirm):
 
 
 def _delta(before_points, after_points):
-    for name in ("userInfo.points", "latestScore", "scoresTotal"):
-        if name in before_points and name in after_points:
-            return after_points[name] - before_points[name]
-    return None
+    return claim_state_recorder.points_delta(before_points, after_points)
 
 
 def account_enabled(account_id) -> bool:
@@ -233,7 +231,7 @@ def account_enabled(account_id) -> bool:
     return str(value).strip().lower() != "false"
 
 
-def run(only, confirm, out_path=None):
+def run(only, confirm, out_path=None, state_path=None, now_ist=None):
     records = []
     for account_id in sorted(only):
         if not account_enabled(account_id):
@@ -252,6 +250,15 @@ def run(only, confirm, out_path=None):
         "confirmed": bool(confirm),
         "accounts": records,
     }
+    if state_path:
+        # The books are only touched by a run that was allowed to claim; a dry
+        # run has nothing to record and must not edit the manager state.
+        if confirm:
+            report["state_update"] = claim_state_recorder.record_state_file(
+                state_path, report, now_ist
+            )
+        else:
+            report["state_update"] = {"saved": False, "reason": "not_confirmed"}
     if out_path:
         with open(out_path, "w", encoding="utf-8") as handle:
             json.dump(report, handle, indent=1, sort_keys=True)
@@ -282,13 +289,28 @@ def main(argv=None):
     parser.add_argument("--only", required=True, help="comma separated account ids (required)")
     parser.add_argument("--confirm", action="store_true", help="actually send the claim")
     parser.add_argument("--json", dest="out_path", default=None)
+    parser.add_argument(
+        "--record-state",
+        dest="state_path",
+        default=None,
+        help="write what was proven into this manager state file (needs --confirm)",
+    )
     args = parser.parse_args(argv)
     only = {int(part) for part in args.only.split(",") if part.strip().isdigit()}
     if not only:
         print("Refusing to run: --only needs at least one account id.", file=sys.stderr)
         return 2
-    report = run(only, args.confirm, args.out_path)
+    report = run(only, args.confirm, args.out_path, args.state_path)
     print(summarise(report))
+    update = report.get("state_update")
+    if isinstance(update, dict):
+        print(
+            "state: accounts={wrote} saved={saved}{error}".format(
+                wrote=update.get("written", 0),
+                saved=update.get("saved", False),
+                error=f" error={update['error']}" if update.get("error") else "",
+            )
+        )
     return 0
 
 

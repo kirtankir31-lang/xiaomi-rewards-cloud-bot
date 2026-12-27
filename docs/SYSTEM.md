@@ -67,6 +67,36 @@ again → verdict. At most two requests per account ever; the second is only a
 fallback (`GET /in/tokens/task/complete?task_id=<Daily check-ins id>`, id taken
 from `/loyalty/tasklist`) and only when the first was refused.
 
+### 3c. What the HTTP step writes down
+
+A claim is only half the job — the day has to be remembered, or the week's pace
+review has nothing to read. `claim_state_recorder.py` does that, from the same
+numbers the claim already read:
+
+* the wallet row for the day (`balance_history`, `last_known_points`,
+  `points_updated_utc`) — the same shape `multi_account_manager.observe_balance_change`
+  writes, and a test compares the two so they cannot drift;
+* the dated credit in the annual ledger, through
+  `mi_points_ledger.record_verified_daily_fire_credit`, which refuses a duplicate
+  day and refuses a credit whose wallet delta is not the expected 10 or 110;
+* a check-in that moved no points is recorded as an uncredited observation, never
+  as points;
+* the `xiaomi_*` mirrors and `xiaomi_signed_dates`, which the pace review counts
+  claim days from;
+* the streak memory entry, and the seventh-day bonus anchor when 110 was credited.
+
+It runs only when the run was allowed to claim: `--record-state <file>` plus
+`--confirm`. A dry run records nothing at all. The browser still runs afterwards
+and remains the referee until step 3 of the migration.
+
+Why it matters: on 2026-12-27 the HTTP step claimed accounts 2 and 4 (+10 each,
+1250→1260 and 860→870) and the browser, arriving later, recorded
+`ALREADY_CLAIMED_NO_ACTION` and wrote **no ledger entry at all**. Those twenty
+points (two accounts, ten each) exist in the wallet and are invisible to the
+annual ledger.
+The recorder writes the entry the browser cannot, because the browser only ever
+records its own clicks.
+
 ### 3b. Over the browser — the original way
 
 `claim.py` (≈2,300 lines) drives Chrome with Playwright: watch the page, find the
@@ -191,6 +221,7 @@ regression, not flakiness.
 | `multi_account_manager.py` | runs the nine accounts in order, one subprocess each; pacing, planning, state |
 | `claim_api.py` | **read-only** HTTP probe. Never claims; a test fails if a write path appears in it |
 | `claim_via_api.py` | the HTTP claim step: read, one request, re-read, verdict |
+| `claim_state_recorder.py` | writes what the HTTP claim proved into the manager state: wallet, ledger, streak, signed dates |
 | `adaptive_streak_planner.py` | decides, per account per day, whether to claim (keeps streaks and the 7th-day bonus in view) |
 | `mi_points_ledger.py` | the points book: 5,000 annual cap, 110 max daily fire credit, verified results only |
 | `practical_reasoning.py` | the weekly/monthly reasoning summary the bot sends |
@@ -285,6 +316,9 @@ Artifacts expire after 7 days; the `data/*.json` files in this repo do not.
   against Xiaomi's own yearly number.
 - The probation bookkeeping has filed failed days as successes; the ledger is the
   authority, not the manager's summary.
+- The 2026-12-27 credits for accounts 2 and 4 are still missing from the ledger
+  (see 3c). The recorder stops it happening again; the missing day needs an
+  owner-approved repair once the numbers are agreed.
 - Diagnostics can report a recovered browser as a failure (false positive).
 - The cookie jar is rebuilt from the stored secret each run; there is no refresh.
 - The schedule in this repo is **five** slots. If you expected eight, someone

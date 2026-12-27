@@ -94,7 +94,7 @@ jobs:
           ENABLE_DAILY_CLAIM_ACCOUNT7: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT7 || 'true' }}
           ENABLE_DAILY_CLAIM_ACCOUNT8: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT8 || 'true' }}
           ENABLE_DAILY_CLAIM_ACCOUNT9: ${{ vars.ENABLE_DAILY_CLAIM_ACCOUNT9 || 'true' }}
-        run: python claim_via_api.py --only 1,2,3,4,5,6,7,8,9 --confirm --json data/api_claim_report.json
+        run: python claim_via_api.py --only 1,2,3,4,5,6,7,8,9 --confirm --json data/api_claim_report.json --record-state data/multi_account_state.json
 
       - name: Upload the HTTP claim report
         if: always()
