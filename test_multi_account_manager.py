@@ -4554,5 +4554,16 @@ class TestBrowserChannelIsReadableFromTheState(unittest.TestCase):
         self.assertEqual(parsed["browser_channel"], "bundled")
 
 
+class SystemDocumentTests(unittest.TestCase):
+    def test_the_system_document_exists_and_names_the_live_endpoint(self):
+        doc = Path(__file__).with_name("docs") / "SYSTEM.md"
+        text = doc.read_text(encoding="utf-8")
+        self.assertIn("/in/loyalty/signtoday", text)
+        self.assertIn("190000", text)
+        # Every account label must be findable, so the document stays useful
+        # to whoever picks this up next.
+        for label in ("PANAK", "KIRTAN", "MAYUR", "DEV", "MAHENDRA", "HIRAL", "VIMAL", "VIKAS", "DHAVAL"):
+            self.assertIn(label, text)
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
