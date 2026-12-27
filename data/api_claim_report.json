@@ -1,0 +1,95 @@
+{
+ "accounts": [
+  {
+   "account": 2,
+   "after": {
+    "http": 200,
+    "points": {
+     "latestScore": 1250,
+     "scoresTotal": 0,
+     "userInfo.invalidScore": 0,
+     "userInfo.level": 0,
+     "userInfo.score": 1250,
+     "userInfo.userId": 5209080599
+    },
+    "status": {
+     "has_signed_today": false,
+     "streak": 1
+    }
+   },
+   "attempts": [
+    {
+     "errmsg": "",
+     "errno": 1010745100,
+     "error": null,
+     "http": 200,
+     "method": "GET"
+    }
+   ],
+   "before": {
+    "http": 200,
+    "points": {
+     "latestScore": 1250,
+     "scoresTotal": 0,
+     "userInfo.invalidScore": 0,
+     "userInfo.level": 0,
+     "userInfo.score": 1250,
+     "userInfo.userId": 5209080599
+    },
+    "status": {
+     "has_signed_today": false,
+     "streak": 1
+    }
+   },
+   "configured": true,
+   "verdict": "CLAIM_NOT_VERIFIED"
+  },
+  {
+   "account": 4,
+   "after": {
+    "http": 200,
+    "points": {
+     "latestScore": 860,
+     "scoresTotal": 0,
+     "userInfo.invalidScore": 0,
+     "userInfo.level": 0,
+     "userInfo.score": 860,
+     "userInfo.userId": 5628681355
+    },
+    "status": {
+     "has_signed_today": false,
+     "streak": 7
+    }
+   },
+   "attempts": [
+    {
+     "errmsg": "",
+     "errno": 1010745100,
+     "error": null,
+     "http": 200,
+     "method": "GET"
+    }
+   ],
+   "before": {
+    "http": 200,
+    "points": {
+     "latestScore": 860,
+     "scoresTotal": 0,
+     "userInfo.invalidScore": 0,
+     "userInfo.level": 0,
+     "userInfo.score": 860,
+     "userInfo.userId": 5628681355
+    },
+    "status": {
+     "has_signed_today": false,
+     "streak": 7
+    }
+   },
+   "configured": true,
+   "verdict": "CLAIM_NOT_VERIFIED"
+  }
+ ],
+ "confirmed": true,
+ "generated_utc": "2026-12-27T04:56:07+00:00",
+ "kind": "xiaomi_api_claim"
+}
