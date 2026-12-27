@@ -1721,6 +1721,7 @@ async def main(exit_on_finish=True):
     touch_points = 0
     android_restriction_detected = False
     browser_channel_used = "unknown"
+    browser_version = ""
 
     playwright = None
     browser = None
