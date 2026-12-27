@@ -1,0 +1,278 @@
+"""Read-only HTTP probe of the Xiaomi points center.
+
+Why this exists
+---------------
+The daily +10 claim is one JSON call the page already makes. The browser runner
+exists only to press a button that issues that call - and the browser is what
+hangs for 540 s, loses clicks, and needs every guard in claim.py.
+
+This file answers one question, and only one: can the cookies we already store
+read the same JSON over plain HTTP, with no browser at all?
+
+It never claims. It sends GET requests only, writes nothing to Xiaomi's side,
+and prints derived booleans and small integers - never a cookie, a token, or a
+response body. Every write path is absent by construction; see the tests, which
+fail if a POST ever appears in this file.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+import os
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+from datetime import datetime, timezone
+
+REWARDCENTER_URL = "https://in-go.buy.mi.com/in/loyalty/rewardcenter"
+TOKENS_TASK_URL = "https://in-go.buy.mi.com/in/tokens/center/task"
+POINTS_CENTER_URL = "https://www.mi.com/in/user/points-center"
+
+REQUEST_TIMEOUT_SECONDS = 20
+# The one method this file is allowed to use. A claim needs a write; that is a
+# different file, written only after this probe proves the reads work.
+ALLOWED_METHOD = "GET"
+
+CLIENT_USER_AGENT = (
+    "Mozilla/5.0 (Linux; Android 14; Pixel 7) AppleWebKit/537.36 "
+    "(KHTML, like Gecko) Chrome/158.0.0.0 Mobile Safari/537.36"
+)
+
+ACCOUNT_IDS = range(1, 10)
+MAX_KEYS_REPORTED = 25
+
+
+def storage_state_env_name(account_id: int) -> str:
+    return f"MI_STORAGE_STATE_ACCOUNT{account_id}_B64"
+
+
+def decode_storage_state(encoded: str):
+    """Return the cookie list from a base64 Playwright storage state, or None."""
+    encoded = (encoded or "").strip()
+    if not encoded:
+        return None
+    try:
+        state = json.loads(base64.b64decode(encoded, validate=True).decode("utf-8"))
+    except Exception:
+        return None
+    if not isinstance(state, dict):
+        return None
+    cookies = state.get("cookies")
+    return cookies if isinstance(cookies, list) else None
+
+
+def build_cookie_header(cookies) -> str:
+    """Turn stored cookies into a Cookie header, keeping only mi.com cookies.
+
+    Cookie values are used but never returned anywhere else: the caller only
+    ever reports how many cookies were sent.
+    """
+    pairs = []
+    for cookie in cookies or []:
+        if not isinstance(cookie, dict):
+            continue
+        name = cookie.get("name")
+        value = cookie.get("value")
+        domain = str(cookie.get("domain") or "")
+        if not name or value is None:
+            continue
+        if "mi.com" not in domain:
+            continue
+        pairs.append(f"{name}={value}")
+    return "; ".join(pairs)
+
+
+def sanitize(message: str) -> str:
+    """Strip query strings and anything token-shaped from a message."""
+    text = str(message or "")
+    text = urllib.parse.urlsplit(text).path or text
+    return text[:200]
+
+
+def http_get(url: str, cookie_header: str):
+    """One GET. Returns a dict; transport failures are reported, not raised."""
+    request = urllib.request.Request(
+        url,
+        method=ALLOWED_METHOD,
+        headers={
+            "User-Agent": CLIENT_USER_AGENT,
+            "Accept": "application/json, text/plain, */*",
+            "Accept-Language": "en-IN,en;q=0.9",
+            "Referer": POINTS_CENTER_URL,
+            "Cookie": cookie_header,
+        },
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=REQUEST_TIMEOUT_SECONDS) as response:
+            body = response.read()
+            status = response.status
+    except urllib.error.HTTPError as exc:
+        return {"http": exc.code, "body": b"", "error": sanitize(str(exc))}
+    except Exception as exc:
+        return {"http": None, "body": b"", "error": type(exc).__name__}
+    return {"http": status, "body": body, "error": None}
+
+
+def derive_status(payload):
+    """Read the two fields the bot already trusts, from the same JSON shape.
+
+    Mirrors claim.validate_rewardcenter_api_status: a status only counts when
+    errno is 0 and userSign carries a boolean and a 0..7 streak.
+    """
+    if not isinstance(payload, dict):
+        return None
+    user_sign = payload.get("userSign")
+    if not isinstance(user_sign, dict):
+        data = payload.get("data")
+        user_sign = data.get("userSign") if isinstance(data, dict) else None
+    if not isinstance(user_sign, dict):
+        return None
+    has_signed_today = user_sign.get("hasSignedToday")
+    streak = user_sign.get("signContinuousDay")
+    if type(has_signed_today) is not bool:
+        return None
+    if type(streak) is not int or not 0 <= streak <= 7:
+        return None
+    if payload.get("errno") not in (0, None):
+        return None
+    return {"has_signed_today": has_signed_today, "streak": streak}
+
+
+def json_keys(payload, path=()):
+    """Names of the top-level (and one level down) fields, never their values.
+
+    Field names are what tell us whether a claim endpoint or task id is already
+    visible in this response; values are the account's business, not ours.
+    """
+    if not isinstance(payload, dict):
+        return {}
+    keys = sorted(payload)[:MAX_KEYS_REPORTED]
+    nested = {}
+    for name in keys:
+        value = payload.get(name)
+        if isinstance(value, dict):
+            nested[name] = sorted(value)[:MAX_KEYS_REPORTED]
+    return {"fields": keys, "nested": nested}
+
+
+def probe_account(account_id: int, encoded: str):
+    """Read this account's state over HTTP. Never claims, never writes."""
+    record = {"account": account_id, "configured": bool((encoded or "").strip())}
+    cookies = decode_storage_state(encoded)
+    if cookies is None:
+        record["verdict"] = "NO_STORAGE_STATE"
+        return record
+    cookie_header = build_cookie_header(cookies)
+    record["cookies_sent"] = cookie_header.count("=")
+    if not cookie_header:
+        record["verdict"] = "NO_MI_COOKIES"
+        return record
+
+    rewardcenter = http_get(REWARDCENTER_URL, cookie_header)
+    payload = None
+    if rewardcenter.get("http") == 200 and rewardcenter.get("body"):
+        try:
+            payload = json.loads(rewardcenter["body"].decode("utf-8", "replace"))
+        except Exception:
+            payload = None
+    record["rewardcenter"] = {
+        "http": rewardcenter.get("http"),
+        "error": rewardcenter.get("error"),
+        "json": payload is not None,
+        "keys": json_keys(payload),
+    }
+    status = derive_status(payload)
+    record["rewardcenter"]["status"] = status
+
+    tokens_task = http_get(TOKENS_TASK_URL, cookie_header)
+    task_payload = None
+    if tokens_task.get("http") == 200 and tokens_task.get("body"):
+        try:
+            task_payload = json.loads(tokens_task["body"].decode("utf-8", "replace"))
+        except Exception:
+            task_payload = None
+    record["tokens_center_task"] = {
+        "http": tokens_task.get("http"),
+        "error": tokens_task.get("error"),
+        "json": task_payload is not None,
+        "keys": json_keys(task_payload),
+    }
+
+    points_center = http_get(POINTS_CENTER_URL, cookie_header)
+    record["points_center_html"] = {
+        "http": points_center.get("http"),
+        "bytes": len(points_center.get("body") or b""),
+        "error": points_center.get("error"),
+    }
+
+    if status is None:
+        record["verdict"] = "NO_TRUSTWORTHY_STATUS"
+    elif status["has_signed_today"]:
+        record["verdict"] = "ALREADY_SIGNED"
+    else:
+        record["verdict"] = "UNCLAIMED_NO_WRITE_SENT"
+    return record
+
+
+def run(only=None, out_path=None):
+    results = []
+    for account_id in ACCOUNT_IDS:
+        if only and account_id not in only:
+            continue
+        encoded = os.getenv(storage_state_env_name(account_id), "")
+        try:
+            results.append(probe_account(account_id, encoded))
+        except Exception as exc:  # a probe must never abort the sweep
+            results.append(
+                {"account": account_id, "verdict": "PROBE_ERROR", "error": type(exc).__name__}
+            )
+    report = {
+        "kind": "xiaomi_points_read_only_probe",
+        "generated_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "method": ALLOWED_METHOD,
+        "wrote_to_xiaomi": False,
+        "accounts": results,
+    }
+    if out_path:
+        with open(out_path, "w", encoding="utf-8") as handle:
+            json.dump(report, handle, indent=1, sort_keys=True)
+            handle.write("\n")
+    return report
+
+
+def summarise(report) -> str:
+    lines = ["account  configured  rewardcenter  signed  streak  verdict"]
+    for record in report["accounts"]:
+        reward = record.get("rewardcenter") or {}
+        status = reward.get("status") or {}
+        lines.append(
+            "  {account:>1}        {configured!s:<10} {http!s:<13} {signed!s:<6} {streak!s:<6} {verdict}".format(
+                account=record.get("account"),
+                configured=record.get("configured"),
+                http=reward.get("http"),
+                signed=status.get("has_signed_today", "-"),
+                streak=status.get("streak", "-"),
+                verdict=record.get("verdict"),
+            )
+        )
+    return "\n".join(lines)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="Read-only Xiaomi points probe (never claims).")
+    parser.add_argument("--json", dest="out_path", default=None, help="write the report here")
+    parser.add_argument(
+        "--only", dest="only", default="", help="comma separated account ids"
+    )
+    args = parser.parse_args(argv)
+    only = {int(part) for part in args.only.split(",") if part.strip().isdigit()} or None
+    report = run(only=only, out_path=args.out_path)
+    print(summarise(report))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -264,13 +264,24 @@ SOFT_DEADLINE_SECONDS = 420
 TEARDOWN_TIMEOUT_SECONDS = 30
 
 
+STAGE_TRAIL_LIMIT = 60
+
+
 def note_stage(stage: str) -> None:
-    """Leave a breadcrumb so a killed run can still say where it stopped."""
+    """Append a breadcrumb so a stopped run can still say where it stopped.
+
+    The trail is appended, not overwritten: the last line alone hid the phase
+    that actually stalled, because the deadline handler and the teardown each
+    wrote one more line over it.
+    """
     try:
         ARTIFACTS.mkdir(parents=True, exist_ok=True)
+        trail = []
+        if STAGE_FILE.exists():
+            trail = STAGE_FILE.read_text(encoding="utf-8").splitlines()
+        trail.append(datetime.now(timezone.utc).isoformat(timespec="seconds") + f" {stage}")
         STAGE_FILE.write_text(
-            datetime.now(timezone.utc).isoformat(timespec="seconds") + f" {stage}\n",
-            encoding="utf-8",
+            "\n".join(trail[-STAGE_TRAIL_LIMIT:]) + "\n", encoding="utf-8"
         )
     except Exception:
         pass
@@ -1153,24 +1164,31 @@ async def click_in_page(page, selector):
         return False
 
 
-def should_resend_claim(click_snapshot, before_points, after_points):
+def should_resend_claim(
+    click_snapshot, before_points, after_points, pre_click_signed_today
+):
     """Decide whether the claim must be re-sent through the page's own DOM click.
 
-    Three independent signals must all agree that nothing happened: no input
-    event reached the page, the document was not replaced, and the wallet did
-    not move. The event recorder alone is not enough - it has reported a quiet
-    page on accounts whose claim did land - so a replaced document or a moved
-    balance vetoes the resend and prevents a duplicate action.
+    The recorder cannot see the whole truth: it reports a quiet page on accounts
+    whose claim did land, and it loses everything when the page is replaced. So
+    the decision rests on the two facts that cannot lie - Xiaomi's own answer
+    before the click, and the wallet after it.
+
+    Re-sending is allowed only when Xiaomi said, moments before the click, that
+    today was not signed, and the wallet has not moved since. In that state a
+    second click cannot double-credit anything: the site credits one claim a
+    day. A recorded input event still vetoes, because then the click provably
+    arrived and the page simply has not answered yet.
     """
-    if not isinstance(click_snapshot, dict):
-        return False
-    if click_snapshot.get("events"):
-        return False
-    if not bool(click_snapshot.get("same_document")):
+    if pre_click_signed_today is not False:
         return False
     if before_points is None or after_points is None:
         return False
-    return str(after_points) == str(before_points)
+    if str(after_points) != str(before_points):
+        return False
+    if isinstance(click_snapshot, dict) and click_snapshot.get("events"):
+        return False
+    return True
 
 
 async def append_click_diagnostics(page, details):
@@ -1563,6 +1581,7 @@ async def dispatch_claim_gate(
         return ("CLAIM_STATE_UNCERTAIN", gate_details, 0)
 
     gate_details.append("Daily fire control presence: confirmed")
+    note_stage("gate: control presence confirmed")
 
     if bot_mode != "claim":
         gate_details.append("BOT_MODE is not exactly 'claim'; no click dispatched.")
@@ -1614,6 +1633,7 @@ async def dispatch_claim_gate(
             )
             return ("CLAIM_STATE_UNCERTAIN", gate_details, 0)
 
+        note_stage("gate: streak recheck passed")
         # 2. Reconfirm status with a fresh Xiaomi API request immediately before interaction.
         fresh_api_status = await fetch_rewardcenter_api_status(page, refresh=True)
         if fresh_api_status is not None:
@@ -1667,6 +1687,7 @@ async def dispatch_claim_gate(
                 )
                 return ("CLAIM_STATE_UNCERTAIN", gate_details, 0)
 
+        note_stage("gate: fresh API recheck passed")
         # 5. Recheck fire target count, visibility, and enabled state
         target_locator = page.locator(VERIFIED_DAILY_FIRE_SELECTOR)
         if await target_locator.count() != 1:
@@ -1689,17 +1710,31 @@ async def dispatch_claim_gate(
             )
             return ("DAILY_FIRE_CONTROL_NOT_CONFIRMED", gate_details, 0)
 
+        note_stage("gate: fire target recheck passed")
         # 7. Xiaomi animates this fire control continuously (btnMove). Pause only
         # this verified target's visual animation so Playwright can perform its
         # normal visibility/stability/hit-target checks. Never force the click.
-        await page.add_style_tag(
-            content=(
-                f"{VERIFIED_DAILY_FIRE_SELECTOR} {{"
-                " animation-play-state: paused !important;"
-                " transition: none !important;"
-                " }"
+        try:
+            # add_style_tag carries no timeout of its own; a frame that is busy
+            # would hold the gate open for as long as the browser lives.
+            await asyncio.wait_for(
+                page.add_style_tag(
+                    content=(
+                        f"{VERIFIED_DAILY_FIRE_SELECTOR} {{"
+                        " animation-play-state: paused !important;"
+                        " transition: none !important;"
+                        " }"
+                    )
+                ),
+                timeout=READ_TIMEOUT_SECONDS,
             )
-        )
+        except asyncio.TimeoutError:
+            gate_details.append(
+                "Pre-click recheck failed: the page did not accept the animation "
+                "pause within the read timeout; refusing to click."
+            )
+            note_stage("gate: animation pause timed out")
+            return ("DAILY_FIRE_CONTROL_NOT_CONFIRMED", gate_details, 0)
         await page.wait_for_timeout(150)
 
         animation_state = await evaluate_bounded(fresh_target, 
@@ -2184,9 +2219,11 @@ async def main(exit_on_finish=True):
                 after_points = await get_points_balance(page)
                 if isinstance(click_snapshot, dict):
                     details.append(
-                        "Click probe before any fallback: events={}, same_document={}".format(
+                        "Click probe before any fallback: events={}, same_document={}, "
+                        "pre_click_signed_today={}".format(
                             len(click_snapshot["events"]),
                             bool(click_snapshot.get("same_document")),
+                            xiaomi_has_signed_today,
                         )
                     )
                 # Re-send only when every signal says nothing happened: no event
@@ -2194,7 +2231,7 @@ async def main(exit_on_finish=True):
                 # not move. Any one of those means the click may already have
                 # landed, and a second one would be a duplicate action.
                 nothing_happened = should_resend_claim(
-                    click_snapshot, before_points, after_points
+                    click_snapshot, before_points, after_points, xiaomi_has_signed_today
                 )
                 if nothing_happened:
                     # The browser acknowledged the dispatched click and the page

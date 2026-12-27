@@ -944,14 +944,23 @@ class MultiAccountManagerTests(unittest.TestCase):
         workflow_path = workflows_dir / "multi-account-manager.yml"
         self.assertTrue(workflow_path.is_file())
         active_workflows = [p.name for p in workflows_dir.glob("*.yml")]
+        # The probe workflow is manual-only and read-only; it carries no schedule.
         self.assertCountEqual(
             active_workflows,
-            ["multi-account-manager-tests.yml", "multi-account-manager.yml"],
+            [
+                "multi-account-manager-tests.yml",
+                "multi-account-manager.yml",
+                "xiaomi-api-probe.yml",
+            ],
         )
 
         workflow = workflow_path.read_text(encoding="utf-8")
         self.assertIn("runs-on: ubuntu-24.04", workflow)
         self.assertNotIn("runs-on: ubuntu-22.04", workflow)
+
+        probe_workflow = (workflows_dir / "xiaomi-api-probe.yml").read_text(encoding="utf-8")
+        self.assertIn("workflow_dispatch:", probe_workflow)
+        self.assertNotIn("schedule:", probe_workflow)
 
         tests_workflow_path = workflows_dir / "multi-account-manager-tests.yml"
         tests_workflow = tests_workflow_path.read_text(encoding="utf-8")
