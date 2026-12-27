@@ -5217,6 +5217,20 @@ def format_manager_telegram_delivery_parts(
     return [("photo", preview_png), ("document", full_resolution_png)]
 
 
+DAILY_SUMMARY_SENT_KEY = "last_daily_summary_ist_date"
+
+
+def daily_summary_already_sent(state: dict[str, Any], today: date) -> bool:
+    """True when this India day already had its daily report delivered."""
+    sent_on = state.get(DAILY_SUMMARY_SENT_KEY)
+    return isinstance(sent_on, str) and sent_on.strip()[:10] == today.isoformat()
+
+
+def mark_daily_summary_sent(state: dict[str, Any], today: date) -> None:
+    """Remember that today's report went out, so a later slot stays quiet."""
+    state[DAILY_SUMMARY_SENT_KEY] = today.isoformat()
+
+
 def send_manager_telegram_report(message: str, *, max_chars: int = 3500) -> bool:
     """Send the readable preview and lossless 2x HD PNG through the existing bot."""
     try:
@@ -6094,7 +6108,23 @@ def main() -> int:
 
     telegram_sent = False
     if env_bool("MANAGER_NOTIFY_SUMMARY", True):
-        telegram_sent = send_manager_telegram_report(summary_message, max_chars=3500)
+        # A scheduled day allows two slots to offer the report (06:07 and 08:07
+        # IST) so a dropped or badly delayed final slot cannot leave the owner
+        # with nothing. The mark keeps it to one report per India day; a manual
+        # dispatch always sends, because a person asked for it.
+        once_per_day = env_bool("MANAGER_SUMMARY_ONCE_PER_DAY", False)
+        if once_per_day and daily_summary_already_sent(state, today):
+            print("Daily summary already delivered for today; not sending a second copy.")
+        else:
+            telegram_sent = send_manager_telegram_report(summary_message, max_chars=3500)
+            if telegram_sent and once_per_day:
+                mark_daily_summary_sent(state, today)
+                try:
+                    save_state(state)
+                except Exception as exc:
+                    print(
+                        f"WARNING saving daily-summary mark: {type(exc).__name__}: {exc}"
+                    )
     else:
         print("Daily summary suppressed on this retry slot; new issue alerts remain enabled.")
     if reminder and telegram_sent:

@@ -4579,3 +4579,147 @@ class SystemDocumentTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+class DailySummaryOncePerDayTests(unittest.TestCase):
+    """The daily report may be offered by two slots, but reaches the owner once.
+
+    The 06:07 and 08:07 IST runs both offer the report so a dropped or badly
+    delayed final slot cannot leave a day blank. A saved mark keeps it to one
+    delivery per India day, a failed send never writes the mark, and a manual
+    dispatch always sends because a person asked for it.
+    """
+
+    def _today(self):
+        return datetime.now(manager.IST).date()
+
+    @staticmethod
+    def _quiet_record(account_id, *args, **kwargs):
+        """A boring, successful diagnostic record for one account."""
+        return {
+            "account_id": account_id,
+            "label": f"A{account_id}",
+            "configured": True,
+            "enabled": True,
+            "mode": "diagnostic",
+            "exit_code": 0,
+            "result": "DIAGNOSTIC_ONLY",
+            "browser_launched": True,
+            "before_points": 100,
+            "after_points": 100,
+            "known_points": 100,
+            "xiaomi_has_signed_today": False,
+            "xiaomi_streak_days": 2,
+            "xiaomi_streak_source": "rewardcenter_api",
+        }
+
+    def _run(self, state, env_extra, send_result=True):
+        env = {
+            "XIAOMI_AUTOMATION_ENABLED": "true",
+            "XIAOMI_AUTOMATION_TERMS_CONFIRMED": "true",
+            "XIAOMI_ADAPTIVE_CLAIMS_RELEASED": "false",
+            "MANAGER_MODE": "diagnostic",
+            "MANAGER_NOTIFY_SUMMARY": "true",
+        }
+        env.update(env_extra)
+        with tempfile.TemporaryDirectory() as tmp:
+            with patch.dict(os.environ, env, clear=False), \
+                 patch.object(manager, "MANAGER_ARTIFACTS_DIR", Path(tmp) / "artifacts"), \
+                 patch.object(manager, "load_state", return_value=state), \
+                 patch.object(manager, "save_state"), \
+                 patch.object(manager, "run_one_account", side_effect=self._quiet_record), \
+                 patch.object(manager, "send_manager_issue_alerts"), \
+                 patch.object(manager, "send_manager_telegram_report", return_value=send_result) as sender:
+                exit_code = manager.main()
+        return exit_code, sender
+
+    def test_the_mark_is_per_india_day(self):
+        today = self._today()
+        state = {}
+        self.assertFalse(manager.daily_summary_already_sent(state, today))
+        manager.mark_daily_summary_sent(state, today)
+        self.assertTrue(manager.daily_summary_already_sent(state, today))
+        self.assertFalse(manager.daily_summary_already_sent(state, today - timedelta(days=1)))
+        self.assertFalse(manager.daily_summary_already_sent(state, today + timedelta(days=1)))
+
+    def test_junk_in_the_mark_never_counts_as_sent(self):
+        today = self._today()
+        for junk in (None, 0, [], {}, "", "not-a-date", "   "):
+            with self.subTest(junk=junk):
+                self.assertFalse(
+                    manager.daily_summary_already_sent({manager.DAILY_SUMMARY_SENT_KEY: junk}, today)
+                )
+
+    def test_the_mark_tolerates_a_timestamp(self):
+        today = self._today()
+        state = {manager.DAILY_SUMMARY_SENT_KEY: f"{today.isoformat()}T11:59:17+05:30"}
+        self.assertTrue(manager.daily_summary_already_sent(state, today))
+
+    def test_the_first_offering_slot_sends_and_writes_the_mark(self):
+        today = self._today()
+        state = {}
+        exit_code, sender = self._run(state, {"MANAGER_SUMMARY_ONCE_PER_DAY": "true"})
+        self.assertEqual(exit_code, 0)
+        sender.assert_called_once()
+        self.assertEqual(state.get(manager.DAILY_SUMMARY_SENT_KEY), today.isoformat())
+
+    def test_the_second_slot_the_same_day_stays_quiet(self):
+        today = self._today()
+        state = {manager.DAILY_SUMMARY_SENT_KEY: today.isoformat()}
+        exit_code, sender = self._run(state, {"MANAGER_SUMMARY_ONCE_PER_DAY": "true"})
+        self.assertEqual(exit_code, 0)
+        sender.assert_not_called()
+
+    def test_a_manual_dispatch_always_sends(self):
+        today = self._today()
+        state = {manager.DAILY_SUMMARY_SENT_KEY: today.isoformat()}
+        exit_code, sender = self._run(state, {"MANAGER_SUMMARY_ONCE_PER_DAY": "false"})
+        self.assertEqual(exit_code, 0)
+        sender.assert_called_once()
+
+    def test_a_failed_send_never_marks_the_day_done(self):
+        today = self._today()
+        state = {}
+        exit_code, sender = self._run(
+            state, {"MANAGER_SUMMARY_ONCE_PER_DAY": "true"}, send_result=False
+        )
+        self.assertEqual(exit_code, 0)
+        sender.assert_called_once()
+        self.assertNotIn(manager.DAILY_SUMMARY_SENT_KEY, state)
+        self.assertFalse(manager.daily_summary_already_sent(state, today))
+
+    def test_the_suppressed_slot_is_unchanged(self):
+        state = {}
+        exit_code, sender = self._run(
+            state,
+            {"MANAGER_NOTIFY_SUMMARY": "false", "MANAGER_SUMMARY_ONCE_PER_DAY": "true"},
+        )
+        self.assertEqual(exit_code, 0)
+        sender.assert_not_called()
+        self.assertNotIn(manager.DAILY_SUMMARY_SENT_KEY, state)
+
+
+class DailySummaryWorkflowWiringTests(unittest.TestCase):
+    """The workflow must offer the report on both late slots and mark it once a day."""
+
+    def setUp(self):
+        self.workflow = (
+            Path(__file__).with_name(".github")
+            / "workflows"
+            / "multi-account-manager.yml"
+        ).read_text(encoding="utf-8")
+
+    def test_the_two_late_slots_both_offer_the_report(self):
+        self.assertIn("github.event.schedule == '37 0 * * *'", self.workflow)
+        self.assertIn("github.event.schedule == '37 2 * * *'", self.workflow)
+
+    def test_scheduled_runs_are_marked_once_per_day(self):
+        self.assertIn(
+            "MANAGER_SUMMARY_ONCE_PER_DAY: ${{ github.event_name == 'schedule' }}",
+            self.workflow,
+        )
+
+    def test_a_manual_dispatch_is_not_limited(self):
+        for line in self.workflow.splitlines():
+            if "MANAGER_SUMMARY_ONCE_PER_DAY" in line:
+                self.assertNotIn("inputs", line)
