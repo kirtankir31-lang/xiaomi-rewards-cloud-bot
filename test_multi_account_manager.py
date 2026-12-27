@@ -4565,5 +4565,17 @@ class SystemDocumentTests(unittest.TestCase):
         for label in ("PANAK", "KIRTAN", "MAYUR", "DEV", "MAHENDRA", "HIRAL", "VIMAL", "VIKAS", "DHAVAL"):
             self.assertIn(label, text)
 
+    def test_the_studied_project_is_documented_without_copying_its_code(self):
+        doc = Path(__file__).with_name("docs") / "reference" / "xiaomi-mi-ts.md"
+        text = doc.read_text(encoding="utf-8")
+        self.assertIn("AGPL-3.0", text)
+        self.assertIn("62baff8bbacd7150523db77e7f21f86002b6e772", text)
+        self.assertIn("ams-go.buy.mi.com", text)
+        fetched = Path(__file__).with_name("scripts") / "fetch_reference_mi_ts.sh"
+        self.assertTrue(fetched.exists())
+        # The other project's source must never be committed here.
+        for name in ("mi.ts", "mi-reference.ts"):
+            self.assertFalse((Path(__file__).with_name("docs") / "reference" / name).exists())
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

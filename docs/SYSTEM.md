@@ -221,6 +221,9 @@ These are not opinions; each one cost a run.
 - **`vogler/free-games-claimer` `mi.ts` is a style hint only.** Its fetches run
   inside `page.evaluate`, so it does not prove plain HTTP works. It does show the
   global host `ams-go.buy.mi.com`; India reads answer on `in-go.buy.mi.com`.
+  Full notes, with line numbers and a side-by-side table:
+  `docs/reference/xiaomi-mi-ts.md` (the file is AGPL-3.0 and is never copied here;
+  `scripts/fetch_reference_mi_ts.sh` fetches it to `/tmp` when you want to read it).
 - **A YAML `run: |` block with an indented multi-line `python -c` program fails as
   `IndentationError`.** Keep guard scripts on one line.
 - **Action SHAs must be copied exactly from a passing workflow.** `setup-python`
