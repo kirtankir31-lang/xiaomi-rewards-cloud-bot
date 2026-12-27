@@ -1,0 +1,103 @@
+name: Xiaomi HTTP Claim (experimental)
+
+# Manual only. Claims the daily check-in over plain HTTP for the accounts you
+# name, and only where the read says today is unsigned. It reads back afterwards
+# to prove what happened. No browser, no clicking.
+
+on:
+  workflow_dispatch:
+    inputs:
+      accounts:
+        description: "Comma separated account ids to attempt (e.g. 2,4)"
+        required: true
+        default: "2,4"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: xiaomi-http-claim
+  cancel-in-progress: false
+
+jobs:
+  claim-over-http:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+
+      - name: Show what the read says before touching anything
+        env:
+          MI_STORAGE_STATE_ACCOUNT1_B64: ${{ secrets.MI_STORAGE_STATE_PANAK_B64 || secrets.MI_STORAGE_STATE_B64 }}
+          MI_STORAGE_STATE_ACCOUNT2_B64: ${{ secrets.MI_STORAGE_STATE_KIRTAN_B64 || secrets.MI_STORAGE_STATE_ACCOUNT2_B64 }}
+          MI_STORAGE_STATE_ACCOUNT3_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT3_B64 }}
+          MI_STORAGE_STATE_ACCOUNT4_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT4_B64 }}
+          MI_STORAGE_STATE_ACCOUNT5_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT5_B64 }}
+          MI_STORAGE_STATE_ACCOUNT6_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT6_B64 }}
+          MI_STORAGE_STATE_ACCOUNT7_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT7_B64 }}
+          MI_STORAGE_STATE_ACCOUNT8_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT8_B64 }}
+          MI_STORAGE_STATE_ACCOUNT9_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT9_B64 }}
+        run: python claim_api.py --only "${{ inputs.accounts }}"
+
+      - name: Claim over HTTP and verify by reading again
+        env:
+          MI_STORAGE_STATE_ACCOUNT1_B64: ${{ secrets.MI_STORAGE_STATE_PANAK_B64 || secrets.MI_STORAGE_STATE_B64 }}
+          MI_STORAGE_STATE_ACCOUNT2_B64: ${{ secrets.MI_STORAGE_STATE_KIRTAN_B64 || secrets.MI_STORAGE_STATE_ACCOUNT2_B64 }}
+          MI_STORAGE_STATE_ACCOUNT3_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT3_B64 }}
+          MI_STORAGE_STATE_ACCOUNT4_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT4_B64 }}
+          MI_STORAGE_STATE_ACCOUNT5_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT5_B64 }}
+          MI_STORAGE_STATE_ACCOUNT6_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT6_B64 }}
+          MI_STORAGE_STATE_ACCOUNT7_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT7_B64 }}
+          MI_STORAGE_STATE_ACCOUNT8_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT8_B64 }}
+          MI_STORAGE_STATE_ACCOUNT9_B64: ${{ secrets.MI_STORAGE_STATE_ACCOUNT9_B64 }}
+        run: python claim_via_api.py --only "${{ inputs.accounts }}" --confirm --json data/api_claim_report.json
+
+      - name: Upload the claim report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: xiaomi-api-claim-report-${{ github.run_id }}
+          path: data/api_claim_report.json
+          if-no-files-found: ignore
+          retention-days: 7
+
+  persist-claim-report:
+    needs: claim-over-http
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Download the claim report
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: xiaomi-api-claim-report-${{ github.run_id }}
+          path: data
+
+      - name: Persist the claim report
+        env:
+          MANAGER_STATE_FILE: data/api_claim_report.json
+          MANAGER_STATE_BRANCH: main
+          MANAGER_STATE_COMMIT_MESSAGE: "Record Xiaomi HTTP claim report"
+          MANAGER_GIT_PUSH_TOKEN: ${{ github.token }}
+        run: bash scripts/persist_manager_state.sh
