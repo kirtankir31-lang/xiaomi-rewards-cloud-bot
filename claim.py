@@ -255,6 +255,7 @@ ANDROID_RESTRICTION_TEXT = re.compile(
 
 STAGE_FILE = ARTIFACTS / "stage.txt"
 READ_TIMEOUT_MS = 10_000
+TEARDOWN_TIMEOUT_SECONDS = 30
 
 
 def note_stage(stage: str) -> None:
@@ -1128,6 +1129,26 @@ async def click_in_page(page, selector):
         return clicked is True
     except Exception:
         return False
+
+
+def should_resend_claim(click_snapshot, before_points, after_points):
+    """Decide whether the claim must be re-sent through the page's own DOM click.
+
+    Three independent signals must all agree that nothing happened: no input
+    event reached the page, the document was not replaced, and the wallet did
+    not move. The event recorder alone is not enough - it has reported a quiet
+    page on accounts whose claim did land - so a replaced document or a moved
+    balance vetoes the resend and prevents a duplicate action.
+    """
+    if not isinstance(click_snapshot, dict):
+        return False
+    if click_snapshot.get("events"):
+        return False
+    if not bool(click_snapshot.get("same_document")):
+        return False
+    if before_points is None or after_points is None:
+        return False
+    return str(after_points) == str(before_points)
 
 
 async def append_click_diagnostics(page, details):
@@ -2134,9 +2155,24 @@ async def main(exit_on_finish=True):
                 # The expected award was captured from fresh pre-click streak status above.
                 # The wallet delta is a cross-check, not proof of gross credit.
                 await page.wait_for_timeout(5000)
-                click_snapshot = await read_click_probe(page)
                 note_stage("click dispatched")
-                if isinstance(click_snapshot, dict) and not click_snapshot["events"]:
+                click_snapshot = await read_click_probe(page)
+                after_points = await get_points_balance(page)
+                if isinstance(click_snapshot, dict):
+                    details.append(
+                        "Click probe before any fallback: events={}, same_document={}".format(
+                            len(click_snapshot["events"]),
+                            bool(click_snapshot.get("same_document")),
+                        )
+                    )
+                # Re-send only when every signal says nothing happened: no event
+                # reached the page, the page was not replaced, and the wallet did
+                # not move. Any one of those means the click may already have
+                # landed, and a second one would be a duplicate action.
+                nothing_happened = should_resend_claim(
+                    click_snapshot, before_points, after_points
+                )
+                if nothing_happened:
                     # The browser acknowledged the dispatched click and the page
                     # received nothing at all, so nothing was actioned yet. Re-send
                     # it through the page's own DOM click, which does not depend on
@@ -2153,7 +2189,10 @@ async def main(exit_on_finish=True):
                             "found no target to click."
                         )
                 await append_click_diagnostics(page, details)
-                after_points = await get_points_balance(page)
+                if nothing_happened:
+                    # Only the re-sent click needs a fresh reading; otherwise the
+                    # balance captured above is the post-click truth.
+                    after_points = await get_points_balance(page)
                 updated_text = await page.locator("body").inner_text(timeout=15000)
 
                 post_state, _, post_reason = await inspect_daily_fire_state(page)
@@ -2270,24 +2309,31 @@ async def main(exit_on_finish=True):
             except Exception:
                 pass
 
-        # Safe independent teardown in reverse dependency order
+        # Safe independent teardown in reverse dependency order. Every close is
+        # bounded: a wedged browser that never answers must not consume the whole
+        # account budget and take the run's only evidence with it.
+        note_stage("teardown")
         if context:
             try:
-                await context.close()
+                await asyncio.wait_for(context.close(), timeout=TEARDOWN_TIMEOUT_SECONDS)
             except Exception as close_exc:
                 safe_close_err = sanitize_message(str(close_exc))
                 print(f"Safe teardown: context.close() warning: {type(close_exc).__name__}: {safe_close_err}")
 
         if browser:
             try:
-                await browser.close()
+                await asyncio.wait_for(
+                    browser.close(), timeout=TEARDOWN_TIMEOUT_SECONDS
+                )
             except Exception as close_exc:
                 safe_close_err = sanitize_message(str(close_exc))
                 print(f"Safe teardown: browser.close() warning: {type(close_exc).__name__}: {safe_close_err}")
 
         if playwright:
             try:
-                await playwright.stop()
+                await asyncio.wait_for(
+                    playwright.stop(), timeout=TEARDOWN_TIMEOUT_SECONDS
+                )
             except Exception as close_exc:
                 safe_close_err = sanitize_message(str(close_exc))
                 print(f"Safe teardown: playwright.stop() warning: {type(close_exc).__name__}: {safe_close_err}")

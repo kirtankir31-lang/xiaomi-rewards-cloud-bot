@@ -89,6 +89,17 @@ class TimeoutEvidenceTests(unittest.TestCase):
             (manager.MANAGER_ARTIFACTS_DIR / "account-09-20261227T033200Z-timeout.txt").exists()
         )
 
+    def test_browser_teardown_is_bounded(self):
+        # A browser that never answers its close must not eat the account budget;
+        # every close in claim.py has to be wrapped in a timeout.
+        source = (Path(__file__).resolve().parent / "claim.py").read_text(encoding="utf-8")
+        teardown = source.split("Safe independent teardown in reverse dependency order")[1]
+        teardown = teardown.split("return ")[0]
+        for call in ("context.close()", "browser.close()", "playwright.stop()"):
+            self.assertIn("asyncio.wait_for(", teardown)
+            self.assertIn(call, teardown)
+        self.assertIn("TEARDOWN_TIMEOUT_SECONDS = ", source)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -181,6 +181,32 @@ class InPageClickTests(unittest.TestCase):
             asyncio.run(claim.click_in_page(page, claim.CLAIM_BUTTON_SELECTOR))
         )
 
+    def test_resend_requires_every_signal_to_agree(self):
+        quiet = {"events": [], "same_document": True}
+        self.assertTrue(claim.should_resend_claim(quiet, 830, 830))
+
+    def test_a_moved_balance_vetoes_the_resend(self):
+        # This is the account-01 shape: the recorder saw no event, yet the claim
+        # landed. Clicking again would have been a duplicate action.
+        quiet = {"events": [], "same_document": True}
+        self.assertFalse(claim.should_resend_claim(quiet, 830, 840))
+
+    def test_a_replaced_document_vetoes_the_resend(self):
+        replaced = {"events": [], "same_document": False}
+        self.assertFalse(claim.should_resend_claim(replaced, 830, 830))
+
+    def test_a_recorded_event_vetoes_the_resend(self):
+        heard = {"events": [{"type": "click"}], "same_document": True}
+        self.assertFalse(claim.should_resend_claim(heard, 830, 830))
+
+    def test_an_unreadable_balance_vetoes_the_resend(self):
+        quiet = {"events": [], "same_document": True}
+        self.assertFalse(claim.should_resend_claim(quiet, 830, None))
+        self.assertFalse(claim.should_resend_claim(quiet, None, 830))
+
+    def test_a_missing_probe_report_vetoes_the_resend(self):
+        self.assertFalse(claim.should_resend_claim(None, 830, 830))
+
 
 if __name__ == "__main__":
     unittest.main()
