@@ -7,10 +7,22 @@ No real click is ever sent.
 
 import asyncio
 import unittest
+from pathlib import Path
 
 import claim
 
 TOKEN = "tok-abc123"
+
+
+async def _never_returns(*args, **kwargs):
+    await asyncio.sleep(30)
+
+
+def _returns(value):
+    async def inner(*args, **kwargs):
+        return value
+
+    return inner
 
 
 class _FakePage:
@@ -206,6 +218,40 @@ class InPageClickTests(unittest.TestCase):
 
     def test_a_missing_probe_report_vetoes_the_resend(self):
         self.assertFalse(claim.should_resend_claim(None, 830, 830))
+
+    def test_a_wedged_renderer_is_cut_off_instead_of_waiting_forever(self):
+        # page.evaluate has no timeout in Playwright, so a busy renderer would
+        # otherwise hold the account until the parent killed it silently.
+        page = _FakePage()
+        page.evaluate = _never_returns
+        with self.assertRaises(asyncio.TimeoutError):
+            asyncio.run(
+                claim.evaluate_bounded(page, "() => 1", timeout=0.05)
+            )
+
+    def test_a_healthy_renderer_returns_its_value(self):
+        page = _FakePage()
+        page.evaluate = _returns("ok")
+        self.assertEqual(
+            asyncio.run(claim.evaluate_bounded(page, "() => 1", timeout=0.5)), "ok"
+        )
+
+    def test_no_evaluate_in_claim_py_bypasses_the_bound(self):
+        source = (Path(claim.__file__).resolve()).read_text(encoding="utf-8")
+        lines = source.splitlines()
+        for number, line in enumerate(lines, start=1):
+            if ".evaluate(" not in line:
+                continue
+            if "def evaluate_bounded" in line:
+                continue
+            if "target.evaluate(expression, *args)" in line:
+                continue
+            window = "\n".join(lines[max(0, number - 4):number + 2])
+            self.assertIn(
+                "evaluate_bounded(",
+                window,
+                f"unbounded evaluate near claim.py:{number}",
+            )
 
 
 if __name__ == "__main__":

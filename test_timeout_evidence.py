@@ -100,6 +100,29 @@ class TimeoutEvidenceTests(unittest.TestCase):
             self.assertIn(call, teardown)
         self.assertIn("TEARDOWN_TIMEOUT_SECONDS = ", source)
 
+    def test_the_soft_deadline_and_teardown_fit_inside_the_account_cap(self):
+        # If this ever fails, an account can be SIGKILLed before it reports.
+        account_cap = 540
+        self.assertLess(
+            claim.SOFT_DEADLINE_SECONDS + 3 * claim.TEARDOWN_TIMEOUT_SECONDS,
+            account_cap,
+        )
+
+    def test_the_deadline_is_wired_into_the_entry_point(self):
+        source = (Path(__file__).resolve().parent / "claim.py").read_text(encoding="utf-8")
+        self.assertIn(
+            "asyncio.wait_for(main(), timeout=SOFT_DEADLINE_SECONDS)", source
+        )
+        self.assertIn("except asyncio.CancelledError:", source)
+        self.assertIn("ERROR_CLAIM_DEADLINE_EXCEEDED", source)
+
+    def test_navigation_timeouts_are_below_the_playwright_default(self):
+        # A 60 s navigation timeout is twice Playwright's own default and is what
+        # let one slow account spend the whole budget on three page loads.
+        source = (Path(__file__).resolve().parent / "claim.py").read_text(encoding="utf-8")
+        self.assertNotIn("timeout=60000", source)
+        self.assertLessEqual(claim.NAV_TIMEOUT_MS, 30_000)
+
 
 if __name__ == "__main__":
     unittest.main()

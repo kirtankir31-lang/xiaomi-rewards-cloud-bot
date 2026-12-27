@@ -254,7 +254,13 @@ ANDROID_RESTRICTION_TEXT = re.compile(
 
 
 STAGE_FILE = ARTIFACTS / "stage.txt"
+NAV_TIMEOUT_MS = 30_000
 READ_TIMEOUT_MS = 10_000
+READ_TIMEOUT_SECONDS = READ_TIMEOUT_MS / 1000
+# The account subprocess is killed at 540 s. Stop ourselves well before that so
+# the report is always written and the browser is always closed, instead of a
+# SIGKILL leaving nothing behind. 420 + 3 x 30 (bounded teardown) = 510 < 540.
+SOFT_DEADLINE_SECONDS = 420
 TEARDOWN_TIMEOUT_SECONDS = 30
 
 
@@ -421,7 +427,7 @@ async def warm_up_edge_ticket(page, details):
     """
     try:
         response = await page.goto(
-            AKAMAI_WARMUP_URL, wait_until="domcontentloaded", timeout=60000
+            AKAMAI_WARMUP_URL, wait_until="domcontentloaded", timeout=NAV_TIMEOUT_MS
         )
     except Exception as exc:
         details.append(f"Edge warm-up failed: {type(exc).__name__}")
@@ -489,7 +495,7 @@ async def upgrade_plain_http_landing(page, response, details):
         f"Plain-http landing upgraded: {sanitize_url(landed)} -> {sanitize_url(upgraded)}"
     )
     try:
-        return await page.goto(upgraded, wait_until="domcontentloaded", timeout=60000)
+        return await page.goto(upgraded, wait_until="domcontentloaded", timeout=NAV_TIMEOUT_MS)
     except Exception as exc:
         details.append(f"Plain-http upgrade failed: {type(exc).__name__}")
         return response
@@ -518,7 +524,7 @@ async def probe_edge_without_cookies(browser, device, details):
         )
         page = await context.new_page()
         response = await page.goto(
-            AKAMAI_WARMUP_URL, wait_until="domcontentloaded", timeout=60000
+            AKAMAI_WARMUP_URL, wait_until="domcontentloaded", timeout=NAV_TIMEOUT_MS
         )
         status = response.status if response is not None else None
     except Exception as exc:
@@ -527,7 +533,9 @@ async def probe_edge_without_cookies(browser, device, details):
     finally:
         if context is not None:
             try:
-                await context.close()
+                await asyncio.wait_for(
+                    context.close(), timeout=TEARDOWN_TIMEOUT_SECONDS
+                )
             except Exception:
                 pass
 
@@ -792,7 +800,7 @@ async def inspect_candidate_elements(page):
     in validating a unique selector. Omits any sensitive data or values.
     """
     try:
-        elements_info = await page.evaluate(
+        elements_info = await evaluate_bounded(page, 
             """() => {
                 const candidates = [];
                 const selectorList = ['button', 'a', '[role="button"]', '[class*="fire"]', '[class*="check"]', '[class*="claim"]', '[class*="point"]'];
@@ -1072,10 +1080,24 @@ def install_click_diagnostics(page):
             pass
 
 
+async def evaluate_bounded(target, expression, *args, timeout=None):
+    """Evaluate in the page, but never wait longer than READ_TIMEOUT_MS.
+
+    Playwright's page.evaluate accepts no timeout at all: when the renderer is
+    busy or half-blocked the call waits forever, and the account is then killed
+    by the parent with no report. Every evaluate in this file goes through here
+    so the wait is always bounded.
+    """
+    return await asyncio.wait_for(
+        target.evaluate(expression, *args),
+        timeout=timeout if timeout is not None else READ_TIMEOUT_SECONDS,
+    )
+
+
 async def arm_click_probe(page):
     """Arm the in-page click recorder before any click can be sent."""
     try:
-        token = await page.evaluate(CLICK_PROBE_SCRIPT)
+        token = await evaluate_bounded(page, CLICK_PROBE_SCRIPT)
         page._click_probe_armed = True
         page._click_probe_token = token if isinstance(token, str) else None
     except Exception:
@@ -1088,7 +1110,7 @@ async def read_click_probe(page):
     if not getattr(page, "_click_probe_armed", False):
         return None
     try:
-        snapshot = await page.evaluate(
+        snapshot = await evaluate_bounded(page, 
             """() => ({
                 events: window.__clickProbe || [],
                 token: window.__clickProbeDoc || null,
@@ -1117,7 +1139,7 @@ async def click_in_page(page, selector):
     page: the browser acknowledged the input, and the page received no event.
     """
     try:
-        clicked = await page.evaluate(
+        clicked = await evaluate_bounded(page, 
             """(selector) => {
                 const el = document.querySelector(selector);
                 if (!el) return false;
@@ -1185,7 +1207,7 @@ async def append_click_diagnostics(page, details):
         details.append("Click probe: unavailable.")
 
     try:
-        markup = await page.evaluate(
+        markup = await evaluate_bounded(page, 
             "() => { const el = document.querySelector('.points-center__signin');"
             " return el ? el.outerHTML.slice(0, 320) : 'missing'; }"
         )
@@ -1229,7 +1251,7 @@ async def fetch_rewardcenter_api_status(page, refresh=False):
         if refresh:
             page._rewardcenter_api_status = None
             page._rewardcenter_api_event.clear()
-            await page.reload(wait_until="domcontentloaded", timeout=60000)
+            await page.reload(wait_until="domcontentloaded", timeout=NAV_TIMEOUT_MS)
 
         try:
             await asyncio.wait_for(page._rewardcenter_api_event.wait(), timeout=15)
@@ -1680,7 +1702,7 @@ async def dispatch_claim_gate(
         )
         await page.wait_for_timeout(150)
 
-        animation_state = await fresh_target.evaluate(
+        animation_state = await evaluate_bounded(fresh_target, 
             "element => getComputedStyle(element).animationPlayState"
         )
         if any(value.strip().lower() != "paused" for value in animation_state.split(",")):
@@ -1862,7 +1884,7 @@ async def main(exit_on_finish=True):
 
         # 3. Page navigation and interaction
         await warm_up_edge_ticket(page, details)
-        response = await page.goto(TARGET_URL, wait_until="domcontentloaded", timeout=60000)
+        response = await page.goto(TARGET_URL, wait_until="domcontentloaded", timeout=NAV_TIMEOUT_MS)
         note_stage("edge warm-up done")
         record_landing_chain(response, details, "attempt 1")
         response = await upgrade_plain_http_landing(page, response, details)
@@ -1870,7 +1892,9 @@ async def main(exit_on_finish=True):
             cdn_403_blocked = True
             details.append("HTTP status (attempt 1): 403")
             try:
-                await context.close()
+                await asyncio.wait_for(
+                    context.close(), timeout=TEARDOWN_TIMEOUT_SECONDS
+                )
             except Exception:
                 pass
             context = await browser.new_context(
@@ -1884,7 +1908,7 @@ async def main(exit_on_finish=True):
             install_click_diagnostics(page)
             await warm_up_edge_ticket(page, details)
             response = await page.goto(
-                CDN_403_FALLBACK_URL, wait_until="domcontentloaded", timeout=60000
+                CDN_403_FALLBACK_URL, wait_until="domcontentloaded", timeout=NAV_TIMEOUT_MS
             )
             record_landing_chain(response, details, "attempt 2")
             response = await upgrade_plain_http_landing(page, response, details)
@@ -1941,14 +1965,14 @@ async def main(exit_on_finish=True):
             ).isoformat(timespec="seconds")
 
         # 3.2 Collect client environment and mobile emulation diagnostics
-        client_ua = await page.evaluate("() => navigator.userAgent")
-        client_viewport = await page.evaluate(
+        client_ua = await evaluate_bounded(page, "() => navigator.userAgent")
+        client_viewport = await evaluate_bounded(page, 
             "() => ({ width: window.innerWidth, height: window.innerHeight, dpr: window.devicePixelRatio })"
         )
-        has_touch = await page.evaluate(
+        has_touch = await evaluate_bounded(page, 
             "() => ('ontouchstart' in window) || (navigator.maxTouchPoints > 0)"
         )
-        touch_points = await page.evaluate("() => navigator.maxTouchPoints || 0")
+        touch_points = await evaluate_bounded(page, "() => navigator.maxTouchPoints || 0")
         android_restriction_detected = bool(ANDROID_RESTRICTION_TEXT.search(page_text))
 
         # 3.3 Diagnostic inspection of verified daily fire selector
@@ -2241,6 +2265,19 @@ async def main(exit_on_finish=True):
 
         note_stage(f"verdict decided: {result}")
 
+    except asyncio.CancelledError:
+        # The soft deadline expired. The report is still written by the finally
+        # block below and the browser is still closed, so a stopped account
+        # explains itself instead of being killed with nothing to show.
+        result = "ERROR_CLAIM_DEADLINE_EXCEEDED"
+        details.append(
+            f"The claim deadline of {SOFT_DEADLINE_SECONDS}s was reached. The run was "
+            "stopped at the point named in stage.txt and this report was written "
+            "before the browser was closed."
+        )
+        note_stage(f"deadline reached, stopped with result {result}")
+        raise
+
     except Exception as exc:
         result = "ERROR"
         safe_err = sanitize_message(str(exc))
@@ -2374,4 +2411,11 @@ async def main(exit_on_finish=True):
 
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    try:
+        asyncio.run(asyncio.wait_for(main(), timeout=SOFT_DEADLINE_SECONDS))
+    except asyncio.TimeoutError:
+        print(
+            "result=ERROR_CLAIM_DEADLINE_EXCEEDED "
+            f"(soft deadline {SOFT_DEADLINE_SECONDS}s reached; the report was written)"
+        )
+        sys.exit(1)
