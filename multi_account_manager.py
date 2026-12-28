@@ -39,6 +39,13 @@ import mi_points_ledger
 
 import practical_reasoning
 
+# The weekly pace decision lives in one place, shared with the HTTPS claim.
+from paced_claim_plan import (  # noqa: F401  (re-exported for existing call sites)
+    account_state_int,
+    adaptive_daily_claim_decision,
+    should_force_seventh_day_claim,
+)
+
 import streak_memory
 
 ROOT = Path(__file__).resolve().parent
@@ -412,52 +419,6 @@ def points_balance_observed_on(account_state: dict[str, Any]) -> date | None:
     return observed_at.astimezone(IST).date()
 
 
-def should_force_seventh_day_claim(account_state: dict[str, Any], today: date) -> bool:
-    """Return true only when the last verified Xiaomi observation proves day seven is due.
-
-    A same-day API observation of streak 6 + hasSignedToday false is direct
-    evidence. A previous-day observation of streak 6 + hasSignedToday true
-    means today's next consecutive claim is day seven. Older/ambiguous data
-    is never guessed; a read-only diagnostic refreshes it first.
-    """
-    observed_on = _state_date(
-        account_state.get("xiaomi_streak_observed_at")
-        or account_state.get("xiaomi_streak_observed_date")
-    )
-    signed = account_state.get("xiaomi_has_signed_today")
-    if observed_on == today:
-        try:
-            streak = int(account_state.get("xiaomi_streak_days"))
-        except (TypeError, ValueError):
-            return False
-        return streak == 6 and signed is False
-
-    commitment = _state_date(account_state.get("xiaomi_seventh_day_commitment_date"))
-    if commitment == today:
-        try:
-            streak = int(account_state.get("xiaomi_streak_days"))
-        except (TypeError, ValueError):
-            streak = None
-        if streak == 6:
-            return True
-
-    if observed_on == today - timedelta(days=1):
-        try:
-            streak = int(account_state.get("xiaomi_streak_days"))
-        except (TypeError, ValueError):
-            streak = None
-        if streak == 6 and signed is True:
-            return True
-
-    effective = streak_memory.resolve_effective_streak_state(account_state, today)
-    return bool(
-        effective.get("source") == "reconstructed_history"
-        and effective.get("status") == "KNOWN"
-        and effective.get("streak_days") == 6
-        and effective.get("signed_today") is None
-    )
-
-
 def fresh_diagnostic_proves_seventh_day_due(
     record: dict[str, Any], today: date
 ) -> bool:
@@ -670,132 +631,6 @@ def prepare_all_adaptive_plans(
             state, account_id, today, target_points
         )
     return plans
-
-
-def account_state_int(account_state: dict[str, Any], key: str) -> int | None:
-    value = account_state.get(key)
-    return value if type(value) is int else None
-
-
-def adaptive_daily_claim_decision(
-    account_state: dict[str, Any], today: date
-) -> tuple[bool, str, int | None]:
-    """Return today's scheduled click decision `(claim_today, reason, claims_per_week)`."""
-    if account_state.get("streak_reconciliation_status") == "NEEDS_REVIEW":
-        return False, "STREAK_RECONCILIATION_NEEDS_REVIEW_HOLD", None
-
-    target_points = positive_int_env("TARGET_POINTS", 5000)
-    try:
-        current_balance = max(0, int(account_state.get("last_known_points") or 0))
-    except (TypeError, ValueError):
-        current_balance = 0
-
-    observed_on = _state_date(account_state.get("xiaomi_streak_observed_at"))
-    if (
-        observed_on == today
-        and account_state.get("xiaomi_has_signed_today") is True
-    ):
-        return False, "XIAOMI_ALREADY_SIGNED_TODAY", None
-
-    live_says_unsigned_today = (
-        observed_on == today
-        and account_state.get("xiaomi_streak_source") == "rewardcenter_api"
-        and account_state.get("xiaomi_has_signed_today") is False
-    )
-    if not live_says_unsigned_today and streak_memory.is_day_claimed(account_state, today):
-        return False, "XIAOMI_ALREADY_SIGNED_TODAY", None
-
-    if should_force_seventh_day_claim(account_state, today):
-        return True, "PROTECT_SEVENTH_DAY_BONUS", adaptive_planner.MAX_CLAIMS_PER_WEEK
-
-    effective_streak = streak_memory.resolve_effective_streak_state(account_state, today)
-    if (
-        observed_on != today
-        and effective_streak.get("status") == "CONFLICT"
-    ):
-        return False, "STREAK_HISTORY_CONFLICT_HOLD", None
-
-    wp = account_state.get("weekly_pace")
-    wp = wp if isinstance(wp, dict) else {}
-    cadence = wp.get("target_claims_per_week")
-    if type(cadence) is not int or not (
-        adaptive_planner.MIN_CLAIMS_PER_WEEK <= cadence <= adaptive_planner.MAX_CLAIMS_PER_WEEK
-    ):
-        cadence = adaptive_planner.DEFAULT_CLAIMS_PER_WEEK
-
-    if current_balance >= target_points and cadence == adaptive_planner.MAX_CLAIMS_PER_WEEK:
-        return True, "MAINTAIN_DAILY_FIRE_STREAK_AT_OR_ABOVE_TARGET", cadence
-
-    period_start = _state_date(wp.get("period_start_date")) or today
-    period_end = period_start + timedelta(days=adaptive_planner.WEEKLY_CYCLE_DAYS - 1)
-    planned_dates = wp.get("planned_claim_dates")
-    if not isinstance(planned_dates, list) or not planned_dates:
-        planned_dates = adaptive_planner.scheduled_claim_dates_for_period(
-            period_start, cadence, period_days=adaptive_planner.WEEKLY_CYCLE_DAYS
-        )
-
-    actual_count = adaptive_planner.count_verified_claim_days(
-        account_state, period_start, period_end
-    )
-    needed = max(0, cadence - actual_count)
-    if cadence < adaptive_planner.MAX_CLAIMS_PER_WEEK and needed == 0:
-        return False, "WEEKLY_PACE_CADENCE_SATISFIED", cadence
-
-    today_key = today.isoformat()
-    future_planned = [str(value) for value in planned_dates if str(value) >= today_key]
-    scheduled_today = (
-        cadence == adaptive_planner.MAX_CLAIMS_PER_WEEK
-        or today_key in future_planned
-        or len(future_planned) < needed
-    )
-
-    observed_streak = account_state_int(account_state, "xiaomi_streak_days")
-    streak_observation_date = _state_date(
-        account_state.get("xiaomi_streak_observed_at")
-        or account_state.get("xiaomi_streak_observed_date")
-    )
-    streak_is_fresh = (
-        streak_observation_date == today
-        or streak_observation_date == today - timedelta(days=1)
-    )
-    streak_five_is_continuous = (
-        streak_is_fresh
-        and observed_streak == 5
-        and (
-            (
-                streak_observation_date == today
-                and account_state.get("xiaomi_has_signed_today") is False
-            )
-            or (
-                streak_observation_date == today - timedelta(days=1)
-                and account_state.get("xiaomi_has_signed_today") is True
-            )
-        )
-    )
-    if (
-        streak_observation_date != today
-        and effective_streak.get("source") == "reconstructed_history"
-        and effective_streak.get("status") == "KNOWN"
-    ):
-        reconstructed_days = effective_streak.get("streak_days")
-        if reconstructed_days == 5 and effective_streak.get("signed_today") is None:
-            streak_five_is_continuous = True
-        elif type(reconstructed_days) is int and reconstructed_days < 5:
-            streak_five_is_continuous = False
-
-    if scheduled_today:
-        if streak_five_is_continuous and cadence < adaptive_planner.MAX_CLAIMS_PER_WEEK:
-            return False, "BREAK_STREAK_BEFORE_UNPLANNED_SEVENTH_DAY_BONUS", cadence
-        if streak_five_is_continuous:
-            return True, "SIXTH_DAY_CLAIM_COMMIT_TO_SEVENTH_DAY", cadence
-        if current_balance >= target_points and cadence == adaptive_planner.MAX_CLAIMS_PER_WEEK:
-            return True, "MAINTAIN_DAILY_FIRE_STREAK_AT_OR_ABOVE_TARGET", cadence
-        if cadence == adaptive_planner.MAX_CLAIMS_PER_WEEK:
-            return True, "WEEKLY_PACE_DAILY_CLAIM", cadence
-        return True, "FOLLOW_WEEKLY_PACE_CADENCE", cadence
-
-    reason = "PLANNED_SLOW_PACE_PAUSE" if streak_five_is_continuous else "WAIT_FOR_WEEKLY_PACE_CADENCE"
-    return False, reason, cadence
 
 
 def required_credit_points_for_daily_decision(
