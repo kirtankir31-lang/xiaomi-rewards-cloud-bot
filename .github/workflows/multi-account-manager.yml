@@ -2,15 +2,13 @@ name: Xiaomi Nine-Account Active Manager
 
 on:
   schedule:
-    # 00:07 IST (18:37 UTC on the previous day).
-    - cron: "37 18 * * *"
-    # 02:07 IST (20:37 UTC on the previous day).
-    - cron: "37 20 * * *"
-    # 04:07 IST (22:37 UTC on the previous day).
-    - cron: "37 22 * * *"
-    # 06:07 IST (00:37 UTC).
-    - cron: "37 0 * * *"
-    # 08:07 IST (02:37 UTC). Also the run that sends the daily summary.
+    # One slot only: 08:07 IST (02:37 UTC). It is the daily report's second
+    # chance and the day's late retry. GitHub drops and badly delays its own
+    # timers (on 2026-12-27 it fired three of five slots and two arrived 1.5-3.5
+    # hours late), so the claims do not depend on them any more: an external
+    # trigger dispatches 18:37 UTC (00:07 IST claim), 22:37 UTC (04:07 IST
+    # retry) and 00:37 UTC (06:07 IST report, notify=auto). Keeping one timer
+    # here means a broken external service still gets a claim and a report.
     - cron: "37 2 * * *"
   workflow_dispatch:
     inputs:
@@ -22,6 +20,15 @@ on:
           - diagnostic
           - claim
         default: diagnostic
+      notify:
+        description: "none = no report; auto = report once per India day; always = report even if today's copy already went out"
+        required: false
+        type: choice
+        options:
+          - none
+          - auto
+          - always
+        default: none
       browser_channel:
         description: "Client: auto = repository variable or chrome; chrome = installed Chrome; bundled = Playwright Chromium"
         required: false
@@ -112,10 +119,12 @@ jobs:
           XIAOMI_AUTOMATION_TERMS_CONFIRMED: "true"
           XIAOMI_ADAPTIVE_CLAIMS_RELEASED: "true"
           MANAGER_MODE: ${{ inputs.mode || 'claim' }}
-          # The report is offered by the 06:07 and 08:07 IST runs; a saved mark keeps it to
-          # one per India day, so a dropped or delayed final slot cannot leave a day blank.
-          MANAGER_NOTIFY_SUMMARY: ${{ github.event_name != 'schedule' || github.event.schedule == '37 0 * * *' || github.event.schedule == '37 2 * * *' }}
-          MANAGER_SUMMARY_ONCE_PER_DAY: ${{ github.event_name == 'schedule' }}
+          # The report is sent by the 08:07 IST timer and by a dispatch that asks
+          # for it: notify=auto respects the day's mark, notify=always ignores it.
+          # A background trigger that passes no notify input never mails anyone,
+          # so an hourly trigger can no longer send an hourly report.
+          MANAGER_NOTIFY_SUMMARY: ${{ github.event.schedule == '37 2 * * *' || inputs.notify == 'auto' || inputs.notify == 'always' }}
+          MANAGER_SUMMARY_ONCE_PER_DAY: ${{ github.event_name == 'schedule' || inputs.notify == 'auto' }}
           TELEGRAM_NOTIFY_FAILURES: "true"
           TELEGRAM_NOTIFY_SUCCESS: "false"
           TELEGRAM_NOTIFY_DIAGNOSTIC: "false"
@@ -204,3 +213,32 @@ jobs:
           MANAGER_STATE_BRANCH: main
           MANAGER_GIT_PUSH_TOKEN: ${{ github.token }}
         run: bash scripts/persist_manager_state.sh
+
+      - name: Download the HTTP claim report
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: xiaomi-daily-http-claim-${{ github.run_id }}
+          path: data
+
+      - name: Persist the HTTP claim report when it proves a claim
+        env:
+          MANAGER_STATE_BRANCH: main
+          MANAGER_GIT_PUSH_TOKEN: ${{ github.token }}
+        run: |
+          report="data/api_claim_report.json"
+          if [[ ! -f "$report" ]]; then
+            echo "No claim report in this run; nothing to persist."
+            exit 0
+          fi
+          if ! grep -q '"CLAIMED_VERIFIED"' "$report"; then
+            echo "No verified claim in this run; the report stays in its artifact."
+            exit 0
+          fi
+          # This repository is public, so the Xiaomi user ids stay out of the
+          # committed copy; the artifact keeps the untouched report.
+          jq 'walk(if type == "object" then with_entries(select(.key | endswith("userId") | not)) else . end)' \
+            "$report" > "$report.public" && mv "$report.public" "$report"
+          MANAGER_STATE_FILE="$report" \
+          MANAGER_STATE_COMMIT_MESSAGE="Record the Xiaomi HTTP claim report" \
+            bash scripts/persist_manager_state.sh
