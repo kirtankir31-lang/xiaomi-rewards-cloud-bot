@@ -1104,6 +1104,38 @@
             "points": 10,
             "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
             "source": "verified_daily_fire_claim_window_balance_delta_and_live_streak"
+          },
+          {
+            "event_id": "daily-fire:2026-12-28",
+            "credited_on": "2026-12-28",
+            "calendar_year": 2026,
+            "points": 110,
+            "observed_balance_delta": 110,
+            "source": "verified_daily_fire_claim_window_balance_delta_and_live_streak",
+            "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            "before_points": 840,
+            "after_points": 950,
+            "estimated_expires_on": "2027-12-31",
+            "expiry_date_is_estimate": true,
+            "expiry_basis": "India terms say one year from credit; confirm exact UI expiry",
+            "credited_at": "2026-12-28T00:08:26+05:30",
+            "observed_at": "2026-12-28T00:08:26+05:30"
+          },
+          {
+            "event_id": "daily-fire:2026-12-29",
+            "credited_on": "2026-12-29",
+            "calendar_year": 2026,
+            "points": 10,
+            "observed_balance_delta": 10,
+            "source": "verified_daily_fire_claim_window_balance_delta_and_live_streak",
+            "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            "before_points": 950,
+            "after_points": 960,
+            "estimated_expires_on": "2027-12-31",
+            "expiry_date_is_estimate": true,
+            "expiry_basis": "India terms say one year from credit; confirm exact UI expiry",
+            "credited_at": "2026-12-29T00:18:41+05:30",
+            "observed_at": "2026-12-29T00:18:41+05:30"
           }
         ],
         "expirations": [],
@@ -1131,26 +1163,7 @@
         "redemptions": [],
         "schema_version": 1,
         "tracking_started_on": "2026-12-07",
-        "uncredited_checkins": [
-          {
-            "after_points": 840,
-            "before_points": 840,
-            "event_id": "daily-fire-no-credit:2026-12-28",
-            "expected_credit_points": 110,
-            "observed_balance_delta": 0,
-            "observed_on": "2026-12-28",
-            "status": "CHECK_IN_CONFIRMED_NO_NET_CREDIT"
-          },
-          {
-            "after_points": 950,
-            "before_points": 950,
-            "event_id": "daily-fire-no-credit:2026-12-29",
-            "expected_credit_points": 10,
-            "observed_balance_delta": 0,
-            "observed_on": "2026-12-29",
-            "status": "CHECK_IN_CONFIRMED_NO_NET_CREDIT"
-          }
-        ]
+        "uncredited_checkins": []
       },
       "points_history": [
         {
@@ -1266,7 +1279,7 @@
           "points": 840
         }
       ],
-      "points_updated_utc": "2026-12-28T18:58:20Z",
+      "points_updated_utc": "2026-12-28T18:48:41Z",
       "session_fingerprint": "3d64eb6e32f00a95c2315573305086472047773766932d02c7657d9936e5e858",
       "session_health": "healthy",
       "streak_memory": {
@@ -1861,11 +1874,13 @@
               "http_sign_today"
             ],
             "status": "claimed",
-            "weekly_bonus_confirmed_at": null,
-            "weekly_bonus_events": [],
-            "weekly_bonus_points": 0,
-            "weekly_bonus_source": null,
-            "weekly_bonus_verified": false
+            "weekly_bonus_confirmed_at": "2026-12-28T00:08:26+05:30",
+            "weekly_bonus_events": [
+              "weekly-bonus:2026-12-28"
+            ],
+            "weekly_bonus_points": 100,
+            "weekly_bonus_source": "daily_fire_seventh_day_claim",
+            "weekly_bonus_verified": true
           },
           "2026-12-29": {
             "claim_ids": [
@@ -1979,7 +1994,7 @@
         "2026-12-29"
       ],
       "xiaomi_streak_days": 1,
-      "xiaomi_streak_observed_at": "2026-12-29T00:28:20+05:30",
+      "xiaomi_streak_observed_at": "2026-12-29T00:18:41+05:30",
       "xiaomi_streak_observed_date": "2026-12-29",
       "xiaomi_streak_source": "rewardcenter_api"
     },
@@ -2956,6 +2971,38 @@
             "points": 10,
             "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
             "source": "verified_daily_fire_claim_window_balance_delta_and_live_streak"
+          },
+          {
+            "event_id": "daily-fire:2026-12-28",
+            "credited_on": "2026-12-28",
+            "calendar_year": 2026,
+            "points": 10,
+            "observed_balance_delta": 10,
+            "source": "verified_daily_fire_claim_window_balance_delta_and_live_streak",
+            "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            "before_points": 1260,
+            "after_points": 1270,
+            "estimated_expires_on": "2027-12-31",
+            "expiry_date_is_estimate": true,
+            "expiry_basis": "India terms say one year from credit; confirm exact UI expiry",
+            "credited_at": "2026-12-28T00:08:26+05:30",
+            "observed_at": "2026-12-28T00:08:26+05:30"
+          },
+          {
+            "event_id": "daily-fire:2026-12-29",
+            "credited_on": "2026-12-29",
+            "calendar_year": 2026,
+            "points": 10,
+            "observed_balance_delta": 10,
+            "source": "verified_daily_fire_claim_window_balance_delta_and_live_streak",
+            "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            "before_points": 1270,
+            "after_points": 1280,
+            "estimated_expires_on": "2027-12-31",
+            "expiry_date_is_estimate": true,
+            "expiry_basis": "India terms say one year from credit; confirm exact UI expiry",
+            "credited_at": "2026-12-29T00:18:41+05:30",
+            "observed_at": "2026-12-29T00:18:41+05:30"
           }
         ],
         "expirations": [],
@@ -2982,26 +3029,7 @@
         "redemptions": [],
         "schema_version": 1,
         "tracking_started_on": "2026-12-07",
-        "uncredited_checkins": [
-          {
-            "after_points": 1260,
-            "before_points": 1260,
-            "event_id": "daily-fire-no-credit:2026-12-28",
-            "expected_credit_points": 10,
-            "observed_balance_delta": 0,
-            "observed_on": "2026-12-28",
-            "status": "CHECK_IN_CONFIRMED_NO_NET_CREDIT"
-          },
-          {
-            "after_points": 1270,
-            "before_points": 1270,
-            "event_id": "daily-fire-no-credit:2026-12-29",
-            "expected_credit_points": 10,
-            "observed_balance_delta": 0,
-            "observed_on": "2026-12-29",
-            "status": "CHECK_IN_CONFIRMED_NO_NET_CREDIT"
-          }
-        ]
+        "uncredited_checkins": []
       },
       "points_history": [
         {
@@ -3105,7 +3133,7 @@
           "points": 1250
         }
       ],
-      "points_updated_utc": "2026-12-28T18:58:20Z",
+      "points_updated_utc": "2026-12-28T18:48:41Z",
       "session_fingerprint": "6350096a2c352c0c4b990224761133b5801aa9095cac812131318ad798d151ca",
       "session_health": "healthy",
       "streak_memory": {
@@ -3784,7 +3812,7 @@
         "2026-12-29"
       ],
       "xiaomi_streak_days": 4,
-      "xiaomi_streak_observed_at": "2026-12-29T00:28:20+05:30",
+      "xiaomi_streak_observed_at": "2026-12-29T00:18:41+05:30",
       "xiaomi_streak_observed_date": "2026-12-29",
       "xiaomi_streak_source": "rewardcenter_api"
     },
@@ -4671,6 +4699,38 @@
             "points": 10,
             "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
             "source": "verified_daily_fire_claim_window_balance_delta_and_live_streak"
+          },
+          {
+            "event_id": "daily-fire:2026-12-28",
+            "credited_on": "2026-12-28",
+            "calendar_year": 2026,
+            "points": 10,
+            "observed_balance_delta": 10,
+            "source": "verified_daily_fire_claim_window_balance_delta_and_live_streak",
+            "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            "before_points": 670,
+            "after_points": 680,
+            "estimated_expires_on": "2027-12-31",
+            "expiry_date_is_estimate": true,
+            "expiry_basis": "India terms say one year from credit; confirm exact UI expiry",
+            "credited_at": "2026-12-28T00:08:26+05:30",
+            "observed_at": "2026-12-28T00:08:26+05:30"
+          },
+          {
+            "event_id": "daily-fire:2026-12-29",
+            "credited_on": "2026-12-29",
+            "calendar_year": 2026,
+            "points": 10,
+            "observed_balance_delta": 10,
+            "source": "verified_daily_fire_claim_window_balance_delta_and_live_streak",
+            "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            "before_points": 680,
+            "after_points": 690,
+            "estimated_expires_on": "2027-12-31",
+            "expiry_date_is_estimate": true,
+            "expiry_basis": "India terms say one year from credit; confirm exact UI expiry",
+            "credited_at": "2026-12-29T00:18:41+05:30",
+            "observed_at": "2026-12-29T00:18:41+05:30"
           }
         ],
         "expirations": [],
@@ -4698,26 +4758,7 @@
         "redemptions": [],
         "schema_version": 1,
         "tracking_started_on": "2026-12-07",
-        "uncredited_checkins": [
-          {
-            "after_points": 670,
-            "before_points": 670,
-            "event_id": "daily-fire-no-credit:2026-12-28",
-            "expected_credit_points": 10,
-            "observed_balance_delta": 0,
-            "observed_on": "2026-12-28",
-            "status": "CHECK_IN_CONFIRMED_NO_NET_CREDIT"
-          },
-          {
-            "after_points": 680,
-            "before_points": 680,
-            "event_id": "daily-fire-no-credit:2026-12-29",
-            "expected_credit_points": 10,
-            "observed_balance_delta": 0,
-            "observed_on": "2026-12-29",
-            "status": "CHECK_IN_CONFIRMED_NO_NET_CREDIT"
-          }
-        ]
+        "uncredited_checkins": []
       },
       "points_history": [
         {
@@ -4825,7 +4866,7 @@
           "points": 670
         }
       ],
-      "points_updated_utc": "2026-12-28T18:58:20Z",
+      "points_updated_utc": "2026-12-28T18:48:41Z",
       "session_fingerprint": "8b626c95eb31fd002c105a0b9de157c2801ceb952fb3fd59af439b3940f16bbc",
       "session_health": "healthy",
       "streak_memory": {
@@ -5505,7 +5546,7 @@
         "2026-12-29"
       ],
       "xiaomi_streak_days": 5,
-      "xiaomi_streak_observed_at": "2026-12-29T00:28:20+05:30",
+      "xiaomi_streak_observed_at": "2026-12-29T00:18:41+05:30",
       "xiaomi_streak_observed_date": "2026-12-29",
       "xiaomi_streak_source": "rewardcenter_api"
     },
@@ -6447,6 +6488,38 @@
             "points": 110,
             "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
             "source": "verified_daily_fire_claim_window_balance_delta_and_live_streak"
+          },
+          {
+            "event_id": "daily-fire:2026-12-28",
+            "credited_on": "2026-12-28",
+            "calendar_year": 2026,
+            "points": 10,
+            "observed_balance_delta": 10,
+            "source": "verified_daily_fire_claim_window_balance_delta_and_live_streak",
+            "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            "before_points": 870,
+            "after_points": 880,
+            "estimated_expires_on": "2027-12-31",
+            "expiry_date_is_estimate": true,
+            "expiry_basis": "India terms say one year from credit; confirm exact UI expiry",
+            "credited_at": "2026-12-28T00:08:26+05:30",
+            "observed_at": "2026-12-28T00:08:26+05:30"
+          },
+          {
+            "event_id": "daily-fire:2026-12-29",
+            "credited_on": "2026-12-29",
+            "calendar_year": 2026,
+            "points": 10,
+            "observed_balance_delta": 10,
+            "source": "verified_daily_fire_claim_window_balance_delta_and_live_streak",
+            "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            "before_points": 880,
+            "after_points": 890,
+            "estimated_expires_on": "2027-12-31",
+            "expiry_date_is_estimate": true,
+            "expiry_basis": "India terms say one year from credit; confirm exact UI expiry",
+            "credited_at": "2026-12-29T00:18:41+05:30",
+            "observed_at": "2026-12-29T00:18:41+05:30"
           }
         ],
         "expirations": [],
@@ -6472,26 +6545,7 @@
         "redemptions": [],
         "schema_version": 1,
         "tracking_started_on": "2026-12-07",
-        "uncredited_checkins": [
-          {
-            "after_points": 870,
-            "before_points": 870,
-            "event_id": "daily-fire-no-credit:2026-12-28",
-            "expected_credit_points": 10,
-            "observed_balance_delta": 0,
-            "observed_on": "2026-12-28",
-            "status": "CHECK_IN_CONFIRMED_NO_NET_CREDIT"
-          },
-          {
-            "after_points": 880,
-            "before_points": 880,
-            "event_id": "daily-fire-no-credit:2026-12-29",
-            "expected_credit_points": 10,
-            "observed_balance_delta": 0,
-            "observed_on": "2026-12-29",
-            "status": "CHECK_IN_CONFIRMED_NO_NET_CREDIT"
-          }
-        ]
+        "uncredited_checkins": []
       },
       "points_history": [
         {
@@ -6591,7 +6645,7 @@
           "points": 860
         }
       ],
-      "points_updated_utc": "2026-12-28T18:58:20Z",
+      "points_updated_utc": "2026-12-28T18:48:41Z",
       "session_fingerprint": "4e50a7adf65cfa42570bba634b5dddb22064f4d83fa027a526a831a6b15f4132",
       "session_health": "healthy",
       "streak_memory": {
@@ -7257,7 +7311,7 @@
         "2026-12-29"
       ],
       "xiaomi_streak_days": 3,
-      "xiaomi_streak_observed_at": "2026-12-29T00:28:20+05:30",
+      "xiaomi_streak_observed_at": "2026-12-29T00:18:41+05:30",
       "xiaomi_streak_observed_date": "2026-12-29",
       "xiaomi_streak_source": "rewardcenter_api"
     },
@@ -8114,6 +8168,38 @@
             "points": 10,
             "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
             "source": "verified_daily_fire_claim_window_balance_delta_and_live_streak"
+          },
+          {
+            "event_id": "daily-fire:2026-12-28",
+            "credited_on": "2026-12-28",
+            "calendar_year": 2026,
+            "points": 10,
+            "observed_balance_delta": 10,
+            "source": "verified_daily_fire_claim_window_balance_delta_and_live_streak",
+            "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            "before_points": 660,
+            "after_points": 670,
+            "estimated_expires_on": "2027-12-31",
+            "expiry_date_is_estimate": true,
+            "expiry_basis": "India terms say one year from credit; confirm exact UI expiry",
+            "credited_at": "2026-12-28T00:08:26+05:30",
+            "observed_at": "2026-12-28T00:08:26+05:30"
+          },
+          {
+            "event_id": "daily-fire:2026-12-29",
+            "credited_on": "2026-12-29",
+            "calendar_year": 2026,
+            "points": 10,
+            "observed_balance_delta": 10,
+            "source": "verified_daily_fire_claim_window_balance_delta_and_live_streak",
+            "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            "before_points": 670,
+            "after_points": 680,
+            "estimated_expires_on": "2027-12-31",
+            "expiry_date_is_estimate": true,
+            "expiry_basis": "India terms say one year from credit; confirm exact UI expiry",
+            "credited_at": "2026-12-29T00:18:41+05:30",
+            "observed_at": "2026-12-29T00:18:41+05:30"
           }
         ],
         "expirations": [],
@@ -8123,26 +8209,7 @@
         "redemptions": [],
         "schema_version": 1,
         "tracking_started_on": "2026-12-07",
-        "uncredited_checkins": [
-          {
-            "after_points": 660,
-            "before_points": 660,
-            "event_id": "daily-fire-no-credit:2026-12-28",
-            "expected_credit_points": 10,
-            "observed_balance_delta": 0,
-            "observed_on": "2026-12-28",
-            "status": "CHECK_IN_CONFIRMED_NO_NET_CREDIT"
-          },
-          {
-            "after_points": 670,
-            "before_points": 670,
-            "event_id": "daily-fire-no-credit:2026-12-29",
-            "expected_credit_points": 10,
-            "observed_balance_delta": 0,
-            "observed_on": "2026-12-29",
-            "status": "CHECK_IN_CONFIRMED_NO_NET_CREDIT"
-          }
-        ]
+        "uncredited_checkins": []
       },
       "points_history": [
         {
@@ -8250,7 +8317,7 @@
           "points": 660
         }
       ],
-      "points_updated_utc": "2026-12-28T18:58:20Z",
+      "points_updated_utc": "2026-12-28T18:48:41Z",
       "session_fingerprint": "c31830667227fa609b2e2006e352f6fbbc66050382b0561893813ef668a210a2",
       "session_health": "healthy",
       "streak_memory": {
@@ -8940,7 +9007,7 @@
         "2026-12-29"
       ],
       "xiaomi_streak_days": 4,
-      "xiaomi_streak_observed_at": "2026-12-29T00:28:20+05:30",
+      "xiaomi_streak_observed_at": "2026-12-29T00:18:41+05:30",
       "xiaomi_streak_observed_date": "2026-12-29",
       "xiaomi_streak_source": "rewardcenter_api"
     },
@@ -9724,6 +9791,38 @@
             "points": 10,
             "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
             "source": "verified_daily_fire_claim_window_balance_delta_and_live_streak"
+          },
+          {
+            "event_id": "daily-fire:2026-12-28",
+            "credited_on": "2026-12-28",
+            "calendar_year": 2026,
+            "points": 10,
+            "observed_balance_delta": 10,
+            "source": "verified_daily_fire_claim_window_balance_delta_and_live_streak",
+            "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            "before_points": 510,
+            "after_points": 520,
+            "estimated_expires_on": "2027-12-31",
+            "expiry_date_is_estimate": true,
+            "expiry_basis": "India terms say one year from credit; confirm exact UI expiry",
+            "credited_at": "2026-12-28T00:08:26+05:30",
+            "observed_at": "2026-12-28T00:08:26+05:30"
+          },
+          {
+            "event_id": "daily-fire:2026-12-29",
+            "credited_on": "2026-12-29",
+            "calendar_year": 2026,
+            "points": 10,
+            "observed_balance_delta": 10,
+            "source": "verified_daily_fire_claim_window_balance_delta_and_live_streak",
+            "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            "before_points": 520,
+            "after_points": 530,
+            "estimated_expires_on": "2027-12-31",
+            "expiry_date_is_estimate": true,
+            "expiry_basis": "India terms say one year from credit; confirm exact UI expiry",
+            "credited_at": "2026-12-29T00:18:41+05:30",
+            "observed_at": "2026-12-29T00:18:41+05:30"
           }
         ],
         "expirations": [],
@@ -9733,26 +9832,7 @@
         "redemptions": [],
         "schema_version": 1,
         "tracking_started_on": "2026-12-07",
-        "uncredited_checkins": [
-          {
-            "after_points": 510,
-            "before_points": 510,
-            "event_id": "daily-fire-no-credit:2026-12-28",
-            "expected_credit_points": 10,
-            "observed_balance_delta": 0,
-            "observed_on": "2026-12-28",
-            "status": "CHECK_IN_CONFIRMED_NO_NET_CREDIT"
-          },
-          {
-            "after_points": 520,
-            "before_points": 520,
-            "event_id": "daily-fire-no-credit:2026-12-29",
-            "expected_credit_points": 10,
-            "observed_balance_delta": 0,
-            "observed_on": "2026-12-29",
-            "status": "CHECK_IN_CONFIRMED_NO_NET_CREDIT"
-          }
-        ]
+        "uncredited_checkins": []
       },
       "points_history": [
         {
@@ -9840,7 +9920,7 @@
           "points": 510
         }
       ],
-      "points_updated_utc": "2026-12-28T18:58:20Z",
+      "points_updated_utc": "2026-12-28T18:48:41Z",
       "session_fingerprint": "ff8ce9e97a27630146a5204359cc5b0a63b5d468f477b3dadff7293367729d69",
       "session_health": "healthy",
       "streak_memory": {
@@ -10536,7 +10616,7 @@
         "2026-12-29"
       ],
       "xiaomi_streak_days": 4,
-      "xiaomi_streak_observed_at": "2026-12-29T00:28:20+05:30",
+      "xiaomi_streak_observed_at": "2026-12-29T00:18:41+05:30",
       "xiaomi_streak_observed_date": "2026-12-29",
       "xiaomi_streak_source": "rewardcenter_api"
     },
@@ -11342,6 +11422,38 @@
             "points": 10,
             "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
             "source": "verified_daily_fire_claim_window_balance_delta_and_live_streak"
+          },
+          {
+            "event_id": "daily-fire:2026-12-28",
+            "credited_on": "2026-12-28",
+            "calendar_year": 2026,
+            "points": 10,
+            "observed_balance_delta": 10,
+            "source": "verified_daily_fire_claim_window_balance_delta_and_live_streak",
+            "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            "before_points": 530,
+            "after_points": 540,
+            "estimated_expires_on": "2027-12-31",
+            "expiry_date_is_estimate": true,
+            "expiry_basis": "India terms say one year from credit; confirm exact UI expiry",
+            "credited_at": "2026-12-28T00:08:26+05:30",
+            "observed_at": "2026-12-28T00:08:26+05:30"
+          },
+          {
+            "event_id": "daily-fire:2026-12-29",
+            "credited_on": "2026-12-29",
+            "calendar_year": 2026,
+            "points": 10,
+            "observed_balance_delta": 10,
+            "source": "verified_daily_fire_claim_window_balance_delta_and_live_streak",
+            "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            "before_points": 540,
+            "after_points": 550,
+            "estimated_expires_on": "2027-12-31",
+            "expiry_date_is_estimate": true,
+            "expiry_basis": "India terms say one year from credit; confirm exact UI expiry",
+            "credited_at": "2026-12-29T00:18:41+05:30",
+            "observed_at": "2026-12-29T00:18:41+05:30"
           }
         ],
         "expirations": [],
@@ -11351,26 +11463,7 @@
         "redemptions": [],
         "schema_version": 1,
         "tracking_started_on": "2026-12-07",
-        "uncredited_checkins": [
-          {
-            "after_points": 530,
-            "before_points": 530,
-            "event_id": "daily-fire-no-credit:2026-12-28",
-            "expected_credit_points": 10,
-            "observed_balance_delta": 0,
-            "observed_on": "2026-12-28",
-            "status": "CHECK_IN_CONFIRMED_NO_NET_CREDIT"
-          },
-          {
-            "after_points": 540,
-            "before_points": 540,
-            "event_id": "daily-fire-no-credit:2026-12-29",
-            "expected_credit_points": 10,
-            "observed_balance_delta": 0,
-            "observed_on": "2026-12-29",
-            "status": "CHECK_IN_CONFIRMED_NO_NET_CREDIT"
-          }
-        ]
+        "uncredited_checkins": []
       },
       "points_history": [
         {
@@ -11462,7 +11555,7 @@
           "points": 530
         }
       ],
-      "points_updated_utc": "2026-12-28T18:58:20Z",
+      "points_updated_utc": "2026-12-28T18:48:41Z",
       "session_fingerprint": "b02cd96a255cbea9c77b7ca300b25d921ac3c9761e3013f96ed63dd1320e4787",
       "session_health": "healthy",
       "streak_memory": {
@@ -12156,7 +12249,7 @@
         "2026-12-29"
       ],
       "xiaomi_streak_days": 4,
-      "xiaomi_streak_observed_at": "2026-12-29T00:28:20+05:30",
+      "xiaomi_streak_observed_at": "2026-12-29T00:18:41+05:30",
       "xiaomi_streak_observed_date": "2026-12-29",
       "xiaomi_streak_source": "rewardcenter_api"
     },
@@ -12962,6 +13055,38 @@
             "points": 10,
             "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
             "source": "verified_daily_fire_claim_window_balance_delta_and_live_streak"
+          },
+          {
+            "event_id": "daily-fire:2026-12-28",
+            "credited_on": "2026-12-28",
+            "calendar_year": 2026,
+            "points": 10,
+            "observed_balance_delta": 10,
+            "source": "verified_daily_fire_claim_window_balance_delta_and_live_streak",
+            "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            "before_points": 530,
+            "after_points": 540,
+            "estimated_expires_on": "2027-12-31",
+            "expiry_date_is_estimate": true,
+            "expiry_basis": "India terms say one year from credit; confirm exact UI expiry",
+            "credited_at": "2026-12-28T00:08:26+05:30",
+            "observed_at": "2026-12-28T00:08:26+05:30"
+          },
+          {
+            "event_id": "daily-fire:2026-12-29",
+            "credited_on": "2026-12-29",
+            "calendar_year": 2026,
+            "points": 10,
+            "observed_balance_delta": 10,
+            "source": "verified_daily_fire_claim_window_balance_delta_and_live_streak",
+            "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            "before_points": 540,
+            "after_points": 550,
+            "estimated_expires_on": "2027-12-31",
+            "expiry_date_is_estimate": true,
+            "expiry_basis": "India terms say one year from credit; confirm exact UI expiry",
+            "credited_at": "2026-12-29T00:18:41+05:30",
+            "observed_at": "2026-12-29T00:18:41+05:30"
           }
         ],
         "expirations": [],
@@ -12971,26 +13096,7 @@
         "redemptions": [],
         "schema_version": 1,
         "tracking_started_on": "2026-12-07",
-        "uncredited_checkins": [
-          {
-            "after_points": 530,
-            "before_points": 530,
-            "event_id": "daily-fire-no-credit:2026-12-28",
-            "expected_credit_points": 10,
-            "observed_balance_delta": 0,
-            "observed_on": "2026-12-28",
-            "status": "CHECK_IN_CONFIRMED_NO_NET_CREDIT"
-          },
-          {
-            "after_points": 540,
-            "before_points": 540,
-            "event_id": "daily-fire-no-credit:2026-12-29",
-            "expected_credit_points": 10,
-            "observed_balance_delta": 0,
-            "observed_on": "2026-12-29",
-            "status": "CHECK_IN_CONFIRMED_NO_NET_CREDIT"
-          }
-        ]
+        "uncredited_checkins": []
       },
       "points_history": [
         {
@@ -13082,7 +13188,7 @@
           "points": 530
         }
       ],
-      "points_updated_utc": "2026-12-28T18:58:20Z",
+      "points_updated_utc": "2026-12-28T18:48:41Z",
       "session_fingerprint": "12e813964b714e98b3b731ea1f6d7db720636ee79b36d1a745a0ab9cb5dcfe66",
       "session_health": "healthy",
       "streak_memory": {
@@ -13767,7 +13873,7 @@
         "2026-12-29"
       ],
       "xiaomi_streak_days": 4,
-      "xiaomi_streak_observed_at": "2026-12-29T00:28:20+05:30",
+      "xiaomi_streak_observed_at": "2026-12-29T00:18:41+05:30",
       "xiaomi_streak_observed_date": "2026-12-29",
       "xiaomi_streak_source": "rewardcenter_api"
     },
@@ -14573,6 +14679,38 @@
             "points": 10,
             "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
             "source": "verified_daily_fire_claim_window_balance_delta_and_live_streak"
+          },
+          {
+            "event_id": "daily-fire:2026-12-28",
+            "credited_on": "2026-12-28",
+            "calendar_year": 2026,
+            "points": 10,
+            "observed_balance_delta": 10,
+            "source": "verified_daily_fire_claim_window_balance_delta_and_live_streak",
+            "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            "before_points": 530,
+            "after_points": 540,
+            "estimated_expires_on": "2027-12-31",
+            "expiry_date_is_estimate": true,
+            "expiry_basis": "India terms say one year from credit; confirm exact UI expiry",
+            "credited_at": "2026-12-28T00:08:26+05:30",
+            "observed_at": "2026-12-28T00:08:26+05:30"
+          },
+          {
+            "event_id": "daily-fire:2026-12-29",
+            "credited_on": "2026-12-29",
+            "calendar_year": 2026,
+            "points": 10,
+            "observed_balance_delta": 10,
+            "source": "verified_daily_fire_claim_window_balance_delta_and_live_streak",
+            "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+            "before_points": 540,
+            "after_points": 550,
+            "estimated_expires_on": "2027-12-31",
+            "expiry_date_is_estimate": true,
+            "expiry_basis": "India terms say one year from credit; confirm exact UI expiry",
+            "credited_at": "2026-12-29T00:18:41+05:30",
+            "observed_at": "2026-12-29T00:18:41+05:30"
           }
         ],
         "expirations": [],
@@ -14582,26 +14720,7 @@
         "redemptions": [],
         "schema_version": 1,
         "tracking_started_on": "2026-12-07",
-        "uncredited_checkins": [
-          {
-            "after_points": 530,
-            "before_points": 530,
-            "event_id": "daily-fire-no-credit:2026-12-28",
-            "expected_credit_points": 10,
-            "observed_balance_delta": 0,
-            "observed_on": "2026-12-28",
-            "status": "CHECK_IN_CONFIRMED_NO_NET_CREDIT"
-          },
-          {
-            "after_points": 540,
-            "before_points": 540,
-            "event_id": "daily-fire-no-credit:2026-12-29",
-            "expected_credit_points": 10,
-            "observed_balance_delta": 0,
-            "observed_on": "2026-12-29",
-            "status": "CHECK_IN_CONFIRMED_NO_NET_CREDIT"
-          }
-        ]
+        "uncredited_checkins": []
       },
       "points_history": [
         {
@@ -14693,7 +14812,7 @@
           "points": 530
         }
       ],
-      "points_updated_utc": "2026-12-28T18:58:20Z",
+      "points_updated_utc": "2026-12-28T18:48:41Z",
       "session_fingerprint": "23957761286d49cbe6100b12e7e0d3ac77273b88f948bc62ac3325500a7685dd",
       "session_health": "healthy",
       "streak_memory": {
@@ -15383,7 +15502,7 @@
         "2026-12-29"
       ],
       "xiaomi_streak_days": 4,
-      "xiaomi_streak_observed_at": "2026-12-29T00:28:20+05:30",
+      "xiaomi_streak_observed_at": "2026-12-29T00:18:41+05:30",
       "xiaomi_streak_observed_date": "2026-12-29",
       "xiaomi_streak_source": "rewardcenter_api"
     }
