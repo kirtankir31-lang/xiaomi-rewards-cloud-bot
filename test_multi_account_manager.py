@@ -32,12 +32,21 @@ def assert_production_schedule(testcase, workflow_text: str) -> list[str]:
     """Check the run schedule by behaviour, never by pinned cron strings.
 
     Pinning literals means any deliberate schedule change turns CI red and hides
-    the real question: are there enough runs, spread widely enough, at a fixed
-    minute that GitHub's scheduler actually honours?
+    the real question: can the day's claim happen, and does a timer still catch a
+    day when the external trigger is silent?
+
+    2026-12-28: the repository timer proved unreliable (three of five slots ran,
+    two of them 1.5-3.5 hours late), so the claims ride on external dispatches.
+    One timer is kept as the report's second chance and the day's late retry.
     """
     crons = re.findall(r'- cron: "([^"]+)"', workflow_text)
-    testcase.assertGreaterEqual(len(crons), 4, f"at least four daily runs are required: {crons}")
+    testcase.assertGreaterEqual(len(crons), 1, f"at least one timer is required as a safety net: {crons}")
     testcase.assertEqual(len(crons), len(set(crons)), f"cron slots must be distinct: {crons}")
+    # A timer alone is not enough any more: the claim must be reachable by an
+    # external dispatch, otherwise the only path to the day's points is the
+    # scheduler GitHub keeps dropping.
+    testcase.assertIn("workflow_dispatch:", workflow_text, "the daily run must be dispatchable")
+    testcase.assertIn("inputs.mode == 'claim'", workflow_text, "a dispatch must be able to claim")
 
     minutes = set()
     for cron in crons:
@@ -4264,7 +4273,8 @@ class MultiAccountManagerTests(unittest.TestCase):
         # Concurrency group serializes runs without cancelling active executions.
         self.assertIn("group: xiaomi-daily-fire-checkin", prod_wf)
         self.assertIn("cancel-in-progress: false", prod_wf)
-        # Verify the five 2-hourly IST crons, 10-15s gap, two-job GITHUB_TOKEN isolation, diagnostic manual default.
+        # Verify the single safety-net timer plus the dispatch claim path, the
+        # 10-15s gap, the two-job GITHUB_TOKEN isolation and the diagnostic default.
         crons = assert_production_schedule(self, prod_wf)
         # The summary must ride on the LAST scheduled run. Deriving it from the
         # file means a schedule change can never silently kill the summary again.
@@ -4700,7 +4710,7 @@ class DailySummaryOncePerDayTests(unittest.TestCase):
 
 
 class DailySummaryWorkflowWiringTests(unittest.TestCase):
-    """The workflow must offer the report on both late slots and mark it once a day."""
+    """One reliable timer, a report that must be asked for, and a marked day."""
 
     def setUp(self):
         self.workflow = (
@@ -4709,17 +4719,37 @@ class DailySummaryWorkflowWiringTests(unittest.TestCase):
             / "multi-account-manager.yml"
         ).read_text(encoding="utf-8")
 
-    def test_the_two_late_slots_both_offer_the_report(self):
-        self.assertIn("github.event.schedule == '37 0 * * *'", self.workflow)
-        self.assertIn("github.event.schedule == '37 2 * * *'", self.workflow)
+    def _crons(self):
+        return [
+            line.split('"')[1]
+            for line in self.workflow.splitlines()
+            if "- cron:" in line
+        ]
 
-    def test_scheduled_runs_are_marked_once_per_day(self):
+    def test_only_one_timer_remains_and_it_is_the_report_slot(self):
+        self.assertEqual(self._crons(), ["37 2 * * *"])
+
+    def test_the_report_is_sent_by_the_timer_and_by_an_asked_for_dispatch(self):
         self.assertIn(
-            "MANAGER_SUMMARY_ONCE_PER_DAY: ${{ github.event_name == 'schedule' }}",
+            "MANAGER_NOTIFY_SUMMARY: ${{ github.event.schedule == '37 2 * * *' "
+            "|| inputs.notify == 'auto' || inputs.notify == 'always' }}",
             self.workflow,
         )
 
-    def test_a_manual_dispatch_is_not_limited(self):
-        for line in self.workflow.splitlines():
-            if "MANAGER_SUMMARY_ONCE_PER_DAY" in line:
-                self.assertNotIn("inputs", line)
+    def test_a_background_dispatch_that_asks_for_nothing_sends_nothing(self):
+        self.assertIn("default: none", self.workflow.split("notify:")[1].split("browser_channel:")[0])
+        self.assertNotIn("github.event_name != 'schedule' ||", self.workflow)
+
+    def test_the_day_is_marked_for_the_timer_and_for_an_automatic_dispatch(self):
+        self.assertIn(
+            "MANAGER_SUMMARY_ONCE_PER_DAY: ${{ github.event_name == 'schedule' "
+            "|| inputs.notify == 'auto' }}",
+            self.workflow,
+        )
+
+    def test_a_claim_report_is_only_committed_when_it_proves_a_claim(self):
+        self.assertIn('grep -q \'"CLAIMED_VERIFIED"\'', self.workflow)
+        self.assertIn("stays in its artifact", self.workflow)
+
+    def test_a_committed_claim_report_keeps_the_xiaomi_user_ids_out(self):
+        self.assertIn('endswith("userId")', self.workflow)
