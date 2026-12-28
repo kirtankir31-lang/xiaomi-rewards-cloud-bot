@@ -206,7 +206,7 @@ class ClaimTests(unittest.TestCase):
     def test_only_named_accounts_are_touched(self):
         touched = []
 
-        def fake_claim(account_id, encoded, confirm):
+        def fake_claim(account_id, encoded, confirm, **_):
             touched.append(account_id)
             return {"account": account_id, "verdict": "STUB"}
 
@@ -221,6 +221,104 @@ class ClaimTests(unittest.TestCase):
     def test_the_default_is_read_only(self):
         # No --confirm on the command line means no claim is ever sent.
         self.assertEqual(claim_via_api.main(["--only", "2"]), 0)
+
+
+def _paced_account(*, cadence, planned, signed_dates, balance=1000):
+    """A stored account with a weekly plan, the shape the manager writes."""
+    return {
+        "label": "TEST",
+        "last_known_points": balance,
+        "weekly_pace": {
+            "target_claims_per_week": cadence,
+            "period_start_date": "2026-12-22",
+            "planned_claim_dates": planned,
+            "latest_balance": balance,
+        },
+        "xiaomi_signed_dates": signed_dates,
+        "streak_memory": {"daily_records": {}},
+    }
+
+
+ALL_SEVEN = [f"2026-12-{day}" for day in range(22, 29)]
+
+
+class PacePlanGateTests(unittest.TestCase):
+    """The HTTPS claim must reduce and increase with the week, like the browser.
+
+    2026-12-28: it ignored the plan completely and claimed every enabled account
+    every day, so a 6-per-week plan was reported while 7 were spent.
+    """
+
+    def test_a_satisfied_week_is_a_pause_and_nothing_is_sent(self):
+        # Six of the seven planned days are already proved, so the week is done.
+        account = _paced_account(
+            cadence=6, planned=ALL_SEVEN[:6], signed_dates=ALL_SEVEN[:6]
+        )
+        with mock.patch.object(claim_api, "http_get", ClaimTests()._read(False)):
+            with mock.patch.object(claim_via_api, "request") as claim_call:
+                record = claim_via_api.claim_account(
+                    2, _encoded(), confirm=True, account_state=account
+                )
+        claim_call.assert_not_called()
+        self.assertEqual(record["verdict"], "SKIPPED_PACE_PAUSE")
+        self.assertEqual(record["pace"]["reason"], "WEEKLY_PACE_CADENCE_SATISFIED")
+        self.assertEqual(record["pace"]["claims_per_week"], 6)
+
+    def test_a_planned_day_still_claims(self):
+        account = _paced_account(
+            cadence=6, planned=ALL_SEVEN[:6], signed_dates=ALL_SEVEN[:1]
+        )
+        sequence = iter(
+            [ClaimTests()._read(False)(None, None), ClaimTests()._read(True, points=870)(None, None)]
+        )
+        with mock.patch.object(claim_api, "http_get", lambda url, cookie: next(sequence)):
+            with mock.patch.object(claim_via_api, "request") as claim_call:
+                claim_call.return_value = {"http": 200, "body": _payload(0), "error": None}
+                record = claim_via_api.claim_account(
+                    2, _encoded(), confirm=True, account_state=account
+                )
+        claim_call.assert_called_once()
+        self.assertEqual(record["verdict"], "CLAIMED_VERIFIED")
+        self.assertEqual(record["pace"]["claims_per_week"], 6)
+
+    def test_seven_a_week_still_claims_every_day(self):
+        account = _paced_account(cadence=7, planned=ALL_SEVEN, signed_dates=ALL_SEVEN[:6])
+        sequence = iter(
+            [ClaimTests()._read(False)(None, None), ClaimTests()._read(True, points=870)(None, None)]
+        )
+        with mock.patch.object(claim_api, "http_get", lambda url, cookie: next(sequence)):
+            with mock.patch.object(claim_via_api, "request") as claim_call:
+                claim_call.return_value = {"http": 200, "body": _payload(0), "error": None}
+                record = claim_via_api.claim_account(
+                    2, _encoded(), confirm=True, account_state=account
+                )
+        claim_call.assert_called_once()
+        self.assertEqual(record["verdict"], "CLAIMED_VERIFIED")
+
+    def test_an_already_signed_account_still_wins_over_the_plan(self):
+        account = _paced_account(cadence=7, planned=ALL_SEVEN, signed_dates=ALL_SEVEN)
+        with mock.patch.object(claim_api, "http_get", ClaimTests()._read(True)):
+            with mock.patch.object(claim_via_api, "request") as claim_call:
+                record = claim_via_api.claim_account(
+                    2, _encoded(), confirm=True, account_state=account
+                )
+        claim_call.assert_not_called()
+        self.assertEqual(record["verdict"], "SKIPPED_ALREADY_SIGNED")
+
+    def test_no_state_means_no_gate_and_yesterdays_behaviour(self):
+        with mock.patch.object(claim_api, "http_get", ClaimTests()._read(False)):
+            with mock.patch.object(claim_via_api, "request") as claim_call:
+                claim_via_api.claim_account(2, _encoded(), confirm=False)
+        claim_call.assert_not_called()
+
+    def test_the_http_and_browser_decisions_are_one_function(self):
+        import multi_account_manager
+        import paced_claim_plan
+
+        self.assertIs(
+            multi_account_manager.adaptive_daily_claim_decision,
+            paced_claim_plan.adaptive_daily_claim_decision,
+        )
 
 
 if __name__ == "__main__":

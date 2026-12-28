@@ -26,6 +26,7 @@ from datetime import datetime, timezone
 
 import claim_api
 import claim_state_recorder
+import paced_claim_plan
 
 # Named by the page itself (PointsCenter.chunk.js), not guessed. A GET to
 # /loyalty/signtoday is what signs in - proven live on 2026-12-27: accounts 2
@@ -166,7 +167,12 @@ def send_claim(cookie_header):
     return attempts
 
 
-def claim_account(account_id, encoded, confirm):
+def claim_account(account_id, encoded, confirm, account_state=None, today=None):
+    """Read, check the week's plan, claim, then read again.
+
+    The plan check is the same rule the browser child applies, so a week that
+    asks for six claims gets six and a planned pause is not silently spent.
+    """
     record = {"account": account_id, "configured": bool((encoded or "").strip())}
     cookies = claim_api.decode_storage_state(encoded)
     if cookies is None:
@@ -186,6 +192,19 @@ def claim_account(account_id, encoded, confirm):
         # The one rule that cannot bend: never claim twice in a day.
         record["verdict"] = "SKIPPED_ALREADY_SIGNED"
         return record
+    if account_state is not None:
+        claim_today, pace_reason, cadence = paced_claim_plan.adaptive_daily_claim_decision(
+            account_state, today or datetime.now(claim_state_recorder.IST).date()
+        )
+        record["pace"] = {
+            "claims_per_week": cadence,
+            "reason": pace_reason,
+            "claim_today": bool(claim_today),
+        }
+        if not claim_today:
+            # Nothing is sent: the week's plan says today is not a claim day.
+            record["verdict"] = "SKIPPED_PACE_PAUSE"
+            return record
     if not confirm:
         record["verdict"] = "WOULD_CLAIM_NOT_CONFIRMED"
         return record
@@ -233,13 +252,30 @@ def account_enabled(account_id) -> bool:
 
 def run(only, confirm, out_path=None, state_path=None, now_ist=None):
     records = []
+    moment = now_ist or datetime.now(claim_state_recorder.IST)
+    today = moment.date()
+    accounts_state = {}
+    if state_path:
+        try:
+            accounts_state = claim_state_recorder.load_state(state_path).get("accounts") or {}
+        except (OSError, ValueError):
+            accounts_state = {}
     for account_id in sorted(only):
         if not account_enabled(account_id):
             records.append({"account": account_id, "verdict": "SKIPPED_DISABLED"})
             continue
         encoded = os.getenv(claim_api.storage_state_env_name(account_id), "")
         try:
-            records.append(claim_account(account_id, encoded, confirm))
+            account_state = accounts_state.get(str(account_id))
+            records.append(
+                claim_account(
+                    account_id,
+                    encoded,
+                    confirm,
+                    account_state=account_state if isinstance(account_state, dict) else None,
+                    today=today,
+                )
+            )
         except Exception as exc:
             records.append(
                 {"account": account_id, "verdict": "CLAIM_ERROR", "error": type(exc).__name__}
@@ -267,18 +303,23 @@ def run(only, confirm, out_path=None, state_path=None, now_ist=None):
 
 
 def summarise(report) -> str:
-    lines = ["account  before_signed  claim_http  after_signed  verdict"]
+    lines = ["account  before_signed  claim_http  after_signed  verdict (pace)"]
     for record in report["accounts"]:
         before = (record.get("before") or {}).get("status") or {}
         after = (record.get("after") or {}).get("status") or {}
         attempts = record.get("attempts") or [{}]
         lines.append(
-            "  {account:>1}        {b!s:<13} {http!s:<11} {a!s:<12} {verdict}".format(
+            "  {account:>1}        {b!s:<13} {http!s:<11} {a!s:<12} {verdict}{pace}".format(
                 account=record.get("account"),
                 b=before.get("has_signed_today", "-"),
                 http=attempts[0].get("http", "-"),
                 a=after.get("has_signed_today", "-"),
                 verdict=record.get("verdict"),
+                pace=(
+                    f" [{record['pace']['reason']}]"
+                    if isinstance(record.get("pace"), dict)
+                    else ""
+                ),
             )
         )
     return "\n".join(lines)

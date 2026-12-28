@@ -62,10 +62,20 @@ Cookie: <that account's mi.com cookies>
 | `errno: 0` | the day is signed now; +10 points |
 | `errno: 190000` | that account already signed today — nothing is awarded again |
 
-`claim_via_api.py` is the whole write step: read state → one GET → read state
-again → verdict. At most two requests per account ever; the second is only a
-fallback (`GET /in/tokens/task/complete?task_id=<Daily check-ins id>`, id taken
-from `/loyalty/tasklist`) and only when the first was refused.
+`claim_via_api.py` is the whole write step: read state → **check the week's plan**
+→ one GET → read state again → verdict. At most two requests per account ever;
+the second is only a fallback (`GET /in/tokens/task/complete?task_id=<Daily
+check-ins id>`, id taken from `/loyalty/tasklist`) and only when the first was
+refused.
+
+**The plan gate.** The HTTPS claim now reduces and increases with the week
+exactly like the browser. Before sending anything it asks
+`paced_claim_plan.adaptive_daily_claim_decision` — the *same* function the
+browser child uses, moved into its own module on 2026-12-28 so the two paths
+cannot drift. A week set to six claims pauses on the seventh day with
+`SKIPPED_PACE_PAUSE`, and nothing is sent; a seven-claim week claims every day.
+Until this change the HTTPS path ignored the plan completely and claimed every
+enabled account every day, so the report could say 6/7 while seven were spent.
 
 ### 3c. What the HTTP step writes down
 
@@ -235,7 +245,8 @@ regression, not flakiness.
 | `claim_api.py` | **read-only** HTTP probe. Never claims; a test fails if a write path appears in it |
 | `claim_via_api.py` | the HTTP claim step: read, one request, re-read, verdict |
 | `claim_state_recorder.py` | writes what the HTTP claim proved into the manager state: wallet, ledger, streak, signed dates |
-| `adaptive_streak_planner.py` | decides, per account per day, whether to claim (keeps streaks and the 7th-day bonus in view) |
+| `adaptive_streak_planner.py` | the weekly pace controller: the 8th-day review, the cadence step, the pace report |
+| `paced_claim_plan.py` | today's claim decision from the week's plan — **one** function used by both the browser and the HTTP claim |
 | `mi_points_ledger.py` | the points book: 5,000 annual cap, 110 max daily fire credit, verified results only |
 | `practical_reasoning.py` | the weekly/monthly reasoning summary the bot sends |
 | `fixed_rotation.py` | monthly rotation of which accounts are highlighted; `TARGET_POINTS = 5000` |
@@ -324,14 +335,17 @@ Artifacts expire after 7 days; the `data/*.json` files in this repo do not.
 - The HTTP claim has not yet met an **unsigned** account as the claim step (the
   discovery run is what signed 2 and 4). The 18:37 UTC run is the first chance.
 - The browser is still wired into the daily path. Remove it only after a clean
-  HTTP run on all nine.
+  HTTP run on all nine. The HTTP step now honours the week's plan, so removing
+  the browser no longer loses the 6/7-claim pacing or the planned pause.
 - `ANNUAL_BASELINE_UNVERIFIED` — the annual credit baseline is not yet confirmed
   against Xiaomi's own yearly number.
 - The probation bookkeeping has filed failed days as successes; the ledger is the
   authority, not the manager's summary.
-- The 2026-12-27 credits for accounts 2 and 4 are still missing from the ledger
-  (see 3c). The recorder stops it happening again; the missing day needs an
-  owner-approved repair once the numbers are agreed.
+- The 2026-12-28 credits are missing from the ledger: the recorder read the
+  frozen `latestScore` (840 -> 840) while the wallet field `userInfo.score` rose
+  to 950, so nine real credits were filed as "no net credit". The proof is in
+  the run's claim report (`userInfo.score` 840 -> 950, 1260 -> 1270, ...).
+  Fix the field order in `claim_state_recorder.POINT_KEYS`, then repair the day.
 - Diagnostics can report a recovered browser as a failure (false positive).
 - The cookie jar is rebuilt from the stored secret each run; there is no refresh.
 - The schedule in this repo is **one** slot (`37 2`). The other three daily runs
