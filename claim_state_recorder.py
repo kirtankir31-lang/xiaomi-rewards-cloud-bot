@@ -46,7 +46,11 @@ except ZoneInfoNotFoundError:  # pragma: no cover - tzdata missing
 TARGET_POINTS = fixed_rotation.TARGET_POINTS
 BALANCE_HISTORY_DAYS = 35  # multi_account_manager.py:PACE_HISTORY_DAYS
 SIGNED_DATE_LIMIT = 400  # multi_account_manager.py keeps the last 400 signed dates
-POINT_KEYS = ("userInfo.points", "latestScore", "scoresTotal")
+# The wallet is ``userInfo.score``. ``latestScore`` sits in the same payload and
+# never moves when a check-in pays out - on 2026-12-29 it read 950 before and
+# after a claim that took the account to 960 - so reading it first books a paid
+# claim as "no net credit" and pulls the stored balance backwards.
+POINT_KEYS = ("userInfo.score", "userInfo.points", "latestScore", "scoresTotal")
 VERIFIED_RESULTS = mi_points_ledger.VERIFIED_CLAIM_RESULTS
 SEVENTH_DAY_BONUS_SOURCE = "daily_fire_seventh_day_claim"
 

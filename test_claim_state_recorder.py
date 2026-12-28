@@ -29,7 +29,42 @@ def _status(signed, streak):
 
 
 def _points(value):
-    return {"latestScore": value, "scoresTotal": 0, "userInfo.points": value}
+    # The shape the live API returns (run 52153591060, 2026-12-28 00:08 IST):
+    # the wallet lives in userInfo.score. latestScore is present too, and it is
+    # frozen across a claim - it is not the balance.
+    return {"latestScore": value, "scoresTotal": 0, "userInfo.score": value}
+
+
+def _live_points(latest_score, user_score):
+    """A real payload where the two balance fields disagree, as they do on a claim."""
+    return {
+        "latestScore": latest_score,
+        "scoresTotal": 0,
+        "userInfo.invalidScore": 0,
+        "userInfo.level": 0,
+        "userInfo.score": user_score,
+    }
+
+
+def _live_claimed(before_wallet, after_wallet, streak=1):
+    """A CLAIMED_VERIFIED record with latestScore frozen and userInfo.score moved."""
+    return {
+        "account": 1,
+        "configured": True,
+        "before": {
+            "http": 200,
+            "points": _live_points(before_wallet, before_wallet),
+            "status": _status(False, streak),
+        },
+        "attempts": [{"http": 200, "errno": 0}],
+        "after": {
+            "http": 200,
+            "points": _live_points(before_wallet, after_wallet),
+            "status": _status(True, streak + 1),
+        },
+        "verdict": "CLAIMED_VERIFIED",
+        "points_delta": after_wallet - before_wallet,
+    }
 
 
 def _claimed(before_points, after_points, before_streak=2, after_status="signed"):
@@ -96,6 +131,73 @@ class PointReadingTests(unittest.TestCase):
         self.assertIsNone(claim_state_recorder.expected_credit_points(_status(False, 8)))
         self.assertIsNone(claim_state_recorder.expected_credit_points({"streak": 2}))
         self.assertIsNone(claim_state_recorder.expected_credit_points(None))
+
+
+class LivePayloadShapeTests(unittest.TestCase):
+    """The real API shape: latestScore frozen, userInfo.score moving.
+
+    On 2026-12-29 00:17 IST every one of the nine accounts claimed and gained ten
+    points, and the claim report said ``points_delta: 0`` for all nine because the
+    wallet was read from ``latestScore`` - the one field Xiaomi does not move.
+    These tests hold the reader to the field that actually carries the balance.
+    """
+
+    moment = datetime(2026, 12, 28, 0, 7, tzinfo=IST)
+
+    def test_the_wallet_is_the_field_xiaomi_moves(self):
+        self.assertEqual(claim_state_recorder.wallet_points(_live_points(950, 960)), 960)
+        self.assertEqual(
+            claim_state_recorder.points_delta(_live_points(950, 950), _live_points(950, 960)),
+            10,
+        )
+
+    def test_a_live_claim_books_a_ten_point_credit(self):
+        state = _state()
+        claim_state_recorder.apply_report(state, _report(_live_claimed(950, 960)), self.moment)
+        account = state["accounts"]["1"]
+        events = _events(account)
+        self.assertEqual(len(events), 1, "a verified live claim must write one credit")
+        self.assertEqual(events[0]["points"], 10)
+        self.assertEqual(events[0]["before_points"], 950)
+        self.assertEqual(events[0]["after_points"], 960)
+        self.assertEqual(events[0]["credited_on"], "2026-12-28")
+        uncredited = (account.get("mi_points_ledger") or {}).get("uncredited_checkins") or []
+        self.assertEqual(uncredited, [], "a paid claim must not be filed as uncredited")
+        self.assertEqual(account["last_known_points"], 960)
+
+    def test_the_seventh_day_bonus_is_read_from_the_same_field(self):
+        state = _state()
+        claim_state_recorder.apply_report(
+            state, _report(_live_claimed(840, 950, streak=6)), self.moment
+        )
+        account = state["accounts"]["1"]
+        events = _events(account)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["points"], 110)
+        self.assertEqual(account["last_known_points"], 950)
+
+    def test_a_frozen_latest_score_cannot_pull_the_wallet_backwards(self):
+        state = _state()
+        state["accounts"]["1"] = {
+            "last_known_points": 960,
+            "balance_history": [{"date": "2026-12-28", "points": 960}],
+        }
+        skipped = {
+            "account": 1,
+            "configured": True,
+            "before": {"http": 200, "points": _live_points(950, 960), "status": _status(True, 2)},
+            "verdict": "SKIPPED_ALREADY_SIGNED",
+        }
+        claim_state_recorder.apply_report(state, _report(skipped), self.moment)
+        account = state["accounts"]["1"]
+        self.assertEqual(account["last_known_points"], 960)
+        self.assertEqual(account["balance_history"][-1]["points"], 960)
+        self.assertEqual(_events(account), [])
+
+    def test_a_payload_without_the_wallet_field_still_reads_a_balance(self):
+        """Older answers, and any field rename, keep working through the fallbacks."""
+        self.assertEqual(claim_state_recorder.wallet_points({"latestScore": 9, "scoresTotal": 3}), 9)
+        self.assertEqual(claim_state_recorder.wallet_points({"scoresTotal": 3}), 3)
 
 
 class RecordingTests(unittest.TestCase):
