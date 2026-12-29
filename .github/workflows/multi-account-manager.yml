@@ -2,14 +2,18 @@ name: Xiaomi Nine-Account Active Manager
 
 on:
   schedule:
-    # One slot only: 08:07 IST (02:37 UTC). It is the daily report's second
-    # chance and the day's late retry. GitHub drops and badly delays its own
-    # timers (on 2026-12-27 it fired three of five slots and two arrived 1.5-3.5
-    # hours late), so the claims do not depend on them any more: an external
-    # trigger dispatches 18:37 UTC (00:07 IST claim), 22:37 UTC (04:07 IST
-    # retry) and 00:37 UTC (06:07 IST report, notify=auto). Keeping one timer
-    # here means a broken external service still gets a claim and a report.
-    - cron: "37 2 * * *"
+    # The owner's two timer slots, kept inside the repository so the day still
+    # gets a claim and a report when the external trigger is silent:
+    #   20:37 UTC = 02:07 IST   (first retry, first chance at the day's report)
+    #   22:43 UTC = 04:13 IST   (second retry)
+    # GitHub drops and badly delays its own timers - 2026-12-27 fired three of
+    # five slots with two 1.5-3.5 hours late, 2026-12-28's 08:07 slot arrived at
+    # 15:46 (7h39m late), and 2026-12-29's never arrived - which is why the claim
+    # itself rides on the external 18:37 UTC (00:07 IST) dispatch and the report
+    # on the 00:47 UTC (06:17 IST) one. A timer that does fire simply claims a
+    # day nobody claimed yet, or sends a report nobody sent yet.
+    - cron: "37 20 * * *"
+    - cron: "43 22 * * *"
   workflow_dispatch:
     inputs:
       mode:
@@ -119,11 +123,13 @@ jobs:
           XIAOMI_AUTOMATION_TERMS_CONFIRMED: "true"
           XIAOMI_ADAPTIVE_CLAIMS_RELEASED: "true"
           MANAGER_MODE: ${{ inputs.mode || 'claim' }}
-          # The report is sent by the 08:07 IST timer and by a dispatch that asks
+          # Any timer may offer the day's report, and so may a dispatch that asks
           # for it: notify=auto respects the day's mark, notify=always ignores it.
           # A background trigger that passes no notify input never mails anyone,
-          # so an hourly trigger can no longer send an hourly report.
-          MANAGER_NOTIFY_SUMMARY: ${{ github.event.schedule == '37 2 * * *' || inputs.notify == 'auto' || inputs.notify == 'always' }}
+          # so an hourly trigger can no longer send an hourly report. The check is
+          # on the event, not on a cron string: pinning '37 2 * * *' here meant a
+          # schedule change silently switched every timer's report off.
+          MANAGER_NOTIFY_SUMMARY: ${{ github.event_name == 'schedule' || inputs.notify == 'auto' || inputs.notify == 'always' }}
           MANAGER_SUMMARY_ONCE_PER_DAY: ${{ github.event_name == 'schedule' || inputs.notify == 'auto' }}
           TELEGRAM_NOTIFY_FAILURES: "true"
           TELEGRAM_NOTIFY_SUCCESS: "false"

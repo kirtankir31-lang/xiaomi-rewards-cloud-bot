@@ -185,15 +185,15 @@ argument can never sweep all nine), and nothing is sent without `--confirm`.
 
 ## 7. What runs when
 
-`.github/workflows/multi-account-manager.yml` — the daily run. **One** timer plus
-three external dispatches:
+`.github/workflows/multi-account-manager.yml` — the daily run. **Two** timers plus
+two external dispatches:
 
 | trigger | cron (UTC) | IST | job |
 |---|---|---|---|
 | external dispatch | `37 18` | 00:07 | the claim |
-| external dispatch | `37 22` | 04:07 | retry if the claim failed |
-| external dispatch | `37 0` | 06:07 | daily report (`notify=auto`) |
-| repository timer | `37 2` | 08:07 | report's second chance + late retry |
+| repository timer | `37 20` | 02:07 | first retry; may send the day's report |
+| repository timer | `43 22` | 04:13 | second retry |
+| external dispatch | `47 0` | 06:17 | daily report (`notify=auto`) |
 
 The claim lands a few minutes after the reward day rolls over at 18:30 UTC
 (00:00 IST). **The repository's own timer cannot be trusted to do the claiming:**
@@ -203,10 +203,11 @@ dispatches the three important moments instead, on time to the second. The singl
 timer kept here is a safety net: if the external service stops, the day still
 gets a claim and a report.
 
-The daily Telegram report is delivered **once per India day**. The 06:07 dispatch
-passes `notify=auto`: it sends, then saves `last_daily_summary_ist_date`, so the
-08:07 timer stays quiet. If the 06:07 dispatch never arrives, the 08:07 timer
-sends instead. A failed send never writes the mark, so the other slot tries
+The daily Telegram report is delivered **once per India day**. Whichever run gets
+there first sends and saves `last_daily_summary_ist_date`, and every later run of
+that day is silent. In practice the 00:07 dispatch reports; if it is late or
+fails, the 02:07 or 04:13 timer picks it up, and the 06:17 dispatch is the last
+chance. A failed send never writes the mark, so the other slot tries
 again. Any dispatch that passes **no** `notify` input sends nothing at all — that
 is what stops a background trigger from mailing an hourly report. A person who
 wants the report immediately uses `notify=always`, which ignores the mark.
@@ -348,8 +349,12 @@ Artifacts expire after 7 days; the `data/*.json` files in this repo do not.
   Fix the field order in `claim_state_recorder.POINT_KEYS`, then repair the day.
 - Diagnostics can report a recovered browser as a failure (false positive).
 - The cookie jar is rebuilt from the stored secret each run; there is no refresh.
-- The schedule in this repo is **one** slot (`37 2`). The other three daily runs
-  (00:07, 04:07, 06:07 IST) are external dispatches, not timers, so they are
-  invisible in the workflow file. If you expected timers for them, that is why.
+- The schedule in this repo is **two** slots (`37 20`, `43 22` = 02:07 and
+  04:13 IST). The other two daily runs (00:07 and 06:17 IST) are external
+  dispatches, not timers, so they are invisible in the workflow file.
 - The external trigger is not visible from this repository: it dispatches with
-  the owner's token and `mode=claim`. If it stops, only the 08:07 timer runs.
+  the owner's token and `mode=claim`. If it stops, the 02:07 and 04:13 timers
+  carry the claim.
+- A scheduled run reports because the workflow tests `github.event_name ==
+  'schedule'`, not because it names a cron string. Pinning `'37 2 * * *'` there
+  meant any schedule change silently switched every timer's report off.
