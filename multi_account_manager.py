@@ -5047,6 +5047,9 @@ def make_manager_telegram_photo_preview(full_resolution_png: bytes) -> bytes:
 
 REPORT_CARD_PALETTE = os.getenv("MANAGER_REPORT_CARD_PALETTE", "ivory").strip().lower() or "ivory"
 REPORT_CARD_LAYOUT = os.getenv("MANAGER_REPORT_CARD_LAYOUT", "portrait").strip().lower() or "portrait"
+# The document copy is lossless, so give it all the pixels Telegram accepts;
+# the in-chat photo is recompressed by Telegram itself and is capped separately.
+REPORT_CARD_DOCUMENT_SCALE = int(os.getenv("MANAGER_REPORT_CARD_SCALE", "4") or 4)
 
 
 def render_manager_report_png(message: str, *, scale: int = 2) -> bytes:
@@ -5066,14 +5069,16 @@ def render_manager_report_png(message: str, *, scale: int = 2) -> bytes:
             f"Report card warning: {type(exc).__name__}: {exc} "
             "Falling back to the legacy report image."
         )
-        return render_manager_telegram_report_png(message, scale=scale)
+        # the legacy renderer only knows 1x and 2x
+        return render_manager_telegram_report_png(message, scale=min(scale, 2))
 
 
 def format_manager_telegram_delivery_parts(
     message: str, *, max_chars: int = 3500
 ) -> list[tuple[str, bytes]]:
     """Return a Telegram preview plus the original 2x HD PNG attachment."""
-    full_resolution_png = render_manager_report_png(message, scale=2)
+    scale = REPORT_CARD_DOCUMENT_SCALE if REPORT_CARD_DOCUMENT_SCALE in (1, 2, 3, 4) else 4
+    full_resolution_png = render_manager_report_png(message, scale=scale)
     preview_png = make_manager_telegram_photo_preview(full_resolution_png)
     return [("photo", preview_png), ("document", full_resolution_png)]
 

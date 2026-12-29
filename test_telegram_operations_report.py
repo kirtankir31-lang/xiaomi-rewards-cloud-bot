@@ -700,7 +700,8 @@ class TelegramOperationsReportTests(unittest.TestCase):
             # a screen wide. Exact pixels are the renderer's business.
             self.assertGreater(image.height, image.width)
             self.assertGreaterEqual(image.width, 1080)
-            self.assertLess(image.width * image.height, 40_000_000)
+            # Telegram documents are bounded by file size, not pixels; keep a sane cap.
+        self.assertLess(image.width * image.height, 50_000_000)
 
         all_section_text = "\n".join(
             heading + "\n" + "\n".join(body)
