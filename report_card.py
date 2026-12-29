@@ -378,3 +378,304 @@ def render_card(
     y += 26 * s
 
     return c.crop_to(y)
+
+
+# --------------------------------------------------- report text -> card ---
+
+import re as _re
+
+_TONE_BY_WORD = {
+    "AT RISK": "warn",
+    "AT_RISK": "warn",
+    "BEHIND": "bad",
+    "ON TRACK": "info",
+    "ON_TRACK": "info",
+    "AHEAD": "good",
+    "VERIFIED": "good",
+    "HOLD": "warn",
+    "RELEASED": "good",
+    "OFF": "warn",
+    "ON": "good",
+}
+
+
+def _sections(message: str) -> dict[str, list[str]]:
+    found: dict[str, list[str]] = {}
+    current: str | None = None
+    for line in message.splitlines():
+        match = _re.match(r"^([1-6])\.\s+\S", line.strip())
+        if match:
+            current = match.group(1)
+            found.setdefault(current, [])
+        elif current is not None:
+            found[current].append(line)
+    return found
+
+
+def _tables(lines: list[str]) -> list[list[list[str]]]:
+    tables: list[list[list[str]]] = []
+    current: list[list[str]] | None = None
+    for line in lines:
+        text = line.strip()
+        if text.startswith("┌"):
+            current = []
+        elif text.startswith("└") and current is not None:
+            tables.append(current)
+            current = None
+        elif text.startswith("│") and current is not None:
+            cells = [cell.strip() for cell in text.strip("│").split("│")]
+            if all(set(cell) - set("─ ") == set() for cell in cells):
+                continue
+            current.append(cells)
+    return tables
+
+
+def _kv(rows: list[list[str]]) -> dict[str, str]:
+    return {row[0]: row[1] for row in rows if len(row) >= 2}
+
+
+def _number(value: str) -> int | None:
+    text = str(value).replace(",", "").strip()
+    if not text or text in {"—", "-", "–"}:
+        return None
+    try:
+        return int(text)
+    except ValueError:
+        return None
+
+
+def _signed(value: str) -> int | None:
+    text = str(value).replace(",", "").strip()
+    if not text or text in {"—", "-", "–"}:
+        return None
+    try:
+        return int(text)
+    except ValueError:
+        return None
+
+
+def _percent(value: str) -> float:
+    text = str(value).replace("%", "").replace(",", "").strip()
+    try:
+        return float(text) / 100
+    except ValueError:
+        return 0.0
+
+
+def _split_account(value: str) -> tuple[str, str]:
+    match = _re.match(r"^(?P<name>.*?)\s*(?P<slot>A\d)$", value.strip())
+    if not match:
+        return value.strip(), ""
+    return match.group("name").strip(), match.group("slot")
+
+
+def _fleet_counter(value: str) -> str:
+    return value.split("|")[0].strip()
+
+
+def card_data_from_report(message: str) -> dict[str, Any]:
+    """Read the finished report text and return the values the card draws.
+
+    Raises ValueError when the text is not the six-section report, so the caller
+    can fall back to the legacy image instead of drawing a half-empty card.
+    """
+    if not isinstance(message, str) or not message.strip():
+        raise ValueError("A non-empty report is required.")
+
+    sections = _sections(message)
+    missing = [key for key in ("1", "2", "4", "5", "6") if key not in sections]
+    if missing:
+        raise ValueError(f"Report is missing section(s): {', '.join(missing)}.")
+
+    fleet_tables = _tables(sections["1"])
+    account_tables = _tables(sections["2"])
+    if not fleet_tables or not account_tables:
+        raise ValueError("Report is missing the fleet or account table.")
+
+    fleet = _kv(fleet_tables[0])
+    account_rows = account_tables[0][1:]
+    accounts: list[dict[str, Any]] = []
+    for row in account_rows:
+        if len(row) < 5:
+            continue
+        name, slot = _split_account(row[0])
+        balance = _number(row[1])
+        if balance is None:
+            continue
+        percent = _percent(row[2])
+        left = _number(row[3]) or 0
+        accounts.append(
+            {
+                "slot": slot,
+                "name": name,
+                "balance": balance,
+                "progress": percent,
+                "left": left,
+                "today": _signed(row[4]),
+                "state": "",
+            }
+        )
+    if not accounts:
+        raise ValueError("No account rows could be read from the report.")
+
+    # per-account legend lines ("A2: VERIFIED | Already signed | ...")
+    for line in sections["2"]:
+        match = _re.match(r"^(A\d):\s*(.+)$", line.strip())
+        if not match:
+            continue
+        parts = [part.strip() for part in match.group(2).split("|")]
+        for account in accounts:
+            if account["slot"] == match.group(1):
+                account["state"] = " · ".join(part.lower() for part in parts[:2] if part)
+
+    total = sum(int(account["balance"]) for account in accounts)
+    target_total = max((int(account["balance"]) + int(account["left"]) for account in accounts), default=5000)
+    deltas = [int(account["today"]) for account in accounts if account["today"] is not None]
+    today_delta = sum(deltas) if deltas else None
+
+    healthy = _fleet_counter(fleet.get("Healthy sessions", "—"))
+    claims = _fleet_counter(fleet.get("Check-ins / bot", "—"))
+    errors = fleet.get("Run errors", "0")
+    healthy_ok = healthy.split("/")[0] == healthy.split("/")[-1] and healthy not in {"", "—"}
+
+    subtitle = ""
+    for line in message.splitlines():
+        if "📅" in line:
+            subtitle = line.split("📅", 1)[1].strip()
+            break
+
+    chips = [{"label": "today", "value": f"{today_delta:+,}", "tone": "good" if today_delta > 0 else "warn"}] if today_delta else []
+
+    data: dict[str, Any] = {
+        "brand": "XIAOMI REWARDS",
+        "subtitle": subtitle,
+        "subtitle_env": f"{len(accounts)} accounts · Asia/Kolkata",
+        "status_text": f"{healthy} HEALTHY",
+        "status_tone": "good" if healthy_ok else "warn",
+        "headline": {
+            "label": "Fleet balance",
+            "value": f"{total:,}",
+            "unit": f"Mi Points across {len(accounts)} accounts",
+            "tone": "good",
+            "chips": chips,
+            "stats": [
+                {"label": "Claims", "value": claims, "detail": "signed today"},
+                {"label": "Sessions", "value": healthy, "detail": "healthy"},
+                {"label": "Errors", "value": str(errors), "detail": "this run"},
+            ],
+        },
+        "accounts_note": f"target {target_total:,} Mi Points each",
+        "accounts": accounts,
+    }
+
+    # section 3 -- rotation
+    if "3" in sections:
+        rotation_tables = _tables(sections["3"])
+        if rotation_tables:
+            facts = _kv(rotation_tables[0])
+            status = facts.get("Status", "")
+            data["rotation"] = {
+                "caption": status.lower() if status else "next assignments",
+                "facts": [
+                    {"label": "Rotation begins", "value": facts.get("Rotation begins", "—"), "tone": "brand"},
+                    {"label": "Current month", "value": facts.get("Current month", "—"), "tone": "info"},
+                    {"label": "First primary", "value": facts.get("First primary", "—"), "tone": "good"},
+                ],
+                "assignments": [
+                    {"month": row[0], "account": row[1], "role": row[2]}
+                    for row in (rotation_tables[1][1:] if len(rotation_tables) > 1 else [])
+                    if len(row) >= 3
+                ],
+            }
+
+    # section 4 -- weekly pace
+    pace_tables = _tables(sections["4"])
+    if pace_tables:
+        rows = []
+        for row in pace_tables[0][1:]:
+            if len(row) < 4:
+                continue
+            name, _slot = _split_account(row[0])
+            status = row[2].replace("_", " ")
+            rows.append(
+                {
+                    "name": name,
+                    "claim": row[1],
+                    "status": status,
+                    "tone": _TONE_BY_WORD.get(status.upper(), "info"),
+                }
+            )
+        cycle_line = next((line for line in sections["4"] if line.strip().startswith("Cycle:")), "")
+        review = ""
+        if "|" in cycle_line:
+            review = cycle_line.split("|")[-1].strip()
+        note = next(
+            (line.strip() for line in sections["4"] if line.strip().startswith("Actual vs planned")),
+            "",
+        )
+        data["pace"] = {"review": review, "rows": rows, "note": note}
+
+    # section 5 -- ledger
+    ledger_tables = _tables(sections["5"])
+    if ledger_tables:
+        ledger = _kv(ledger_tables[0])
+        release = ledger.get("Daily check-in release", "—")
+        switch = ledger.get("Global release switch", "—")
+        ready = ledger.get("Credit-ledger ready", "—")
+        data["ledger"] = {
+            "release": release,
+            "release_tone": _TONE_BY_WORD.get(release.upper(), "warn"),
+            "switch": switch,
+            "switch_tone": _TONE_BY_WORD.get(switch.upper(), "warn"),
+            "ready": ready,
+            "ready_tone": "good" if ready.split("/")[0] == ready.split("/")[-1] and ready not in {"", "—"} else "warn",
+        }
+
+    # section 6 -- health
+    health_tables = _tables(sections["6"])
+    if health_tables:
+        health = _kv(health_tables[0])
+        alerts_value = health.get("Account errors", "—")
+        warnings = health.get("Ledger / policy warnings", "0")
+        data["alerts"] = {
+            "facts": [
+                {
+                    "label": "Session health",
+                    "value": f"{healthy} HEALTHY" if healthy_ok else healthy,
+                    "tone": "good" if healthy_ok else "warn",
+                    "detail": f"{len(accounts)} accounts checked",
+                },
+                {
+                    "label": "Account errors",
+                    "value": alerts_value,
+                    "tone": "good" if alerts_value.startswith("0") else "bad",
+                    "detail": "no failed account" if alerts_value.startswith("0") else "review required",
+                },
+            ]
+            if False
+            else None,
+        }
+        data["alerts"] = {
+            "facts": [
+                {
+                    "label": "Session health",
+                    "value": f"{healthy} HEALTHY" if healthy_ok else healthy,
+                    "tone": "good" if healthy_ok else "warn",
+                    "detail": f"{len(accounts)} accounts checked",
+                },
+                {
+                    "label": "Account errors",
+                    "value": alerts_value,
+                    "tone": "good" if alerts_value.startswith("0") else "bad",
+                    "detail": "no failed account" if alerts_value.startswith("0") else "review required",
+                },
+            ]
+        }
+        data["alerts"]["note"] = "" if warnings.startswith("0") else f"policy warnings {warnings}"
+
+    footer = next(
+        (line.strip() for line in reversed(message.splitlines()) if line.strip().startswith("Xiaomi Rewards ·")),
+        "",
+    )
+    data["footer"] = footer
+    return data

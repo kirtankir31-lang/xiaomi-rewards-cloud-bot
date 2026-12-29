@@ -31,6 +31,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from PIL import Image, ImageDraw, ImageFont
 
+import report_card
+
 import adaptive_streak_planner as adaptive_planner
 
 import fixed_rotation
@@ -5043,11 +5045,33 @@ def make_manager_telegram_photo_preview(full_resolution_png: bytes) -> bytes:
 
     raise ValueError("The Telegram photo preview could not be reduced below its upload limits.")
 
+REPORT_CARD_PALETTE = os.getenv("MANAGER_REPORT_CARD_PALETTE", "ivory").strip().lower() or "ivory"
+
+
+def render_manager_report_png(message: str, *, scale: int = 2) -> bytes:
+    """Draw the report card from the report text; fall back to the legacy image.
+
+    The card reads the finished report, so the picture shows exactly what the
+    Telegram text says. If anything about the text is unexpected the legacy
+    renderer draws it instead and the report still arrives.
+    """
+    palette = REPORT_CARD_PALETTE if REPORT_CARD_PALETTE in report_card.PALETTES else "ivory"
+    try:
+        data = report_card.card_data_from_report(message)
+        return report_card.render_card(data, scale=scale, palette=palette)
+    except Exception as exc:
+        print(
+            f"Report card warning: {type(exc).__name__}: {exc} "
+            "Falling back to the legacy report image."
+        )
+        return render_manager_telegram_report_png(message, scale=scale)
+
+
 def format_manager_telegram_delivery_parts(
     message: str, *, max_chars: int = 3500
 ) -> list[tuple[str, bytes]]:
     """Return a Telegram preview plus the original 2x HD PNG attachment."""
-    full_resolution_png = render_manager_telegram_report_png(message, scale=2)
+    full_resolution_png = render_manager_report_png(message, scale=2)
     preview_png = make_manager_telegram_photo_preview(full_resolution_png)
     return [("photo", preview_png), ("document", full_resolution_png)]
 

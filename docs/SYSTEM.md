@@ -212,6 +212,16 @@ again. Any dispatch that passes **no** `notify` input sends nothing at all — t
 is what stops a background trigger from mailing an hourly report. A person who
 wants the report immediately uses `notify=always`, which ignores the mark.
 
+The report image is drawn by `report_card.py` from the **finished report text**,
+so the picture can never disagree with the message: if a number is wrong in the
+text it is wrong in the picture too, and nothing is recomputed twice. The card
+uses tabular monospaced figures, hairline rules and one colour per meaning. Two
+palettes exist, `ivory` (light, the default) and `graphite` (dark), chosen by
+`MANAGER_REPORT_CARD_PALETTE`; the 2x PNG is sent as the lossless document next
+to the photo preview. If the text is not the six-section report the legacy
+renderer draws it instead and the report still arrives — a card failure can
+never silence the daily report.
+
 Steps, in order (line numbers in that file):
 
 1. check out, set up Python, install dependencies (line 64);
