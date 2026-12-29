@@ -10,13 +10,15 @@ from __future__ import annotations
 import json
 import tempfile
 import unittest
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 from unittest import mock
 
 import multi_account_manager as manager
 
-TODAY = date(2026, 12, 29)
+#: The code under test asks the real clock for "today in IST", so the tests must
+#: too. A hardcoded date made this file pass or fail depending on the hour.
+TODAY = datetime.now(timezone.utc).astimezone(manager.IST).date()
 
 
 def report_entry(account: int, verdict: str, *, after: int = 960, before: int = 950, signed: bool = True, streak: int = 1) -> dict:
@@ -30,8 +32,13 @@ def report_entry(account: int, verdict: str, *, after: int = 960, before: int = 
     }
 
 
+#: 04:00 UTC is 09:30 IST on TODAY — far from midnight in either zone, so no
+#: rounding at the date boundary can move it into the wrong day.
+FIXED_GENERATED = datetime.combine(TODAY, time(4, 0), tzinfo=timezone.utc)
+
+
 def write_report(path: Path, entries: list[dict], *, generated: datetime | None = None) -> None:
-    generated = generated or datetime.now(timezone.utc)
+    generated = generated or FIXED_GENERATED
     path.write_text(
         json.dumps(
             {
@@ -98,7 +105,7 @@ class HttpOnlyRecordTests(unittest.TestCase):
                 self.assertIsNone(manager.http_only_record(4, TODAY))
 
     def test_a_report_from_another_day_is_not_used(self) -> None:
-        yesterday = datetime.now(timezone.utc) - timedelta(days=1)
+        yesterday = FIXED_GENERATED - timedelta(days=1)
         write_report(self.path, [report_entry(1, "CLAIMED_VERIFIED")], generated=yesterday)
         self.assertIsNone(manager.http_only_record(1, TODAY))
 
@@ -110,6 +117,24 @@ class HttpOnlyRecordTests(unittest.TestCase):
         self.assertIsNone(manager.http_only_record(1, TODAY))
         self.path.write_text("{not json", encoding="utf-8")
         self.assertIsNone(manager.http_only_record(1, TODAY))
+
+    def test_the_record_carries_the_reports_own_timestamp(self) -> None:
+        """A report generated yesterday must not look generated now."""
+        write_report(self.path, [report_entry(1, "CLAIMED_VERIFIED")])
+        record = manager.http_only_record(1, TODAY)
+        assert record is not None
+        stamp = FIXED_GENERATED.isoformat(timespec="seconds")
+        self.assertEqual(record["claim_confirmed_at"], stamp)
+        self.assertEqual(record["finished_utc"], stamp)
+        self.assertEqual(record["xiaomi_streak_observed_at"], stamp)
+
+    def test_the_balance_observation_date_is_a_date(self) -> None:
+        """The field name says date; downstream comparisons expect a date."""
+        write_report(self.path, [report_entry(1, "CLAIMED_VERIFIED")])
+        record = manager.http_only_record(1, TODAY)
+        assert record is not None
+        self.assertEqual(record["balance_observed_ist_date"], TODAY.isoformat())
+        self.assertRegex(record["balance_observed_ist_date"], r"^\d{4}-\d{2}-\d{2}$")
 
     def test_the_mode_is_off_unless_asked(self) -> None:
         self.assertIs(manager.HTTP_ONLY_MODE, False)

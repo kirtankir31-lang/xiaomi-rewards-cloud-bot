@@ -2397,8 +2397,12 @@ def http_only_record(account_id: int, today: date) -> dict[str, Any] | None:
         return None
     if not isinstance(report, dict):
         return None
-    if _timestamp_to_ist_date(report.get("generated_utc"), default_tz=timezone.utc) != today:
+    generated_utc = report.get("generated_utc")
+    if _timestamp_to_ist_date(generated_utc, default_tz=timezone.utc) != today:
         return None
+    generated_utc = (
+        str(generated_utc).strip() if isinstance(generated_utc, str) and str(generated_utc).strip() else None
+    )
 
     entry = next(
         (
@@ -2424,7 +2428,10 @@ def http_only_record(account_id: int, today: date) -> dict[str, Any] | None:
     signed_today = status.get("has_signed_today")
     streak = status.get("streak")
     pace = entry.get("pace") if isinstance(entry.get("pace"), dict) else {}
-    observed_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    # The report is the evidence, so the record carries the report's own
+    # timestamp. Stamping it with the wall clock let a report generated
+    # yesterday be recorded as if it had been generated now.
+    observed_at = generated_utc or datetime.now(timezone.utc).isoformat(timespec="seconds")
 
     return {
         "result": result,
@@ -2441,7 +2448,9 @@ def http_only_record(account_id: int, today: date) -> dict[str, Any] | None:
         "xiaomi_streak_observed_at": observed_at,
         "paced_claim_safety_decision": pace.get("reason"),
         "balance_observation_provenance": "https_claim_report",
-        "balance_observed_ist_date": observed_at,
+        # A date, as the field name says. It held a UTC timestamp before, which
+        # no date comparison downstream could ever match.
+        "balance_observed_ist_date": today.isoformat(),
         "diagnostic_artifact": None,
         "finished_utc": observed_at,
     }
@@ -4011,21 +4020,30 @@ def send_manager_issue_alerts(
 def daily_points_snapshot(
     account_state: dict[str, Any], today: date
 ) -> tuple[int | None, int | None, int | None]:
-    """Return yesterday's balance, today's balance, and the one-day net change."""
-    raw_history = account_state.get("points_history", [])
-    if not isinstance(raw_history, list) or not raw_history:
-        raw_history = account_state.get("balance_history", [])
+    """Return yesterday's balance, today's balance, and the one-day net change.
+
+    Both history lists are read instead of picking one. ``balance_history`` holds
+    the verified wallet balance per day and is written every run, while
+    ``points_history`` is written less often; either can be the one that knows
+    today. Days seen in both take the ``balance_history`` value, so the verified
+    balance always wins a disagreement.
+    """
     by_day: dict[date, int] = {}
-    for item in raw_history if isinstance(raw_history, list) else []:
-        if not isinstance(item, dict):
+    for key in ("points_history", "balance_history"):
+        raw_history = account_state.get(key)
+        if not isinstance(raw_history, list):
             continue
-        observed_day = _state_date(item.get("date"))
-        try:
-            points = int(item.get("points"))
-        except (TypeError, ValueError):
-            continue
-        if observed_day is not None and points >= 0:
-            by_day[observed_day] = points
+        for item in raw_history:
+            if not isinstance(item, dict):
+                continue
+            observed_day = _state_date(item.get("date"))
+            try:
+                points = int(item.get("points"))
+            except (TypeError, ValueError):
+                continue
+            if observed_day is not None and points >= 0:
+                # Later sources are more authoritative and overwrite earlier ones.
+                by_day[observed_day] = points
     current = by_day.get(today)
     previous = by_day.get(today - timedelta(days=1))
     if current is None:
