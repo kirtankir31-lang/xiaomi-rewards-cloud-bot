@@ -529,7 +529,10 @@ def card_data_from_report(message: str) -> dict[str, Any]:
         parts = [part.strip() for part in match.group(2).split("|")]
         for account in accounts:
             if account["slot"] == match.group(1):
-                account["state"] = " · ".join(part.lower() for part in parts[:2] if part)
+                # lowercased for a quiet look, but an acronym stays an acronym
+                account["state"] = " · ".join(
+                    part.lower().replace("https", "HTTPS") for part in parts[:2] if part
+                )
 
     total = sum(int(account["balance"]) for account in accounts if isinstance(account["balance"], int))
     target_total = max(
@@ -678,224 +681,393 @@ def card_data_from_report(message: str) -> dict[str, Any]:
             ]
         }
         data["alerts"]["note"] = "" if warnings.startswith("0") else f"policy warnings {warnings}"
+        # kept verbatim so the card can print "0" rather than invent a verdict
+        data["alerts"]["warnings"] = warnings
 
     footer = next(
         (line.strip() for line in reversed(message.splitlines()) if line.strip().startswith("Xiaomi Rewards ·")),
         "",
     )
     data["footer"] = footer
+    # the report's own closing sentence, shown as the card's one-line verdict
+    verdict = next(
+        (line.strip() for line in message.splitlines() if line.strip().startswith("✅")),
+        "",
+    )
+    data["verdict"] = verdict.lstrip("✅").strip()
     return data
 
 
 PORTRAIT_WIDTH = 1080
 PORTRAIT_HEIGHT = 2340   # phone portrait, 9:19.5 -- fills the screen, not a letterbox
 
+PORTRAIT_WIDTH = 1080
+PORTRAIT_HEIGHT = 2340   # phone portrait, 9:19.5 -- fills the screen, not a letterbox
+
+_TONE_FIELD = {
+    "good": "green",
+    "warn": "amber",
+    "bad": "red",
+    "info": "blue",
+    "brand": "violet",
+    "muted": "text_3",
+}
+
+
+def _draw_text(draw, x, top, text, font, colour, align="l", track=0.0):
+    """Draw text from its glyph-box top, optionally letter-spaced. Returns width."""
+    width = draw.textlength(text, font=font) + track * max(0, len(text) - 1)
+    if align == "c":
+        x -= width / 2
+    elif align == "r":
+        x -= width
+    baseline = top + font.getmetrics()[0]
+    if track:
+        cursor = x
+        for char in text:
+            draw.text((cursor, baseline), char, font=font, fill=colour, anchor="ls")
+            cursor += draw.textlength(char, font=font) + track
+    else:
+        draw.text((x, baseline), text, font=font, fill=colour, anchor="ls")
+    return width
+
+
+def _draw_bar(draw, x, top, width, height, fraction, colour, track_colour):
+    draw.rounded_rectangle((x, top, x + width, top + height), radius=height / 2, fill=track_colour)
+    filled = max(height, int(width * max(0.0, min(1.0, fraction))))
+    draw.rounded_rectangle((x, top, x + filled, top + height), radius=height / 2, fill=colour)
+
+
+def _balance_text(value: Any) -> str:
+    return f"{value:,}" if isinstance(value, int) else "unverif"
+
+
+def _delta_text(value: Any) -> str:
+    if not isinstance(value, int):
+        return "—"
+    return f"+{value:,}" if value > 0 else f"{value:,}"
+
+
+def _delta_tone(p: Palette, value: Any) -> str:
+    if not isinstance(value, int) or value == 0:
+        return p.text_3
+    return p.green if value > 0 else p.red
+
+
+def _target_each(note: Any) -> int | None:
+    """Read the per-account target out of "target 5,000 Mi Points each"."""
+    if not isinstance(note, str):
+        return None
+    found = _re.search(r"(\d[\d,]*)", note)
+    if not found:
+        return None
+    try:
+        return int(found.group(1).replace(",", ""))
+    except ValueError:
+        return None
+
 
 def render_card_portrait(data: dict[str, Any], *, scale: int = 2, palette: str = "ivory") -> bytes:
-    """Draw the same report as one tall card sized for a phone screen."""
+    """Draw the daily statement at phone size: one line per account, aligned columns.
+
+    The canvas is exactly PORTRAIT_WIDTH x PORTRAIT_HEIGHT so the picture fills a
+    phone screen rather than floating in a letterbox. Nothing is computed from
+    thin air: a value the report does not carry is drawn as "—" or "unverif".
+    """
     if type(scale) is not int or scale not in (1, 2, 3, 4):
         raise ValueError("Report render scale must be 1, 2, 3 or 4.")
     if palette not in PALETTES:
         raise ValueError(f"Unknown report palette: {palette}")
 
     p = PALETTES[palette]
-    tone = lambda name: getattr(p, TONE_NAMES.get(str(name), "blue"))  # noqa: E731
-
     s = scale
     width = PORTRAIT_WIDTH * s
     height = PORTRAIT_HEIGHT * s
-    m = 44 * s
-    right = width - m
-    content = right - m
+    margin = 56 * s
+    right = width - margin
+    ink_on_light = palette == "ivory"
 
-    f_brand = _font(SANS_BOLD, 23 * s)
-    f_meta = _font(SANS, 15 * s)
-    f_label = _font(SANS_BOLD, 13 * s)
+    def tone(name: Any) -> str:
+        return getattr(p, _TONE_FIELD.get(str(name), "blue"))
+
+    def tint(colour: str) -> str:
+        """A pale wash of an accent, for chips and bands."""
+        return _mix(p.panel if ink_on_light else p.panel_alt, colour, 0.14)
+
+    image = Image.new("RGB", (width, height), p.bg)
+    draw = ImageDraw.Draw(image)
+    hair = max(1, s)
+
+    f_brand = _font(SANS_BOLD, 26 * s)
+    f_meta = _font(SANS, 14 * s)
+    f_small = _font(SANS, 13 * s)
+    f_tiny = _font(SANS, 12 * s)
+    f_label = _font(SANS_BOLD, 11 * s)
+    f_hero = _font(MONO_BOLD, 150 * s)
+    f_unit = _font(SANS, 16 * s)
+    f_sec = _font(SANS_BOLD, 16 * s)
     f_name = _font(SANS_BOLD, 23 * s)
-    f_section = _font(SANS_BOLD, 19 * s)
-    f_hero = _font(MONO_BOLD, 116 * s)
-    f_unit = _font(SANS, 17 * s)
-    f_bal = _font(MONO_BOLD, 37 * s)
-    f_delta = _font(MONO_BOLD, 18 * s)
-    f_pill = _font(SANS_BOLD, 15 * s)
-    f_small = _font(SANS, 15 * s)
-    f_tiny = _font(SANS, 14 * s)
-    f_row = _font(SANS_BOLD, 18 * s)
-    f_mono_row = _font(MONO_BOLD, 16 * s)
+    f_sub = _font(SANS, 13 * s)
+    f_bal = _font(MONO_BOLD, 33 * s)
+    f_delta = _font(MONO_BOLD, 16 * s)
+    f_col = _font(SANS_BOLD, 10 * s)
+    f_mono12 = _font(MONO_BOLD, 12 * s)
+    f_stat = _font(MONO_BOLD, 30 * s)
+    f_fact = _font(SANS_BOLD, 14 * s)
 
-    c = _Canvas(width, height, p.bg)
-    d = c.draw
-
-    def pill(x_right: int, y: int, text: str, colour: str) -> None:
-        w = int(c.measure(text, f_pill)) + 30 * s
-        c.rect((x_right - w, y, x_right, y + 28 * s), radius=14 * s, fill=_mix(p.panel_alt, colour, 0.16), outline=_mix(p.hairline, colour, 0.35))
-        c.text(x_right - w + 15 * s, y + 8 * s, text, font=f_pill, colour=colour)
-
-    # ------------------------------------------------------------- header
-    y = 38 * s
-    c.rect((m, y, m + 40 * s, y + 40 * s), radius=11 * s, fill=p.panel_alt, outline=p.hairline)
-    c.text(m + 20 * s, y + 10 * s, "X", font=_font(SANS_BOLD, 17 * s), colour=p.text, anchor="ma")
-    c.text(m + 52 * s, y + 1 * s, str(data.get("brand", "XIAOMI REWARDS")), font=f_brand, colour=p.text)
-    c.text(m + 52 * s, y + 25 * s, str(data.get("subtitle_env", "")), font=f_tiny, colour=p.text_3)
-    healthy_text = str(data.get("status_text", ""))
-    pill(right, y + 5 * s, healthy_text, tone(data.get("status_tone", "good")))
-    y += 52 * s
-    c.text(right, y, str(data.get("subtitle", "")), font=f_tiny, colour=p.text_3, anchor="ra")
-    y += 20 * s
-    c.hline(m, right, y, p.hairline)
-
-    # --------------------------------------------------------------- hero
     hero = data.get("headline") or {}
+    accounts = [a for a in (data.get("accounts") or []) if isinstance(a, dict)]
+    ledger = data.get("ledger") if isinstance(data.get("ledger"), dict) else {}
+    alerts = data.get("alerts") if isinstance(data.get("alerts"), dict) else {}
+    rotation = data.get("rotation") if isinstance(data.get("rotation"), dict) else {}
+    pace_rows = {
+        str(row.get("name")): row
+        for row in ((data.get("pace") or {}).get("rows") or [])
+        if isinstance(row, dict)
+    }
+
+    # ------------------------------------------------------------------ header
+    y = 46 * s
+    draw.rounded_rectangle((margin, y, margin + 44 * s, y + 44 * s), radius=12 * s,
+                           fill=p.text if ink_on_light else p.panel_alt)
+    _draw_text(draw, margin + 22 * s, y + 11 * s, "X", _font(SANS_BOLD, 20 * s),
+               p.panel if ink_on_light else p.text, align="c")
+    _draw_text(draw, margin + 60 * s, y - 1 * s, str(data.get("brand", "XIAOMI REWARDS")),
+               f_brand, p.text, track=1.2 * s)
+    _draw_text(draw, margin + 60 * s, y + 31 * s, str(data.get("subtitle_env", "")), f_small, p.text_3)
+    _draw_text(draw, right, y + 3 * s, str(data.get("subtitle", "")).upper(), f_meta, p.text_2, align="r")
+    status_text = str(data.get("status_text", ""))
+    if status_text:
+        pill_font = _font(SANS_BOLD, 11 * s)
+        pill_w = int(draw.textlength(status_text, font=pill_font)) + 26 * s
+        pill_h = 28 * s
+        pill_top = y + 26 * s
+        draw.rounded_rectangle((right - pill_w, pill_top, right, pill_top + pill_h),
+                               radius=pill_h / 2, fill=tint(tone(data.get("status_tone", "good"))))
+        _draw_text(draw, right - pill_w + 13 * s, pill_top + 7 * s, status_text, pill_font,
+                   tone(data.get("status_tone", "good")))
+    y += 68 * s
+    draw.line((margin, y, right, y), fill=p.hairline, width=hair)
+    y += 34 * s
+
+    # -------------------------------------------------------------------- hero
+    _draw_text(draw, margin, y, str(hero.get("label", "Fleet balance")).upper(),
+               f_label, p.text_3, track=2.4 * s)
     y += 22 * s
-    if hero:
-        c.text(m, y, str(hero.get("label", "")).upper(), font=f_label, colour=p.text_3)
-        y += 18 * s
-        value = str(hero.get("value", "—"))
-        c.text(m, y - 6 * s, value, font=f_hero, colour=p.text)
-        vw = c.measure(value, f_hero)
-        c.text(m + vw + 10 * s, y + 68 * s, str(hero.get("unit", "")), font=f_unit, colour=p.text_3)
-        y += 128 * s
-        chips = hero.get("chips") or []
-        chip_x = m
-        for chip in chips:
-            text = f"{chip.get('label', '')} {chip.get('value', '')}".strip()
-            chip_tone = tone(chip.get("tone", "good"))
-            cw = int(c.measure(text, f_pill)) + 26 * s
-            c.rect((chip_x, y, chip_x + cw, y + 26 * s), radius=13 * s, fill=_mix(p.panel_alt, chip_tone, 0.18))
-            c.text(chip_x + 13 * s, y + 7 * s, text, font=f_pill, colour=chip_tone)
-            chip_x += cw + 8 * s
-        if chips:
-            y += 40 * s
-        stats = hero.get("stats") or []
-        if stats:
-            stat_w = content // max(1, len(stats))
-            for index, stat in enumerate(stats):
-                sx = m + index * stat_w
-                c.text(sx, y + 1 * s, str(stat.get("label", "")).upper(), font=f_tiny, colour=p.text_3)
-                c.text(sx, y + 16 * s, str(stat.get("value", "—")), font=_font(SANS_BOLD, 15 * s), colour=p.text)
-            y += 34 * s
-        else:
-            y += 6 * s
-    c.hline(m, right, y, p.hairline)
+    value = str(hero.get("value", "—"))
+    value_w = _draw_text(draw, margin, y, value, f_hero, p.text)
+    _draw_text(draw, margin + value_w + 10 * s, y + 104 * s, str(hero.get("unit", "")),
+               f_unit, p.text_2)
 
-    # ----------------------------------------------------------- accounts
-    accounts = list(data.get("accounts") or [])
-    if accounts:
-        y += 22 * s
-        c.text(m, y, "ACCOUNT PROGRESS", font=f_section, colour=p.text)
-        c.text(right, y + 2 * s, str(data.get("accounts_note", "")), font=f_tiny, colour=p.text_3, anchor="ra")
-        y += 26 * s
-        c.text(m, y, "ACCOUNT", font=f_label, colour=p.text_3)
-        c.text(right, y, "TODAY", font=f_label, colour=p.text_3, anchor="ra")
-        y += 16 * s
-        c.hline(m, right, y, p.hairline)
+    target_each = _target_each(data.get("accounts_note"))
+    balance_total = sum(
+        int(a["balance"]) for a in accounts if isinstance(a.get("balance"), int)
+    )
+    if target_each and accounts:
+        fleet_target = target_each * len(accounts)
+        share = balance_total / fleet_target if fleet_target else 0.0
+        block_x = right - 300 * s
+        _draw_text(draw, right, y + 18 * s, f"{share * 100:.1f}%", _font(MONO_BOLD, 34 * s),
+                   p.text, align="r")
+        _draw_text(draw, right, y + 62 * s, f"of {fleet_target:,} target", f_small, p.text_3, align="r")
+        _draw_bar(draw, block_x, y + 96 * s, 300 * s, 8 * s, share, p.blue, p.hairline)
+        _draw_text(draw, right, y + 112 * s, f"{balance_total:,} banked", f_tiny, p.text_3, align="r")
+    # the hero figure is a comma-separated monospaced number: its comma hangs
+    # below the baseline, so the rule beneath needs clearance
+    y += 182 * s
 
-        row_h = 106 * s
-        bar_x1 = right - 118 * s
-        for account in accounts:
-            top = y
-            c.text(m, top + 10 * s, str(account.get("slot", "")), font=_font(MONO_BOLD, 14 * s), colour=p.text_3)
-            c.text(m + 44 * s, top + 2 * s, str(account.get("name", "")), font=f_name, colour=p.text)
-            state = str(account.get("state", ""))
-            if state:
-                c.text(m + 44 * s, top + 32 * s, state, font=f_tiny, colour=p.text_3)
-            raw_balance = account.get("balance")
-            balance_text = f"{int(raw_balance):,}" if isinstance(raw_balance, int) else "—"
-            c.text(right - 118 * s, top + 2 * s, balance_text, font=f_bal, colour=p.text, anchor="ra")
-            today = account.get("today")
-            if today in (None, ""):
-                c.text(right, top + 12 * s, "—", font=f_delta, colour=p.text_3, anchor="ra")
-            else:
-                delta = int(today)
-                c.text(
-                    right,
-                    top + 12 * s,
-                    f"{delta:+,}",
-                    font=f_delta,
-                    colour=p.green if delta > 0 else (p.red if delta < 0 else p.text_3),
-                    anchor="ra",
-                )
-            fraction = float(account.get("progress", 0.0) or 0.0)
-            c.bar((m, top + 62 * s, bar_x1, top + 71 * s), fraction, p.amber if fraction < 0.12 else p.green, p.panel_alt, s)
-            c.text(m, top + 78 * s, f"{fraction * 100:.1f}% · {int(account.get('left', 0)):,} left", font=f_tiny, colour=p.text_3)
-            y += row_h
-            c.hline(m, right, y - 4 * s, _mix(p.hairline, p.bg, 0.3))
-        y += 12 * s
+    # chips: the day delta first, then the counters the report already prints
+    chips: list[tuple[str, str]] = []
+    for chip in hero.get("chips") or []:
+        if isinstance(chip, dict) and chip.get("value"):
+            chips.append((f"{chip['value']} {str(chip.get('label', '')).upper()}".strip(),
+                          str(chip.get("tone", "good"))))
+    for stat in hero.get("stats") or []:
+        if not isinstance(stat, dict):
+            continue
+        label = str(stat.get("label", "")).upper()
+        value_text = str(stat.get("value", "—"))
+        head, _, tail = value_text.partition("/")
+        ok = value_text == "0" or (tail and head == tail)
+        chips.append((f"{value_text} {label}".strip(), "good" if ok else "warn"))
+    if chips:
+        strip_top = y
+        strip_h = 86 * s
+        draw.line((margin, strip_top, right, strip_h and strip_top, ), fill=p.hairline, width=hair)
+        column_w = (right - margin) / len(chips)
+        for index, (text, chip_tone) in enumerate(chips):
+            cx = margin + index * column_w
+            words = text.split(" ", 1)
+            head = words[0]
+            tail = words[1] if len(words) > 1 else ""
+            _draw_text(draw, cx, strip_top + 20 * s, head, _font(MONO_BOLD, 28 * s), tone(chip_tone))
+            if tail:
+                _draw_text(draw, cx, strip_top + 56 * s, tail, f_col, p.text_3, track=1.4 * s)
+        draw.line((margin, strip_top + strip_h, right, strip_top + strip_h), fill=p.hairline, width=hair)
+        y += strip_h + 26 * s
 
-    # --------------------------------------------------------------- pace
-    pace = data.get("pace") or {}
-    if pace:
-        y += 18 * s
-        c.text(m, y, "WEEKLY PACE", font=f_section, colour=p.text)
-        c.text(right, y + 2 * s, str(pace.get("review", "")), font=f_tiny, colour=p.text_3, anchor="ra")
-        y += 26 * s
-        c.hline(m, right, y, p.hairline)
-        y += 8 * s
-        for row in pace.get("rows") or []:
-            colour = tone(row.get("tone", "info"))
-            c.text(m, y + 8 * s, str(row.get("name", "")), font=f_row, colour=p.text)
-            claim = str(row.get("claim", ""))
-            c.text(m + 168 * s, y + 8 * s, claim, font=f_mono_row, colour=p.text_2)
-            done, _, planned = claim.partition("/")
-            if done.isdigit() and planned.isdigit() and int(planned) > 0:
-                c.bar((m + 232 * s, y + 14 * s, m + 372 * s, y + 20 * s), int(done) / int(planned), colour, p.panel_alt, s)
-            badge = str(row.get("status", "")).replace("_", " ").upper()
-            bw = int(c.measure(badge, _font(SANS_BOLD, 9 * s))) + 18 * s
-            c.rect((right - bw, y + 4 * s, right, y + 22 * s), radius=9 * s, fill=_mix(p.panel_alt, colour, 0.18))
-            c.text(right - bw / 2, y + 8 * s, badge, font=_font(SANS_BOLD, 9 * s), colour=colour, anchor="ma")
-            y += 46 * s
-        if False and pace.get("note"):
-            c.text(m, y + 2 * s, str(pace["note"]), font=_font(SANS, 10 * s), colour=p.text_3)
-            y += 20 * s
-        c.hline(m, right, y + 6 * s, p.hairline)
+    # verdict band: the report's own closing sentence
+    verdict = str(data.get("verdict", "") or "").strip()
+    if verdict:
+        band_h = 56 * s
+        draw.rounded_rectangle((margin, y, right, y + band_h), radius=14 * s,
+                               fill=tint(p.green))
+        _draw_text(draw, margin + 20 * s, y + 15 * s, verdict, _font(SANS_BOLD, 14 * s), p.green)
+        y += band_h + 30 * s
+
+    # ---------------------------------------------------------------- accounts
+    _draw_text(draw, margin, y, "ACCOUNT PROGRESS", f_sec, p.text, track=1.0 * s)
+    note = str(data.get("accounts_note", ""))
+    if note:
+        _draw_text(draw, right, y + 2 * s, note, f_small, p.text_3, align="r")
+    y += 34 * s
+    col_delta_x = right - 168 * s
+    _draw_text(draw, margin + 46 * s, y, "ACCOUNT", f_col, p.text_3, track=1.6 * s)
+    _draw_text(draw, margin + 414 * s, y, "PROGRESS", f_col, p.text_3, track=1.6 * s)
+    _draw_text(draw, margin + 644 * s, y, "PACE", f_col, p.text_3, track=1.6 * s)
+    _draw_text(draw, col_delta_x, y, "TODAY", f_col, p.text_3, align="r", track=1.6 * s)
+    _draw_text(draw, right, y, "BALANCE", f_col, p.text_3, align="r", track=1.6 * s)
+    y += 20 * s
+    draw.line((margin, y, right, y), fill=p.hairline, width=hair)
+
+    for account in accounts:
         y += 14 * s
+        name = str(account.get("name", "—"))
+        slot = str(account.get("slot", ""))
+        balance = account.get("balance")
+        delta = account.get("today")
+        progress = account.get("progress")
+        left = account.get("left")
+        state = str(account.get("state", "")).strip()
+        delta_colour = _delta_tone(p, delta)
+        pace = pace_rows.get(name) or {}
+        status = str(pace.get("status", "")).strip()
+        status_colour = tone(pace.get("tone", "muted")) if status else p.text_3
 
-    # ----------------------------------------------------------- rotation
-    rotation = data.get("rotation") or {}
-    if rotation:
-        c.text(m, y, "ROTATION", font=f_section, colour=p.text)
-        c.text(right, y + 2 * s, str(rotation.get("caption", "")), font=f_tiny, colour=p.text_3, anchor="ra")
-        y += 24 * s
-        facts = rotation.get("facts") or []
-        if facts:
-            col_w = content // len(facts)
-            for index, fact in enumerate(facts):
-                fx = m + index * col_w
-                c.text(fx, y, str(fact.get("label", "")).upper(), font=f_label, colour=p.text_3)
-                c.text(fx, y + 14 * s, str(fact.get("value", "—")), font=_font(SANS_BOLD, 13 * s), colour=tone(fact.get("tone", "info")))
-            y += 40 * s
-        for chip in (rotation.get("assignments") or [])[:2]:
-            role = str(chip.get("role", ""))
-            c.text(m, y, str(chip.get("month", "")), font=_font(MONO_BOLD, 12 * s), colour=p.text_2)
-            c.text(m + 100 * s, y, str(chip.get("account", "")), font=_font(SANS_BOLD, 13 * s), colour=p.text)
-            c.text(right, y, role.upper(), font=_font(SANS_BOLD, 9 * s), colour=p.green if role.lower().startswith("primary") else p.text_3, anchor="ra")
-            y += 30 * s
-        c.hline(m, right, y + 4 * s, p.hairline)
-        y += 22 * s
+        _draw_text(draw, margin, y + 10 * s, slot, f_mono12, p.text_3)
+        _draw_text(draw, margin + 46 * s, y + 4 * s, name, f_name, p.text, track=0.4 * s)
+        detail = state if state else "not reported"
+        if isinstance(left, int):
+            detail = f"{detail} · {left:,} left" if detail else f"{left:,} left"
+        _draw_text(draw, margin + 46 * s, y + 37 * s, detail[:52], f_sub, p.text_3)
 
-    # -------------------------------------------------------------- status
-    ledger = data.get("ledger") or {}
-    alerts = data.get("alerts") or {}
+        if isinstance(progress, float) or isinstance(progress, int):
+            _draw_bar(draw, margin + 414 * s, y + 20 * s, 170 * s, 8 * s,
+                      float(progress), p.text_2 if isinstance(balance, int) else p.text_3,
+                      p.hairline)
+            _draw_text(draw, margin + 414 * s, y + 40 * s, f"{float(progress) * 100:.1f}%",
+                       f_mono12, p.text_3)
+        else:
+            _draw_text(draw, margin + 414 * s, y + 20 * s, "—", f_mono12, p.text_3)
+
+        if pace:
+            _draw_text(draw, margin + 644 * s, y + 8 * s, str(pace.get("claim", "—")),
+                       _font(MONO_BOLD, 15 * s), p.text_2)
+            if status:
+                _draw_text(draw, margin + 644 * s, y + 36 * s, status.upper(),
+                           _font(SANS_BOLD, 10 * s), status_colour, track=0.6 * s)
+        else:
+            _draw_text(draw, margin + 644 * s, y + 10 * s, "—", f_mono12, p.text_3)
+
+        _draw_text(draw, col_delta_x, y + 20 * s, _delta_text(delta), f_delta, delta_colour, align="r")
+        _draw_text(draw, right, y + 6 * s, _balance_text(balance), f_bal,
+                   p.text if isinstance(balance, int) else p.text_3, align="r")
+        y += 86 * s
+        draw.line((margin, y, right, y), fill=p.hairline, width=hair)
+
+    # ------------------------------------------------------------- weekly pace
+    pace = data.get("pace") if isinstance(data.get("pace"), dict) else {}
+    pace_list = [row for row in (pace.get("rows") or []) if isinstance(row, dict)]
+    if pace_list:
+        y += 44 * s
+        _draw_text(draw, margin, y, "WEEKLY PACE", f_sec, p.text, track=1.0 * s)
+        review = str(pace.get("review", "")).strip()
+        if review:
+            _draw_text(draw, right, y + 2 * s, review, f_small, p.text_3, align="r")
+        y += 32 * s
+        for row in pace_list:
+            claim = str(row.get("claim", "")).strip()
+            done_text, _, plan_text = claim.partition("/")
+            done = int(done_text) if done_text.isdigit() else 0
+            plan = int(plan_text) if plan_text.isdigit() else 0
+            status = str(row.get("status", "")).strip()
+            _draw_text(draw, margin, y + 2 * s, str(row.get("name", "")), _font(SANS_BOLD, 15 * s),
+                       p.text, track=0.3 * s)
+            dot_x = margin + 250 * s
+            for index in range(min(plan, 8)):
+                filled = index < done
+                colour = tone(row.get("tone", "muted")) if filled else p.hairline
+                draw.ellipse((dot_x + index * 17 * s, y + 5 * s,
+                              dot_x + index * 17 * s + 10 * s, y + 15 * s), fill=colour)
+            _draw_text(draw, dot_x + min(plan, 8) * 17 * s + 10 * s, y + 2 * s, claim or "—",
+                       f_mono12, p.text_3)
+            if status:
+                _draw_text(draw, right, y + 2 * s, status.upper(), _font(SANS_BOLD, 11 * s),
+                           tone(row.get("tone", "muted")), align="r", track=0.6 * s)
+            y += 28 * s
+        draw.line((margin, y + 6 * s, right, y + 6 * s), fill=p.hairline, width=hair)
+
+    # ---------------------------------------------------------------- rotation
+    facts = [f for f in (rotation.get("facts") or []) if isinstance(f, dict)]
+    assignments = [a for a in (rotation.get("assignments") or []) if isinstance(a, dict)]
+    if facts:
+        y += 40 * s
+        _draw_text(draw, margin, y, "ROTATION", f_sec, p.text, track=1.0 * s)
+        caption = str(rotation.get("caption", "")).strip()
+        if caption:
+            _draw_text(draw, right, y + 2 * s, caption.upper(), f_tiny, p.text_3, align="r")
+        y += 30 * s
+        slot_w = (right - margin) / max(1, len(facts))
+        for index, fact in enumerate(facts):
+            fx = margin + index * slot_w
+            _draw_text(draw, fx, y, str(fact.get("label", "")).upper(), f_col, p.text_3, track=1.2 * s)
+            _draw_text(draw, fx, y + 18 * s, str(fact.get("value", "—")), f_fact,
+                       tone(fact.get("tone", "info")))
+        y += 50 * s
+        if assignments:
+            first, second = assignments[0], (assignments[1] if len(assignments) > 1 else {})
+            line = f"{first.get('month', '—')} · {first.get('account', '—')} {first.get('role', '')}".strip()
+            if second:
+                line += f"   ·   {second.get('account', '—')} {second.get('role', '')}".strip()
+            _draw_text(draw, margin, y, line, f_tiny, p.text_3)
+        draw.line((margin, y + 26 * s, right, y + 26 * s), fill=p.hairline, width=hair)
+
+    # ------------------------------------------------------------------ system
     rows: list[tuple[str, str, str]] = []
     if ledger:
-        rows.append(("Daily claim release", str(ledger.get("release", "—")), tone(ledger.get("release_tone", "good"))))
-        rows.append(("Global release switch", str(ledger.get("switch", "—")), tone(ledger.get("switch_tone", "good"))))
-        rows.append(("Credit ledger ready", str(ledger.get("ready", "—")), tone(ledger.get("ready_tone", "warn"))))
+        rows.append(("Claim release", str(ledger.get("release", "—")), tone(ledger.get("release_tone", "warn"))))
+        rows.append(("Global release switch", str(ledger.get("switch", "—")), tone(ledger.get("switch_tone", "warn"))))
+        rows.append(("Credit-ledger forecast", str(ledger.get("ready", "—")), tone(ledger.get("ready_tone", "warn"))))
     for fact in alerts.get("facts") or []:
-        rows.append((str(fact.get("label", "")), str(fact.get("value", "—")), tone(fact.get("tone", "good"))))
-    if rows:
-        c.text(m, y, "SYSTEM", font=f_section, colour=p.text)
-        y += 24 * s
-        c.hline(m, right, y, p.hairline)
-        for label, value, colour in rows:
-            c.text(m, y + 10 * s, label, font=f_small, colour=p.text_2)
-            c.text(right, y + 9 * s, value, font=_font(SANS_BOLD, 13 * s), colour=colour, anchor="ra")
-            y += 40 * s
-            c.hline(m, right, y - 2 * s, _mix(p.hairline, p.bg, 0.3))
+        if isinstance(fact, dict):
+            rows.append((str(fact.get("label", "")), str(fact.get("value", "—")), tone(fact.get("tone", "info"))))
+    warnings = str(alerts.get("warnings", "")).strip()
+    if warnings:
+        rows.append(("Policy warnings", warnings, p.green if warnings.startswith("0") else p.amber))
 
-    # -------------------------------------------------------------- footer
-    footer_y = max(y + 22 * s, height - 46 * s)
-    c.hline(m, right, footer_y, p.hairline)
-    c.text(m, footer_y + 12 * s, str(data.get("footer", "")), font=_font(SANS, 10 * s), colour=p.text_3)
-    c.text(right, footer_y + 12 * s, str(data.get("generated", "")), font=_font(SANS, 10 * s), colour=p.text_3, anchor="ra")
-    return c.crop_to(max(height, footer_y + 40 * s))
+    if rows:
+        y += 46 * s
+        _draw_text(draw, margin, y, "SYSTEM", f_sec, p.text, track=1.0 * s)
+        y += 28 * s
+        for label, value_text, colour in rows:
+            _draw_text(draw, margin, y, label, f_small, p.text_2)
+            _draw_text(draw, right, y, value_text, _font(SANS_BOLD, 13 * s), colour, align="r")
+            y += 25 * s
+            draw.line((margin, y, right, y), fill=p.hairline, width=hair)
+            y += 10 * s
+
+    footnote = "Claim permission and annual credit-ledger forecasting are separate."
+    y += 12 * s
+    _draw_text(draw, margin, y, footnote, f_tiny, p.text_3)
+
+    # ------------------------------------------------------------------ footer
+    footer_y = height - 92 * s
+    draw.line((margin, footer_y, right, footer_y), fill=p.hairline, width=hair)
+    _draw_text(draw, margin, footer_y + 14 * s, str(data.get("footer", "")), f_tiny, p.text_3)
+    generated = str(data.get("generated", "") or "")
+    if generated:
+        _draw_text(draw, right, footer_y + 14 * s, generated, f_tiny, p.text_3, align="r")
+
+    buffer = BytesIO()
+    image.save(buffer, format="PNG", optimize=True)
+    return buffer.getvalue()
