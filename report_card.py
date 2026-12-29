@@ -1,14 +1,13 @@
-"""Draw the daily operations report as a dashboard card.
+"""Draw the daily operations report as one high-resolution card.
 
-Presentation only. It receives the numbers the text report already shows and
-draws them; it never computes, repairs or invents a value, so the picture and
-the Telegram text cannot disagree.
+Presentation only: every value is handed in by the caller, nothing is computed,
+repaired or invented here, so the picture and the Telegram text cannot disagree.
 
-Three looks are available so the owner can choose one:
+The look follows financial-statement conventions: a quiet near-black canvas,
+one accent colour, hairline rules instead of boxes, and tabular figures in a
+monospaced face so columns line up exactly.
 
-``violet``   dark navy with a violet-to-blue header (metric tiles, account rows)
-``emerald``  deep green-teal with a hero points ticker and account tiles
-``paper``    light, printable statement look with the hero ticker
+Two palettes are available -- ``graphite`` (default, dark) and ``ivory`` (light).
 """
 
 from __future__ import annotations
@@ -19,106 +18,63 @@ from typing import Any
 
 from PIL import Image, ImageDraw, ImageFont
 
-# ------------------------------------------------------------------ tones ---
+BASE_WIDTH = 1400
 
-GREEN = "#22C55E"
-AMBER = "#F5A524"
-RED = "#F0554B"
-BLUE = "#4C8DFF"
-VIOLET = "#8B5CF6"
-CYAN = "#22D3EE"
-TEAL = "#14B8A6"
-
-BASE_TONES = {
-    "good": GREEN,
-    "warn": AMBER,
-    "bad": RED,
-    "info": BLUE,
-    "brand": VIOLET,
-    "calm": CYAN,
-    "muted": "#6B7C99",
-}
+FONT_ROOT = "/usr/share/fonts/truetype/dejavu/"
+SANS = (FONT_ROOT + "DejaVuSans.ttf", "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf")
+SANS_BOLD = (FONT_ROOT + "DejaVuSans-Bold.ttf", "/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf")
+MONO_BOLD = (FONT_ROOT + "DejaVuSansMono-Bold.ttf", "/usr/share/fonts/truetype/liberation2/LiberationMono-Bold.ttf")
 
 
 @dataclass(frozen=True)
-class Theme:
+class Palette:
     bg: str
     panel: str
     panel_alt: str
-    border: str
+    hairline: str
     text: str
-    muted: str
-    faint: str
-    head_from: str
-    head_to: str
-    track: str
-    tones: dict[str, str]
+    text_2: str
+    text_3: str
+    green: str
+    amber: str
+    red: str
+    blue: str
+    violet: str
 
 
-THEMES: dict[str, Theme] = {
-    "violet": Theme(
-        bg="#0A0F1E",
-        panel="#121A2E",
-        panel_alt="#17213A",
-        border="#233050",
-        text="#E9EFFA",
-        muted="#8DA0C2",
-        faint="#5B6C8C",
-        head_from=VIOLET,
-        head_to=BLUE,
-        track="#1B2540",
-        tones=BASE_TONES,
-    ),
-    "emerald": Theme(
-        bg="#04100E",
-        panel="#0B1B18",
-        panel_alt="#102522",
-        border="#1C3A34",
-        text="#E8F6F1",
-        muted="#8BB0A7",
-        faint="#5C7F77",
-        head_from="#059669",
-        head_to="#0EA5E9",
-        track="#122B27",
-        tones={**BASE_TONES, "brand": TEAL},
-    ),
-    "paper": Theme(
-        bg="#EEF2F8",
-        panel="#FFFFFF",
-        panel_alt="#F6F9FE",
-        border="#DCE4F0",
-        text="#0E1729",
-        muted="#45587A",
-        faint="#6F82A0",
-        head_from="#1E2B45",
-        head_to="#33507F",
-        track="#E4EAF4",
-        tones={
-            "good": "#15803D",
-            "warn": "#B45309",
-            "bad": "#B91C1C",
-            "info": "#1D4ED8",
-            "calm": "#0E7490",
-            "brand": "#6D28D9",
-            "muted": "#64748B",
-        },
-    ),
-}
-
-FONT_ROOT = "/usr/share/fonts/truetype/dejavu/"
-SANS = (
-    FONT_ROOT + "DejaVuSans.ttf",
-    "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf",
-)
-SANS_BOLD = (
-    FONT_ROOT + "DejaVuSans-Bold.ttf",
-    "/usr/share/fonts/truetype/liberation2/LiberationSans-Bold.ttf",
+GRAPHITE = Palette(
+    bg="#06080D",
+    panel="#0C1017",
+    panel_alt="#111722",
+    hairline="#1D2531",
+    text="#F3F6FB",
+    text_2="#98A4B6",
+    text_3="#5F6B7C",
+    green="#17C964",
+    amber="#F5A524",
+    red="#FF5C61",
+    blue="#6E8BFF",
+    violet="#A78BFA",
 )
 
-WIDTH = 1400
+IVORY = Palette(
+    bg="#F6F7F9",
+    panel="#FFFFFF",
+    panel_alt="#F2F4F8",
+    hairline="#E3E7EF",
+    text="#0B1220",
+    text_2="#5A6577",
+    text_3="#8A94A4",
+    green="#0E9F5A",
+    amber="#B26B00",
+    red="#C2323A",
+    blue="#2A4FD8",
+    violet="#6D3BE4",
+)
 
+PALETTES = {"graphite": GRAPHITE, "ivory": IVORY}
 
-# -------------------------------------------------------------- utilities ---
+TONE_NAMES = {"good": "green", "warn": "amber", "bad": "red", "info": "blue", "brand": "violet", "muted": "text_3"}
 
 
 def _rgb(value: str | tuple[int, int, int]) -> tuple[int, int, int]:
@@ -128,7 +84,7 @@ def _rgb(value: str | tuple[int, int, int]) -> tuple[int, int, int]:
     return tuple(int(value[i : i + 2], 16) for i in (0, 2, 4))  # type: ignore[return-value]
 
 
-def _mix(first: str | tuple[int, int, int], second: str | tuple[int, int, int], ratio: float) -> tuple[int, int, int]:
+def _mix(first: str, second: str, ratio: float) -> tuple[int, int, int]:
     a, b = _rgb(first), _rgb(second)
     return tuple(round(a[i] + (b[i] - a[i]) * ratio) for i in range(3))  # type: ignore[return-value]
 
@@ -142,415 +98,283 @@ def _font(paths: tuple[str, ...], size: int) -> ImageFont.FreeTypeFont:
     raise RuntimeError("A TrueType font is required to draw the report card.")
 
 
-def _vertical_gradient(size: tuple[int, int], top: str, bottom: str) -> Image.Image:
-    mask = Image.linear_gradient("L").resize(size)
-    return Image.composite(Image.new("RGB", size, _rgb(bottom)), Image.new("RGB", size, _rgb(top)), mask)
+class _Canvas:
+    """Thin wrapper that keeps every drawing call in one place."""
 
+    def __init__(self, width: int, height: int, background: str) -> None:
+        self.image = Image.new("RGBA", (width, height), _rgb(background) + (255,))
+        self.draw = ImageDraw.Draw(self.image)
 
-def _horizontal_gradient(size: tuple[int, int], left: str, right: str) -> Image.Image:
-    mask = Image.linear_gradient("L").rotate(270, expand=True).resize(size)
-    return Image.composite(Image.new("RGB", size, _rgb(right)), Image.new("RGB", size, _rgb(left)), mask)
+    def rect(self, box, *, radius=0, fill=None, outline=None, width=1) -> None:
+        self.draw.rounded_rectangle(
+            box,
+            radius=radius,
+            fill=_rgb(fill) + (255,) if fill else None,
+            outline=_rgb(outline) + (255,) if outline else None,
+            width=width,
+        )
 
+    def hline(self, x0: int, x1: int, y: int, colour: str) -> None:
+        self.draw.line((x0, y, x1, y), fill=_rgb(colour) + (255,), width=1)
 
-def _bar(
-    canvas: Image.Image,
-    box: tuple[int, int, int, int],
-    fraction: float,
-    colour: str,
-    track: str,
-) -> None:
-    x0, y0, x1, y1 = box
-    radius = max(1, (y1 - y0) // 2)
-    ImageDraw.Draw(canvas).rounded_rectangle(box, radius=radius, fill=_rgb(track))
-    fraction = 0.0 if fraction < 0 else (1.0 if fraction > 1 else fraction)
-    filled = round((x1 - x0) * fraction)
-    if filled < radius * 2:
-        if filled > 0:
-            ImageDraw.Draw(canvas).rounded_rectangle(
-                (x0, y0, x0 + radius * 2, y1), radius=radius, fill=_rgb(colour)
-            )
-        return
-    piece = _horizontal_gradient((filled, y1 - y0), colour, _mix(colour, "#FFFFFF", 0.30)).convert("RGBA")
-    mask = Image.new("L", (filled, y1 - y0), 0)
-    ImageDraw.Draw(mask).rounded_rectangle((0, 0, filled - 1, y1 - y0 - 1), radius=radius, fill=255)
-    canvas.paste(piece, (x0, y0), mask)
+    def text(self, x: int, y: int, value: str, *, font, colour: str, anchor: str = "la") -> None:
+        self.draw.text((x, y), str(value), font=font, fill=_rgb(colour) + (255,), anchor=anchor)
 
+    def measure(self, value: str, font) -> float:
+        return self.draw.textlength(str(value), font=font)
 
-# ------------------------------------------------------------------ card ---
+    def bar(self, box, fraction: float, colour: str, track: str, scale: int) -> None:
+        x0, y0, x1, y1 = box
+        radius = max(1, (y1 - y0) // 2)
+        self.draw.rounded_rectangle(box, radius=radius, fill=_rgb(track) + (255,))
+        fraction = 0.0 if fraction < 0 else (1.0 if fraction > 1 else fraction)
+        filled = round((x1 - x0) * fraction)
+        if filled <= 0:
+            return
+        filled = max(filled, radius * 2)
+        self.draw.rounded_rectangle((x0, y0, x0 + filled, y1), radius=radius, fill=_rgb(colour) + (255,))
+
+    def crop_to(self, height: int) -> bytes:
+        card = self.image.crop((0, 0, self.image.width, min(height, self.image.height)))
+        buffer = BytesIO()
+        card.convert("RGB").save(buffer, format="PNG", optimize=True)
+        return buffer.getvalue()
 
 
 def render_card(
     data: dict[str, Any],
     *,
     scale: int = 2,
-    theme: str = "violet",
-    layout: str = "rows",
+    palette: str = "graphite",
 ) -> bytes:
     """Render the whole report as one PNG card."""
-    if type(scale) is not int or scale not in (1, 2):
-        raise ValueError("Report render scale must be 1 or 2.")
-    if theme not in THEMES:
-        raise ValueError(f"Unknown report theme: {theme}")
-    if layout not in {"rows", "tiles"}:
-        raise ValueError(f"Unknown account layout: {layout}")
+    if type(scale) is not int or scale not in (1, 2, 3):
+        raise ValueError("Report render scale must be 1, 2 or 3.")
+    if palette not in PALETTES:
+        raise ValueError(f"Unknown report palette: {palette}")
 
-    t = THEMES[theme]
-    tone_of = lambda name: t.tones.get(str(name), t.tones["info"])  # noqa: E731
+    p = PALETTES[palette]
+    tone = lambda name: getattr(p, TONE_NAMES.get(str(name), "blue"))  # noqa: E731
 
     s = scale
-    width = WIDTH * s
-    margin = 26 * s
-    pad = 22 * s
-    panel_w = width - 2 * margin
-    inner_x = margin + pad
-    inner_right = margin + panel_w - pad
+    width = BASE_WIDTH * s
+    m = 44 * s                      # page margin
+    right = width - m
+    content = right - m
 
-    f_brand = _font(SANS_BOLD, 30 * s)
-    f_title = _font(SANS_BOLD, 15 * s)
-    f_meta = _font(SANS, 14 * s)
-    f_label = _font(SANS_BOLD, 12 * s)
-    f_value = _font(SANS_BOLD, 34 * s)
-    f_name = _font(SANS_BOLD, 19 * s)
-    f_small = _font(SANS, 13 * s)
-    f_tiny = _font(SANS_BOLD, 11 * s)
-    f_row_value = _font(SANS_BOLD, 22 * s)
-    f_pill = _font(SANS_BOLD, 13 * s)
+    # type scale
+    f_micro = _font(SANS_BOLD, 10 * s)
+    f_label = _font(SANS_BOLD, 11 * s)
+    f_small = _font(SANS, 12 * s)
+    f_body = _font(SANS, 13 * s)
+    f_name = _font(SANS_BOLD, 16 * s)
+    f_section = _font(SANS_BOLD, 14 * s)
+    f_pill = _font(SANS_BOLD, 11 * s)
+    f_hero = _font(MONO_BOLD, 74 * s)
+    f_hero_unit = _font(SANS, 14 * s)
+    f_num = _font(MONO_BOLD, 22 * s)
+    f_num_small = _font(MONO_BOLD, 13 * s)
+    f_stat = _font(MONO_BOLD, 19 * s)
+    f_card_head = _font(SANS_BOLD, 15 * s)
 
-    canvas = Image.new("RGBA", (width, 3200 * s), _rgb(t.bg) + (255,))
-    draw = ImageDraw.Draw(canvas)
+    c = _Canvas(width, 3600 * s, p.bg)
 
-    def section(y: int, number: str, title: str) -> int:
-        accent = {"01": BLUE, "02": GREEN, "03": VIOLET, "04": CYAN, "05": AMBER, "06": RED}.get(number, BLUE)
-        draw.rounded_rectangle((28 * s, y + 6 * s, 34 * s, y + 28 * s), radius=3 * s, fill=_rgb(accent))
-        draw.text((46 * s, y), number, font=_font(SANS_BOLD, 20 * s), fill=_rgb(accent))
-        draw.text((86 * s, y), title.upper(), font=_font(SANS_BOLD, 20 * s), fill=_rgb(t.text))
-        return y + 38 * s
-
-    y = margin
-
-    # ---- header band --------------------------------------------------
-    header_h = 112 * s
-    band = _vertical_gradient((panel_w, header_h), t.head_from, t.head_to).convert("RGBA")
-    mask = Image.new("L", band.size, 0)
-    ImageDraw.Draw(mask).rounded_rectangle((0, 0, panel_w - 1, header_h - 1), radius=18 * s, fill=255)
-    canvas.paste(band, (margin, y), mask)
-
-    draw.text((inner_x, y + 22 * s), str(data.get("brand", "XIAOMI REWARDS")), font=f_brand, fill=(255, 255, 255))
-    draw.text((inner_x, y + 62 * s), str(data.get("title", "")), font=f_title, fill=(255, 255, 255, 225))
-    draw.text((inner_x, y + 84 * s), str(data.get("subtitle", "")), font=f_meta, fill=(255, 255, 255, 195))
+    # ---------------------------------------------------------------- header
+    y = 40 * s
+    mark = 34 * s
+    c.rect((m, y, m + mark, y + mark), radius=9 * s, fill=p.panel_alt, outline=p.hairline)
+    c.text(m + mark / 2, y + 8 * s, "X", font=_font(SANS_BOLD, 15 * s), colour=p.text, anchor="ma")
+    c.text(m + mark + 12 * s, y + 1 * s, str(data.get("brand", "XIAOMI REWARDS")), font=f_name, colour=p.text)
+    c.text(m + mark + 12 * s, y + 21 * s, str(data.get("subtitle_env", "Nine accounts · Asia/Kolkata")), font=f_small, colour=p.text_3)
 
     status_text = str(data.get("status_text", ""))
-    status_tone = tone_of(data.get("status_tone", "good"))
-    pill_w = int(draw.textlength(status_text, font=f_pill)) + 46 * s
-    pill_h = 36 * s
-    pill_x, pill_y = inner_right - pill_w, y + 26 * s
-    plate = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
-    ImageDraw.Draw(plate).rounded_rectangle(
-        (pill_x, pill_y, inner_right, pill_y + pill_h),
-        radius=pill_h // 2,
-        fill=(255, 255, 255, 46),
-        outline=(255, 255, 255, 120),
-        width=1 * s,
-    )
-    canvas.alpha_composite(plate)
-    draw.ellipse((pill_x + 14 * s, pill_y + 13 * s, pill_x + 24 * s, pill_y + 23 * s), fill=_rgb(status_tone))
-    draw.text((pill_x + 32 * s, pill_y + 10 * s), status_text, font=f_pill, fill=(255, 255, 255))
+    pill_w = int(c.measure(status_text, f_pill)) + 34 * s
+    pill_h = 26 * s
+    pill_x, pill_y = right - pill_w, y + 3 * s
+    tone_colour = tone(data.get("status_tone", "good"))
+    c.rect((pill_x, pill_y, right, pill_y + pill_h), radius=pill_h // 2, fill=_mix(p.panel_alt, tone_colour, 0.16), outline=_mix(p.hairline, tone_colour, 0.35))
+    c.draw.ellipse((pill_x + 11 * s, pill_y + 10 * s, pill_x + 17 * s, pill_y + 16 * s), fill=_rgb(tone_colour) + (255,))
+    c.text(pill_x + 22 * s, pill_y + 7 * s, status_text, font=f_pill, colour=tone_colour)
+    c.text(right, y + 34 * s, str(data.get("subtitle", "")), font=f_small, colour=p.text_3, anchor="ra")
 
-    y += header_h + 16 * s
+    y += 62 * s
+    c.hline(m, right, y, p.hairline)
 
-    # ---- optional hero ticker -----------------------------------------
+    # ------------------------------------------------------------------ hero
     hero = data.get("headline") or {}
+    y += 26 * s
     if hero:
-        hero_h = 104 * s
-        draw.rounded_rectangle(
-            (margin, y, margin + panel_w, y + hero_h), radius=16 * s, fill=_rgb(t.panel), outline=_rgb(t.border), width=1 * s
-        )
-        draw.text((inner_x, y + 18 * s), str(hero.get("label", "")).upper(), font=f_label, fill=_rgb(t.faint))
-        draw.text(
-            (inner_x, y + 36 * s),
-            str(hero.get("value", "")),
-            font=_font(SANS_BOLD, 46 * s),
-            fill=_rgb(tone_of(hero.get("tone", "good"))),
-        )
-        draw.text(
-            (inner_x + int(draw.textlength(str(hero.get("value", "")), font=_font(SANS_BOLD, 46 * s))) + 12 * s,
-             y + 62 * s),
-            str(hero.get("unit", "")),
-            font=f_small,
-            fill=_rgb(t.muted),
-        )
-        for index, chip in enumerate(hero.get("chips") or []):
+        c.text(m, y, str(hero.get("label", "")).upper(), font=f_label, colour=p.text_3)
+        value = str(hero.get("value", "—"))
+        hero_tone = tone(hero.get("tone", "good"))
+        c.text(m, y + 18 * s, value, font=f_hero, colour=p.text)
+        vw = c.measure(value, f_hero)
+        c.text(m + vw + 12 * s, y + 62 * s, str(hero.get("unit", "")), font=f_hero_unit, colour=p.text_3)
+
+        chips = hero.get("chips") or []
+        chip_x = m + vw + 12 * s
+        for chip in chips:
             text = f"{chip.get('label', '')} {chip.get('value', '')}".strip()
-            tone = tone_of(chip.get("tone", "info"))
-            cw = int(draw.textlength(text, font=f_pill)) + 34 * s
-            cx = inner_right - cw - index * 0
-            if index == 0:
-                cx -= 0
-            cy = y + 22 * s + index * 30 * s
-            draw.rounded_rectangle((cx, cy, cx + cw, cy + 26 * s), radius=13 * s, fill=_mix(t.panel, tone, 0.18))
-            draw.text((cx + 17 * s, cy + 6 * s), text, font=f_pill, fill=_rgb(tone))
-        y += hero_h + 16 * s
+            chip_tone = tone(chip.get("tone", "good"))
+            cw = int(c.measure(text, f_pill)) + 26 * s
+            c.rect((chip_x, y + 18 * s, chip_x + cw, y + 44 * s), radius=13 * s, fill=_mix(p.panel_alt, chip_tone, 0.18))
+            c.text(chip_x + 13 * s, y + 25 * s, text, font=f_pill, colour=chip_tone)
+            chip_x += cw + 8 * s
 
-    # ---- KPI tiles -----------------------------------------------------
-    kpis = list(data.get("kpis") or [])
-    if kpis:
-        cols, gap, tile_h = 3, 14 * s, 102 * s
-        tile_w = (panel_w - gap * (cols - 1)) // cols
-        rows = (len(kpis) + cols - 1) // cols
-        for index, kpi in enumerate(kpis):
-            row, col = divmod(index, cols)
-            x = margin + col * (tile_w + gap)
-            ty = y + row * (tile_h + gap)
-            draw.rounded_rectangle(
-                (x, ty, x + tile_w, ty + tile_h), radius=14 * s, fill=_rgb(t.panel), outline=_rgb(t.border), width=1 * s
-            )
-            tone = tone_of(kpi.get("tone", "info"))
-            draw.rounded_rectangle((x, ty + 16 * s, x + 4 * s, ty + tile_h - 16 * s), radius=2 * s, fill=_rgb(tone))
-            draw.text((x + 22 * s, ty + 18 * s), str(kpi.get("label", "")).upper(), font=f_label, fill=_rgb(t.muted))
-            draw.text(
-                (x + 22 * s, ty + 34 * s),
-                str(kpi.get("value", "—")),
-                font=_font(SANS_BOLD, 31 * s),
-                fill=_rgb(t.text),
-            )
-            if kpi.get("detail"):
-                draw.text((x + 22 * s, ty + 74 * s), str(kpi["detail"]), font=f_small, fill=_rgb(t.muted))
-        y += rows * (tile_h + gap) + 10 * s
+        stats = hero.get("stats") or []
+        if stats:
+            stat_w = 128 * s
+            sx = right
+            for stat in reversed(stats):
+                sx -= stat_w
+                c.text(sx, y + 2 * s, str(stat.get("label", "")).upper(), font=f_label, colour=p.text_3)
+                c.text(sx, y + 20 * s, str(stat.get("value", "—")), font=f_stat, colour=p.text)
+                if stat.get("detail"):
+                    c.text(sx, y + 46 * s, str(stat["detail"]), font=_font(SANS, 11 * s), colour=p.text_3)
+        y += 94 * s
 
-    # ---- accounts ------------------------------------------------------
+    c.hline(m, right, y, p.hairline)
+    y += 24 * s
+
+    # -------------------------------------------------------------- accounts
     accounts = list(data.get("accounts") or [])
     if accounts:
-        y = section(y, "02", "Account progress")
-        if layout == "tiles":
-            cols, gap = 3, 14 * s
-            tile_w = (panel_w - gap * (cols - 1)) // cols
-            tile_h = 104 * s
-            rows = (len(accounts) + cols - 1) // cols
-            for index, account in enumerate(accounts):
-                row, col = divmod(index, cols)
-                x = margin + col * (tile_w + gap)
-                ty = y + row * (tile_h + gap)
-                draw.rounded_rectangle(
-                    (x, ty, x + tile_w, ty + tile_h), radius=14 * s, fill=_rgb(t.panel), outline=_rgb(t.border), width=1 * s
-                )
-                tone = tone_of(account.get("tone", "good"))
-                draw.rounded_rectangle((x + 18 * s, ty + 16 * s, x + 62 * s, ty + 40 * s), radius=8 * s, fill=_mix(t.panel, VIOLET, 0.22))
-                draw.text((x + 40 * s, ty + 21 * s), str(account.get("slot", "")), font=f_tiny, fill=_rgb(t.muted), anchor="ma")
-                draw.text((x + 74 * s, ty + 16 * s), str(account.get("name", "")), font=f_name, fill=_rgb(t.text))
-                draw.text((x + 74 * s, ty + 38 * s), str(account.get("state", "")), font=_font(SANS, 11 * s), fill=_rgb(t.faint))
-                draw.text(
-                    (x + tile_w - 18 * s, ty + 14 * s),
-                    f"{int(account.get('balance', 0)):,}",
-                    font=_font(SANS_BOLD, 26 * s),
-                    fill=_rgb(tone),
-                    anchor="ra",
-                )
-                draw.text(
-                    (x + tile_w - 18 * s, ty + 46 * s),
-                    f"{int(account.get('left', 0)):,} to go",
-                    font=_font(SANS, 11 * s),
-                    fill=_rgb(t.faint),
-                    anchor="ra",
-                )
-                fraction = float(account.get("progress", 0.0) or 0.0)
-                _bar(
-                    canvas,
-                    (x + 18 * s, ty + 76 * s, x + tile_w - 18 * s, ty + 84 * s),
-                    fraction,
-                    AMBER if fraction < 0.12 else GREEN,
-                    t.track,
-                )
-                draw.text((x + 18 * s, ty + 88 * s), f"{fraction * 100:.1f}% of 5,000", font=_font(SANS, 10 * s), fill=_rgb(t.faint))
-            y += rows * (tile_h + gap) + 18 * s
-        else:
-            head_h, row_h = 30 * s, 58 * s
-            panel_h = head_h + row_h * len(accounts) + 14 * s
-            draw.rounded_rectangle(
-                (margin, y, margin + panel_w, y + panel_h), radius=16 * s, fill=_rgb(t.panel), outline=_rgb(t.border), width=1 * s
-            )
-            bar_x0, bar_x1 = inner_x + 470 * s, inner_x + 830 * s
-            draw.text((inner_x + 74 * s, y + 12 * s), "ACCOUNT", font=f_label, fill=_rgb(t.faint))
-            draw.text((bar_x0, y + 12 * s), "PROGRESS TO 5,000", font=f_label, fill=_rgb(t.faint))
-            draw.text((inner_right, y + 12 * s), "BALANCE", font=f_label, fill=_rgb(t.faint), anchor="ra")
-            for index, account in enumerate(accounts):
-                ry = y + head_h + index * row_h
-                if index % 2 == 1:
-                    draw.rounded_rectangle(
-                        (inner_x - 8 * s, ry - 2 * s, inner_right + 8 * s, ry + row_h - 6 * s),
-                        radius=10 * s,
-                        fill=_rgb(t.panel_alt),
-                    )
-                tone = tone_of(account.get("tone", "good"))
-                draw.rounded_rectangle(
-                    (inner_x, ry + 12 * s, inner_x + 52 * s, ry + 40 * s), radius=8 * s, fill=_mix(t.panel, VIOLET, 0.22)
-                )
-                draw.text((inner_x + 26 * s, ry + 18 * s), str(account.get("slot", "")), font=f_tiny, fill=_rgb(t.muted), anchor="ma")
-                draw.text((inner_x + 66 * s, ry + 12 * s), str(account.get("name", "")), font=f_name, fill=_rgb(t.text))
-                draw.text((inner_x + 66 * s, ry + 34 * s), str(account.get("state", "")), font=f_small, fill=_rgb(t.faint))
-                fraction = float(account.get("progress", 0.0) or 0.0)
-                _bar(
-                    canvas,
-                    (bar_x0, ry + 24 * s, bar_x1, ry + 32 * s),
-                    fraction,
-                    AMBER if fraction < 0.12 else GREEN,
-                    t.track,
-                )
-                draw.text((bar_x1 + 14 * s, ry + 16 * s), f"{fraction * 100:4.1f}%", font=f_small, fill=_rgb(t.muted))
-                draw.text(
-                    (bar_x1 + 14 * s, ry + 32 * s),
-                    f"{int(account.get('left', 0)):,} left",
-                    font=_font(SANS, 11 * s),
-                    fill=_rgb(t.faint),
-                )
-                draw.text(
-                    (inner_right, ry + 10 * s),
-                    f"{int(account.get('balance', 0)):,}",
-                    font=f_row_value,
-                    fill=_rgb(tone),
-                    anchor="ra",
-                )
-                draw.text((inner_right, ry + 34 * s), "Mi Points", font=_font(SANS, 11 * s), fill=_rgb(t.faint), anchor="ra")
-            y += panel_h + 20 * s
+        c.text(m, y, "ACCOUNT PROGRESS", font=f_section, colour=p.text)
+        c.text(right, y + 1 * s, str(data.get("accounts_note", "target 5,000 Mi Points each")), font=f_small, colour=p.text_3, anchor="ra")
+        y += 30 * s
 
-    # ---- rotation ------------------------------------------------------
-    rotation = data.get("rotation") or {}
-    if rotation:
-        y = section(y, "03", "Fixed monthly rotation")
-        facts = rotation.get("facts") or []
-        chips = rotation.get("assignments") or []
-        chip_cols, chip_h, chip_gap = 4, 34 * s, 10 * s
-        chip_w = (panel_w - pad * 2 - chip_gap * (chip_cols - 1)) // chip_cols
-        rows = (len(chips) + chip_cols - 1) // chip_cols
-        panel_h = 22 * s + 54 * s + rows * (chip_h + chip_gap) + 10 * s
-        draw.rounded_rectangle(
-            (margin, y, margin + panel_w, y + panel_h), radius=16 * s, fill=_rgb(t.panel), outline=_rgb(t.border), width=1 * s
-        )
-        col_w = (panel_w - pad * 2) // max(1, len(facts))
-        for i, fact in enumerate(facts):
-            fx = inner_x + i * col_w
-            draw.text((fx, y + 18 * s), str(fact.get("label", "")).upper(), font=f_label, fill=_rgb(t.faint))
-            draw.text(
-                (fx, y + 36 * s),
-                str(fact.get("value", "—")),
-                font=_font(SANS_BOLD, 20 * s),
-                fill=_rgb(tone_of(fact.get("tone", "info"))),
-            )
-        cy = y + 76 * s
-        for index, chip in enumerate(chips):
-            row, col = divmod(index, chip_cols)
-            cx = inner_x + col * (chip_w + chip_gap)
-            ccy = cy + row * (chip_h + chip_gap)
-            role = str(chip.get("role", ""))
-            tone = GREEN if role.lower().startswith("primary") else (CYAN if role.lower().startswith("backup") else t.muted)
-            draw.rounded_rectangle(
-                (cx, ccy, cx + chip_w, ccy + chip_h),
-                radius=10 * s,
-                fill=_rgb(t.panel_alt),
-                outline=_mix(t.panel_alt, tone, 0.45),
-                width=1 * s,
-            )
-            draw.text((cx + 14 * s, ccy + 9 * s), str(chip.get("month", "")), font=_font(SANS_BOLD, 12 * s), fill=_rgb(t.muted))
-            draw.text((cx + 78 * s, ccy + 9 * s), str(chip.get("account", "")), font=_font(SANS_BOLD, 12 * s), fill=_rgb(t.text))
-            draw.text(
-                (cx + chip_w - 14 * s, ccy + 9 * s), role.upper(), font=_font(SANS_BOLD, 10 * s), fill=_rgb(tone), anchor="ra"
-            )
-        y += panel_h + 20 * s
+        bar_x0, bar_x1 = m + 300 * s, m + 620 * s
+        bal_x, today_x = m + 800 * s, right
+        c.text(m, y, "ACCOUNT", font=f_label, colour=p.text_3)
+        c.text(bar_x0, y, "PLAN PROGRESS", font=f_label, colour=p.text_3)
+        c.text(bal_x, y, "BALANCE", font=f_label, colour=p.text_3)
+        c.text(today_x, y, "TODAY", font=f_label, colour=p.text_3, anchor="ra")
+        y += 20 * s
+        c.hline(m, right, y, p.hairline)
 
-    # ---- pace ----------------------------------------------------------
+        row_h = 56 * s
+        for index, account in enumerate(accounts):
+            ry = y + index * row_h
+            balance = int(account.get("balance", 0))
+            today = account.get("today")
+            c.text(m, ry + 12 * s, str(account.get("slot", "")), font=_font(MONO_BOLD, 12 * s), colour=p.text_3)
+            c.text(m + 42 * s, ry + 9 * s, str(account.get("name", "")), font=f_name, colour=p.text)
+            state = str(account.get("state", ""))
+            if state:
+                c.text(m + 42 * s, ry + 31 * s, state, font=_font(SANS, 11 * s), colour=p.text_3)
+
+            fraction = float(account.get("progress", 0.0) or 0.0)
+            bar_colour = p.amber if fraction < 0.12 else p.green
+            c.bar((bar_x0, ry + 20 * s, bar_x1, ry + 26 * s), fraction, bar_colour, p.panel_alt, s)
+            c.text(bar_x1 + 14 * s, ry + 15 * s, f"{fraction * 100:.1f}%", font=f_num_small, colour=p.text_2)
+            c.text(bar_x1 + 14 * s, ry + 31 * s, f"{int(account.get('left', 0)):,} left", font=_font(SANS, 10 * s), colour=p.text_3)
+
+            c.text(bal_x, ry + 14 * s, f"{balance:,}", font=f_num, colour=p.text)
+            if today in (None, ""):
+                c.text(today_x, ry + 18 * s, "—", font=f_num_small, colour=p.text_3, anchor="ra")
+            else:
+                delta = int(today)
+                colour = p.green if delta > 0 else (p.red if delta < 0 else p.text_3)
+                c.text(today_x, ry + 17 * s, f"{delta:+,}", font=f_num_small, colour=colour, anchor="ra")
+            c.hline(m, right, ry + row_h - 4 * s, _mix(p.hairline, p.bg, 0.35))
+        y += row_h * len(accounts) + 20 * s
+
+    # ------------------------------------------------------- two-column band
     pace = data.get("pace") or {}
-    if pace:
-        y = section(y, "04", "Independent weekly pace")
-        rows_data = list(pace.get("rows") or [])
-        per_col = (len(rows_data) + 1) // 2 if rows_data else 0
-        row_h = 40 * s
-        panel_h = 30 * s + per_col * row_h + 44 * s
-        draw.rounded_rectangle(
-            (margin, y, margin + panel_w, y + panel_h), radius=16 * s, fill=_rgb(t.panel), outline=_rgb(t.border), width=1 * s
-        )
-        draw.text((inner_x, y + 12 * s), str(pace.get("cycle", "")), font=f_label, fill=_rgb(t.faint))
-        draw.text((inner_right, y + 12 * s), str(pace.get("review", "")), font=f_label, fill=_rgb(t.faint), anchor="ra")
-        gap = 34 * s
-        col_w = (panel_w - pad * 2 - gap) // 2
-        tick_w = 54 * s
-        for index, row in enumerate(rows_data):
-            col, within = divmod(index, per_col)
-            rx = inner_x + col * (col_w + gap)
-            right = rx + col_w
-            ry = y + 30 * s + within * row_h
-            tone = tone_of(row.get("tone", "info"))
-            draw.text((rx, ry + 10 * s), str(row.get("name", "")), font=_font(SANS_BOLD, 13 * s), fill=_rgb(t.text))
-            chip_x = rx + 118 * s
-            draw.rounded_rectangle((chip_x, ry + 8 * s, chip_x + tick_w, ry + 30 * s), radius=6 * s, fill=_rgb(t.panel_alt))
-            draw.text(
-                (chip_x + tick_w // 2, ry + 12 * s),
-                str(row.get("claim", "")),
-                font=_font(SANS_BOLD, 11 * s),
-                fill=_rgb(t.muted),
-                anchor="ma",
-            )
-            badge = str(row.get("status", "")).replace("_", " ").upper()
-            badge_font = _font(SANS_BOLD, 10 * s)
-            badge_w = int(draw.textlength(badge, font=badge_font)) + 20 * s
-            badge_x1 = right - 62 * s
-            draw.rounded_rectangle(
-                (badge_x1 - badge_w, ry + 9 * s, badge_x1, ry + 29 * s), radius=10 * s, fill=_mix(t.panel, tone, 0.18)
-            )
-            draw.text(((badge_x1 - badge_w + badge_x1) / 2, ry + 13 * s), badge, font=badge_font, fill=_rgb(tone), anchor="ma")
-            draw.text((right, ry + 12 * s), "verified", font=_font(SANS, 11 * s), fill=_rgb(t.faint), anchor="ra")
-        if pace.get("note"):
-            draw.text((inner_x, y + panel_h - 30 * s), str(pace["note"]), font=f_small, fill=_rgb(t.faint))
-        y += panel_h + 20 * s
+    rotation = data.get("rotation") or {}
+    if pace or rotation:
+        gap = 24 * s
+        col_w = (content - gap) // 2
+        left_x, right_x = m, m + col_w + gap
+        top = y
 
-    # ---- ledger --------------------------------------------------------
+        if pace:
+            c.text(left_x, top, "WEEKLY PACE", font=f_section, colour=p.text)
+            c.text(left_x + col_w, top + 1 * s, str(pace.get("review", "")), font=_font(SANS, 10 * s), colour=p.text_3, anchor="ra")
+            py = top + 28 * s
+            c.hline(left_x, left_x + col_w, py, p.hairline)
+            py += 12 * s
+            for row in pace.get("rows") or []:
+                colour = tone(row.get("tone", "info"))
+                c.text(left_x, py, str(row.get("name", "")), font=_font(SANS_BOLD, 13 * s), colour=p.text)
+                claim = str(row.get("claim", ""))
+                c.text(left_x + 132 * s, py, claim, font=_font(MONO_BOLD, 12 * s), colour=p.text_2)
+                done, _, planned = claim.partition("/")
+                if done.isdigit() and planned.isdigit() and int(planned) > 0:
+                    c.bar(
+                        (left_x + 196 * s, py + 6 * s, left_x + 336 * s, py + 11 * s),
+                        int(done) / int(planned),
+                        colour,
+                        p.panel_alt,
+                        s,
+                    )
+                badge = str(row.get("status", "")).replace("_", " ").upper()
+                bw = int(c.measure(badge, _font(SANS_BOLD, 9 * s))) + 18 * s
+                bx = left_x + col_w - bw
+                c.rect((bx, py - 2 * s, bx + bw, py + 16 * s), radius=9 * s, fill=_mix(p.panel_alt, colour, 0.18))
+                c.text(bx + bw / 2, py + 2 * s, badge, font=_font(SANS_BOLD, 9 * s), colour=colour, anchor="ma")
+                py += 30 * s
+            if pace.get("note"):
+                py += 2 * s
+                c.text(left_x, py, str(pace["note"]), font=_font(SANS, 10 * s), colour=p.text_3)
+
+        if rotation:
+            c.text(right_x, top, "ROTATION", font=f_section, colour=p.text)
+            c.text(right_x + col_w, top + 1 * s, str(rotation.get("caption", "next assignments")), font=_font(SANS, 10 * s), colour=p.text_3, anchor="ra")
+            ry = top + 28 * s
+            c.hline(right_x, right_x + col_w, ry, p.hairline)
+            ry += 12 * s
+            facts = rotation.get("facts") or []
+            for fact in facts[:2]:
+                c.text(right_x, ry, str(fact.get("label", "")).upper(), font=_font(SANS_BOLD, 9 * s), colour=p.text_3)
+                c.text(right_x, ry + 13 * s, str(fact.get("value", "—")), font=_font(SANS_BOLD, 13 * s), colour=tone(fact.get("tone", "info")))
+                ry += 36 * s
+            for chip in (rotation.get("assignments") or [])[:4]:
+                role = str(chip.get("role", ""))
+                colour = p.green if role.lower().startswith("primary") else p.text_3
+                c.text(right_x, ry, str(chip.get("month", "")), font=_font(MONO_BOLD, 11 * s), colour=p.text_2)
+                c.text(right_x + 78 * s, ry, str(chip.get("account", "")), font=_font(SANS_BOLD, 11 * s), colour=p.text)
+                c.text(right_x + col_w, ry, role.upper(), font=_font(SANS_BOLD, 9 * s), colour=colour, anchor="ra")
+                ry += 22 * s
+
+        y = max(py if pace else top, ry if rotation else top) + 26 * s
+        c.hline(m, right, y - 12 * s, p.hairline)
+
+    # ---------------------------------------------------------------- footer
     ledger = data.get("ledger") or {}
-    if ledger:
-        y = section(y, "05", "Claim release & credit ledger")
-        panel_h = 96 * s
-        draw.rounded_rectangle(
-            (margin, y, margin + panel_w, y + panel_h), radius=16 * s, fill=_rgb(t.panel), outline=_rgb(t.border), width=1 * s
-        )
-        facts = [
-            ("Daily check-in release", str(ledger.get("release", "—")), tone_of(ledger.get("release_tone", "good"))),
-            ("Global release switch", str(ledger.get("switch", "—")), tone_of(ledger.get("switch_tone", "good"))),
-            ("Credit-ledger ready", str(ledger.get("ready", "—")), tone_of(ledger.get("ready_tone", "warn"))),
-        ]
-        col_w = (panel_w - pad * 2) // len(facts)
-        for i, (label, value, tone) in enumerate(facts):
-            fx = inner_x + i * col_w
-            draw.text((fx, y + 20 * s), label.upper(), font=f_label, fill=_rgb(t.faint))
-            cw = int(draw.textlength(value, font=f_pill)) + 34 * s
-            draw.rounded_rectangle((fx, y + 42 * s, fx + cw, y + 72 * s), radius=15 * s, fill=_mix(t.panel, tone, 0.20))
-            draw.text((fx + 17 * s, y + 50 * s), value, font=f_pill, fill=_rgb(tone))
-        if ledger.get("note"):
-            draw.text((inner_x, y + panel_h - 22 * s), str(ledger["note"]), font=_font(SANS, 11 * s), fill=_rgb(t.faint))
-        y += panel_h + 20 * s
-
-    # ---- health --------------------------------------------------------
     alerts = data.get("alerts") or {}
-    if alerts:
-        y = section(y, "06", "Alerts & system health")
-        facts = alerts.get("facts") or []
-        panel_h = 118 * s
-        draw.rounded_rectangle(
-            (margin, y, margin + panel_w, y + panel_h), radius=16 * s, fill=_rgb(t.panel), outline=_rgb(t.border), width=1 * s
+    tiles = []
+    if ledger:
+        tiles.append(
+            {
+                "label": "Daily claim release",
+                "value": str(ledger.get("release", "—")),
+                "tone": ledger.get("release_tone", "good"),
+                "detail": f"switch {ledger.get('switch', '—')} · ledger {ledger.get('ready', '—')}",
+            }
         )
-        col_w = (panel_w - pad * 2) // max(1, len(facts))
-        for i, fact in enumerate(facts):
-            fx = inner_x + i * col_w
-            tone = tone_of(fact.get("tone", "good"))
-            draw.ellipse((fx, y + 26 * s, fx + 9 * s, y + 35 * s), fill=_rgb(tone))
-            draw.text((fx + 18 * s, y + 22 * s), str(fact.get("label", "")).upper(), font=f_label, fill=_rgb(t.muted))
-            draw.text((fx + 18 * s, y + 40 * s), str(fact.get("value", "—")), font=_font(SANS_BOLD, 19 * s), fill=_rgb(tone))
-            if fact.get("detail"):
-                draw.text((fx + 18 * s, y + 66 * s), str(fact["detail"]), font=_font(SANS, 11 * s), fill=_rgb(t.faint))
-        if alerts.get("note"):
-            draw.text((inner_x, y + panel_h - 30 * s), str(alerts["note"]), font=_font(SANS, 12 * s), fill=_rgb(t.muted))
-        y += panel_h + 16 * s
+    for fact in (alerts.get("facts") or [])[:2]:
+        tiles.append(fact)
 
-    draw.text((width // 2, y + 6 * s), str(data.get("footer", "")), font=_font(SANS, 12 * s), fill=_rgb(t.faint), anchor="ma")
-    y += 40 * s
+    if tiles:
+        gap = 16 * s
+        tile_w = (content - gap * (len(tiles) - 1)) // max(1, len(tiles))
+        tile_h = 84 * s
+        for index, tile_item in enumerate(tiles):
+            tx = m + index * (tile_w + gap)
+            c.rect((tx, y, tx + tile_w, y + tile_h), radius=12 * s, fill=p.panel, outline=p.hairline)
+            colour = tone(tile_item.get("tone", "good"))
+            c.draw.ellipse((tx + 16 * s, y + 18 * s, tx + 22 * s, y + 24 * s), fill=_rgb(colour) + (255,))
+            c.text(tx + 30 * s, y + 14 * s, str(tile_item.get("label", "")).upper(), font=f_micro, colour=p.text_3)
+            c.text(tx + 16 * s, y + 34 * s, str(tile_item.get("value", "—")), font=_font(SANS_BOLD, 17 * s), colour=colour)
+            if tile_item.get("detail"):
+                c.text(tx + 16 * s, y + 62 * s, str(tile_item["detail"]), font=_font(SANS, 10 * s), colour=p.text_3)
+        y += tile_h + 22 * s
 
-    card = canvas.crop((0, 0, width, min(y, canvas.height)))
-    buffer = BytesIO()
-    card.convert("RGB").save(buffer, format="PNG", optimize=True)
-    return buffer.getvalue()
+    c.hline(m, right, y, p.hairline)
+    y += 14 * s
+    c.text(m, y, str(data.get("footer", "")), font=_font(SANS, 10 * s), colour=p.text_3)
+    c.text(right, y, str(data.get("generated", "")), font=_font(SANS, 10 * s), colour=p.text_3, anchor="ra")
+    y += 26 * s
+
+    return c.crop_to(y)
