@@ -529,7 +529,10 @@ def card_data_from_report(message: str) -> dict[str, Any]:
         parts = [part.strip() for part in match.group(2).split("|")]
         for account in accounts:
             if account["slot"] == match.group(1):
-                account["state"] = " · ".join(part.lower() for part in parts[:2] if part)
+                # lowercased for a quiet look, but an acronym stays an acronym
+                account["state"] = " · ".join(
+                    part.lower().replace("https", "HTTPS") for part in parts[:2] if part
+                )
 
     total = sum(int(account["balance"]) for account in accounts if isinstance(account["balance"], int))
     target_total = max(
@@ -869,7 +872,9 @@ def render_card_portrait(data: dict[str, Any], *, scale: int = 2, palette: str =
         _draw_text(draw, right, y + 62 * s, f"of {fleet_target:,} target", f_small, p.text_3, align="r")
         _draw_bar(draw, block_x, y + 96 * s, 300 * s, 8 * s, share, p.blue, p.hairline)
         _draw_text(draw, right, y + 112 * s, f"{balance_total:,} banked", f_tiny, p.text_3, align="r")
-    y += 158 * s
+    # the hero figure is a comma-separated monospaced number: its comma hangs
+    # below the baseline, so the rule beneath needs clearance
+    y += 182 * s
 
     # chips: the day delta first, then the counters the report already prints
     chips: list[tuple[str, str]] = []
