@@ -438,3 +438,58 @@ class BrowserParityTests(unittest.TestCase):
 
         self.assertEqual(mine["balance_history"], theirs["balance_history"])
         self.assertEqual(len(mine["balance_history"]), 1)
+
+class StateFileFormatTests(unittest.TestCase):
+    """The recorder and the manager must write the state file identically.
+
+    They used to disagree (indent 1 + sorted keys against indent 2 + insertion
+    order), so a claim run rewrote the whole file and every later merge had to be
+    hand-repaired. One format, pinned from both sides.
+    """
+
+    def setUp(self) -> None:
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.path = Path(self.tmp.name) / "multi_account_state.json"
+        # deliberately unsorted, nested and non-ASCII
+        self.state = {
+            "zulu": 1,
+            "accounts": {"9": {"label": "DHAVAL"}, "1": {"label": "PANAK"}},
+            "alpha": "café",
+        }
+
+    def test_the_recorder_writes_exactly_like_the_manager(self):
+        claim_state_recorder.save_state(self.path, self.state)
+        expected = claim_state_recorder.serialise_state(self.state)
+        self.assertEqual(self.path.read_text(encoding="utf-8"), expected)
+        self.assertEqual(expected, json.dumps(self.state, indent=2, ensure_ascii=False) + "\n")
+
+    def test_the_manager_and_the_recorder_produce_the_same_bytes(self):
+        import multi_account_manager as manager
+
+        with mock.patch.object(manager, "STATE_FILE", self.path):
+            manager.save_state(self.state)
+        by_manager = self.path.read_text(encoding="utf-8")
+        claim_state_recorder.save_state(self.path, self.state)
+        self.assertEqual(self.path.read_text(encoding="utf-8"), by_manager)
+
+    def test_key_order_survives_a_round_trip(self):
+        claim_state_recorder.save_state(self.path, self.state)
+        self.assertEqual(list(claim_state_recorder.load_state(self.path)), list(self.state))
+        self.assertEqual(
+            list(claim_state_recorder.load_state(self.path)["accounts"]), ["9", "1"]
+        )
+
+    def test_a_rewrite_of_unchanged_state_is_byte_identical(self):
+        claim_state_recorder.save_state(self.path, self.state)
+        first = self.path.read_bytes()
+        claim_state_recorder.save_state(self.path, claim_state_recorder.load_state(self.path))
+        self.assertEqual(self.path.read_bytes(), first)
+
+    def test_the_write_leaves_no_temporary_file_behind(self):
+        claim_state_recorder.save_state(self.path, self.state)
+        self.assertEqual(sorted(p.name for p in self.path.parent.iterdir()), [self.path.name])
+
+
+if __name__ == "__main__":
+    unittest.main()
