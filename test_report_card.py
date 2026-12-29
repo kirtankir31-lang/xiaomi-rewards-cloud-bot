@@ -199,6 +199,35 @@ class ReportCardRenderTests(unittest.TestCase):
         self.assertEqual(first, second)
 
 
+class ReportCardPortraitTests(unittest.TestCase):
+    """The card that goes to a phone must be phone-shaped and fully readable."""
+
+    def setUp(self) -> None:
+        self.data = report_card.card_data_from_report(FLEET_REPORT)
+
+    def test_portrait_is_phone_shaped_at_every_scale(self) -> None:
+        for scale, size in ((1, (1080, 2340)), (2, (2160, 4680))):
+            with self.subTest(scale=scale):
+                png = report_card.render_card(self.data, scale=scale, layout="portrait")
+                with Image.open(io.BytesIO(png)) as image:
+                    self.assertEqual(image.size, size)
+                    self.assertGreater(image.height / image.width, 1.9)
+
+    def test_unknown_layout_is_refused(self) -> None:
+        with self.assertRaises(ValueError):
+            report_card.render_card(self.data, layout="square")
+
+    def test_landscape_is_still_available(self) -> None:
+        png = report_card.render_card(self.data, scale=1, layout="landscape")
+        with Image.open(io.BytesIO(png)) as image:
+            self.assertEqual(image.width, 1400)
+
+    def test_delivery_sends_the_portrait_card(self) -> None:
+        parts = manager.format_manager_telegram_delivery_parts(FLEET_REPORT)
+        with Image.open(io.BytesIO(parts[1][1])) as image:
+            self.assertEqual(image.size, (2160, 4680))
+
+
 class ReportCardDeliveryTests(unittest.TestCase):
     def test_delivery_sends_the_card_and_keeps_the_hd_copy(self) -> None:
         parts = manager.format_manager_telegram_delivery_parts(FLEET_REPORT)
@@ -208,7 +237,8 @@ class ReportCardDeliveryTests(unittest.TestCase):
                 self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n"))
                 self.assertLessEqual(len(png), 10_000_000)
         with Image.open(io.BytesIO(parts[1][1])) as image:
-            self.assertEqual(image.width, 2800)
+            self.assertEqual(image.width, 2160)
+            self.assertGreater(image.height, image.width)
 
     def test_delivery_falls_back_to_the_legacy_image(self) -> None:
         with mock.patch.object(

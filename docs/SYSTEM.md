@@ -217,8 +217,10 @@ so the picture can never disagree with the message: if a number is wrong in the
 text it is wrong in the picture too, and nothing is recomputed twice. The card
 uses tabular monospaced figures, hairline rules and one colour per meaning. Two
 palettes exist, `ivory` (light, the default) and `graphite` (dark), chosen by
-`MANAGER_REPORT_CARD_PALETTE`; the 2x PNG is sent as the lossless document next
-to the photo preview. If the text is not the six-section report the legacy
+`MANAGER_REPORT_CARD_PALETTE`. The layout is `portrait` by default — 1080 x 2340,
+9:19.5, the shape of a phone screen, so Telegram fills the screen instead of
+letterboxing a wide card; `MANAGER_REPORT_CARD_LAYOUT=landscape` restores the wider
+one. The 2x PNG is sent as the lossless document next to the photo preview. If the text is not the six-section report the legacy
 renderer draws it instead and the report still arrives — a card failure can
 never silence the daily report.
 
