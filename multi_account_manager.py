@@ -4229,6 +4229,9 @@ def format_manager_telegram_summary(
 
     def _friendly_claim_result(record: dict[str, Any], signed_today: bool) -> str:
         code = str(record.get("result") or "").strip()
+        reason = str(record.get("decision_reason") or "")
+        if code == "DAILY_CLAIM_VERIFIED_POINTS_INCREASED" and reason.startswith("HTTP_"):
+            return "HTTPS claim"
         if code in already_result_codes and record.get("browser_launched") is False:
             if str(record.get("decision_reason") or "") == "FRESH_SIGNED_TODAY_STATE_REUSED":
                 return "Reused state"

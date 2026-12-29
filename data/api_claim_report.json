@@ -5,15 +5,15 @@
       "after": {
         "http": 200,
         "points": {
-          "latestScore": 950,
+          "latestScore": 960,
           "scoresTotal": 0,
           "userInfo.invalidScore": 0,
           "userInfo.level": 0,
-          "userInfo.score": 960
+          "userInfo.score": 970
         },
         "status": {
           "has_signed_today": true,
-          "streak": 1
+          "streak": 2
         }
       },
       "attempts": [
@@ -29,15 +29,15 @@
       "before": {
         "http": 200,
         "points": {
-          "latestScore": 950,
+          "latestScore": 960,
           "scoresTotal": 0,
           "userInfo.invalidScore": 0,
           "userInfo.level": 0,
-          "userInfo.score": 950
+          "userInfo.score": 960
         },
         "status": {
           "has_signed_today": false,
-          "streak": 7
+          "streak": 1
         }
       },
       "configured": true,
@@ -46,7 +46,7 @@
         "claims_per_week": 7,
         "reason": "WEEKLY_PACE_DAILY_CLAIM"
       },
-      "points_delta": 0,
+      "points_delta": 10,
       "verdict": "CLAIMED_VERIFIED"
     },
     {
@@ -54,11 +54,109 @@
       "after": {
         "http": 200,
         "points": {
-          "latestScore": 1270,
+          "latestScore": 1280,
+          "scoresTotal": 0,
+          "userInfo.invalidScore": 0,
+          "userInfo.level": 0,
+          "userInfo.score": 1290
+        },
+        "status": {
+          "has_signed_today": true,
+          "streak": 5
+        }
+      },
+      "attempts": [
+        {
+          "errmsg": "",
+          "errno": 0,
+          "error": null,
+          "http": 200,
+          "method": "GET",
+          "path": "/in/loyalty/signtoday"
+        }
+      ],
+      "before": {
+        "http": 200,
+        "points": {
+          "latestScore": 1280,
           "scoresTotal": 0,
           "userInfo.invalidScore": 0,
           "userInfo.level": 0,
           "userInfo.score": 1280
+        },
+        "status": {
+          "has_signed_today": false,
+          "streak": 4
+        }
+      },
+      "configured": true,
+      "pace": {
+        "claim_today": true,
+        "claims_per_week": 7,
+        "reason": "WEEKLY_PACE_DAILY_CLAIM"
+      },
+      "points_delta": 10,
+      "verdict": "CLAIMED_VERIFIED"
+    },
+    {
+      "account": 3,
+      "after": {
+        "http": 200,
+        "points": {
+          "latestScore": 690,
+          "scoresTotal": 0,
+          "userInfo.invalidScore": 0,
+          "userInfo.level": 0,
+          "userInfo.score": 700
+        },
+        "status": {
+          "has_signed_today": true,
+          "streak": 6
+        }
+      },
+      "attempts": [
+        {
+          "errmsg": "",
+          "errno": 0,
+          "error": null,
+          "http": 200,
+          "method": "GET",
+          "path": "/in/loyalty/signtoday"
+        }
+      ],
+      "before": {
+        "http": 200,
+        "points": {
+          "latestScore": 690,
+          "scoresTotal": 0,
+          "userInfo.invalidScore": 0,
+          "userInfo.level": 0,
+          "userInfo.score": 690
+        },
+        "status": {
+          "has_signed_today": false,
+          "streak": 5
+        }
+      },
+      "configured": true,
+      "pace": {
+        "claim_today": true,
+        "claims_per_week": 7,
+        "reason": "SIXTH_DAY_CLAIM_COMMIT_TO_SEVENTH_DAY"
+      },
+      "points_delta": 10,
+      "verdict": "CLAIMED_VERIFIED"
+    },
+    {
+      "account": 4,
+      "after": {
+        "http": 200,
+        "points": {
+          "latestScore": 890,
+          "scoresTotal": 0,
+          "userInfo.invalidScore": 0,
+          "userInfo.level": 0,
+          "userInfo.score": 900
         },
         "status": {
           "has_signed_today": true,
@@ -78,11 +176,11 @@
       "before": {
         "http": 200,
         "points": {
-          "latestScore": 1270,
+          "latestScore": 890,
           "scoresTotal": 0,
           "userInfo.invalidScore": 0,
           "userInfo.level": 0,
-          "userInfo.score": 1270
+          "userInfo.score": 890
         },
         "status": {
           "has_signed_today": false,
@@ -95,11 +193,11 @@
         "claims_per_week": 7,
         "reason": "WEEKLY_PACE_DAILY_CLAIM"
       },
-      "points_delta": 0,
+      "points_delta": 10,
       "verdict": "CLAIMED_VERIFIED"
     },
     {
-      "account": 3,
+      "account": 5,
       "after": {
         "http": 200,
         "points": {
@@ -141,108 +239,10 @@
       "configured": true,
       "pace": {
         "claim_today": true,
-        "claims_per_week": 7,
-        "reason": "WEEKLY_PACE_DAILY_CLAIM"
+        "claims_per_week": 6,
+        "reason": "FOLLOW_WEEKLY_PACE_CADENCE"
       },
-      "points_delta": 0,
-      "verdict": "CLAIMED_VERIFIED"
-    },
-    {
-      "account": 4,
-      "after": {
-        "http": 200,
-        "points": {
-          "latestScore": 880,
-          "scoresTotal": 0,
-          "userInfo.invalidScore": 0,
-          "userInfo.level": 0,
-          "userInfo.score": 890
-        },
-        "status": {
-          "has_signed_today": true,
-          "streak": 3
-        }
-      },
-      "attempts": [
-        {
-          "errmsg": "",
-          "errno": 0,
-          "error": null,
-          "http": 200,
-          "method": "GET",
-          "path": "/in/loyalty/signtoday"
-        }
-      ],
-      "before": {
-        "http": 200,
-        "points": {
-          "latestScore": 880,
-          "scoresTotal": 0,
-          "userInfo.invalidScore": 0,
-          "userInfo.level": 0,
-          "userInfo.score": 880
-        },
-        "status": {
-          "has_signed_today": false,
-          "streak": 2
-        }
-      },
-      "configured": true,
-      "pace": {
-        "claim_today": true,
-        "claims_per_week": 7,
-        "reason": "WEEKLY_PACE_DAILY_CLAIM"
-      },
-      "points_delta": 0,
-      "verdict": "CLAIMED_VERIFIED"
-    },
-    {
-      "account": 5,
-      "after": {
-        "http": 200,
-        "points": {
-          "latestScore": 670,
-          "scoresTotal": 0,
-          "userInfo.invalidScore": 0,
-          "userInfo.level": 0,
-          "userInfo.score": 680
-        },
-        "status": {
-          "has_signed_today": true,
-          "streak": 4
-        }
-      },
-      "attempts": [
-        {
-          "errmsg": "",
-          "errno": 0,
-          "error": null,
-          "http": 200,
-          "method": "GET",
-          "path": "/in/loyalty/signtoday"
-        }
-      ],
-      "before": {
-        "http": 200,
-        "points": {
-          "latestScore": 670,
-          "scoresTotal": 0,
-          "userInfo.invalidScore": 0,
-          "userInfo.level": 0,
-          "userInfo.score": 670
-        },
-        "status": {
-          "has_signed_today": false,
-          "streak": 3
-        }
-      },
-      "configured": true,
-      "pace": {
-        "claim_today": true,
-        "claims_per_week": 7,
-        "reason": "WEEKLY_PACE_DAILY_CLAIM"
-      },
-      "points_delta": 0,
+      "points_delta": 10,
       "verdict": "CLAIMED_VERIFIED"
     },
     {
@@ -250,15 +250,15 @@
       "after": {
         "http": 200,
         "points": {
-          "latestScore": 520,
+          "latestScore": 530,
           "scoresTotal": 0,
           "userInfo.invalidScore": 0,
           "userInfo.level": 0,
-          "userInfo.score": 530
+          "userInfo.score": 540
         },
         "status": {
           "has_signed_today": true,
-          "streak": 4
+          "streak": 5
         }
       },
       "attempts": [
@@ -274,24 +274,24 @@
       "before": {
         "http": 200,
         "points": {
-          "latestScore": 520,
+          "latestScore": 530,
           "scoresTotal": 0,
           "userInfo.invalidScore": 0,
           "userInfo.level": 0,
-          "userInfo.score": 520
+          "userInfo.score": 530
         },
         "status": {
           "has_signed_today": false,
-          "streak": 3
+          "streak": 4
         }
       },
       "configured": true,
       "pace": {
         "claim_today": true,
-        "claims_per_week": 7,
-        "reason": "WEEKLY_PACE_DAILY_CLAIM"
+        "claims_per_week": 6,
+        "reason": "FOLLOW_WEEKLY_PACE_CADENCE"
       },
-      "points_delta": 0,
+      "points_delta": 10,
       "verdict": "CLAIMED_VERIFIED"
     },
     {
@@ -299,15 +299,15 @@
       "after": {
         "http": 200,
         "points": {
-          "latestScore": 540,
+          "latestScore": 550,
           "scoresTotal": 0,
           "userInfo.invalidScore": 0,
           "userInfo.level": 0,
-          "userInfo.score": 550
+          "userInfo.score": 560
         },
         "status": {
           "has_signed_today": true,
-          "streak": 4
+          "streak": 5
         }
       },
       "attempts": [
@@ -323,24 +323,24 @@
       "before": {
         "http": 200,
         "points": {
-          "latestScore": 540,
+          "latestScore": 550,
           "scoresTotal": 0,
           "userInfo.invalidScore": 0,
           "userInfo.level": 0,
-          "userInfo.score": 540
+          "userInfo.score": 550
         },
         "status": {
           "has_signed_today": false,
-          "streak": 3
+          "streak": 4
         }
       },
       "configured": true,
       "pace": {
         "claim_today": true,
-        "claims_per_week": 7,
-        "reason": "WEEKLY_PACE_DAILY_CLAIM"
+        "claims_per_week": 6,
+        "reason": "FOLLOW_WEEKLY_PACE_CADENCE"
       },
-      "points_delta": 0,
+      "points_delta": 10,
       "verdict": "CLAIMED_VERIFIED"
     },
     {
@@ -348,15 +348,15 @@
       "after": {
         "http": 200,
         "points": {
-          "latestScore": 540,
+          "latestScore": 550,
           "scoresTotal": 0,
           "userInfo.invalidScore": 0,
           "userInfo.level": 0,
-          "userInfo.score": 550
+          "userInfo.score": 560
         },
         "status": {
           "has_signed_today": true,
-          "streak": 4
+          "streak": 5
         }
       },
       "attempts": [
@@ -372,24 +372,24 @@
       "before": {
         "http": 200,
         "points": {
-          "latestScore": 540,
+          "latestScore": 550,
           "scoresTotal": 0,
           "userInfo.invalidScore": 0,
           "userInfo.level": 0,
-          "userInfo.score": 540
+          "userInfo.score": 550
         },
         "status": {
           "has_signed_today": false,
-          "streak": 3
+          "streak": 4
         }
       },
       "configured": true,
       "pace": {
         "claim_today": true,
-        "claims_per_week": 7,
-        "reason": "WEEKLY_PACE_DAILY_CLAIM"
+        "claims_per_week": 6,
+        "reason": "FOLLOW_WEEKLY_PACE_CADENCE"
       },
-      "points_delta": 0,
+      "points_delta": 10,
       "verdict": "CLAIMED_VERIFIED"
     },
     {
@@ -397,15 +397,15 @@
       "after": {
         "http": 200,
         "points": {
-          "latestScore": 540,
+          "latestScore": 550,
           "scoresTotal": 0,
           "userInfo.invalidScore": 0,
           "userInfo.level": 0,
-          "userInfo.score": 550
+          "userInfo.score": 560
         },
         "status": {
           "has_signed_today": true,
-          "streak": 4
+          "streak": 5
         }
       },
       "attempts": [
@@ -421,29 +421,29 @@
       "before": {
         "http": 200,
         "points": {
-          "latestScore": 540,
+          "latestScore": 550,
           "scoresTotal": 0,
           "userInfo.invalidScore": 0,
           "userInfo.level": 0,
-          "userInfo.score": 540
+          "userInfo.score": 550
         },
         "status": {
           "has_signed_today": false,
-          "streak": 3
+          "streak": 4
         }
       },
       "configured": true,
       "pace": {
         "claim_today": true,
-        "claims_per_week": 7,
-        "reason": "WEEKLY_PACE_DAILY_CLAIM"
+        "claims_per_week": 6,
+        "reason": "FOLLOW_WEEKLY_PACE_CADENCE"
       },
-      "points_delta": 0,
+      "points_delta": 10,
       "verdict": "CLAIMED_VERIFIED"
     }
   ],
   "confirmed": true,
-  "generated_utc": "2026-12-28T18:48:41+00:00",
+  "generated_utc": "2026-12-29T18:38:43+00:00",
   "kind": "xiaomi_api_claim",
   "state_update": {
     "accounts": [
@@ -453,7 +453,7 @@
         "wrote": [
           "wallet",
           "signed_date",
-          "no_net_credit_observed",
+          "credited",
           "streak_day"
         ]
       },
@@ -463,7 +463,7 @@
         "wrote": [
           "wallet",
           "signed_date",
-          "no_net_credit_observed",
+          "credited",
           "streak_day"
         ]
       },
@@ -473,7 +473,7 @@
         "wrote": [
           "wallet",
           "signed_date",
-          "no_net_credit_observed",
+          "credited",
           "streak_day"
         ]
       },
@@ -483,7 +483,7 @@
         "wrote": [
           "wallet",
           "signed_date",
-          "no_net_credit_observed",
+          "credited",
           "streak_day"
         ]
       },
@@ -493,7 +493,7 @@
         "wrote": [
           "wallet",
           "signed_date",
-          "no_net_credit_observed",
+          "credited",
           "streak_day"
         ]
       },
@@ -503,7 +503,7 @@
         "wrote": [
           "wallet",
           "signed_date",
-          "no_net_credit_observed",
+          "credited",
           "streak_day"
         ]
       },
@@ -513,7 +513,7 @@
         "wrote": [
           "wallet",
           "signed_date",
-          "no_net_credit_observed",
+          "credited",
           "streak_day"
         ]
       },
@@ -523,7 +523,7 @@
         "wrote": [
           "wallet",
           "signed_date",
-          "no_net_credit_observed",
+          "credited",
           "streak_day"
         ]
       },
@@ -533,7 +533,7 @@
         "wrote": [
           "wallet",
           "signed_date",
-          "no_net_credit_observed",
+          "credited",
           "streak_day"
         ]
       }

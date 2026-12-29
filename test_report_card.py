@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import io
 import unittest
+from datetime import date
 from unittest import mock
 
 from PIL import Image
@@ -212,6 +213,48 @@ class ReportCardPortraitTests(unittest.TestCase):
                 with Image.open(io.BytesIO(png)) as image:
                     self.assertEqual(image.size, size)
                     self.assertGreater(image.height / image.width, 1.9)
+
+    def test_the_card_records_the_reports_verdict(self) -> None:
+        self.assertEqual(
+            self.data.get("verdict"),
+            "All nine accounts have verified today's check-in.",
+        )
+
+    def test_the_card_records_policy_warnings(self) -> None:
+        self.assertIn("warnings", self.data["alerts"])
+
+    def test_a_missing_delta_is_drawn_differently_from_a_real_one(self) -> None:
+        """If TODAY drew the same pixels for +10 and —, the column would be a lie."""
+        with_delta = report_card.render_card(self.data, scale=1, layout="portrait")
+        quiet = report_card.card_data_from_report(FLEET_REPORT)
+        for account in quiet["accounts"]:
+            account["today"] = 10
+        with_ten = report_card.render_card(quiet, scale=1, layout="portrait")
+        self.assertNotEqual(with_delta, with_ten)
+
+    def test_the_https_claim_label_names_the_path_that_ran(self) -> None:
+        label = manager.format_manager_telegram_summary(
+            [
+                {
+                    "account_id": account_id,
+                    "configured": True,
+                    "enabled": True,
+                    "decision_reason": "HTTP_CLAIM_VERIFIED",
+                    "result": "DAILY_CLAIM_VERIFIED_POINTS_INCREASED",
+                    "browser_launched": False,
+                    "exit_code": 0,
+                }
+                for account_id in manager.ROTATION_ACCOUNT_IDS
+            ],
+            {"accounts": {str(i): {"last_known_points": 100} for i in manager.ROTATION_ACCOUNT_IDS}},
+            {},
+            date(2026, 12, 29),
+            "claim",
+            5000,
+            {},
+            0,
+        )
+        self.assertIn("HTTPS claim", label)
 
     def test_unknown_layout_is_refused(self) -> None:
         with self.assertRaises(ValueError):
