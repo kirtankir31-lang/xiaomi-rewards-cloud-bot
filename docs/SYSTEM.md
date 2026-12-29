@@ -227,6 +227,15 @@ never silence the daily report.
 Steps, in order (line numbers in that file):
 
 1. check out, set up Python, install dependencies (line 64);
+**Dispatch slots never start a browser.** The two cron-job.org slots arrive as
+`mode: claim` dispatches, so the manager runs with `MANAGER_HTTP_ONLY` set: it
+reads each account's already-verified answer out of `data/api_claim_report.json`
+instead of launching `claim.py`. The ledger credit, streak bookkeeping and the
+report still run — only the browser is skipped. A verdict that is not verified
+(read failure, unconfirmed claim, missing cookies, stale report) sends that one
+account back to the browser, so a bad report can never lose a claim. The GitHub
+timers are `schedule` events and keep the full browser run.
+
 2. **Claim over HTTP before the browser starts** (line 75) — `claim_via_api.py`
    for ids `1..9`, `--confirm`, report written to `data/api_claim_report.json`.
    `continue-on-error: true`, and it only runs on a schedule or when a manual

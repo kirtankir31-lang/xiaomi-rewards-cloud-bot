@@ -131,6 +131,12 @@ jobs:
           # schedule change silently switched every timer's report off.
           MANAGER_NOTIFY_SUMMARY: ${{ github.event_name == 'schedule' || inputs.notify == 'auto' || inputs.notify == 'always' }}
           MANAGER_SUMMARY_ONCE_PER_DAY: ${{ github.event_name == 'schedule' || inputs.notify == 'auto' }}
+          # The cron-job.org slots arrive as claim dispatches and do the whole job
+          # over HTTPS: the claim report already answers for every account, so no
+          # browser starts. The GitHub timers are schedule events and keep the
+          # browser run. Per account, anything the report cannot answer still
+          # falls back to the browser, so a bad report never loses a claim.
+          MANAGER_HTTP_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'claim' }}
           TELEGRAM_NOTIFY_FAILURES: "true"
           TELEGRAM_NOTIFY_SUCCESS: "false"
           TELEGRAM_NOTIFY_DIAGNOSTIC: "false"
