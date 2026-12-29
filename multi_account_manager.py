@@ -31,6 +31,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from PIL import Image, ImageDraw, ImageFont
 
+import claim_state_recorder
 import report_card
 
 import adaptive_streak_planner as adaptive_planner
@@ -2372,6 +2373,80 @@ def _record_weekly_bonus_safely(
         )
 
 
+HTTP_ONLY_MODE = env_bool("MANAGER_HTTP_ONLY", False)
+HTTP_CLAIM_REPORT_FILE = ROOT / "data" / "api_claim_report.json"
+
+# Only an already-verified verdict may stand in for the browser. Read failures,
+# unconfirmed claims and missing cookies all go to the browser instead.
+HTTP_ONLY_VERDICTS: dict[str, tuple[str, str]] = {
+    "CLAIMED_VERIFIED": ("DAILY_CLAIM_VERIFIED_POINTS_INCREASED", "HTTP_CLAIM_VERIFIED"),
+    "SKIPPED_ALREADY_SIGNED": ("ALREADY_CLAIMED_NO_ACTION", "HTTP_ALREADY_SIGNED_TODAY"),
+    "SKIPPED_PACE_PAUSE": ("SKIPPED_PACING_WAIT", "HTTP_PACE_PAUSE"),
+}
+
+
+def http_only_record(account_id: int, today: date) -> dict[str, Any] | None:
+    """Rebuild one account's result from the HTTPS claim report, without a browser.
+
+    Returns None when the report cannot answer for this account today, so the
+    caller starts the browser instead of guessing.
+    """
+    try:
+        report = json.loads(HTTP_CLAIM_REPORT_FILE.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if not isinstance(report, dict):
+        return None
+    if _timestamp_to_ist_date(report.get("generated_utc"), default_tz=timezone.utc) != today:
+        return None
+
+    entry = next(
+        (
+            item
+            for item in report.get("accounts") or []
+            if isinstance(item, dict) and item.get("account") == account_id
+        ),
+        None,
+    )
+    if entry is None:
+        return None
+
+    mapped = HTTP_ONLY_VERDICTS.get(str(entry.get("verdict") or ""))
+    if mapped is None:
+        return None
+    result, reason = mapped
+
+    after = entry.get("after") if isinstance(entry.get("after"), dict) else {}
+    before = entry.get("before") if isinstance(entry.get("before"), dict) else {}
+    status = after.get("status") if isinstance(after.get("status"), dict) else {}
+    after_points = claim_state_recorder.wallet_points(after.get("points"))
+    before_points = claim_state_recorder.wallet_points(before.get("points"))
+    signed_today = status.get("has_signed_today")
+    streak = status.get("streak")
+    pace = entry.get("pace") if isinstance(entry.get("pace"), dict) else {}
+    observed_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+    return {
+        "result": result,
+        "decision_reason": reason,
+        "browser_launched": False,
+        "exit_code": 0,
+        "before_points": before_points,
+        "after_points": after_points,
+        "known_points": after_points if after_points is not None else before_points,
+        "claim_confirmed_at": observed_at if result == "DAILY_CLAIM_VERIFIED_POINTS_INCREASED" else None,
+        "xiaomi_has_signed_today": signed_today if isinstance(signed_today, bool) else None,
+        "xiaomi_streak_days": streak if type(streak) is int else None,
+        "xiaomi_streak_source": "rewardcenter_api",
+        "xiaomi_streak_observed_at": observed_at,
+        "paced_claim_safety_decision": pace.get("reason"),
+        "balance_observation_provenance": "https_claim_report",
+        "balance_observed_ist_date": observed_at,
+        "diagnostic_artifact": None,
+        "finished_utc": observed_at,
+    }
+
+
 def run_one_account(
     account_id: int,
     state: dict[str, Any],
@@ -2448,43 +2523,56 @@ def run_one_account(
         required_credit_points=required_credit_points,
         wallet_reserve_points=wallet_reserve_points,
     )
-    print(f"[{label}] Starting {mode} run. Claims enabled: {enabled}.")
+    http_record = http_only_record(account_id, datetime.now(IST).date()) if HTTP_ONLY_MODE else None
+    if http_record is None and HTTP_ONLY_MODE:
+        print(f"[{label}] The HTTPS report cannot answer for this account; starting the browser.")
+    if http_record is None:
+        print(f"[{label}] Starting {mode} run. Claims enabled: {enabled}.")
 
-    try:
-        record["browser_launched"] = True
-        completed = subprocess.run(
-            [sys.executable, str(CLAIM_SCRIPT)],
-            cwd=str(ROOT),
-            env=run_env,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout_seconds,
-            check=False,
+    if http_record is not None:
+        record.update(http_record)
+        print(
+            f"[{label}] HTTPS-only run: {record['result']} "
+            f"({record.get('known_points')} Mi Points). The browser was not started."
         )
-        record["exit_code"] = completed.returncode
-        # Do not echo raw child output: keep secrets, cookies, and session data out of logs.
-        if completed.returncode != 0:
-            print(f"[{label}] claim.py exited with code {completed.returncode}.")
-        else:
-            print(f"[{label}] claim.py completed.")
-    except subprocess.TimeoutExpired as exc:
-        record["exit_code"] = 124
-        record["result"] = "ERROR_ACCOUNT_TIMEOUT"
-        print(f"[{label}] ERROR: account run exceeded {timeout_seconds} seconds and was stopped.")
-        # A killed account used to leave nothing behind, so the reason it hung
-        # was unknowable. Keep whatever it managed to say.
-        save_timeout_evidence(account_id, timestamp, exc)
-    except Exception as exc:
-        record["exit_code"] = 1
-        record["result"] = f"ERROR_{type(exc).__name__}"
-        print(f"[{label}] ERROR launching claim.py: {type(exc).__name__}.")
+    else:
+        try:
+            record["browser_launched"] = True
+            completed = subprocess.run(
+                [sys.executable, str(CLAIM_SCRIPT)],
+                cwd=str(ROOT),
+                env=run_env,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout_seconds,
+                check=False,
+            )
+            record["exit_code"] = completed.returncode
+            # Do not echo raw child output: keep secrets, cookies, and session data out of logs.
+            if completed.returncode != 0:
+                print(f"[{label}] claim.py exited with code {completed.returncode}.")
+            else:
+                print(f"[{label}] claim.py completed.")
+        except subprocess.TimeoutExpired as exc:
+            record["exit_code"] = 124
+            record["result"] = "ERROR_ACCOUNT_TIMEOUT"
+            print(f"[{label}] ERROR: account run exceeded {timeout_seconds} seconds and was stopped.")
+            # A killed account used to leave nothing behind, so the reason it hung
+            # was unknowable. Keep whatever it managed to say.
+            save_timeout_evidence(account_id, timestamp, exc)
+        except Exception as exc:
+            record["exit_code"] = 1
+            record["result"] = f"ERROR_{type(exc).__name__}"
+            print(f"[{label}] ERROR launching claim.py: {type(exc).__name__}.")
 
     # claim.py reuses artifacts/diagnostic.txt. Copy it immediately, before the
     # next account subprocess can replace it.
-    copied_diag = copy_run_artifacts(
-        account_id, timestamp, previous_screenshots, previous_diag_signature
+    copied_diag = (
+        None
+        if http_record is not None
+        else copy_run_artifacts(account_id, timestamp, previous_screenshots, previous_diag_signature)
     )
     if copied_diag:
         diagnostic = parse_diagnostic(copied_diag)
