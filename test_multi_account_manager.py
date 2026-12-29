@@ -57,9 +57,24 @@ def assert_production_schedule(testcase, workflow_text: str) -> list[str]:
         testcase.assertNotEqual(int(minute), 0, f"minute 0 is the most congested slot: {cron}")
         testcase.assertTrue(hour.isdigit(), f"a fixed hour is required: {cron}")
         minutes.add(int(minute))
-    testcase.assertEqual(len(minutes), 1, f"all runs share one minute so gaps stay even: {crons}")
+    # Minutes are allowed to differ: the owner chose 02:07 and 04:13 IST on
+    # purpose, and :13 is a quieter slot than the crowded :07/:37. What must hold
+    # is that every timer has a fixed non-zero minute (asserted above), no two
+    # timers share an hour, and no timer's report is switched off by pinning its
+    # cron string in the workflow.
     hours = {int(cron.split()[1]) for cron in crons}
     testcase.assertEqual(len(hours), len(crons), f"each run needs its own hour: {crons}")
+
+    testcase.assertNotIn(
+        "event.schedule ==",
+        workflow_text,
+        "a timer must be allowed to notify; pinning its cron string turns its report off",
+    )
+    testcase.assertIn(
+        "github.event_name == 'schedule'",
+        workflow_text,
+        "scheduled runs must be able to send the day's report",
+    )
 
     slots = sorted(int(c.split()[1]) * 60 + int(c.split()[0]) for c in crons)
     gaps = [later - earlier for earlier, later in zip(slots, slots[1:])]
@@ -4275,10 +4290,12 @@ class MultiAccountManagerTests(unittest.TestCase):
         self.assertIn("cancel-in-progress: false", prod_wf)
         # Verify the single safety-net timer plus the dispatch claim path, the
         # 10-15s gap, the two-job GITHUB_TOKEN isolation and the diagnostic default.
-        crons = assert_production_schedule(self, prod_wf)
-        # The summary must ride on the LAST scheduled run. Deriving it from the
-        # file means a schedule change can never silently kill the summary again.
-        self.assertIn(f"github.event.schedule == '{crons[-1]}'", prod_wf)
+        assert_production_schedule(self, prod_wf)
+        # The summary must ride on ANY scheduled run. Naming one cron - even the
+        # last of the file - meant a deliberate schedule change silently killed
+        # every timer's report; naming the event cannot be broken that way.
+        self.assertIn("github.event_name == 'schedule'", prod_wf)
+        self.assertNotIn("github.event.schedule ==", prod_wf)
         self.assertIn('MANAGER_GAP_SECONDS: "10,11,12,13,14,15"', prod_wf)
         self.assertIn("persist-credentials: false", prod_wf)
         self.assertIn("MANAGER_GIT_PUSH_TOKEN: ${{ github.token }}", prod_wf)
@@ -4726,12 +4743,20 @@ class DailySummaryWorkflowWiringTests(unittest.TestCase):
             if "- cron:" in line
         ]
 
-    def test_only_one_timer_remains_and_it_is_the_report_slot(self):
-        self.assertEqual(self._crons(), ["37 2 * * *"])
+    def test_an_explicit_schedule_change_does_not_silence_the_timers(self):
+        """Two timers, and no timer's report depends on a pinned cron string.
 
-    def test_the_report_is_sent_by_the_timer_and_by_an_asked_for_dispatch(self):
+        The old expression named '37 2 * * *', so moving the schedule - exactly
+        what the owner did on 2026-12-29, to 02:07 and 04:13 IST - would have
+        switched every timer's report off without any test noticing. The check is
+        now on the event, so any timer that fires may still send the day's report.
+        """
+        self.assertEqual(len(self._crons()), 2, self._crons())
+        self.assertNotIn("github.event.schedule ==", self.workflow)
+
+    def test_the_report_is_sent_by_a_timer_and_by_an_asked_for_dispatch(self):
         self.assertIn(
-            "MANAGER_NOTIFY_SUMMARY: ${{ github.event.schedule == '37 2 * * *' "
+            "MANAGER_NOTIFY_SUMMARY: ${{ github.event_name == 'schedule' "
             "|| inputs.notify == 'auto' || inputs.notify == 'always' }}",
             self.workflow,
         )
