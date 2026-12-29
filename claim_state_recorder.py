@@ -371,13 +371,22 @@ def load_state(path: str | os.PathLike[str]) -> dict[str, Any]:
     return state
 
 
+#: The manager writes with two-space indent, no key sorting, UTF-8 kept verbatim.
+#: This writer must match it byte for byte, or every claim run reformats the whole
+#: file, buries the real change in a diff, and loses key order on the way back.
+STATE_INDENT = 2
+
+
+def serialise_state(state: dict[str, Any]) -> str:
+    """Render the state exactly as the manager's writer does."""
+    return json.dumps(state, indent=STATE_INDENT, ensure_ascii=False) + "\n"
+
+
 def save_state(path: str | os.PathLike[str], state: dict[str, Any]) -> None:
-    """Replace the state file atomically, the way the manager's writers do."""
+    """Replace the state file atomically, in the manager's own format."""
     target = Path(path)
     temporary = target.with_name(target.name + ".claim-http.tmp")
-    with open(temporary, "w", encoding="utf-8") as handle:
-        json.dump(state, handle, indent=1, sort_keys=True)
-        handle.write("\n")
+    temporary.write_text(serialise_state(state), encoding="utf-8")
     os.replace(temporary, target)
 
 
