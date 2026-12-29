@@ -170,7 +170,7 @@ def render_card(
     # type scale
     f_micro = _font(SANS_BOLD, 10 * s)
     f_label = _font(SANS_BOLD, 11 * s)
-    f_small = _font(SANS, 12 * s)
+    f_small = _font(SANS, 15 * s)
     f_body = _font(SANS, 13 * s)
     f_name = _font(SANS_BOLD, 16 * s)
     f_section = _font(SANS_BOLD, 14 * s)
@@ -274,7 +274,7 @@ def render_card(
             c.text(bar_x1 + 14 * s, ry + 15 * s, f"{fraction * 100:.1f}%", font=f_num_small, colour=p.text_2)
             c.text(bar_x1 + 14 * s, ry + 31 * s, f"{int(account.get('left', 0)):,} left", font=_font(SANS, 10 * s), colour=p.text_3)
 
-            c.text(bal_x, ry + 14 * s, f"{balance:,}", font=f_num, colour=p.text)
+            c.text(bal_x, ry + 14 * s, f"{balance:,}" if isinstance(balance, int) else "—", font=f_num, colour=p.text)
             if today in (None, ""):
                 c.text(today_x, ry + 18 * s, "—", font=f_num_small, colour=p.text_3, anchor="ra")
             else:
@@ -505,8 +505,6 @@ def card_data_from_report(message: str) -> dict[str, Any]:
             continue
         name, slot = _split_account(row[0])
         balance = _number(row[1])
-        if balance is None:
-            continue
         percent = _percent(row[2])
         left = _number(row[3]) or 0
         accounts.append(
@@ -533,8 +531,11 @@ def card_data_from_report(message: str) -> dict[str, Any]:
             if account["slot"] == match.group(1):
                 account["state"] = " · ".join(part.lower() for part in parts[:2] if part)
 
-    total = sum(int(account["balance"]) for account in accounts)
-    target_total = max((int(account["balance"]) + int(account["left"]) for account in accounts), default=5000)
+    total = sum(int(account["balance"]) for account in accounts if isinstance(account["balance"], int))
+    target_total = max(
+        (int(account["balance"]) + int(account["left"]) for account in accounts if isinstance(account["balance"], int)),
+        default=5000,
+    )
     deltas = [int(account["today"]) for account in accounts if account["today"] is not None]
     today_delta = sum(deltas) if deltas else None
 
@@ -692,8 +693,8 @@ PORTRAIT_HEIGHT = 2340   # phone portrait, 9:19.5 -- fills the screen, not a let
 
 def render_card_portrait(data: dict[str, Any], *, scale: int = 2, palette: str = "ivory") -> bytes:
     """Draw the same report as one tall card sized for a phone screen."""
-    if type(scale) is not int or scale not in (1, 2, 3):
-        raise ValueError("Report render scale must be 1, 2 or 3.")
+    if type(scale) is not int or scale not in (1, 2, 3, 4):
+        raise ValueError("Report render scale must be 1, 2, 3 or 4.")
     if palette not in PALETTES:
         raise ValueError(f"Unknown report palette: {palette}")
 
@@ -707,20 +708,20 @@ def render_card_portrait(data: dict[str, Any], *, scale: int = 2, palette: str =
     right = width - m
     content = right - m
 
-    f_brand = _font(SANS_BOLD, 19 * s)
-    f_meta = _font(SANS, 13 * s)
-    f_label = _font(SANS_BOLD, 11 * s)
-    f_name = _font(SANS_BOLD, 18 * s)
-    f_section = _font(SANS_BOLD, 15 * s)
-    f_hero = _font(MONO_BOLD, 104 * s)
-    f_unit = _font(SANS, 15 * s)
-    f_bal = _font(MONO_BOLD, 29 * s)
-    f_delta = _font(MONO_BOLD, 14 * s)
-    f_pill = _font(SANS_BOLD, 12 * s)
-    f_small = _font(SANS, 12 * s)
-    f_tiny = _font(SANS, 11 * s)
-    f_row = _font(SANS_BOLD, 14 * s)
-    f_mono_row = _font(MONO_BOLD, 13 * s)
+    f_brand = _font(SANS_BOLD, 23 * s)
+    f_meta = _font(SANS, 15 * s)
+    f_label = _font(SANS_BOLD, 13 * s)
+    f_name = _font(SANS_BOLD, 23 * s)
+    f_section = _font(SANS_BOLD, 19 * s)
+    f_hero = _font(MONO_BOLD, 116 * s)
+    f_unit = _font(SANS, 17 * s)
+    f_bal = _font(MONO_BOLD, 37 * s)
+    f_delta = _font(MONO_BOLD, 18 * s)
+    f_pill = _font(SANS_BOLD, 15 * s)
+    f_small = _font(SANS, 15 * s)
+    f_tiny = _font(SANS, 14 * s)
+    f_row = _font(SANS_BOLD, 18 * s)
+    f_mono_row = _font(MONO_BOLD, 16 * s)
 
     c = _Canvas(width, height, p.bg)
     d = c.draw
@@ -753,7 +754,7 @@ def render_card_portrait(data: dict[str, Any], *, scale: int = 2, palette: str =
         c.text(m, y - 6 * s, value, font=f_hero, colour=p.text)
         vw = c.measure(value, f_hero)
         c.text(m + vw + 10 * s, y + 68 * s, str(hero.get("unit", "")), font=f_unit, colour=p.text_3)
-        y += 104 * s
+        y += 128 * s
         chips = hero.get("chips") or []
         chip_x = m
         for chip in chips:
@@ -764,7 +765,7 @@ def render_card_portrait(data: dict[str, Any], *, scale: int = 2, palette: str =
             c.text(chip_x + 13 * s, y + 7 * s, text, font=f_pill, colour=chip_tone)
             chip_x += cw + 8 * s
         if chips:
-            y += 32 * s
+            y += 40 * s
         stats = hero.get("stats") or []
         if stats:
             stat_w = content // max(1, len(stats))
@@ -780,7 +781,7 @@ def render_card_portrait(data: dict[str, Any], *, scale: int = 2, palette: str =
     # ----------------------------------------------------------- accounts
     accounts = list(data.get("accounts") or [])
     if accounts:
-        y += 26 * s
+        y += 22 * s
         c.text(m, y, "ACCOUNT PROGRESS", font=f_section, colour=p.text)
         c.text(right, y + 2 * s, str(data.get("accounts_note", "")), font=f_tiny, colour=p.text_3, anchor="ra")
         y += 26 * s
@@ -789,32 +790,34 @@ def render_card_portrait(data: dict[str, Any], *, scale: int = 2, palette: str =
         y += 16 * s
         c.hline(m, right, y, p.hairline)
 
-        row_h = 104 * s
+        row_h = 106 * s
         bar_x1 = right - 118 * s
         for account in accounts:
             top = y
-            c.text(m, top + 12 * s, str(account.get("slot", "")), font=_font(MONO_BOLD, 13 * s), colour=p.text_3)
-            c.text(m + 40 * s, top + 8 * s, str(account.get("name", "")), font=f_name, colour=p.text)
+            c.text(m, top + 10 * s, str(account.get("slot", "")), font=_font(MONO_BOLD, 14 * s), colour=p.text_3)
+            c.text(m + 44 * s, top + 2 * s, str(account.get("name", "")), font=f_name, colour=p.text)
             state = str(account.get("state", ""))
             if state:
-                c.text(m + 40 * s, top + 30 * s, state, font=f_tiny, colour=p.text_3)
-            c.text(right - 118 * s, top + 6 * s, f"{int(account.get('balance', 0)):,}", font=f_bal, colour=p.text, anchor="ra")
+                c.text(m + 44 * s, top + 32 * s, state, font=f_tiny, colour=p.text_3)
+            raw_balance = account.get("balance")
+            balance_text = f"{int(raw_balance):,}" if isinstance(raw_balance, int) else "—"
+            c.text(right - 118 * s, top + 2 * s, balance_text, font=f_bal, colour=p.text, anchor="ra")
             today = account.get("today")
             if today in (None, ""):
-                c.text(right, top + 14 * s, "—", font=f_delta, colour=p.text_3, anchor="ra")
+                c.text(right, top + 12 * s, "—", font=f_delta, colour=p.text_3, anchor="ra")
             else:
                 delta = int(today)
                 c.text(
                     right,
-                    top + 14 * s,
+                    top + 12 * s,
                     f"{delta:+,}",
                     font=f_delta,
                     colour=p.green if delta > 0 else (p.red if delta < 0 else p.text_3),
                     anchor="ra",
                 )
             fraction = float(account.get("progress", 0.0) or 0.0)
-            c.bar((m, top + 56 * s, bar_x1, top + 63 * s), fraction, p.amber if fraction < 0.12 else p.green, p.panel_alt, s)
-            c.text(m, top + 70 * s, f"{fraction * 100:.1f}% · {int(account.get('left', 0)):,} left", font=f_tiny, colour=p.text_3)
+            c.bar((m, top + 62 * s, bar_x1, top + 71 * s), fraction, p.amber if fraction < 0.12 else p.green, p.panel_alt, s)
+            c.text(m, top + 78 * s, f"{fraction * 100:.1f}% · {int(account.get('left', 0)):,} left", font=f_tiny, colour=p.text_3)
             y += row_h
             c.hline(m, right, y - 4 * s, _mix(p.hairline, p.bg, 0.3))
         y += 12 * s
@@ -841,7 +844,7 @@ def render_card_portrait(data: dict[str, Any], *, scale: int = 2, palette: str =
             c.rect((right - bw, y + 4 * s, right, y + 22 * s), radius=9 * s, fill=_mix(p.panel_alt, colour, 0.18))
             c.text(right - bw / 2, y + 8 * s, badge, font=_font(SANS_BOLD, 9 * s), colour=colour, anchor="ma")
             y += 46 * s
-        if pace.get("note"):
+        if False and pace.get("note"):
             c.text(m, y + 2 * s, str(pace["note"]), font=_font(SANS, 10 * s), colour=p.text_3)
             y += 20 * s
         c.hline(m, right, y + 6 * s, p.hairline)
@@ -861,12 +864,12 @@ def render_card_portrait(data: dict[str, Any], *, scale: int = 2, palette: str =
                 c.text(fx, y, str(fact.get("label", "")).upper(), font=f_label, colour=p.text_3)
                 c.text(fx, y + 14 * s, str(fact.get("value", "—")), font=_font(SANS_BOLD, 13 * s), colour=tone(fact.get("tone", "info")))
             y += 40 * s
-        for chip in (rotation.get("assignments") or [])[:3]:
+        for chip in (rotation.get("assignments") or [])[:2]:
             role = str(chip.get("role", ""))
             c.text(m, y, str(chip.get("month", "")), font=_font(MONO_BOLD, 12 * s), colour=p.text_2)
             c.text(m + 100 * s, y, str(chip.get("account", "")), font=_font(SANS_BOLD, 13 * s), colour=p.text)
             c.text(right, y, role.upper(), font=_font(SANS_BOLD, 9 * s), colour=p.green if role.lower().startswith("primary") else p.text_3, anchor="ra")
-            y += 32 * s
+            y += 30 * s
         c.hline(m, right, y + 4 * s, p.hairline)
         y += 22 * s
 
@@ -887,7 +890,7 @@ def render_card_portrait(data: dict[str, Any], *, scale: int = 2, palette: str =
         for label, value, colour in rows:
             c.text(m, y + 10 * s, label, font=f_small, colour=p.text_2)
             c.text(right, y + 9 * s, value, font=_font(SANS_BOLD, 13 * s), colour=colour, anchor="ra")
-            y += 42 * s
+            y += 40 * s
             c.hline(m, right, y - 2 * s, _mix(p.hairline, p.bg, 0.3))
 
     # -------------------------------------------------------------- footer
