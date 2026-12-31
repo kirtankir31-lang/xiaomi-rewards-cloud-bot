@@ -4,7 +4,7 @@
 
 ## Scheduled manager
 
-The production workflow `.github/workflows/multi-account-manager.yml` runs the ordered nine-account manager **four times a day, at 00:07, 02:07, 04:13 and 06:17 IST** (timers `37 20` and `43 22` UTC; the 00:07 and 06:17 runs are external dispatches). Runs are serialized. The manual workflow-dispatch default is `diagnostic`; scheduled runs use `claim`. GitHub's scheduler is best-effort, so a slot can start late or be dropped, and the same check-in is never sent twice in one day. A final Telegram summary is sent on the last scheduled retry, while actionable issue alerts are deduplicated.
+The production workflow `.github/workflows/multi-account-manager.yml` runs the ordered nine-account manager **four times a day, at 00:07, 02:07, 04:13 and 06:17 IST** (timers `47 0`, `37 20` and `43 22` UTC; the 00:07 and 06:17 runs ride on external dispatches, and the `47 0` timer is the backstop for 06:17). Runs are serialized. The manual workflow-dispatch default is `diagnostic`; scheduled runs use `claim`. GitHub's scheduler is best-effort, so a slot can start late or be dropped, and the same check-in is never sent twice in one day. A final Telegram summary is sent on the last scheduled retry, while actionable issue alerts are deduplicated.
 
 The production workflow explicitly sets `XIAOMI_AUTOMATION_ENABLED`, `XIAOMI_AUTOMATION_TERMS_CONFIRMED`, and `XIAOMI_ADAPTIVE_CLAIMS_RELEASED` to true for the owner-reported scope. Local scripts retain a default-deny posture when those controls are not supplied.
 

@@ -185,12 +185,13 @@ argument can never sweep all nine), and nothing is sent without `--confirm`.
 
 ## 7. What runs when
 
-`.github/workflows/multi-account-manager.yml` — the daily run. **Two** timers plus
+`.github/workflows/multi-account-manager.yml` — the daily run. **Three** timers plus
 two external dispatches:
 
 | trigger | cron (UTC) | IST | job |
 |---|---|---|---|
 | external dispatch | `37 18` | 00:07 | the claim |
+| repository timer | `47 0` | 06:17 | backstop for the 06:17 dispatch (added 2026-12-31) |
 | repository timer | `37 20` | 02:07 | first retry; may send the day's report |
 | repository timer | `43 22` | 04:13 | second retry |
 | external dispatch | `47 0` | 06:17 | daily report (`notify=auto`) |
@@ -199,9 +200,12 @@ The claim lands a few minutes after the reward day rolls over at 18:30 UTC
 (00:00 IST). **The repository's own timer cannot be trusted to do the claiming:**
 on 2026-12-27 it fired three of five slots, one of them 93 minutes late and
 another 103 minutes late, and two slots never ran at all. An external trigger
-dispatches the three important moments instead, on time to the second. The single
-timer kept here is a safety net: if the external service stops, the day still
-gets a claim and a report.
+dispatches the three important moments instead, on time to the second. The timers
+kept here are a safety net: if the external service stops, the day still gets a
+claim and a report. The `47 0` backstop for 06:17 was added on 2026-12-31 after
+that cron-job.org job failed three mornings running; it is silent whenever 00:07
+already claimed and reported, because the once-per-day mark is saved by whichever
+run gets there first.
 
 The daily Telegram report is delivered **once per India day**. Whichever run gets
 there first sends and saves `last_daily_summary_ist_date`, and every later run of
@@ -370,9 +374,9 @@ Artifacts expire after 7 days; the `data/*.json` files in this repo do not.
   Fix the field order in `claim_state_recorder.POINT_KEYS`, then repair the day.
 - Diagnostics can report a recovered browser as a failure (false positive).
 - The cookie jar is rebuilt from the stored secret each run; there is no refresh.
-- The schedule in this repo is **two** slots (`37 20`, `43 22` = 02:07 and
-  04:13 IST). The other two daily runs (00:07 and 06:17 IST) are external
-  dispatches, not timers, so they are invisible in the workflow file.
+- The schedule in this repo is **three** timers (`47 0`, `37 20`, `43 22` =
+  06:17, 02:07 and 04:13 IST). The 00:07 run is an external dispatch with no
+  timer behind it, so it is the one slot a workflow edit cannot protect.
 - The external trigger is not visible from this repository: it dispatches with
   the owner's token and `mode=claim`. If it stops, the 02:07 and 04:13 timers
   carry the claim.

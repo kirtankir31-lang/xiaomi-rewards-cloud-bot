@@ -7,7 +7,7 @@
 > secret and enable-variable tables. `docs/branch-archive.md` records branches
 > that have been deleted. Start there before changing code.
 
-**Operational scope (6 December 2026):** The owner reports Xiaomi has cleared the intended nine-account arrangement and the Daily Fire check-in automation method. This is an owner-provided attestation; this repository does not independently verify or store Xiaomi's correspondence. The production workflow in `.github/workflows/multi-account-manager.yml` runs the sequential nine-account manager **five times a day, at 00:07, 02:07, 04:07, 06:07 and 08:07 IST** (18:37, 20:37, 22:37, 00:37 and 02:37 UTC). Manual dispatch defaults to diagnostic mode. The scheduled workflow explicitly opens the three runtime switches for this reported scope.
+**Operational scope (6 December 2026):** The owner reports Xiaomi has cleared the intended nine-account arrangement and the Daily Fire check-in automation method. This is an owner-provided attestation; this repository does not independently verify or store Xiaomi's correspondence. The production workflow in `.github/workflows/multi-account-manager.yml` runs the sequential nine-account manager **four times a day, at 00:07, 02:07, 04:13 and 06:17 IST** (00:07 and 06:17 arrive as external dispatches; the repository timers are `37 20`, `43 22` and `47 0` UTC). Manual dispatch defaults to diagnostic mode. The scheduled workflow explicitly opens the three runtime switches for this reported scope.
 
 The bot targets only the Daily Fire check-in control on:
 
@@ -31,7 +31,7 @@ Both paths obey the same rule: read first, never send a second check-in for a da
 
 ## Daily schedule and account order
 
-The scheduled workflow starts at 00:07 IST and retries at 02:07, 04:07, 06:07 and 08:07 IST (the cron lines are in UTC: `37 18,20,22,0,2 * * *`). GitHub's scheduler is best-effort rather than punctual — a run can start minutes or hours late, and a slot can be skipped entirely, so the first attempt of the night may realistically land anywhere from about 00:45 to 01:10 IST. One concurrency group serializes the runs, and the state persistence step fetches and rebases before pushing manager state to `main`.
+The workflow covers four daily slots: 00:07 and 06:17 IST arrive as external dispatches, and the repository's own timers are `47 0`, `37 20` and `43 22` UTC (06:17, 02:07 and 04:13 IST). The `47 0` timer was added on 2026-12-31 as a backstop for the 06:17 dispatch. GitHub's scheduler is best-effort rather than punctual — a run can start minutes or hours late, and a slot can be skipped entirely, so the first attempt of the night may realistically land anywhere from about 00:45 to 01:10 IST. One concurrency group serializes the runs, and the state persistence step fetches and rebases before pushing manager state to `main`.
 
 The sequential daily runner processes all nine primary accounts in the operational order below (this is only the daily script execution order, **not** a monthly slot priority or fixed rotation):
 

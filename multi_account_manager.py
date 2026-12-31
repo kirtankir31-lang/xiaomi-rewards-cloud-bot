@@ -4100,9 +4100,13 @@ SCHEDULED_SLOTS_IST: dict[str, tuple[int, int]] = {
     "04:13": (4, 13),
     "06:17": (6, 17),
 }
-# The two GitHub timers as they are written in the workflow (UTC). The cron
+# The repository timers as they are written in the workflow (UTC). The cron
 # string is the only reliable name for a timer that arrives hours late.
+# `47 0` is the 06:17 backstop added on 2026-12-31; it names the same slot the
+# cron-job.org dispatch owns, so the report says "06:17 arrived" whichever of the
+# two turned up.
 SLOT_CRON_NAMES: dict[str, str] = {
+    "47 0 * * *": "06:17",
     "37 20 * * *": "02:07",
     "43 22 * * *": "04:13",
 }
