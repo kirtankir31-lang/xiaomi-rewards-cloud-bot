@@ -3994,9 +3994,26 @@ def telegram_issue_state_key(issue: dict[str, Any], alert_day: str | None = None
 
 
 def send_manager_issue_alerts(
-    results: list[dict[str, Any]], state: dict[str, Any]
+    results: list[dict[str, Any]],
+    state: dict[str, Any],
+    *,
+    allow_alerts: bool = True,
 ) -> bool:
-    """Alert immediately on new issues, suppressing repeats until the issue clears."""
+    """Alert immediately on new issues, suppressing repeats until the issue clears.
+
+    ``allow_alerts`` is False for a diagnostic run. A diagnostic run inspects and
+    never claims, so a browser failure inside it says nothing about the owner's
+    points - but it used to page the phone with "an account needs attention"
+    anyway. On 2026-12-31 a test dispatch that crashed on its browser step
+    reported VIMAL as failing while VIMAL's own record said healthy, and the
+    owner was told to look at an account that had nothing wrong with it.
+
+    The issue state is deliberately left untouched here: a real claim run must
+    still be able to alert about the same account, and a diagnostic run that
+    swallowed the fingerprint would silence it.
+    """
+    if not allow_alerts:
+        return False
     previous = state.get("telegram_issue_state", {})
     if not isinstance(previous, dict):
         previous = {}
@@ -6237,9 +6254,11 @@ def main() -> int:
         print(f"ERROR saving notification state: {type(exc).__name__}: {exc}")
         return 1
 
-    # Actionable account issues are alerted on every run, including retries.
-    # The saved fingerprint suppresses duplicate alerts until the issue clears.
-    send_manager_issue_alerts(results, state)
+    # Actionable account issues are alerted on every claim run, including
+    # retries. The saved fingerprint suppresses duplicate alerts until the issue
+    # clears. A diagnostic run cannot claim anything, so it must not page the
+    # owner about a failure that may only be its own browser step.
+    send_manager_issue_alerts(results, state, allow_alerts=(mode == "claim"))
     try:
         save_state(state)
     except Exception as exc:
