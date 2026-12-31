@@ -4086,6 +4086,107 @@ def daily_points_snapshot(
     return previous, current, current - previous
 
 
+# ---------------------------------------------------------------------------
+# Slot watchdog.
+#
+# Four slots a day are meant to arrive: two dispatches from cron-job.org and two
+# GitHub timers. A slot that never fires leaves no run behind, so the only way
+# the owner can learn about it is if the report says so. Every run records the
+# slot it belongs to; the report names the four and marks the silent ones.
+# ---------------------------------------------------------------------------
+SCHEDULED_SLOTS_IST: dict[str, tuple[int, int]] = {
+    "00:07": (0, 7),
+    "02:07": (2, 7),
+    "04:13": (4, 13),
+    "06:17": (6, 17),
+}
+# The two GitHub timers as they are written in the workflow (UTC). The cron
+# string is the only reliable name for a timer that arrives hours late.
+SLOT_CRON_NAMES: dict[str, str] = {
+    "37 20 * * *": "02:07",
+    "43 22 * * *": "04:13",
+}
+# cron-job.org fires within seconds; a wider window would swallow a person's
+# manual dispatch, which is not a slot and must never hide a silent one.
+SLOT_DISPATCH_WINDOW_MINUTES = 10
+SLOT_GRACE_MINUTES = 30
+SLOT_VISIT_KEY = "slot_visits"
+SLOT_VISIT_DAYS_KEPT = 5
+
+
+def scheduled_slot_for(
+    event_name: Any,
+    event_schedule: Any,
+    now_ist: datetime,
+) -> str | None:
+    """Name the slot this run belongs to, or None when nobody scheduled it.
+
+    A GitHub timer says which cron fired in `github.event.schedule`, so a run
+    that arrives hours late is still attributed to the right slot. A dispatch
+    carries no such field; it is matched by the time it arrives, which is safe
+    because cron-job.org fires within seconds and a person pressing the button
+    is not a slot.
+    """
+    event = str(event_name or "").strip().lower()
+    schedule = " ".join(str(event_schedule or "").split())
+    if event == "schedule":
+        return SLOT_CRON_NAMES.get(schedule)
+    if event == "workflow_dispatch":
+        for slot, (hour, minute) in SCHEDULED_SLOTS_IST.items():
+            due = now_ist.replace(hour=hour, minute=minute, second=0, microsecond=0)
+            if abs((now_ist - due).total_seconds()) <= SLOT_DISPATCH_WINDOW_MINUTES * 60:
+                return slot
+    return None
+
+
+def record_slot_visit(state: dict[str, Any], slot: str | None, now_ist: datetime) -> None:
+    """Remember that this slot arrived today. Silent slots write nothing."""
+    if not slot or not isinstance(state, dict):
+        return
+    visits = state.get(SLOT_VISIT_KEY)
+    if not isinstance(visits, dict):
+        visits = {}
+        state[SLOT_VISIT_KEY] = visits
+    day_key = now_ist.date().isoformat()
+    day_visits = visits.get(day_key)
+    if not isinstance(day_visits, dict):
+        day_visits = {}
+        visits[day_key] = day_visits
+    day_visits.setdefault(slot, {"at": now_ist.isoformat(timespec="seconds")})
+    for stale in sorted(visits)[:-SLOT_VISIT_DAYS_KEPT]:
+        visits.pop(stale, None)
+
+
+def slot_watchdog_summary(state: dict[str, Any], now_ist: datetime) -> str:
+    """How many of today's four slots have arrived, and which one is missing.
+
+    The picture is the only thing the owner reads, so this is written to fit one
+    SYSTEM row: "3/4 · 06:17 missed".
+    """
+    visits = state.get(SLOT_VISIT_KEY) if isinstance(state, dict) else None
+    day_visits = visits.get(now_ist.date().isoformat()) if isinstance(visits, dict) else None
+    if not isinstance(day_visits, dict):
+        day_visits = {}
+    arrived: list[str] = []
+    missed: list[str] = []
+    pending = 0
+    for slot, (hour, minute) in SCHEDULED_SLOTS_IST.items():
+        due = now_ist.replace(hour=hour, minute=minute, second=0, microsecond=0)
+        if slot in day_visits:
+            arrived.append(slot)
+        elif now_ist >= due + timedelta(minutes=SLOT_GRACE_MINUTES):
+            missed.append(slot)
+        else:
+            pending += 1
+    total = len(SCHEDULED_SLOTS_IST)
+    head = f"{len(arrived)}/{total}"
+    if missed:
+        return f"{head} · missed {', '.join(missed)}"
+    if pending == total:
+        return f"{head} · none due yet"
+    return f"{head} · all arrived"
+
+
 def format_manager_telegram_summary(
     results: list[dict[str, Any]],
     state: dict[str, Any],
@@ -4095,6 +4196,7 @@ def format_manager_telegram_summary(
     target_points: int,
     next_month_plan: dict[str, Any],
     failures: int,
+    slot_summary: str = "",
 ) -> str:
     """Render a Telegram operations dashboard from verified persisted state only."""
     accounts = state.get("accounts", {}) if isinstance(state, dict) else {}
@@ -4674,11 +4776,14 @@ def format_manager_telegram_summary(
         release_label = "RELEASED" if global_release_open else "HOLD"
     else:
         release_label = "DIAGNOSTIC ONLY"
-    lines.extend(_kv_box([
+    system_rows = [
         ("Daily check-in release", release_label),
         ("Global release switch", "ON" if global_release_open else "OFF"),
         ("Credit-ledger ready", f"{ledger_ready_count}/{total_accounts}"),
-    ]))
+    ]
+    if slot_summary:
+        system_rows.append(("Slots today", slot_summary))
+    lines.extend(_kv_box(system_rows))
     lines.append(
         "Daily claim permission and annual credit-ledger forecasting are separate. "
         "Claims can be released while ledger forecasts remain uncertified."
@@ -5447,6 +5552,15 @@ def main() -> int:
     MANAGER_ARTIFACTS_DIR.mkdir(parents=True, exist_ok=True)
     now_ist = datetime.now(IST)
     today = now_ist.date()
+    record_slot_visit(
+        state,
+        scheduled_slot_for(
+            os.getenv("MANAGER_TRIGGER_EVENT"),
+            os.getenv("MANAGER_TRIGGER_SCHEDULE"),
+            now_ist,
+        ),
+        now_ist,
+    )
     initialize_account_claim_probation(state)
     for ledger_account_id in ACCOUNT_IDS:
         ledger_account = state.setdefault("accounts", {}).setdefault(
@@ -6059,6 +6173,7 @@ def main() -> int:
         target_points=target_points,
         next_month_plan=next_month_plan,
         failures=failures,
+        slot_summary=slot_watchdog_summary(state, now_ist),
     )
     if reminder:
         _, reminder_text = reminder

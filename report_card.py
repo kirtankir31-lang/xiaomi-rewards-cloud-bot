@@ -639,6 +639,10 @@ def card_data_from_report(message: str) -> dict[str, Any]:
             "ready": ready,
             "ready_tone": "good" if ready.split("/")[0] == ready.split("/")[-1] and ready not in {"", "—"} else "warn",
         }
+        slots = str(ledger.get("Slots today", "")).strip()
+        if slots:
+            data["ledger"]["slots"] = slots
+            data["ledger"]["slots_tone"] = "warn" if "missed" in slots.lower() else "good"
 
     # section 6 -- health
     health_tables = _tables(sections["6"])
@@ -1044,6 +1048,9 @@ def render_card_portrait(data: dict[str, Any], *, scale: int = 2, palette: str =
     warnings = str(alerts.get("warnings", "")).strip()
     if warnings:
         rows.append(("Policy warnings", warnings, p.green if warnings.startswith("0") else p.amber))
+    slots = str(ledger.get("slots", "")).strip()
+    if slots:
+        rows.append(("Slots today", slots, tone(ledger.get("slots_tone", "warn"))))
 
     if rows:
         y += 46 * s

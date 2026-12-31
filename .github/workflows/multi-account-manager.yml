@@ -137,6 +137,11 @@ jobs:
           # browser run. Per account, anything the report cannot answer still
           # falls back to the browser, so a bad report never loses a claim.
           MANAGER_HTTP_ONLY: ${{ github.event_name == 'workflow_dispatch' && inputs.mode == 'claim' }}
+          # The report names all four slots and marks the silent ones, so a slot
+          # that never fires cannot stay invisible for three mornings running.
+          # A GitHub timer reports which cron fired, even when it arrives hours late.
+          MANAGER_TRIGGER_EVENT: ${{ github.event_name }}
+          MANAGER_TRIGGER_SCHEDULE: ${{ github.event.schedule }}
           TELEGRAM_NOTIFY_FAILURES: "true"
           TELEGRAM_NOTIFY_SUCCESS: "false"
           TELEGRAM_NOTIFY_DIAGNOSTIC: "false"
