@@ -3993,6 +3993,43 @@ def telegram_issue_state_key(issue: dict[str, Any], alert_day: str | None = None
     return f"{key}@{alert_day}" if alert_day else key
 
 
+# A single browser failure is a flap, not a fault. The report still lists it -
+# collect_manager_issues() is left untouched - but the phone only buzzes once
+# the failure repeats, or when the account's own record already says something
+# is wrong with the session. Requiring two consecutive failures is the standard
+# answer to noisy checks: one missed page is cheap, a muted channel is not.
+FAILURE_ALERT_MIN_CONSECUTIVE = 2
+GENERIC_FAILURE_TITLE = "Claim or session check failed"
+ALWAYS_LOUD_FAILURE_RESULTS = {"ANDROID_RESTRICTION_DETECTED"}
+
+
+def issue_has_alert_evidence(issue: dict[str, Any], state: dict[str, Any]) -> bool:
+    """True when this issue is confirmed enough to interrupt the owner.
+
+    Every issue other than the generic failure is confirmed by its own nature: a
+    logged-out session, a missing secret, an Akamai block, a wallet that does not
+    reconcile. Those alert on the first sighting, as they always have.
+    """
+    if issue.get("title") != GENERIC_FAILURE_TITLE:
+        return True
+    result_name = str(issue.get("fingerprint") or "").split("|", 1)[0]
+    if result_name in ALWAYS_LOUD_FAILURE_RESULTS:
+        return True
+    accounts = state.get("accounts") if isinstance(state, dict) else None
+    account_state = accounts.get(str(issue.get("account_id"))) if isinstance(accounts, dict) else None
+    if not isinstance(account_state, dict):
+        # No record to judge by: do not invent a reason to stay quiet.
+        return True
+    health = str(account_state.get("session_health") or "").strip()
+    if health and health != "healthy":
+        return True
+    try:
+        failures = int(account_state.get("consecutive_failures") or 0)
+    except (TypeError, ValueError):
+        failures = 0
+    return failures >= FAILURE_ALERT_MIN_CONSECUTIVE
+
+
 def send_manager_issue_alerts(
     results: list[dict[str, Any]],
     state: dict[str, Any],
@@ -4019,7 +4056,12 @@ def send_manager_issue_alerts(
         previous = {}
     previous = dict(previous)
     alert_day = datetime.now(IST).date().isoformat()
-    current_issues = collect_manager_issues(results, state)
+    # The report keeps every issue; the alert keeps only the confirmed ones.
+    current_issues = [
+        issue
+        for issue in collect_manager_issues(results, state)
+        if issue_has_alert_evidence(issue, state)
+    ]
     current = {
         telegram_issue_state_key(issue, alert_day): issue["fingerprint"]
         for issue in current_issues
