@@ -2385,11 +2385,11 @@ HTTP_ONLY_VERDICTS: dict[str, tuple[str, str]] = {
 }
 
 
-def http_only_record(account_id: int, today: date) -> dict[str, Any] | None:
-    """Rebuild one account's result from the HTTPS claim report, without a browser.
+def https_claim_report_for(today: date) -> dict[str, Any] | None:
+    """Return today's HTTPS claim report, or None when there is none for today.
 
-    Returns None when the report cannot answer for this account today, so the
-    caller starts the browser instead of guessing.
+    One loader for both readers below, so the "is this report today's?" rule
+    cannot drift between what the run *does* and what the report *says*.
     """
     try:
         report = json.loads(HTTP_CLAIM_REPORT_FILE.read_text(encoding="utf-8"))
@@ -2397,9 +2397,42 @@ def http_only_record(account_id: int, today: date) -> dict[str, Any] | None:
         return None
     if not isinstance(report, dict):
         return None
-    generated_utc = report.get("generated_utc")
-    if _timestamp_to_ist_date(generated_utc, default_tz=timezone.utc) != today:
+    if _timestamp_to_ist_date(report.get("generated_utc"), default_tz=timezone.utc) != today:
         return None
+    return report
+
+
+def https_claim_verdicts(today: date) -> dict[int, str]:
+    """Per-account verdict from today's HTTPS claim report; {} when there is none.
+
+    Labels only: this never changes what a run does, only what the daily report
+    says happened. An account skipped because the HTTPS claim already signed it
+    today is a claim, not a "reused state" no-op.
+    """
+    report = https_claim_report_for(today)
+    if report is None:
+        return {}
+    verdicts: dict[int, str] = {}
+    for entry in report.get("accounts") or []:
+        if not isinstance(entry, dict):
+            continue
+        account_id = entry.get("account")
+        verdict = str(entry.get("verdict") or "").strip()
+        if type(account_id) is int and verdict:
+            verdicts[account_id] = verdict
+    return verdicts
+
+
+def http_only_record(account_id: int, today: date) -> dict[str, Any] | None:
+    """Rebuild one account's result from the HTTPS claim report, without a browser.
+
+    Returns None when the report cannot answer for this account today, so the
+    caller starts the browser instead of guessing.
+    """
+    report = https_claim_report_for(today)
+    if report is None:
+        return None
+    generated_utc = report.get("generated_utc")
     generated_utc = (
         str(generated_utc).strip() if isinstance(generated_utc, str) and str(generated_utc).strip() else None
     )
@@ -4227,13 +4260,23 @@ def format_manager_telegram_summary(
             return value
         return None
 
-    def _friendly_claim_result(record: dict[str, Any], signed_today: bool) -> str:
+    def _friendly_claim_result(
+        record: dict[str, Any],
+        signed_today: bool,
+        http_verdict: str | None = None,
+    ) -> str:
         code = str(record.get("result") or "").strip()
         reason = str(record.get("decision_reason") or "")
         if code == "DAILY_CLAIM_VERIFIED_POINTS_INCREASED" and reason.startswith("HTTP_"):
             return "HTTPS claim"
         if code in already_result_codes and record.get("browser_launched") is False:
             if str(record.get("decision_reason") or "") == "FRESH_SIGNED_TODAY_STATE_REUSED":
+                # The run reused signed-today state, but today's HTTPS report may
+                # be what produced that state. Name the claim instead of hiding it.
+                if http_verdict == "CLAIMED_VERIFIED":
+                    return "HTTPS claim"
+                if http_verdict == "SKIPPED_ALREADY_SIGNED":
+                    return "Already signed"
                 return "Reused state"
             return "No browser"
         labels = {
@@ -4382,6 +4425,7 @@ def format_manager_telegram_summary(
 
     progress_rows: list[list[str]] = []
     status_lines: list[str] = []
+    https_verdict_by_account = https_claim_verdicts(today)
     for account_id in ROTATION_ACCOUNT_IDS:
         label = account_display_name(account_id)
         account_state = accounts.get(str(account_id), {})
@@ -4392,7 +4436,9 @@ def format_manager_telegram_summary(
         _, _, change = snapshots[account_id]
         signed_today = _is_account_signed_today(account_state, record)
         checkin_label = "VERIFIED" if signed_today else "UNCONF"
-        claim_label = _friendly_claim_result(record, signed_today)
+        claim_label = _friendly_claim_result(
+            record, signed_today, https_verdict_by_account.get(account_id)
+        )
         _, session_health, claims_enabled = session_status_by_id[account_id]
 
         if balance is None:

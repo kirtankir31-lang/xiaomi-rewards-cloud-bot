@@ -3,7 +3,10 @@ from __future__ import annotations
 
 import copy
 import io
+import json
+import tempfile
 import unittest
+from pathlib import Path
 from datetime import date, timedelta
 from unittest.mock import patch
 
@@ -881,6 +884,100 @@ class TelegramOperationsReportTests(unittest.TestCase):
                 plain_payload = manager.urllib.parse.parse_qs(plain_request.data.decode("utf-8"))
                 self.assertNotIn("parse_mode", plain_payload)
 
+
+class HttpsClaimLabellingTests(unittest.TestCase):
+    """The HTTPS report is evidence: a claim it made must not read as a no-op.
+
+    Regression for 31 Dec 2026, when three real HTTPS claims were reported to
+    the owner as "verified - reused state" because the signed-today skip fired
+    before the HTTPS verdict was ever consulted.
+    """
+
+    REUSED = {
+        "configured": True,
+        "enabled": True,
+        "browser_launched": False,
+        "result": "ALREADY_CLAIMED_NO_ACTION",
+        "decision_reason": "FRESH_SIGNED_TODAY_STATE_REUSED",
+    }
+
+    def render(self, results: list[dict], report: dict | None) -> str:
+        state = TelegramOperationsReportTests().make_state()
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "api_claim_report.json"
+            if report is not None:
+                path.write_text(json.dumps(report), encoding="utf-8")
+            with patch.object(manager, "HTTP_CLAIM_REPORT_FILE", path):
+                return manager.format_manager_telegram_summary(
+                    results=results,
+                    state=state,
+                    schedule={},
+                    today=TODAY,
+                    mode="claim",
+                    target_points=5000,
+                    next_month_plan=state.get("current_monthly_slot", {}),
+                    failures=0,
+                )
+
+    def results(self) -> list[dict]:
+        return [
+            {"account_id": 1, **self.REUSED},
+            {"account_id": 2, **self.REUSED},
+            {"account_id": 3, **self.REUSED},
+        ]
+
+    def report(self, *, generated: str, verdicts: dict[int, str]) -> dict:
+        return {
+            "kind": "xiaomi_api_claim",
+            "generated_utc": generated,
+            "accounts": [
+                {"account": account_id, "verdict": verdict}
+                for account_id, verdict in verdicts.items()
+            ],
+        }
+
+    def test_a_claim_the_https_report_made_is_named_as_one(self):
+        report = self.report(
+            generated="2026-12-08T01:09:00Z",
+            verdicts={1: "CLAIMED_VERIFIED", 2: "SKIPPED_ALREADY_SIGNED", 3: "SKIPPED_PACE_PAUSE"},
+        )
+        message = self.render(self.results(), report)
+        self.assertIn("A1: VERIFIED | HTTPS claim", message)
+        self.assertIn("A2: VERIFIED | Already signed", message)
+
+    def test_without_a_report_today_the_label_stays_a_plain_reuse(self):
+        message = self.render(self.results(), None)
+        self.assertIn("A1: VERIFIED | Reused state", message)
+        self.assertIn("A3: VERIFIED | Reused state", message)
+
+    def test_yesterdays_report_cannot_relabel_todays_run(self):
+        report = self.report(
+            generated="2026-12-07T18:00:00Z",
+            verdicts={1: "CLAIMED_VERIFIED", 2: "CLAIMED_VERIFIED", 3: "CLAIMED_VERIFIED"},
+        )
+        message = self.render(self.results(), report)
+        self.assertIn("A1: VERIFIED | Reused state", message)
+        self.assertNotIn("HTTPS claim", message)
+
+    def test_a_pace_pause_verdict_does_not_invent_a_claim(self):
+        report = self.report(
+            generated="2026-12-08T01:09:00Z",
+            verdicts={1: "SKIPPED_PACE_PAUSE", 2: "SKIPPED_PACE_PAUSE", 3: "SKIPPED_PACE_PAUSE"},
+        )
+        message = self.render(self.results(), report)
+        self.assertNotIn("HTTPS claim", message)
+        self.assertIn("A1: VERIFIED | Reused state", message)
+
+    def test_the_browser_path_is_untouched_when_the_https_claim_did_the_work(self):
+        # The record still says what the run did; only the sentence changed.
+        report = self.report(
+            generated="2026-12-08T01:09:00Z",
+            verdicts={1: "CLAIMED_VERIFIED"},
+        )
+        results = self.results()
+        self.render(results, report)
+        self.assertEqual(results[0]["result"], "ALREADY_CLAIMED_NO_ACTION")
+        self.assertEqual(results[0]["decision_reason"], "FRESH_SIGNED_TODAY_STATE_REUSED")
 
 
 if __name__ == "__main__":
