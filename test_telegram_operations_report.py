@@ -574,7 +574,7 @@ class TelegramOperationsReportTests(unittest.TestCase):
         self.assertRegex(msg_mix, r"Browser / reused\s*│\s*5/9 \| 4 reused")
         self.assertRegex(msg_mix, r"Already claimed\s*│\s*5\b")
         self.assertIn("A2: VERIFIED | Already claimed", msg_mix)
-        self.assertIn("A6: VERIFIED | Reused state", msg_mix)
+        self.assertIn("A6: VERIFIED | Signed earlier", msg_mix)
 
         # All 9 reused same-day state -> 0 fresh browser checks, 0 live already-claimed
         all_reused = [
@@ -947,8 +947,8 @@ class HttpsClaimLabellingTests(unittest.TestCase):
 
     def test_without_a_report_today_the_label_stays_a_plain_reuse(self):
         message = self.render(self.results(), None)
-        self.assertIn("A1: VERIFIED | Reused state", message)
-        self.assertIn("A3: VERIFIED | Reused state", message)
+        self.assertIn("A1: VERIFIED | Signed earlier", message)
+        self.assertIn("A3: VERIFIED | Signed earlier", message)
 
     def test_yesterdays_report_cannot_relabel_todays_run(self):
         report = self.report(
@@ -956,7 +956,7 @@ class HttpsClaimLabellingTests(unittest.TestCase):
             verdicts={1: "CLAIMED_VERIFIED", 2: "CLAIMED_VERIFIED", 3: "CLAIMED_VERIFIED"},
         )
         message = self.render(self.results(), report)
-        self.assertIn("A1: VERIFIED | Reused state", message)
+        self.assertIn("A1: VERIFIED | Signed earlier", message)
         self.assertNotIn("HTTPS claim", message)
 
     def test_a_pace_pause_verdict_does_not_invent_a_claim(self):
@@ -966,7 +966,7 @@ class HttpsClaimLabellingTests(unittest.TestCase):
         )
         message = self.render(self.results(), report)
         self.assertNotIn("HTTPS claim", message)
-        self.assertIn("A1: VERIFIED | Reused state", message)
+        self.assertIn("A1: VERIFIED | Signed earlier", message)
 
     def test_the_browser_path_is_untouched_when_the_https_claim_did_the_work(self):
         # The record still says what the run did; only the sentence changed.
@@ -978,6 +978,44 @@ class HttpsClaimLabellingTests(unittest.TestCase):
         self.render(results, report)
         self.assertEqual(results[0]["result"], "ALREADY_CLAIMED_NO_ACTION")
         self.assertEqual(results[0]["decision_reason"], "FRESH_SIGNED_TODAY_STATE_REUSED")
+
+
+
+class PlannedPauseWordingTests(unittest.TestCase):
+    """Five paused accounts must not read like five faults on a phone."""
+
+    def message(self) -> str:
+        state = TelegramOperationsReportTests().make_state()
+        results = [
+            {"account_id": 1, "configured": True, "enabled": True,
+             "browser_launched": False, "result": "SKIPPED_PACING_WAIT"},
+            {"account_id": 2, "configured": True, "enabled": True,
+             "browser_launched": False, "result": "ALREADY_CLAIMED_NO_ACTION",
+             "decision_reason": "FRESH_SIGNED_TODAY_STATE_REUSED"},
+        ]
+        return manager.format_manager_telegram_summary(
+            results=results,
+            state=state,
+            schedule={},
+            today=TODAY,
+            mode="claim",
+            target_points=5000,
+            next_month_plan=state.get("current_monthly_slot", {}),
+            failures=0,
+        )
+
+    def test_a_planned_pause_says_so(self):
+        message = self.message()
+        self.assertIn("A1: VERIFIED | Paused by plan", message)
+        self.assertNotIn("Pace wait", message)
+
+    def test_the_card_carries_the_same_words_as_the_text(self):
+        import report_card
+
+        data = report_card.card_data_from_report(self.message())
+        states = {row["slot"]: row["state"] for row in data["accounts"]}
+        self.assertEqual(states["A1"], "verified · paused by plan")
+        self.assertEqual(states["A2"], "verified · signed earlier")
 
 
 if __name__ == "__main__":

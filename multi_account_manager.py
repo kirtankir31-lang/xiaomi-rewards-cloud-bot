@@ -4277,7 +4277,7 @@ def format_manager_telegram_summary(
                     return "HTTPS claim"
                 if http_verdict == "SKIPPED_ALREADY_SIGNED":
                     return "Already signed"
-                return "Reused state"
+                return "Signed earlier"
             return "No browser"
         labels = {
             "DAILY_CLAIM_VERIFIED_POINTS_INCREASED": "Bot claim verified",
@@ -4286,7 +4286,7 @@ def format_manager_telegram_summary(
             "ALREADY_CLAIMED": "Already claimed",
             "CLAIM_ALREADY_DONE": "Already claimed",
             "DIAGNOSTIC_ONLY": "Monitoring",
-            "SKIPPED_PACING_WAIT": "Pace wait",
+            "SKIPPED_PACING_WAIT": "Paused by plan",
             "SKIPPED_CLAIMS_DISABLED": "Claims held",
             "SKIPPED_MISSING_SESSION_SECRET": "Secret missing",
             "SKIPPED_REPEAT_SIGNED_TODAY": "Already signed",
