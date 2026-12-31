@@ -2,8 +2,9 @@ name: Xiaomi Nine-Account Active Manager
 
 on:
   schedule:
-    # The owner's two timer slots, kept inside the repository so the day still
-    # gets a claim and a report when the external trigger is silent:
+    # The owner's timer slots, kept inside the repository so the day still gets
+    # a claim and a report when the external trigger is silent:
+    #   00:47 UTC = 06:17 IST   (backstop for the 06:17 cron-job.org dispatch)
     #   20:37 UTC = 02:07 IST   (first retry, first chance at the day's report)
     #   22:43 UTC = 04:13 IST   (second retry)
     # GitHub drops and badly delays its own timers - 2026-12-27 fired three of
@@ -12,6 +13,13 @@ on:
     # itself rides on the external 18:37 UTC (00:07 IST) dispatch and the report
     # on the 00:47 UTC (06:17 IST) one. A timer that does fire simply claims a
     # day nobody claimed yet, or sends a report nobody sent yet.
+    #
+    # The 00:47 UTC timer was added on 2026-12-31, after the external 06:17
+    # dispatch failed three mornings running. It is a backstop, not a second
+    # claim: the once-per-India-day mark keeps it silent whenever 00:07 already
+    # claimed and reported, and it does the work itself only when that run did
+    # not. If both triggers arrive, the later one finds the day finished.
+    - cron: "47 0 * * *"
     - cron: "37 20 * * *"
     - cron: "43 22 * * *"
   workflow_dispatch:

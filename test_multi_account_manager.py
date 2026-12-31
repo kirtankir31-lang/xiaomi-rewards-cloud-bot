@@ -4744,14 +4744,20 @@ class DailySummaryWorkflowWiringTests(unittest.TestCase):
         ]
 
     def test_an_explicit_schedule_change_does_not_silence_the_timers(self):
-        """Two timers, and no timer's report depends on a pinned cron string.
+        """Three timers, and no timer's report depends on a pinned cron string.
 
         The old expression named '37 2 * * *', so moving the schedule - exactly
         what the owner did on 2026-12-29, to 02:07 and 04:13 IST - would have
         switched every timer's report off without any test noticing. The check is
         now on the event, so any timer that fires may still send the day's report.
+
+        The count moved from two to three on 2026-12-31, when the 00:47 UTC
+        backstop for the 06:17 slot was added. Pinning the exact list here is
+        deliberate: a new timer is a decision someone must make on purpose.
         """
-        self.assertEqual(len(self._crons()), 2, self._crons())
+        self.assertEqual(
+            self._crons(), ["47 0 * * *", "37 20 * * *", "43 22 * * *"]
+        )
         self.assertNotIn("github.event.schedule ==", self.workflow)
 
     def test_the_report_is_sent_by_a_timer_and_by_an_asked_for_dispatch(self):

@@ -9,12 +9,20 @@ is exactly what a daily report cannot show.
 from __future__ import annotations
 
 import copy
+import re
 import unittest
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import multi_account_manager as manager
 
 IST = timezone(timedelta(hours=5, minutes=30))
+WORKFLOW = (
+    Path(__file__).resolve().parent
+    / ".github"
+    / "workflows"
+    / "multi-account-manager.yml"
+)
 
 
 def ist(hour: int, minute: int, day: int = 31) -> datetime:
@@ -51,6 +59,54 @@ class ScheduledSlotTests(unittest.TestCase):
         self.assertIsNone(manager.scheduled_slot_for("workflow_dispatch", "", ist(14, 22)))
         self.assertIsNone(manager.scheduled_slot_for("push", "", ist(0, 7)))
         self.assertIsNone(manager.scheduled_slot_for("pull_request", "", ist(0, 7)))
+
+
+class WorkflowTimerTests(unittest.TestCase):
+    """The workflow file and the watchdog must agree on which timer means what.
+
+    Added on 2026-12-31 with the 00:47 UTC backstop for the 06:17 slot: a timer
+    the report cannot name is a timer that reads as a missing slot.
+    """
+
+    @staticmethod
+    def workflow_timers() -> list[str]:
+        text = WORKFLOW.read_text(encoding="utf-8")
+        return re.findall(r'^\s*-\s*cron:\s*"([^"]+)"', text, flags=re.MULTILINE)
+
+    def test_the_backstop_timer_is_present_in_the_workflow(self):
+        self.assertIn("47 0 * * *", self.workflow_timers())
+
+    def test_the_backstop_names_the_slot_it_backs_up(self):
+        self.assertEqual(
+            manager.scheduled_slot_for("schedule", "47 0 * * *", ist(6, 17)),
+            "06:17",
+        )
+
+    def test_the_backstop_is_still_0617_hours_late(self):
+        # GitHub timers arrive late; the cron string decides, never the clock.
+        self.assertEqual(
+            manager.scheduled_slot_for("schedule", "47 0 * * *", ist(18, 0)),
+            "06:17",
+        )
+
+    def test_every_workflow_timer_has_a_name_and_no_name_is_stale(self):
+        timers = self.workflow_timers()
+        self.assertTrue(timers, "the workflow must declare at least one timer")
+        self.assertEqual(sorted(timers), sorted(manager.SLOT_CRON_NAMES))
+
+    def test_a_late_timer_still_completes_its_slot(self):
+        state: dict = {}
+        for cron, clock in (
+            ("47 0 * * *", ist(9, 40)),
+            ("37 20 * * *", ist(2, 41)),
+            ("43 22 * * *", ist(4, 20)),
+        ):
+            slot = manager.scheduled_slot_for("schedule", cron, clock)
+            manager.record_slot_visit(state, slot, clock)
+        manager.record_slot_visit(state, "00:07", ist(0, 7))
+        self.assertEqual(
+            manager.slot_watchdog_summary(state, ist(10, 0)), "4/4 · all arrived"
+        )
 
 
 class SlotVisitTests(unittest.TestCase):
