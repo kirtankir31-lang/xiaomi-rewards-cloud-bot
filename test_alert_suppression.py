@@ -98,3 +98,67 @@ class AlertWiringTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FlakeVersusFaultTests(unittest.TestCase):
+    """One failed browser step must not read as a broken account.
+
+    The report still lists every issue; only the alert needs confirmation, which
+    is the standard flap-damping rule: require two consecutive failures, or a
+    session the account's own record already calls unhealthy.
+    """
+
+    def state(self, **account) -> dict:
+        base = {"session_health": "healthy", "consecutive_failures": 1}
+        base.update(account)
+        return {"accounts": {"7": base}}
+
+    def test_one_failed_browser_step_is_silent(self):
+        with patch.object(manager, "send_telegram", return_value=True) as send:
+            self.assertFalse(
+                manager.send_manager_issue_alerts([failing_result()], self.state())
+            )
+            send.assert_not_called()
+
+    def test_the_second_consecutive_failure_alerts(self):
+        state = self.state(consecutive_failures=2)
+        with patch.object(manager, "send_telegram", return_value=True) as send:
+            self.assertTrue(manager.send_manager_issue_alerts([failing_result()], state))
+            send.assert_called_once()
+            self.assertIn("VIMAL (A7) — Claim or session check failed", send.call_args.args[0])
+
+    def test_an_unhealthy_session_alerts_on_the_first_failure(self):
+        state = self.state(session_health="degraded", consecutive_failures=1)
+        with patch.object(manager, "send_telegram", return_value=True) as send:
+            self.assertTrue(manager.send_manager_issue_alerts([failing_result()], state))
+            send.assert_called_once()
+
+    def test_an_android_restriction_alerts_on_the_first_failure(self):
+        record = dict(failing_result(), result="ANDROID_RESTRICTION_DETECTED")
+        with patch.object(manager, "send_telegram", return_value=True) as send:
+            self.assertTrue(manager.send_manager_issue_alerts([record], self.state()))
+            send.assert_called_once()
+            self.assertIn("restricted", send.call_args.args[0].lower())
+
+    def test_a_logged_out_session_is_never_treated_as_a_flake(self):
+        state = {"accounts": {"7": {"manual_reauth_required": True}}}
+        with patch.object(manager, "send_telegram", return_value=True) as send:
+            self.assertTrue(manager.send_manager_issue_alerts([logged_out_result()], state))
+            send.assert_called_once()
+
+    def test_the_report_still_shows_the_single_failure(self):
+        # Silence on the phone is not silence in the report.
+        issues = manager.collect_manager_issues([failing_result()], self.state())
+        self.assertEqual(
+            [issue["title"] for issue in issues], ["Claim or session check failed"]
+        )
+
+    def test_a_suppressed_flake_is_not_marked_as_reported(self):
+        state = self.state()
+        with patch.object(manager, "send_telegram", return_value=True):
+            manager.send_manager_issue_alerts([failing_result()], state)
+        confirmed = self.state(consecutive_failures=2)
+        confirmed["telegram_issue_state"] = state.get("telegram_issue_state", {})
+        with patch.object(manager, "send_telegram", return_value=True) as send:
+            self.assertTrue(manager.send_manager_issue_alerts([failing_result()], confirmed))
+            send.assert_called_once()
