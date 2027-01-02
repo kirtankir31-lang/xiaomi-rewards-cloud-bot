@@ -2489,6 +2489,75 @@ def http_only_record(account_id: int, today: date) -> dict[str, Any] | None:
     }
 
 
+def stamp_account_attempt(
+    account_state: dict[str, Any],
+    *,
+    result: str,
+    started_utc: str,
+    exit_code: int | None = 0,
+    enabled: bool | None = None,
+) -> None:
+    """Record what the last attempt was, on every path that produces a record.
+
+    Written on 2027-01-02. All nine accounts had claimed on 1 and 2 January -
+    their balances, ledger events and HTTPS claim reports all said so - while
+    `last_attempt_utc` still read 2026-12-31T12:35:45Z. The browser path was the
+    only writer, and every run since had finished without launching a browser:
+    signed earlier today, secret missing, or claims disabled. The state therefore
+    contradicted itself, showing yesterday's attempt beside today's points.
+    """
+    if not isinstance(account_state, dict):
+        return
+    account_state["last_attempt_utc"] = started_utc
+    account_state["last_result"] = result
+    account_state["last_exit_code"] = exit_code
+    if enabled is not None:
+        account_state["claims_enabled"] = bool(enabled)
+
+
+def signed_today_reuse_result(
+    account_state: dict[str, Any],
+    account_id: int,
+    *,
+    configured: bool,
+    enabled: bool,
+) -> dict[str, Any]:
+    """The record for an account the HTTPS claim already signed today.
+
+    It is a real attempt - the run verified the account before deciding to do
+    nothing - so it stamps the account. Leaving the stamp out was what let
+    `last_attempt_utc` fall a day behind while the wallet moved.
+    """
+    known_balance = (
+        account_state.get("last_known_points")
+        if isinstance(account_state, dict) else None
+    )
+    started_utc = datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z")
+    result: dict[str, Any] = {
+        "account_id": account_id,
+        "label": account_display_name(account_id),
+        "configured": bool(configured),
+        "enabled": enabled,
+        "mode": "skip",
+        "started_utc": started_utc,
+        "exit_code": 0,
+        "result": "ALREADY_CLAIMED_NO_ACTION",
+        "browser_launched": False,
+        "before_points": known_balance,
+        "after_points": known_balance,
+        "known_points": known_balance,
+        "decision_reason": "FRESH_SIGNED_TODAY_STATE_REUSED",
+    }
+    stamp_account_attempt(
+        account_state,
+        result=result["result"],
+        started_utc=started_utc,
+        exit_code=0,
+        enabled=enabled,
+    )
+    return result
+
+
 def run_one_account(
     account_id: int,
     state: dict[str, Any],
@@ -2525,10 +2594,24 @@ def run_one_account(
 
     if not storage_state_b64:
         record["result"] = "SKIPPED_MISSING_SESSION_SECRET"
+        stamp_account_attempt(
+            account_state,
+            result=record["result"],
+            started_utc=record["started_utc"],
+            exit_code=0,
+            enabled=enabled,
+        )
         print(f"[{label}] Skipped: GitHub secret MI_STORAGE_STATE_ACCOUNT{account_id}_B64 is not configured.")
         return record
     if not enabled and mode == "claim":
         record["result"] = "SKIPPED_CLAIMS_DISABLED"
+        stamp_account_attempt(
+            account_state,
+            result=record["result"],
+            started_utc=record["started_utc"],
+            exit_code=0,
+            enabled=enabled,
+        )
         print(f"[{label}] Skipped safely: ENABLE_DAILY_CLAIM_ACCOUNT{account_id} is not true.")
         return record
 
@@ -2662,11 +2745,14 @@ def run_one_account(
     account_key = str(account_id)
     previous = accounts.setdefault(account_key, {"label": label})
     previous["label"] = label
-    previous["last_attempt_utc"] = record["started_utc"]
-    previous["last_result"] = record["result"]
+    stamp_account_attempt(
+        previous,
+        result=record["result"],
+        started_utc=record["started_utc"],
+        exit_code=record["exit_code"],
+        enabled=enabled,
+    )
     previous["browser_channel"] = record.get("browser_channel")
-    previous["last_exit_code"] = record["exit_code"]
-    previous["claims_enabled"] = enabled
     health_observed_at = datetime.now(IST).isoformat(timespec="seconds")
 
     # Persist only typed fields captured from Xiaomi's real reward-center API.
@@ -5869,21 +5955,12 @@ def main() -> int:
             and not is_degraded
         )
         if account_mode == "skip":
-            known_balance = account_state.get("last_known_points")
-            result = {
-                "account_id": account_id,
-                "label": account_display_name(account_id),
-                "configured": bool(storage),
-                "enabled": enabled,
-                "mode": "skip",
-                "exit_code": 0,
-                "result": "ALREADY_CLAIMED_NO_ACTION",
-                "browser_launched": False,
-                "before_points": known_balance,
-                "after_points": known_balance,
-                "known_points": known_balance,
-                "decision_reason": "FRESH_SIGNED_TODAY_STATE_REUSED",
-            }
+            result = signed_today_reuse_result(
+                account_state,
+                account_id,
+                configured=bool(storage),
+                enabled=enabled,
+            )
         else:
             result = run_one_account(
                 account_id, state, account_mode, timeout_seconds,
