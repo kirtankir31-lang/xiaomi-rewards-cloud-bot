@@ -937,6 +937,83 @@ def record_verified_daily_fire_credit(
     return {"recorded": True, "event": event}
 
 
+def unfiled_credit_gaps(account_state: dict[str, Any]) -> list[dict[str, Any]]:
+    """Points that appeared between two verified claims and were never filed.
+
+    Each verified Daily Fire event records the wallet it saw before and after.
+    The next event's `before_points` should equal this event's `after_points`; a
+    positive difference is points that arrived between the two runs, outside any
+    claim window, so no window ever saw them.
+
+    Returned newest first, minus any gap an existing balance adjustment already
+    accounts for on that date.
+    """
+    ledger = account_state.get(LEDGER_KEY) if isinstance(account_state, dict) else None
+    if not isinstance(ledger, dict):
+        return []
+    daily: list[dict[str, Any]] = []
+    for event in ledger.get("events") or []:
+        if isinstance(event, dict) and str(event.get("event_id") or "").startswith("daily-fire:"):
+            daily.append(event)
+    if len(daily) < 2:
+        return []
+    daily.sort(key=lambda item: str(item.get("credited_on")))
+
+    recorded: dict[tuple[str, int], int] = {}
+    for item in ledger.get("balance_adjustments") or []:
+        if not isinstance(item, dict):
+            continue
+        key = (str(item.get("observed_on")), int(item.get("delta_points") or 0))
+        recorded[key] = recorded.get(key, 0) + 1
+
+    gaps: list[dict[str, Any]] = []
+    for older, newer in zip(daily, daily[1:]):
+        try:
+            gap = int(newer.get("before_points")) - int(older.get("after_points"))
+        except (TypeError, ValueError):
+            continue
+        if gap <= 0:
+            # A drop is a redemption or an expiry; both have their own recorders.
+            continue
+        day = str(newer.get("credited_on"))
+        key = (day, gap)
+        if recorded.get(key):
+            recorded[key] -= 1
+            continue
+        gaps.append({"observed_on": day, "gap": gap, "balance_after_observation": int(newer.get("before_points"))})
+    gaps.reverse()
+    return gaps
+
+
+def record_unfiled_credit_gap(account_state: dict[str, Any]) -> dict[str, Any]:
+    """File the newest unfiled gap, one per run.
+
+    Written on 2027-01-02. KIRTAN's seventh-day bonus posted in two parts: the
+    00:07 run filed the 110 it could see, and the remaining 50 arrived before the
+    next claim. Every check in this module compares the balance before and after
+    a single run, so those 50 were never seen by any window; they drifted into
+    the undated bucket where their expiry date can never be known.
+
+    One gap per run, newest first, so the ledger is not rewritten wholesale on
+    the first day this runs and a backlog cannot flood the reconciliation queue.
+    Filing an unattributed movement is the honest record: the amount and the day
+    are known, the source is not, and this module does not invent one.
+    """
+    gaps = unfiled_credit_gaps(account_state)
+    if not gaps:
+        return {"recorded": False, "reason": "NO_UNFILED_CREDIT"}
+    gap = gaps[0]
+    day = _parse_date(gap["observed_on"])
+    record_unattributed_balance_change(
+        account_state,
+        observed_on=day,
+        delta_points=int(gap["gap"]),
+        reason="Points appeared between two verified Daily Fire claims",
+        balance_after_observation=int(gap["balance_after_observation"]),
+    )
+    return {"recorded": True, **gap}
+
+
 def mark_year_reconciliation_required(
     account_state: dict[str, Any],
     *,

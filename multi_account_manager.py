@@ -2861,16 +2861,21 @@ def run_one_account(
                     valid_credited_at = claim_confirmed_at
                 except ValueError:
                     valid_credited_at = None
-            mi_points_ledger.record_verified_daily_fire_credit(
+            credit_result = mi_points_ledger.record_verified_daily_fire_credit(
                 previous,
                 credited_on=ledger_day,
                 before_points=int(record["before_points"]),
                 after_points=int(record["after_points"]),
+                credited_at=valid_credited_at,
                 result_name=str(record["result"]),
                 expected_credit_points=record.get("expected_daily_fire_credit_points"),
-                credited_at=valid_credited_at,
                 observed_at=health_observed_at,
             )
+            if isinstance(credit_result, dict) and credit_result.get("recorded"):
+                # A bonus that posts in two parts, or any credit that lands
+                # between runs, shows up only as a seam between this claim and
+                # the previous one. File it while the numbers are still here.
+                mi_points_ledger.record_unfiled_credit_gap(previous)
             if observed_balance_delta is not None and observed_balance_delta != run_points_delta:
                 mi_points_ledger.record_unattributed_balance_change(
                     previous,
