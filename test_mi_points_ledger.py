@@ -2989,7 +2989,12 @@ class MiPointsLedgerTests(unittest.TestCase):
             from datetime import datetime
             now_ist_dt = datetime.now(ledger._IST)
             today_iso = now_ist_dt.date().isoformat()
-            past_year = now_ist_dt.date().year
+            # A cancellation is only legal on or after its redemption, and the
+            # wallet snapshot must be today's, so the redemption has to sit in a
+            # year that is already over: on 1-4 January the current year has no
+            # date before today to use. The ledger allows a cancellation in a
+            # later calendar year (it compares dates, not years).
+            past_year = now_ist_dt.date().year - 1
 
             acct = {"last_known_points": 5000}
             ledger.reconcile_calendar_year(
